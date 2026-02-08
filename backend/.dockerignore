@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.db
+.env
+media/
+math_to_manim_temp/
+tests/
+.dockerignore
+Dockerfile

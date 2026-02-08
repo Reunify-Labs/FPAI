@@ -1,3 +1,4 @@
+
 # Python
 __pycache__/
 *.py[cod]
@@ -55,3 +56,9 @@ packaged.yaml
 # OS files
 .DS_Store
 Thumbs.db
+
+# Temp Manim files
+media/
+math_to_manim_temp/
+test_gen_only.py
+test_manim_tool.py

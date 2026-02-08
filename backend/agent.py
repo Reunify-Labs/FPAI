@@ -35,6 +35,23 @@ TOOLS = [
                 "required": ["query"],
             },
         },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "generate_math_animation",
+            "description": "Generate a mathematical animation video using Manim. Use this when the user asks for a visual explanation or animation of a math/physics concept.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        "description": "The math/physics topic to explain (e.g., 'Euler's Identity', 'Projectile Motion')",
+                    },
+                },
+                "required": ["topic"],
+            },
+        },
     }
 ]
 
@@ -61,6 +78,12 @@ def execute_tool(name, arguments):
             return {"success": True, "images": verified_images}
         except WikiImageError as e:
             return {"success": False, "error": str(e)}
+    
+    elif name == "generate_math_animation":
+        from math_anim import create_math_animation
+        topic = arguments.get("topic", "")
+        return create_math_animation(topic)
+        
     else:
         return {"success": False, "error": f"Unknown tool: {name}"}
 

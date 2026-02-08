@@ -24,9 +24,8 @@ Parameters:
 
 Globals:
   Function:
-    Timeout: 60
-    Runtime: python3.11
-    MemorySize: 256
+    Timeout: 300
+    MemorySize: 1024
     Environment:
       Variables:
         ENVIRONMENT: !Ref Environment
@@ -38,10 +37,9 @@ Resources:
   FPAIBackendFunction:
     Type: AWS::Serverless::Function
     Properties:
+      PackageType: Image
       FunctionName: !Sub fpai-backend-${Environment}
       Description: FPAI Backend API with LLM Agent
-      CodeUri: .
-      Handler: lambda_handler.handler
       Architectures:
         - x86_64
       Environment:
@@ -96,6 +94,9 @@ Resources:
             Path: /{proxy+}
             Method: OPTIONS
             RestApiId: !Ref FPAIApi
+    Metadata:
+      DockerContext: .
+      Dockerfile: Dockerfile
 
   # API Gateway
   FPAIApi:
