@@ -38,7 +38,6 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       PackageType: Image
-      FunctionName: !Sub fpai-backend-${Environment}
       Description: FPAI Backend API with LLM Agent
       Architectures:
         - x86_64
@@ -146,7 +145,7 @@ Resources:
   FPAIBackendLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/fpai-backend-${Environment}
+      LogGroupName: !Sub /aws/lambda/${FPAIBackendFunction}
       RetentionInDays: 14
 
 Outputs:
