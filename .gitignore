@@ -46,9 +46,12 @@ env/
 # Testing & Coverage
 .pytest_cache/
 .coverage
+coverage.xml
 htmlcov/
 .tox/
 .nox/
+.mypy_cache/
+.ruff_cache/
 
 # AWS SAM
 .aws-sam/
@@ -59,3 +62,6 @@ backend/media/
 backend/math_to_manim_temp/
 backend/test_gen_only.py
 backend/test_manim_tool.py
+
+# Deployment Info (Generated)
+# API_ENDPOINT.md (Choosing to commit this for team visibility, uncomment if local only)

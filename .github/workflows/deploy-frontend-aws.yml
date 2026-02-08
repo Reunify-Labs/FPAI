@@ -28,7 +28,7 @@ jobs:
   # ============================================
 
   lint:
-    name: 🔍 Lint & Code Quality
+    name: Lint & Code Quality
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -61,7 +61,7 @@ jobs:
           fi
 
   security:
-    name: 🔒 Security Audit
+    name: Security Audit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -92,7 +92,7 @@ jobs:
           npm outdated || echo "Some packages are outdated"
 
   build-test:
-    name: 🏗️ Build Verification
+    name: Build Verification
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -202,7 +202,7 @@ jobs:
   # ============================================
 
   quality-gate:
-    name: ✅ Quality Gate
+    name: Quality Gate
     needs: [lint, security, build-test]
     runs-on: ubuntu-latest
     steps:
@@ -223,7 +223,7 @@ jobs:
   # ============================================
 
   deploy:
-    name: 🚀 Deploy to AWS
+    name: Deploy to AWS
     needs: quality-gate
     runs-on: ubuntu-latest
     steps:

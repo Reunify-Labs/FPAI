@@ -114,7 +114,7 @@ jobs:
           bandit -r . -x ./tests -ll -ii --format github || echo "::warning::Potential security issues found"
 
   test:
-    name: 🧪 Unit Tests
+    name: Unit Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -182,7 +182,7 @@ jobs:
           echo "✅ Template structure looks good"
 
   validate-routes:
-    name: 🛤️ Validate API Routes
+    name: Validate API Routes
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
