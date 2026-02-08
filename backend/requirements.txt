@@ -1,7 +1,7 @@
 # FPAI Backend Dependencies
 # Core
 manim>=0.18.0
-numpy>=1.24.0
+numpy>=1.24.0,<2.0.0
 
 # AWS SDK (usually in Lambda, but required for local dev and specific features)
 boto3>=1.26.0
