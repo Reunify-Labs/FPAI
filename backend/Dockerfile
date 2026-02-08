@@ -15,6 +15,8 @@ RUN yum update -y && \
     pango-devel \
     libffi-devel \
     mesa-libGL-devel \
+    pkgconf-pkg-config \
+    python3-devel \
     wget \
     tar \
     xz
@@ -25,6 +27,9 @@ RUN wget https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.t
     mv ffmpeg-*-static/ffmpeg /usr/local/bin/ && \
     mv ffmpeg-*-static/ffprobe /usr/local/bin/ && \
     rm -rf ffmpeg-release-amd64-static.tar.xz ffmpeg-*-static
+
+# Upgrade pip and install build dependencies
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 
 # Install Manim and other dependencies
 # Note: manim requires a lot of dependencies. We include 'manim' here.
