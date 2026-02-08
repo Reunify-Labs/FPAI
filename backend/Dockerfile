@@ -1,51 +1,42 @@
 # Use AWS Lambda Python base image
-FROM public.ecr.aws/lambda/python:3.11
+FROM python:3.11-slim
 
-# Set the working directory to Lambda's task root
-WORKDIR ${LAMBDA_TASK_ROOT}
+# Install system dependencies required for Manim and PyAV
+RUN apt-get update && apt-get install -y \
+    ffmpeg \
+    build-essential \
+    libcairo2-dev \
+    libpango1.0-dev \
+    texlive-latex-base \
+    texlive-fonts-recommended \
+    texlive-latex-extra \
+    dvisvgm \
+    pkg-config \
+    python3-dev \
+    && rm -rf /var/lib/apt/lists/*
 
-# Install system dependencies for Manim and FFmpeg
-# We use Amazon Linux 2 (provided by the base image)
-RUN yum update -y && \
-    yum install -y \
-    gcc \
-    gcc-c++ \
-    make \
-    cairo-devel \
-    pango-devel \
-    libffi-devel \
-    mesa-libGL-devel \
-    pkgconf-pkg-config \
-    python3-devel \
-    wget \
-    tar \
-    xz
+# Set working directory to Lambda task root
+WORKDIR /var/task
 
-# Install FFmpeg (static build for simplicity on Amazon Linux)
-RUN wget https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz && \
-    tar xvf ffmpeg-release-amd64-static.tar.xz && \
-    mv ffmpeg-*-static/ffmpeg /usr/local/bin/ && \
-    mv ffmpeg-*-static/ffprobe /usr/local/bin/ && \
-    rm -rf ffmpeg-release-amd64-static.tar.xz ffmpeg-*-static
-
-# Upgrade pip and install build dependencies
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel
-
-# Install Manim and other dependencies
-# Note: manim requires a lot of dependencies. We include 'manim' here.
-# Note: texlive is not included here as it is extremely large (~5GB). 
-# Small MathTex rendering might fail without it.
+# Copy requirements
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt && \
-    pip install --no-cache-dir manim
 
-# Copy all backend files
+# Upgrade pip and install dependencies
+# We also install awslambdaric which is required for custom runtime images
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
+    pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir awslambdaric
+
+# Copy function code
 COPY . .
 
-# Set environment variables for Manim/Matplotlib
+# Set environment variables for Lambda
 ENV HOME=/tmp
-ENV XDG_CACHE_HOME=/tmp/.cache
-ENV MPLCONFIGDIR=/tmp/.config/matplotlib
+ENV XDG_CACHE_HOME=/tmp
+ENV MPLCONFIGDIR=/tmp
 
-# Set the handler
+# Set the Entrypoint to the AWS Lambda Runtime Interface Client
+ENTRYPOINT [ "python", "-m", "awslambdaric" ]
+
+# Set the CMD to your handler
 CMD [ "lambda_handler.handler" ]
