@@ -332,6 +332,8 @@ jobs:
             --config-env ${{ env.ENVIRONMENT }} \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
             --parameter-overrides "Environment=${{ env.ENVIRONMENT }}"
 
       - name: Get API Endpoint
