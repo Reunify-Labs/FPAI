@@ -5,6 +5,10 @@ FROM python:3.11-slim
 RUN apt-get update && apt-get install -y \
     ffmpeg \
     build-essential \
+    cmake \
+    automake \
+    libtool \
+    libcurl4-openssl-dev \
     libcairo2-dev \
     libpango1.0-dev \
     texlive-latex-base \
@@ -36,7 +40,7 @@ ENV XDG_CACHE_HOME=/tmp
 ENV MPLCONFIGDIR=/tmp
 
 # Set the Entrypoint to the AWS Lambda Runtime Interface Client
-ENTRYPOINT [ "python", "-m", "awslambdaric" ]
+ENTRYPOINT [ "/usr/local/bin/python", "-m", "awslambdaric" ]
 
 # Set the CMD to your handler
 CMD [ "lambda_handler.handler" ]
