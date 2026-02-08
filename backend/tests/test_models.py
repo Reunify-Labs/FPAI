@@ -1,0 +1,128 @@
+"""
+Unit tests for data models.
+"""
+
+import json
+from models import Block, Session, SessionStore
+
+
+def test_block_creation():
+    """Test creating a block."""
+    block = Block(content="Hello", block_type="text")
+    assert block.content == "Hello"
+    assert block.block_type == "text"
+    assert block.id is not None
+    assert block.created_at is not None
+    assert isinstance(block.subblocks, list)
+    assert len(block.subblocks) == 0
+
+
+def test_block_subblocks():
+    """Test adding subblocks."""
+    parent = Block(content="Parent")
+    child = Block(content="Child")
+    
+    parent.add_subblock(child)
+    
+    assert len(parent.subblocks) == 1
+    assert parent.subblocks[0] == child
+    assert parent.subblocks[0].content == "Child"
+
+
+def test_block_serialization():
+    """Test block to/from dict."""
+    block = Block(content="Test", metadata={"key": "value"})
+    sub = Block(content="Sub")
+    block.add_subblock(sub)
+    
+    data = block.to_dict()
+    assert data["content"] == "Test"
+    assert data["metadata"]["key"] == "value"
+    assert len(data["subblocks"]) == 1
+    assert data["subblocks"][0]["content"] == "Sub"
+    
+    restored = Block.from_dict(data)
+    assert restored.id == block.id
+    assert restored.content == block.content
+    assert restored.subblocks[0].content == sub.content
+
+
+def test_session_creation():
+    """Test creating a session."""
+    session = Session()
+    assert session.id is not None
+    assert len(session.messages) == 0
+    assert len(session.blocks) == 0
+
+
+def test_session_messages():
+    """Test adding messages to session."""
+    session = Session()
+    
+    session.add_user_message("Hi")
+    assert len(session.messages) == 1
+    assert session.messages[0]["role"] == "user"
+    assert session.messages[0]["content"] == "Hi"
+    
+    session.add_assistant_message("Hello")
+    assert len(session.messages) == 2
+    assert session.messages[1]["role"] == "assistant"
+    assert session.messages[1]["content"] == "Hello"
+    
+    session.add_tool_result("call_123", "result")
+    assert len(session.messages) == 3
+    assert session.messages[2]["role"] == "tool"
+    assert session.messages[2]["tool_call_id"] == "call_123"
+
+
+def test_session_blocks():
+    """Test adding blocks to session."""
+    session = Session()
+    block = Block(content="Response")
+    
+    session.add_block(block)
+    assert len(session.blocks) == 1
+    assert session.blocks[0] == block
+
+
+def test_session_serialization():
+    """Test session to/from dict."""
+    session = Session()
+    session.add_user_message("Query")
+    block = Block(content="Answer")
+    session.add_block(block)
+    
+    data = session.to_dict()
+    assert len(data["messages"]) == 1
+    assert len(data["blocks"]) == 1
+    
+    restored = Session.from_dict(data)
+    assert restored.id == session.id
+    assert len(restored.messages) == 1
+    assert len(restored.blocks) == 1
+    assert restored.blocks[0].content == "Answer"
+
+
+def test_session_store():
+    """Test session store operations."""
+    store = SessionStore()
+    
+    # Create
+    session = store.create(system_message="Sys")
+    assert session.id in store.list_all()
+    assert len(session.messages) == 1
+    assert session.messages[0]["role"] == "system"
+    
+    # Get
+    retrieved = store.get(session.id)
+    assert retrieved == session
+    
+    # Save (update)
+    session.add_user_message("New")
+    store.save(session)
+    assert len(store.get(session.id).messages) == 2
+    
+    # Delete
+    assert store.delete(session.id) is True
+    assert store.get(session.id) is None
+    assert store.delete("nonexistent") is False
