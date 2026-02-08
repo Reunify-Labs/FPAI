@@ -2,7 +2,7 @@
 Unit tests for data models.
 """
 
-import json
+
 from models import Block, Session, SessionStore
 
 
