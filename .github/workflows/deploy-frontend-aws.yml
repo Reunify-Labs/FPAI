@@ -20,7 +20,7 @@ env:
   AWS_REGION: us-east-1
   S3_BUCKET: ${{ vars.FRONTEND_S3_BUCKET }}
   CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.FRONTEND_CLOUDFRONT_DISTRIBUTION_ID }}
-  AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+  AWS_ROLE_TO_ASSUME: arn:aws:iam::675177356722:role/GitHubActionsDeployer
 
 jobs:
   deploy:
@@ -31,7 +31,6 @@ jobs:
 
       - name: Validate required config
         run: |
-          test -n "$AWS_ROLE_TO_ASSUME" || (echo "Missing secret: AWS_ROLE_TO_ASSUME" && exit 1)
           test -n "$S3_BUCKET" || (echo "Missing variable: FRONTEND_S3_BUCKET" && exit 1)
           test -n "$CLOUDFRONT_DISTRIBUTION_ID" || (echo "Missing variable: FRONTEND_CLOUDFRONT_DISTRIBUTION_ID" && exit 1)
 
