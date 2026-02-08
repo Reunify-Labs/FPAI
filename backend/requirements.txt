@@ -1,0 +1,8 @@
+# FPAI Backend Dependencies
+# No external dependencies required - using only Python standard library
+# All HTTP requests use urllib (built-in)
+# All JSON handling uses json (built-in)
+
+# Optional: For local development testing
+# pytest>=7.0.0
+# pytest-cov>=4.0.0

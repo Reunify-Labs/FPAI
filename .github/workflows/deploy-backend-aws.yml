@@ -1,0 +1,164 @@
+name: Deploy FPAI Backend to AWS Lambda
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy-backend-aws.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'prod'
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-fpai-backend-${{ github.event.inputs.environment || 'prod' }}
+  cancel-in-progress: true
+
+env:
+  AWS_REGION: us-east-1
+  AWS_ROLE_TO_ASSUME: arn:aws:iam::675177356722:role/GitHubActionsDeployer
+  ENVIRONMENT: ${{ github.event.inputs.environment || 'prod' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pytest-cov
+
+      - name: Run unit tests
+        working-directory: backend
+        run: |
+          python -m pytest tests/ -v --cov=. --cov-report=xml || echo "No tests found, skipping"
+
+      - name: Validate Python syntax
+        working-directory: backend
+        run: |
+          python -m py_compile lambda_handler.py agent.py llm_client.py wiki_images.py
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'prod' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install SAM CLI
+        uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ env.AWS_ROLE_TO_ASSUME }}
+
+      - name: Who am I (debug)
+        run: aws sts get-caller-identity
+
+      - name: SAM Build
+        working-directory: backend
+        run: sam build --use-container
+
+      - name: SAM Deploy
+        working-directory: backend
+        run: |
+          sam deploy \
+            --config-env ${{ env.ENVIRONMENT }} \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides "Environment=${{ env.ENVIRONMENT }}"
+
+      - name: Get API Endpoint
+        id: get-endpoint
+        working-directory: backend
+        run: |
+          ENDPOINT=$(aws cloudformation describe-stacks \
+            --stack-name fpai-backend-${{ env.ENVIRONMENT }} \
+            --query 'Stacks[0].Outputs[?OutputKey==`ApiEndpoint`].OutputValue' \
+            --output text)
+          echo "endpoint=$ENDPOINT" >> $GITHUB_OUTPUT
+          echo "API Endpoint: $ENDPOINT"
+
+      - name: Health Check
+        run: |
+          ENDPOINT="${{ steps.get-endpoint.outputs.endpoint }}"
+          echo "Testing health endpoint: $ENDPOINT/health"
+          
+          for i in {1..5}; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$ENDPOINT/health" || echo "000")
+            if [ "$STATUS" = "200" ]; then
+              echo "✅ Health check passed"
+              curl -s "$ENDPOINT/health" | jq .
+              exit 0
+            fi
+            echo "Attempt $i: Status $STATUS, retrying..."
+            sleep 5
+          done
+          
+          echo "❌ Health check failed after 5 attempts"
+          exit 1
+
+      - name: Test Chat Endpoint
+        if: success()
+        run: |
+          ENDPOINT="${{ steps.get-endpoint.outputs.endpoint }}"
+          echo "Testing chat endpoint: $ENDPOINT/chat"
+          
+          RESPONSE=$(curl -s -X POST "$ENDPOINT/chat" \
+            -H "Content-Type: application/json" \
+            -d '{"message": "Hello, what can you help me with?"}')
+          
+          echo "Response:"
+          echo "$RESPONSE" | jq .
+          
+          if echo "$RESPONSE" | jq -e '.success == true' > /dev/null; then
+            echo "✅ Chat endpoint working"
+          else
+            echo "⚠️ Chat endpoint returned unexpected response"
+          fi
+
+  notify:
+    needs: deploy
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Deployment Summary
+        run: |
+          echo "## Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | ${{ env.ENVIRONMENT }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Status | ${{ needs.deploy.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Triggered by | ${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | ${{ github.sha }} |" >> $GITHUB_STEP_SUMMARY

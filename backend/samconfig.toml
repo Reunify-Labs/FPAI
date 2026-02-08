@@ -1,0 +1,46 @@
+# SAM CLI Configuration
+# https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-config.html
+
+version = 0.1
+
+[default.global.parameters]
+stack_name = "fpai-backend"
+region = "us-east-1"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+s3_prefix = "fpai-backend"
+
+[default.sync.parameters]
+watch = true
+
+[default.local_start_api.parameters]
+warm_containers = "EAGER"
+
+# Production environment
+[prod.deploy.parameters]
+stack_name = "fpai-backend-prod"
+parameter_overrides = "Environment=prod"
+confirm_changeset = false
+fail_on_empty_changeset = false
+
+# Staging environment
+[staging.deploy.parameters]
+stack_name = "fpai-backend-staging"
+parameter_overrides = "Environment=staging"
+confirm_changeset = true
+
+# Development environment
+[dev.deploy.parameters]
+stack_name = "fpai-backend-dev"
+parameter_overrides = "Environment=dev"
+confirm_changeset = false

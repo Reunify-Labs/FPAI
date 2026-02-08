@@ -1,0 +1,123 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: FPAI Backend - Serverless API with LLM Agent
+
+Parameters:
+  Environment:
+    Type: String
+    Default: prod
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Deployment environment
+
+  OpenAIBaseUrl:
+    Type: String
+    Default: https://integrate.api.nvidia.com/v1
+    Description: Base URL for OpenAI-compatible API
+
+  OpenAIModel:
+    Type: String
+    Default: meta/llama-3.1-8b-instruct
+    Description: Model to use for chat completions
+
+Globals:
+  Function:
+    Timeout: 60
+    Runtime: python3.11
+    MemorySize: 256
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref Environment
+        OPENAI_BASE_URL: !Ref OpenAIBaseUrl
+        OPENAI_MODEL: !Ref OpenAIModel
+
+Resources:
+  # Lambda Function
+  FPAIBackendFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fpai-backend-${Environment}
+      Description: FPAI Backend API with LLM Agent
+      CodeUri: .
+      Handler: lambda_handler.handler
+      Architectures:
+        - arm64
+      Environment:
+        Variables:
+          OPENAI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:OPENAI_API_KEY}}'
+      Events:
+        HealthCheck:
+          Type: Api
+          Properties:
+            Path: /health
+            Method: GET
+            RestApiId: !Ref FPAIApi
+        Root:
+          Type: Api
+          Properties:
+            Path: /
+            Method: GET
+            RestApiId: !Ref FPAIApi
+        Chat:
+          Type: Api
+          Properties:
+            Path: /chat
+            Method: POST
+            RestApiId: !Ref FPAIApi
+        Images:
+          Type: Api
+          Properties:
+            Path: /images
+            Method: ANY
+            RestApiId: !Ref FPAIApi
+        Tools:
+          Type: Api
+          Properties:
+            Path: /tools
+            Method: GET
+            RestApiId: !Ref FPAIApi
+        CorsOptions:
+          Type: Api
+          Properties:
+            Path: /{proxy+}
+            Method: OPTIONS
+            RestApiId: !Ref FPAIApi
+
+  # API Gateway
+  FPAIApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub fpai-backend-api-${Environment}
+      StageName: !Ref Environment
+      Cors:
+        AllowOrigin: "'*'"
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+      EndpointConfiguration:
+        Type: REGIONAL
+
+  # CloudWatch Log Group
+  FPAIBackendLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/fpai-backend-${Environment}
+      RetentionInDays: 14
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL
+    Value: !Sub https://${FPAIApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
+    Export:
+      Name: !Sub ${AWS::StackName}-ApiEndpoint
+
+  FunctionArn:
+    Description: Lambda Function ARN
+    Value: !GetAtt FPAIBackendFunction.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-FunctionArn
+
+  FunctionName:
+    Description: Lambda Function Name
+    Value: !Ref FPAIBackendFunction
