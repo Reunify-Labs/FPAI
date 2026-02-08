@@ -37,7 +37,7 @@ jobs:
   # ============================================
 
   lint:
-    name: 🔍 Lint & Code Quality
+    name: Lint & Code Quality
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -79,7 +79,7 @@ jobs:
           fi
 
   security:
-    name: 🔒 Security Scan
+    name: Security Scan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -92,6 +92,8 @@ jobs:
 
       - name: Install security tools
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev pkg-config python3-dev
           python -m pip install --upgrade pip
           pip install pip-audit bandit
 
@@ -126,7 +128,7 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-cov pytest-xdist
+          pip install pytest pytest-cov pytest-xdist boto3 numpy
 
       - name: Run unit tests with coverage
         working-directory: backend
@@ -149,7 +151,7 @@ jobs:
           retention-days: 7
 
   validate-sam:
-    name: 📋 Validate SAM Template
+    name: Validate SAM Template
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -194,6 +196,7 @@ jobs:
       - name: Validate route definitions
         working-directory: backend
         run: |
+          pip install boto3 numpy
           python << 'EOF'
           import ast
           import sys
@@ -272,7 +275,7 @@ jobs:
   # ============================================
 
   quality-gate:
-    name: ✅ Quality Gate
+    name: Quality Gate
     needs: [lint, security, test, validate-sam, validate-routes]
     runs-on: ubuntu-latest
     steps:
