@@ -165,6 +165,142 @@ def run_agent(
     return "Max turns reached without final response"
 
 
+def run_agent_with_session(
+    session,
+    user_message,
+    model=None,
+    max_turns=5,
+    verbose=True,
+):
+    """
+    Run the agent with session context, maintaining conversation history.
+    
+    Args:
+        session: Session object containing conversation context
+        user_message: The user's query
+        model: Model to use (defaults to OPENAI_MODEL env var)
+        max_turns: Maximum conversation turns (to prevent infinite loops)
+        verbose: Print intermediate steps
+    
+    Returns:
+        Block object containing the response
+    """
+    from models import Block
+    
+    model = model or os.getenv("OPENAI_MODEL", "meta/llama-3.1-8b-instruct")
+    
+    # Add user message to session
+    session.add_user_message(user_message)
+    
+    # Get messages from session context
+    messages = session.get_context_messages()
+    
+    # Create a block for this response
+    response_block = Block(
+        block_type="text",
+        metadata={
+            "user_message": user_message,
+            "model": model,
+        }
+    )
+    
+    for turn in range(max_turns):
+        if verbose:
+            print(f"\n--- Turn {turn + 1} ---")
+        
+        try:
+            response = openai_chat(
+                messages,
+                model=model,
+                tools=TOOLS,
+                tool_choice="auto",
+                max_tokens=1024,
+                timeout=60,
+            )
+        except LLMError as e:
+            if verbose:
+                print(f"Error: {e}")
+            response_block.content = f"Error: {e}"
+            response_block.metadata["error"] = str(e)
+            session.add_block(response_block)
+            return response_block
+        
+        content = response.get("content")
+        tool_calls = response.get("tool_calls")
+        
+        if verbose:
+            if content:
+                print(f"Assistant: {content[:200]}..." if len(content or "") > 200 else f"Assistant: {content}")
+            if tool_calls:
+                print(f"Tool calls: {len(tool_calls)}")
+        
+        # If no tool calls, we're done
+        if not tool_calls:
+            response_block.content = content or ""
+            session.add_assistant_message(content)
+            session.add_block(response_block)
+            return response_block
+        
+        # Add assistant message with tool calls
+        messages.append({
+            "role": "assistant",
+            "content": content,
+            "tool_calls": tool_calls,
+        })
+        session.add_assistant_message(content, tool_calls)
+        
+        # Execute each tool call and create subblocks for tool results
+        for tool_call in tool_calls:
+            tool_id = tool_call.get("id")
+            function = tool_call.get("function", {})
+            name = function.get("name")
+            
+            try:
+                arguments = json.loads(function.get("arguments", "{}"))
+            except json.JSONDecodeError:
+                arguments = {}
+            
+            if verbose:
+                print(f"  Calling {name}({arguments})")
+            
+            result = execute_tool(name, arguments)
+            
+            if verbose:
+                print(f"  Result: {json.dumps(result, indent=2)[:300]}...")
+            
+            # Create a subblock for the tool result
+            tool_block = Block(
+                block_type="tool_result",
+                content=json.dumps(result),
+                metadata={
+                    "tool_name": name,
+                    "tool_call_id": tool_id,
+                    "arguments": arguments,
+                    "success": result.get("success", False),
+                }
+            )
+            
+            # Add images to subblock if present
+            if result.get("images"):
+                tool_block.metadata["images"] = result["images"]
+            
+            response_block.add_subblock(tool_block)
+            
+            # Add tool result message
+            result_str = json.dumps(result)
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tool_id,
+                "content": result_str,
+            })
+            session.add_tool_result(tool_id, result_str)
+    
+    response_block.content = "Max turns reached without final response"
+    response_block.metadata["max_turns_reached"] = True
+    session.add_block(response_block)
+    return response_block
+
+
 def demo_agent():
     """Demo the agent with some example queries."""
     queries = [

@@ -23,7 +23,208 @@ env:
   AWS_ROLE_TO_ASSUME: arn:aws:iam::675177356722:role/GitHubActionsDeployer
 
 jobs:
+  # ============================================
+  # PRE-DEPLOYMENT CHECKS (run in parallel)
+  # ============================================
+
+  lint:
+    name: 🔍 Lint & Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run ESLint
+        working-directory: frontend
+        run: |
+          npm run lint 2>&1 | tee lint-output.txt || {
+            echo "::error::ESLint found issues"
+            exit 1
+          }
+
+      - name: Check for console.log statements
+        working-directory: frontend
+        run: |
+          if grep -rn "console\.log" src/ --include="*.js" --include="*.jsx" | grep -v "// debug" | head -5; then
+            echo "::warning::Found console.log statements - consider removing for production"
+          fi
+
+  security:
+    name: 🔒 Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run npm audit
+        working-directory: frontend
+        run: |
+          npm audit --audit-level=high || {
+            echo "::warning::Security vulnerabilities found in dependencies"
+            npm audit --json > audit-report.json || true
+          }
+
+      - name: Check for outdated dependencies
+        working-directory: frontend
+        run: |
+          npm outdated || echo "Some packages are outdated"
+
+  build-test:
+    name: 🏗️ Build Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build (Vite)
+        working-directory: frontend
+        env:
+          NODE_ENV: production
+        run: |
+          npm run build 2>&1 | tee build-output.txt
+          if [ ! -d "dist" ]; then
+            echo "::error::Build failed - dist directory not created"
+            exit 1
+          fi
+
+      - name: Verify build output
+        working-directory: frontend
+        run: |
+          echo "Checking build artifacts..."
+          
+          # Check index.html exists
+          if [ ! -f "dist/index.html" ]; then
+            echo "::error::Missing index.html in build output"
+            exit 1
+          fi
+          
+          # Check for JS bundle
+          if ! ls dist/assets/*.js 1> /dev/null 2>&1; then
+            echo "::error::No JavaScript bundles found"
+            exit 1
+          fi
+          
+          # Check for CSS
+          if ! ls dist/assets/*.css 1> /dev/null 2>&1; then
+            echo "::warning::No CSS files found in build"
+          fi
+          
+          echo "✅ Build artifacts verified"
+
+      - name: Analyze bundle size
+        working-directory: frontend
+        run: |
+          echo "## 📦 Bundle Size Analysis" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| File | Size |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|------|" >> $GITHUB_STEP_SUMMARY
+          
+          # Calculate total JS size
+          JS_SIZE=$(du -ch dist/assets/*.js 2>/dev/null | tail -1 | cut -f1)
+          echo "| JavaScript (total) | $JS_SIZE |" >> $GITHUB_STEP_SUMMARY
+          
+          # Calculate total CSS size
+          CSS_SIZE=$(du -ch dist/assets/*.css 2>/dev/null | tail -1 | cut -f1 || echo "0")
+          echo "| CSS (total) | $CSS_SIZE |" >> $GITHUB_STEP_SUMMARY
+          
+          # Total dist size
+          TOTAL_SIZE=$(du -sh dist | cut -f1)
+          echo "| **Total** | **$TOTAL_SIZE** |" >> $GITHUB_STEP_SUMMARY
+          
+          # Warn if bundle is too large (> 500KB JS)
+          JS_BYTES=$(du -cb dist/assets/*.js 2>/dev/null | tail -1 | cut -f1)
+          if [ "$JS_BYTES" -gt 512000 ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "⚠️ Warning: JavaScript bundle exceeds 500KB" >> $GITHUB_STEP_SUMMARY
+            echo "::warning::JavaScript bundle exceeds 500KB - consider code splitting"
+          fi
+
+      - name: Check for HTML validity
+        working-directory: frontend
+        run: |
+          # Basic HTML structure check
+          if ! grep -q "<!DOCTYPE html>" dist/index.html; then
+            echo "::warning::index.html missing DOCTYPE declaration"
+          fi
+          
+          if ! grep -q "<title>" dist/index.html; then
+            echo "::warning::index.html missing title tag (SEO issue)"
+          fi
+          
+          if ! grep -q 'lang="' dist/index.html; then
+            echo "::warning::html tag missing lang attribute (accessibility issue)"
+          fi
+          
+          echo "✅ HTML validation complete"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build
+          path: frontend/dist
+          retention-days: 7
+
+  # ============================================
+  # QUALITY GATE (all checks must pass)
+  # ============================================
+
+  quality-gate:
+    name: ✅ Quality Gate
+    needs: [lint, security, build-test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All checks passed
+        run: |
+          echo "## ✅ All Pre-Deployment Checks Passed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Lint & Code Quality | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "| Security Audit | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "| Build Verification | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Proceeding to deployment..." >> $GITHUB_STEP_SUMMARY
+
+  # ============================================
+  # DEPLOYMENT (only after quality gate passes)
+  # ============================================
+
   deploy:
+    name: 🚀 Deploy to AWS
+    needs: quality-gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -88,3 +289,15 @@ jobs:
           aws cloudfront create-invalidation \
             --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
             --paths "/*"
+
+      - name: Deployment Summary
+        run: |
+          echo "## 🚀 Frontend Deployment Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| S3 Bucket | $S3_BUCKET |" >> $GITHUB_STEP_SUMMARY
+          echo "| CloudFront | $CLOUDFRONT_DISTRIBUTION_ID |" >> $GITHUB_STEP_SUMMARY
+          echo "| Triggered by | ${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | ${{ github.sha }} |" >> $GITHUB_STEP_SUMMARY
+

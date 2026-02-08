@@ -185,36 +185,33 @@ function App() {
 
           {/* Navigation */}
           <nav className="navigation">
-            <div className="logo-block">
-              {/* Left empty as logo is now in sidebar, or we can keep a secondary one if needed. 
-                   Checking design: The top nav seems independent of sidebar. 
-                   Let's keep the existing top nav but maybe hide the logo if it's redundant? 
-                   Design shows "First Principle" text still there. */}
-              <div className="logo-placeholder" style={{ width: 35 }}></div>
-              <span className="logo-text">First Principle</span>
+            {/* Left Section: Contact + Logo */}
+            <div className="nav-left">
+              <button type="button" className="contact-button">CONTACT</button>
+              <div className="logo-block">
+                <div className="logo-placeholder" style={{ width: 35 }}></div>
+                <span className="logo-text">First Principle</span>
+              </div>
             </div>
 
+            {/* Center: Primary Nav */}
             <div className="primary-nav" role="navigation">
               <button type="button" className="nav-item active" aria-current="page">HOME</button>
               <button type="button" className="nav-item">ABOUT</button>
               <button type="button" className="nav-item">TEAM</button>
             </div>
 
-            <button type="button" className="explore-button">
-              <svg className="explore-hex" width="8" height="9" viewBox="0 0 8 9" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M4 0L8 2.247V4.546V6.747L4 9L0 6.747V2.247L4 0Z" fill="currentColor" />
-              </svg>
-              EXPLORE
-            </button>
+            {/* Right Section: Explore Button */}
+            <div className="nav-right">
+              <button type="button" className="explore-button">
+                <svg className="explore-hex" width="8" height="9" viewBox="0 0 8 9" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M4 0L8 2.247V4.546V6.747L4 9L0 6.747V2.247L4 0Z" fill="currentColor" />
+                </svg>
+                <span>EXPLORE</span>
+              </button>
+            </div>
 
             <div className="home-vertical" aria-hidden="true">HOME</div>
-
-            <button type="button" className="contact-button">CONTACT</button>
-            <button type="button" className="mute-button" aria-label="Toggle audio">
-              <svg width="26" height="18" viewBox="0 0 26 18" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M26 13.846C26 13.846 24.898 13.846 23.216 13.846C21.533 13.846 22.254 9.6 20.923 9.692C19.591 9.785 19.17 18 18.466 18C17.762 18 15.432 0 13.224 0C11.017 0 8.814 18 7.492 18C6.963 18 6.575 16.848 6.3 15.466C5.784 12.874 3.668 10.8 1.025 10.8H0" stroke="white" strokeWidth="2" strokeMiterlimit="3.994" strokeLinecap="round" />
-              </svg>
-            </button>
           </nav>
 
           {/* Hero Content */}
@@ -238,13 +235,15 @@ function App() {
                 autoComplete="off"
                 spellCheck={false}
               />
-              <div className="chat-icons">
-                <button type="button" className="icon-button attach" aria-label="Attach file"></button>
-                <button type="button" className="icon-button web-search" aria-label="Enable web search"></button>
-              </div>
-              <div className="chat-right-icons">
-                <button type="button" className="icon-button microphone" aria-label="Start voice input"></button>
-                <button type="button" className="send-button" aria-label="Send message"></button>
+              <div className="chat-actions">
+                <div className="chat-icons">
+                  <button type="button" className="icon-button attach" aria-label="Attach file"></button>
+                  <button type="button" className="icon-button web-search" aria-label="Enable web search"></button>
+                </div>
+                <div className="chat-right-icons">
+                  <button type="button" className="icon-button microphone" aria-label="Start voice input"></button>
+                  <button type="button" className="send-button" aria-label="Send message"></button>
+                </div>
               </div>
             </div>
           </div>

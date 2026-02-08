@@ -43,7 +43,7 @@ Resources:
       CodeUri: .
       Handler: lambda_handler.handler
       Architectures:
-        - arm64
+        - x86_64
       Environment:
         Variables:
           OPENAI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:OPENAI_API_KEY}}'
@@ -65,6 +65,18 @@ Resources:
           Properties:
             Path: /chat
             Method: POST
+            RestApiId: !Ref FPAIApi
+        Continue:
+          Type: Api
+          Properties:
+            Path: /continue
+            Method: POST
+            RestApiId: !Ref FPAIApi
+        Session:
+          Type: Api
+          Properties:
+            Path: /session
+            Method: GET
             RestApiId: !Ref FPAIApi
         Images:
           Type: Api

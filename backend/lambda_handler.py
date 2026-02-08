@@ -3,15 +3,22 @@ AWS Lambda handler for the FPAI backend API.
 
 This module provides HTTP endpoints for the agent functionality,
 deployed as an AWS Lambda function with API Gateway.
+
+Endpoints:
+- POST /chat - Start a new chat session (expects: {"question": "..."})
+- POST /continue - Continue an existing session (expects: {"session_id": "...", "question": "..."})
+- GET /health - Health check
+- GET /tools - List available tools
+- GET/POST /images - Search for images
 """
 
 import json
 import os
 import traceback
 
-from agent import run_agent, execute_tool, TOOLS
-from llm_client import LLMError, openai_chat
-from wiki_images import search_wiki_images
+from agent import run_agent_with_session, execute_tool, TOOLS
+from llm_client import LLMError
+from models import Block, Session, session_store
 
 
 def create_response(status_code, body, cors=True):
@@ -34,33 +41,61 @@ def create_response(status_code, body, cors=True):
 
 def handle_chat(event):
     """
-    Handle chat requests.
+    Start a new chat session.
     
     POST /chat
-    Body: {"message": "user message", "system_prompt": "optional system prompt"}
+    Body: {"question": "user question", "system_prompt": "optional system prompt"}
+    
+    Returns:
+    {
+        "success": true,
+        "session_id": "uuid",
+        "block": {
+            "id": "uuid",
+            "content": "response text",
+            "block_type": "text",
+            "subblocks": [],
+            "metadata": {...},
+            "created_at": "iso timestamp"
+        }
+    }
     """
     try:
         body = json.loads(event.get("body", "{}"))
     except json.JSONDecodeError:
         return create_response(400, {"error": "Invalid JSON body"})
     
-    message = body.get("message")
-    if not message:
-        return create_response(400, {"error": "Missing 'message' field"})
+    question = body.get("question")
+    if not question:
+        return create_response(400, {"error": "Missing 'question' field"})
     
     system_prompt = body.get("system_prompt")
     model = body.get("model") or os.getenv("OPENAI_MODEL", "meta/llama-3.1-8b-instruct")
     
+    # Create a new session
+    default_system = (
+        "You are a helpful assistant that can search for images on Wikipedia. "
+        "When a user asks for images or visual content, use the search_wiki_images tool. "
+        "After getting image results, describe what you found and provide the image URLs."
+    )
+    session = session_store.create(system_message=system_prompt or default_system)
+    
     try:
-        result = run_agent(
-            user_message=message,
-            system_message=system_prompt,
+        # Run agent with session context
+        block = run_agent_with_session(
+            session=session,
+            user_message=question,
             model=model,
             verbose=False,
         )
+        
+        # Save the session
+        session_store.save(session)
+        
         return create_response(200, {
             "success": True,
-            "response": result,
+            "session_id": session.id,
+            "block": block.to_dict(),
         })
     except LLMError as e:
         return create_response(502, {
@@ -73,6 +108,115 @@ def handle_chat(event):
             "success": False,
             "error": f"Internal error: {str(e)}",
         })
+
+
+def handle_continue(event):
+    """
+    Continue an existing chat session.
+    
+    POST /continue
+    Body: {"session_id": "uuid", "question": "follow-up question"}
+    
+    Returns:
+    {
+        "success": true,
+        "session_id": "uuid",
+        "block": {
+            "id": "uuid",
+            "content": "response text",
+            "block_type": "text",
+            "subblocks": [...],  // Contains previous conversation blocks
+            "metadata": {...},
+            "created_at": "iso timestamp"
+        }
+    }
+    """
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except json.JSONDecodeError:
+        return create_response(400, {"error": "Invalid JSON body"})
+    
+    session_id = body.get("session_id")
+    if not session_id:
+        return create_response(400, {"error": "Missing 'session_id' field"})
+    
+    question = body.get("question")
+    if not question:
+        return create_response(400, {"error": "Missing 'question' field"})
+    
+    model = body.get("model") or os.getenv("OPENAI_MODEL", "meta/llama-3.1-8b-instruct")
+    
+    # Retrieve the session
+    session = session_store.get(session_id)
+    if not session:
+        return create_response(404, {
+            "success": False,
+            "error": f"Session not found: {session_id}",
+        })
+    
+    try:
+        # Run agent with existing session context
+        block = run_agent_with_session(
+            session=session,
+            user_message=question,
+            model=model,
+            verbose=False,
+        )
+        
+        # The block now includes subblocks from previous conversation
+        # Add previous blocks as subblocks to show conversation history
+        if len(session.blocks) > 1:
+            # The latest block is the current response
+            # Previous blocks are the conversation history
+            for prev_block in session.blocks[:-1]:
+                block.subblocks.append(prev_block)
+        
+        # Save the updated session
+        session_store.save(session)
+        
+        return create_response(200, {
+            "success": True,
+            "session_id": session.id,
+            "block": block.to_dict(),
+        })
+    except LLMError as e:
+        return create_response(502, {
+            "success": False,
+            "error": f"LLM error: {str(e)}",
+        })
+    except Exception as e:
+        traceback.print_exc()
+        return create_response(500, {
+            "success": False,
+            "error": f"Internal error: {str(e)}",
+        })
+
+
+def handle_session(event):
+    """
+    Get session information.
+    
+    GET /session?id=uuid
+    
+    Returns the full session with all blocks and conversation history.
+    """
+    params = event.get("queryStringParameters") or {}
+    session_id = params.get("id")
+    
+    if not session_id:
+        return create_response(400, {"error": "Missing 'id' parameter"})
+    
+    session = session_store.get(session_id)
+    if not session:
+        return create_response(404, {
+            "success": False,
+            "error": f"Session not found: {session_id}",
+        })
+    
+    return create_response(200, {
+        "success": True,
+        "session": session.to_dict(),
+    })
 
 
 def handle_search_images(event):
@@ -144,6 +288,10 @@ def handler(event, context):
         return handle_health(event)
     elif path == "/chat" and method == "POST":
         return handle_chat(event)
+    elif path == "/continue" and method == "POST":
+        return handle_continue(event)
+    elif path == "/session" and method == "GET":
+        return handle_session(event)
     elif path == "/images":
         return handle_search_images(event)
     elif path == "/tools" and method == "GET":
@@ -156,13 +304,28 @@ def handler(event, context):
 
 # For local testing
 if __name__ == "__main__":
-    # Test chat endpoint
-    test_event = {
+    print("Testing /chat endpoint...")
+    chat_event = {
         "httpMethod": "POST",
         "path": "/chat",
         "body": json.dumps({
-            "message": "Find me images of pandas"
+            "question": "Find me images of pandas"
         })
     }
-    result = handler(test_event, None)
-    print(json.dumps(json.loads(result["body"]), indent=2))
+    result = handler(chat_event, None)
+    response_body = json.loads(result["body"])
+    print(json.dumps(response_body, indent=2))
+    
+    if response_body.get("success"):
+        session_id = response_body.get("session_id")
+        print(f"\nTesting /continue endpoint with session: {session_id}...")
+        continue_event = {
+            "httpMethod": "POST",
+            "path": "/continue",
+            "body": json.dumps({
+                "session_id": session_id,
+                "question": "Show me more images of red pandas"
+            })
+        }
+        result = handler(continue_event, None)
+        print(json.dumps(json.loads(result["body"]), indent=2))
