@@ -45,6 +45,13 @@ Resources:
       Environment:
         Variables:
           OPENAI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:OPENAI_API_KEY}}'
+          SESSIONS_TABLE: !Ref SessionsTable
+          VIDEO_BUCKET: !Ref VideoBucket
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SessionsTable
+        - S3CrudPolicy:
+            BucketName: !Ref VideoBucket
       Events:
         HealthCheck:
           Type: Api
@@ -110,6 +117,30 @@ Resources:
         AllowHeaders: "'Content-Type,Authorization'"
       EndpointConfiguration:
         Type: REGIONAL
+
+  # DynamoDB Table for Sessions
+  SessionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-sessions-${Environment}
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  # S3 Bucket for Videos
+  VideoBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub fpai-videos-${Environment}-${AWS::AccountId}
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ["*"]
+            AllowedMethods: ["GET", "PUT", "POST"]
+            AllowedOrigins: ["*"]
 
   # CloudWatch Log Group
   FPAIBackendLogGroup:

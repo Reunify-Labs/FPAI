@@ -3,6 +3,11 @@ Math Animation Tool using Manim.
 
 This module provides functionality to generate and render mathematical animations
 using the Manim library, powered by LLM code generation.
+
+Capabilities:
+1. Generate Manim Python code using LLM.
+2. Render video using Manim CLI.
+3. Upload video to S3 (if running in Lambda/configured).
 """
 
 import os
@@ -10,7 +15,9 @@ import subprocess
 import uuid
 import json
 import re
+import boto3
 from typing import Dict, Any, Optional
+from datetime import datetime
 
 # Try to import from local llm_client, but don't fail if running in lambda without it
 try:
@@ -72,6 +79,36 @@ def generate_manim_code(topic: str, model: str = "meta/llama-3.1-8b-instruct") -
         
     return ""
 
+def upload_to_s3(file_path: str, content_type: str = "video/mp4") -> str:
+    """
+    Upload a file to the configured S3 bucket and return the public URL.
+    Returns the file_path if S3 bucket is not configured.
+    """
+    bucket_name = os.getenv("VIDEO_BUCKET")
+    if not bucket_name:
+        return file_path
+        
+    s3 = boto3.client("s3")
+    filename = os.path.basename(file_path)
+    # Give it a unique name in S3 to prevent collisions
+    s3_key = f"animations/{uuid.uuid4().hex}_{filename}"
+    
+    try:
+        s3.upload_file(
+            file_path, 
+            bucket_name, 
+            s3_key, 
+            ExtraArgs={"ContentType": content_type}
+        )
+        
+        # Construct simplified URL (using virtual-hosted style)
+        region = os.environ.get("AWS_REGION", "us-east-1")
+        url = f"https://{bucket_name}.s3.{region}.amazonaws.com/{s3_key}"
+        return url
+    except Exception as e:
+        print(f"Error uploading to S3: {e}")
+        return file_path
+
 def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
     """
     Render the Manim code to a video file.
@@ -101,16 +138,19 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
         manim_cmd = "manim"
         if os.path.exists("venv/bin/manim"):
             manim_cmd = "venv/bin/manim"
+        elif os.path.exists("/var/lang/bin/manim"): # AWS Lambda default path sometimes
+             manim_cmd = "manim" 
             
-        cmd = [manim_cmd, "-ql", filepath, "ExplanationScene", "--media_dir", output_dir]
-        
-        # If the class name is unknown, manim might fail or render the first scene.
-        # We can try to parse the class name from code.
+        # Parse class name (scene name)
         class_match = re.search(r"class\s+(\w+)\s*\(.*Scene\)", code)
         scene_name = class_match.group(1) if class_match else "ExplanationScene"
         
-        cmd = [manim_cmd, "-ql", filepath, scene_name, "--media_dir", output_dir, "-o", f"{scene_name}.mp4"]
+        # Output filename
+        output_filename = f"{scene_name}.mp4"
         
+        cmd = [manim_cmd, "-ql", filepath, scene_name, "--media_dir", output_dir, "-o", output_filename]
+        
+        # Increase timeout for complex animations
         result = subprocess.run(
             cmd, 
             capture_output=True, 
@@ -125,23 +165,45 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
                 "stdout": result.stdout
             }
             
-        # Find the output file
-        # Manim output structure: media_dir/videos/filename/quality/SceneName.mp4
-        # But with -o, it might be simpler?
-        # Actually manim structure is complex. Let's look for the file.
-        video_path = f"{output_dir}/videos/{filename[:-3]}/480p15/{scene_name}.mp4"
+        # Manim output structure is a bit distinct. 
+        # With -o output_filename, it puts it in media_dir/videos/script_name/quality/output_filename
+        # But we need to be robust. 
+        # Let's search for the mp4 file in the output directory recursively if needed.
         
-        if os.path.exists(video_path):
+        # Explicit path attempt based on standard manim behavior:
+        # {media_dir}/videos/{script_name_without_py}/{quality}/{scene_name}.mp4
+        
+        script_name_no_ext = filename[:-3]
+        quality_folder = "480p15" # -ql default
+        
+        expected_path = os.path.join(output_dir, "videos", script_name_no_ext, quality_folder, f"{scene_name}.mp4")
+        
+        final_video_path = None
+        if os.path.exists(expected_path):
+            final_video_path = expected_path
+        else:
+             # Fallback search
+             for root, dirs, files in os.walk(output_dir):
+                 if f"{scene_name}.mp4" in files:
+                     final_video_path = os.path.join(root, f"{scene_name}.mp4")
+                     break
+        
+        if final_video_path:
+             # Upload to S3 if configured
+             public_url = upload_to_s3(final_video_path)
+             
              return {
                 "success": True,
-                "video_path": video_path,
+                "video_path": final_video_path,
+                "video_url": public_url,
                 "scene_name": scene_name
             }
             
         return {
             "success": False,
             "error": "Render finished but video file not found at expected path.",
-            "expected_path": video_path
+            "expected_path": expected_path,
+            "stdout": result.stdout
         }
         
     except Exception as e:
@@ -153,7 +215,7 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
 def create_math_animation(topic: str) -> Dict[str, Any]:
     """
     Main entry point for the tool.
-    generates code -> renders -> returns path
+    generates code -> renders -> uploads -> returns result
     """
     try:
         code = generate_manim_code(topic)
@@ -164,6 +226,10 @@ def create_math_animation(topic: str) -> Dict[str, Any]:
         # In Lambda, only /tmp is writable. Locally, we usually prefer 'media'.
         is_lambda = os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
         output_dir = "/tmp" if is_lambda else "media"
+        
+        # Ensure directory exists
+        if not os.path.exists(output_dir):
+            os.makedirs(output_dir, exist_ok=True)
         
         result = render_animation(code, output_dir=output_dir)
         

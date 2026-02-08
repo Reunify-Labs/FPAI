@@ -3,6 +3,9 @@
 manim>=0.18.0
 numpy>=1.24.0
 
+# AWS SDK (usually in Lambda, but required for local dev and specific features)
+boto3>=1.26.0
+
 # LLM & API
 # All HTTP requests currently use urllib (built-in)
 # All JSON handling uses json (built-in)
