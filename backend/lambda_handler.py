@@ -18,7 +18,7 @@ import traceback
 
 from agent import run_agent_with_session, execute_tool, TOOLS
 from llm_client import LLMError
-from models import Block, Session, session_store
+from models import session_store
 
 
 def create_response(status_code, body, cors=True):

@@ -5,7 +5,7 @@ This module defines the Block class and session management for chat functionalit
 """
 
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 

@@ -78,12 +78,27 @@ def test_not_found():
     assert response["statusCode"] == 404
 
 
-def test_chat_missing_message():
-    """Test chat endpoint with missing message."""
+def test_chat_missing_question():
+    """Test chat endpoint with missing question."""
     event = {
         "httpMethod": "POST",
         "path": "/chat",
         "body": json.dumps({}),
+    }
+    
+    response = handler(event, None)
+    
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "error" in body
+
+
+def test_continue_missing_session_id():
+    """Test continue endpoint with missing session_id."""
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps({"question": "follow up"}),
     }
     
     response = handler(event, None)
