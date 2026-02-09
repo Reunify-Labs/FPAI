@@ -102,6 +102,12 @@ Resources:
             Path: /tools
             Method: GET
             RestApiId: !Ref FPAIApi
+        GetJob:
+          Type: Api
+          Properties:
+            Path: /jobs/{job_id}
+            Method: GET
+            RestApiId: !Ref FPAIApi
         CorsOptions:
           Type: Api
           Properties:
