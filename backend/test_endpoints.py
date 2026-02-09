@@ -112,7 +112,7 @@ def main():
                 "other_context": "Testing currently"
             },
             "topic_name": "Geography",
-            "model": "z-ai/glm4.7"
+            "model": "meta/llama-3.1-70b-instruct"
         }
         status, result, elapsed = make_request("POST", "/chat", chat_payload)
         log_result("POST /chat", status, result, f, elapsed)
