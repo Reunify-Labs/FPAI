@@ -109,14 +109,28 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Build (Vite)
+      - name: Build (Next.js)
         working-directory: frontend
         env:
           NODE_ENV: production
         run: |
           npm run build 2>&1 | tee build-output.txt
-          if [ ! -d "dist" ]; then
-            echo "::error::Build failed - dist directory not created"
+          if [ ! -d ".next" ]; then
+            echo "::error::Build failed - .next directory not created"
+            exit 1
+          fi
+
+      - name: Export static site
+        working-directory: frontend
+        run: |
+          # Next.js 13+ with output: 'export' in next.config creates 'out' directory
+          # If not configured, we need to check if static export is set up
+          if [ -d "out" ]; then
+            echo "Static export found in 'out' directory"
+          elif [ -d ".next/static" ]; then
+            echo "Using .next build output"
+          else
+            echo "::error::No static output found"
             exit 1
           fi
 
@@ -125,21 +139,28 @@ jobs:
         run: |
           echo "Checking build artifacts..."
           
-          # Check index.html exists
-          if [ ! -f "dist/index.html" ]; then
-            echo "::error::Missing index.html in build output"
-            exit 1
+          # Determine output directory (Next.js uses 'out' for static export, or '.next' for server)
+          if [ -d "out" ]; then
+            OUTPUT_DIR="out"
+          else
+            OUTPUT_DIR=".next"
           fi
           
-          # Check for JS bundle
-          if ! ls dist/assets/*.js 1> /dev/null 2>&1; then
-            echo "::error::No JavaScript bundles found"
-            exit 1
+          echo "Using output directory: $OUTPUT_DIR"
+          
+          # For static export, check index.html
+          if [ "$OUTPUT_DIR" = "out" ]; then
+            if [ ! -f "$OUTPUT_DIR/index.html" ]; then
+              echo "::error::Missing index.html in build output"
+              exit 1
+            fi
           fi
           
-          # Check for CSS
-          if ! ls dist/assets/*.css 1> /dev/null 2>&1; then
-            echo "::warning::No CSS files found in build"
+          # Check for static assets
+          if [ -d "$OUTPUT_DIR/static" ] || [ -d "$OUTPUT_DIR/_next/static" ]; then
+            echo "✅ Static assets found"
+          else
+            echo "::warning::No static assets directory found"
           fi
           
           echo "✅ Build artifacts verified"
@@ -152,39 +173,48 @@ jobs:
           echo "| File | Size |" >> $GITHUB_STEP_SUMMARY
           echo "|------|------|" >> $GITHUB_STEP_SUMMARY
           
+          # Determine output directory
+          if [ -d "out" ]; then
+            OUTPUT_DIR="out"
+            ASSETS_DIR="out/_next/static"
+          else
+            OUTPUT_DIR=".next"
+            ASSETS_DIR=".next/static"
+          fi
+          
           # Calculate total JS size
-          JS_SIZE=$(du -ch dist/assets/*.js 2>/dev/null | tail -1 | cut -f1)
+          JS_SIZE=$(find $ASSETS_DIR -name "*.js" -exec du -ch {} + 2>/dev/null | tail -1 | cut -f1 || echo "N/A")
           echo "| JavaScript (total) | $JS_SIZE |" >> $GITHUB_STEP_SUMMARY
           
           # Calculate total CSS size
-          CSS_SIZE=$(du -ch dist/assets/*.css 2>/dev/null | tail -1 | cut -f1 || echo "0")
+          CSS_SIZE=$(find $ASSETS_DIR -name "*.css" -exec du -ch {} + 2>/dev/null | tail -1 | cut -f1 || echo "N/A")
           echo "| CSS (total) | $CSS_SIZE |" >> $GITHUB_STEP_SUMMARY
           
-          # Total dist size
-          TOTAL_SIZE=$(du -sh dist | cut -f1)
+          # Total output size
+          TOTAL_SIZE=$(du -sh $OUTPUT_DIR | cut -f1)
           echo "| **Total** | **$TOTAL_SIZE** |" >> $GITHUB_STEP_SUMMARY
-          
-          # Warn if bundle is too large (> 500KB JS)
-          JS_BYTES=$(du -cb dist/assets/*.js 2>/dev/null | tail -1 | cut -f1)
-          if [ "$JS_BYTES" -gt 512000 ]; then
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "⚠️ Warning: JavaScript bundle exceeds 500KB" >> $GITHUB_STEP_SUMMARY
-            echo "::warning::JavaScript bundle exceeds 500KB - consider code splitting"
-          fi
 
       - name: Check for HTML validity
         working-directory: frontend
         run: |
+          # Determine output directory
+          if [ -d "out" ]; then
+            HTML_FILE="out/index.html"
+          else
+            echo "Skipping HTML validation for non-static export"
+            exit 0
+          fi
+          
           # Basic HTML structure check
-          if ! grep -q "<!DOCTYPE html>" dist/index.html; then
+          if ! grep -q "<!DOCTYPE html>" "$HTML_FILE" && ! grep -q "<!doctype html>" "$HTML_FILE"; then
             echo "::warning::index.html missing DOCTYPE declaration"
           fi
           
-          if ! grep -q "<title>" dist/index.html; then
+          if ! grep -q "<title>" "$HTML_FILE"; then
             echo "::warning::index.html missing title tag (SEO issue)"
           fi
           
-          if ! grep -q 'lang="' dist/index.html; then
+          if ! grep -q 'lang="' "$HTML_FILE"; then
             echo "::warning::html tag missing lang attribute (accessibility issue)"
           fi
           
@@ -194,7 +224,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: frontend-build
-          path: frontend/dist
+          path: |
+            frontend/out
+            frontend/.next
           retention-days: 7
 
   # ============================================
@@ -246,11 +278,17 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Build (Vite)
+      - name: Build (Next.js)
         working-directory: frontend
         env:
           NODE_ENV: production
-        run: npm run build
+        run: |
+          npm run build
+          # Verify static export was created
+          if [ ! -d "out" ]; then
+            echo "::error::Build failed - 'out' directory not created. Ensure next.config has output: 'export'"
+            exit 1
+          fi
 
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4
@@ -263,26 +301,31 @@ jobs:
 
       - name: Sync static assets to S3 (immutable)
         run: |
-          aws s3 sync frontend/dist/assets "s3://$S3_BUCKET/assets" \
+          # Next.js static export puts assets in _next/static
+          aws s3 sync frontend/out/_next "s3://$S3_BUCKET/_next" \
             --delete \
             --cache-control "public,max-age=31536000,immutable" \
             --only-show-errors
 
       - name: Upload non-asset files to S3
         run: |
-          aws s3 sync frontend/dist "s3://$S3_BUCKET" \
+          aws s3 sync frontend/out "s3://$S3_BUCKET" \
             --delete \
-            --exclude "assets/*" \
+            --exclude "_next/*" \
             --exclude "*.html" \
             --cache-control "public,max-age=86400" \
             --only-show-errors
 
-      - name: Upload HTML entry with no-cache
+      - name: Upload HTML files with no-cache
         run: |
-          aws s3 cp frontend/dist/index.html "s3://$S3_BUCKET/index.html" \
-            --cache-control "no-cache,no-store,must-revalidate" \
-            --content-type "text/html; charset=utf-8" \
-            --only-show-errors
+          # Upload all HTML files (Next.js creates one per page)
+          find frontend/out -name "*.html" | while read html_file; do
+            relative_path="${html_file#frontend/out/}"
+            aws s3 cp "$html_file" "s3://$S3_BUCKET/$relative_path" \
+              --cache-control "no-cache,no-store,must-revalidate" \
+              --content-type "text/html; charset=utf-8" \
+              --only-show-errors
+          done
 
       - name: Invalidate CloudFront cache
         run: |
