@@ -103,8 +103,9 @@ def test_session_serialization():
     assert restored.blocks[0].content == "Answer"
 
 
-def test_session_store():
+def test_session_store(monkeypatch):
     """Test session store operations."""
+    monkeypatch.delenv("SESSIONS_TABLE", raising=False)
     store = SessionStore()
     
     # Create
