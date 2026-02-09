@@ -90,7 +90,7 @@ def handle_chat(event):
     
     system_prompt = body.get("system_prompt")
     model = body.get("model") or os.getenv(
-        "OPENAI_MODEL", "meta/llama-3.1-8b-instruct"
+        "OPENAI_MODEL", "z-ai/glm4.7"
     )
     
     # Handle user profile for personalized tutoring
@@ -213,7 +213,7 @@ def handle_continue(event):
         return create_response(400, {"error": "Missing 'question' field"})
     
     model = body.get("model") or os.getenv(
-        "OPENAI_MODEL", "meta/llama-3.1-8b-instruct"
+        "OPENAI_MODEL", "z-ai/glm4.7"
     )
     topic_name = body.get("topic_name")
     update_profile = body.get("update_profile")

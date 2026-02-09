@@ -40,7 +40,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "generate_math_animation",
-            "description": "Generate a mathematical animation video using Manim. Use this when the user asks for a visual explanation or animation of a math/physics concept.",
+            "description": "Generate a mathematical animation video using Manim. Use this ONLY when the user asks for a visual explanation of a MATHEMATICAL or PHYSICS concept (e.g. calculus, linear algebra, kinematics). Do NOT use for general topics like animals, history, or basic definitions.",
             "parameters": {
                 "type": "object",
                 "properties": {

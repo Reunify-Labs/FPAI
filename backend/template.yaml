@@ -19,7 +19,7 @@ Parameters:
 
   OpenAIModel:
     Type: String
-    Default: meta/llama-3.1-8b-instruct
+    Default: z-ai/glm4.7
     Description: Model to use for chat completions
 
 Globals:
