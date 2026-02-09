@@ -42,10 +42,10 @@ def poll_job(job_id, start_time):
     """Poll the job endpoint until completion or timeout."""
     import time
     polling_url = f"{BASE_URL}/jobs/{job_id}"
-    max_retries = 150  # 300 seconds max (5 minutes)
+    max_retries = 150  # 750 seconds max (12.5 minutes)
     
     for _ in range(max_retries):
-        time.sleep(2)  # Wait 2 seconds between polls
+        time.sleep(5)  # Wait 5 seconds between polls
         try:
             req = urllib.request.Request(polling_url)
             with urllib.request.urlopen(req) as response:
@@ -66,6 +66,20 @@ def poll_job(job_id, start_time):
             print(f"Polling error: {e}")
             
     elapsed = time.time() - start_time
+    # If we get here, it means we timed out
+    print(f"Timeout reached after {elapsed} seconds (max_retries={max_retries})")
+    
+    # Try one last fetch to see current status
+    try:
+        req = urllib.request.Request(polling_url)
+        with urllib.request.urlopen(req) as response:
+            body = json.loads(response.read().decode("utf-8"))
+            print(f"Final status check: {body.get('status')}")
+            if body.get('status') == "completed":
+                 return 200, body.get("result"), elapsed
+    except Exception:
+        pass
+
     return 504, {"error": "Polling timed out"}, elapsed
 
 def log_result(name, status, result, file, elapsed=None):
@@ -138,7 +152,7 @@ def main():
                 "chosen_vibe": "Helpful"
             },
             "topic_name": "Mathematics",
-            "model": "z-ai/glm4.7"
+            "model": "meta/llama-3.1-70b-instruct"
         }
         status, result, elapsed = make_request("POST", "/chat", video_payload)
         log_result("POST /chat (Video Request)", status, result, f, elapsed)

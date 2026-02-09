@@ -25,6 +25,7 @@ def _get_hf_token(explicit_token=None):
 
 def _http_post_json(url, payload, headers=None, timeout=30):
     data = json.dumps(payload).encode("utf-8")
+    print(f"DEBUG: calling {url} with timeout={timeout}")
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
     if headers:
