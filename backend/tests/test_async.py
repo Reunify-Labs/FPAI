@@ -1,0 +1,102 @@
+import json
+import pytest
+from unittest.mock import patch, MagicMock
+from lambda_handler import handler
+
+def test_get_job_missing_id():
+    """Test get_job with missing ID."""
+    event = {
+        "httpMethod": "GET",
+        "resource": "/jobs/{job_id}",
+        "pathParameters": {}
+    }
+    response = handler(event, None)
+    assert response["statusCode"] == 400
+    assert "Missing job_id" in response["body"]
+
+def test_get_job_not_found():
+    """Test get_job when job does not exist."""
+    event = {
+        "httpMethod": "GET",
+        "resource": "/jobs/{job_id}",
+        "pathParameters": {"job_id": "nonexistent"}
+    }
+    
+    with patch('lambda_handler.get_jobs_table') as mock_get_table:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {} # No Item key
+        mock_get_table.return_value = mock_table
+        
+        response = handler(event, None)
+        
+    assert response["statusCode"] == 404
+    assert "Job not found" in response["body"]
+
+def test_get_job_success():
+    """Test getting a completed job."""
+    event = {
+        "httpMethod": "GET",
+        "resource": "/jobs/{job_id}",
+        "pathParameters": {"job_id": "job-123"}
+    }
+    
+    result_data = {"success": True, "result": "awesome"}
+    
+    with patch('lambda_handler.get_jobs_table') as mock_get_table:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-123",
+                "status": "COMPLETED",
+                "result": json.dumps(result_data),
+                "created_at": "2026-02-09T12:00:00Z"
+            }
+        }
+        mock_get_table.return_value = mock_table
+        
+        response = handler(event, None)
+        
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["job_id"] == "job-123"
+    assert body["status"] == "COMPLETED"
+    assert body["result"] == result_data
+
+def test_process_async_job_logic():
+    """Test the process_async_job worker function."""
+    from lambda_handler import process_async_job
+    
+    event = {
+        "job_id": "job-123",
+        "session_id": "sess-456",
+        "user_message": "test",
+        "model": "test-model"
+    }
+    
+    with patch('lambda_handler.get_jobs_table') as mock_get_table, \
+         patch('lambda_handler.session_store') as mock_session_store, \
+         patch('lambda_handler.run_agent_with_session') as mock_run_agent:
+        
+        mock_table = MagicMock()
+        mock_get_table.return_value = mock_table
+        
+        mock_session = MagicMock()
+        mock_session.id = "sess-456"
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        
+        mock_block = MagicMock()
+        mock_block.to_dict.return_value = {"content": "response"}
+        mock_run_agent.return_value = mock_block
+        
+        # Execute
+        process_async_job(event)
+        
+        # Verify status updates
+        assert mock_table.update_item.call_count >= 2
+        # Check first call was PROCESSING
+        args, kwargs = mock_table.update_item.call_args_list[0]
+        assert kwargs['ExpressionAttributeValues'][':s'] == "PROCESSING"
+        # Check last call was COMPLETED
+        args, kwargs = mock_table.update_item.call_args_list[-1]
+        assert kwargs['ExpressionAttributeValues'][':s'] == "COMPLETED"

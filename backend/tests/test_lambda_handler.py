@@ -154,6 +154,11 @@ def test_chat_async_success():
     with patch('lambda_handler.session_store'), \
          patch('lambda_handler.get_lambda_client'), \
          patch('lambda_handler.get_jobs_table'):
+        # Mock session creation
+        mock_session = MagicMock()
+        mock_session.id = "new-session-id"
+        lambda_handler.session_store.create.return_value = mock_session
+        
         response = handler(event, None)
     
     assert response["statusCode"] == 202
@@ -177,6 +182,7 @@ def test_continue_async_success():
          patch('lambda_handler.get_jobs_table'):
         # Mock session retrieval
         mock_session = MagicMock()
+        mock_session.id = "test-session-id"
         mock_session.user_profile = {}
         lambda_handler.session_store.get.return_value = mock_session
         
