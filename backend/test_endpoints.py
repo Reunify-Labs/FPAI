@@ -157,5 +157,31 @@ def main():
         status, result, elapsed = make_request("POST", "/chat", video_payload)
         log_result("POST /chat (Video Request)", status, result, f, elapsed)
 
+        # Attempt to download the video if successful
+        if status == 200:
+            try:
+                # Navigate deep structure: block -> metadata -> tool_results -> [0] -> result -> video_url
+                block = result.get("block", {})
+                metadata = block.get("metadata", {})
+                tool_results = metadata.get("tool_results", [])
+                
+                video_url = None
+                for tr in tool_results:
+                    if tr.get("tool_name") == "generate_math_animation":
+                        video_url = tr.get("result", {}).get("video_url")
+                        break
+                
+                if video_url:
+                    print(f"Downloading video from {video_url}...")
+                    output_filename = "generated_video.mp4"
+                    urllib.request.urlretrieve(video_url, output_filename)
+                    print(f"Video saved to {output_filename}")
+                    f.write(f"\n[SUCCESS] Video downloaded to {output_filename}\n")
+                else:
+                    print("No video URL found in response.")
+            except Exception as e:
+                print(f"Failed to download video: {e}")
+                f.write(f"\n[ERROR] Failed to download video: {e}\n")
+
 if __name__ == "__main__":
     main()
