@@ -309,6 +309,28 @@ def find_block_by_id(blocks, block_id):
     return None
 
 
+def handle_create_session(event):
+    """
+    Explicitly create a new session (POST /session).
+    This allows the client to get a session_id immediately before starting a possibly long-running chat.
+    """
+    try:
+        body = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return create_response(400, {"error": "Invalid JSON body"})
+    
+    user_profile = body.get("user_profile")
+    validated_profile = validate_profile(user_profile) if user_profile else None
+    
+    session = session_store.create(user_profile=validated_profile)
+    
+    return create_response(200, {
+        "success": True,
+        "session_id": session.id,
+        "message": "Session created successfully"
+    })
+
+
 def handle_session(event):
     """
     Get session information.
@@ -438,8 +460,11 @@ def handler(event, context):
         return handle_chat(event)
     elif path == "/continue" and method == "POST":
         return handle_continue(event)
-    elif path == "/session" and method == "GET":
-        return handle_session(event)
+    elif path == "/session":
+        if method == "POST":
+            return handle_create_session(event)
+        elif method == "GET":
+            return handle_session(event)
     elif path == "/images":
         return handle_search_images(event)
     elif path == "/tools" and method == "GET":

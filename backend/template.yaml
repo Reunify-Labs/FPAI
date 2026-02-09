@@ -82,6 +82,12 @@ Resources:
             Path: /session
             Method: GET
             RestApiId: !Ref FPAIApi
+        SessionCreate:
+          Type: Api
+          Properties:
+            Path: /session
+            Method: POST
+            RestApiId: !Ref FPAIApi
         Images:
           Type: Api
           Properties:
