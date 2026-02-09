@@ -79,7 +79,7 @@ def generate_manim_code(topic: str, model: str = "z-ai/glm4.7") -> str:
     ]
     
     try:
-        response = openai_chat(messages, model=model, max_tokens=2000, timeout=300)
+        response = openai_chat(messages, model=model, max_tokens=4000, timeout=300)
     except Exception as e:
         # If the LLM fails (e.g. timeout), propagate the error
         raise e
