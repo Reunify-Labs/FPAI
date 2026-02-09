@@ -166,11 +166,13 @@ def handle_chat(event):
 def handle_continue(event):
     """
     Continue an existing chat session with personalized tutor support.
+    Supports drilling down into concepts via parent_block_id.
     
     POST /continue
     Body: {
         "session_id": "uuid",
         "question": "follow-up question",
+        "parent_block_id": "optional block_id to drill down into (creates subblock)",
         "topic_name": "optional new topic for calibration questions",
         "update_profile": {  // Optional: update user profile mid-session
             "knowledge_level": "Advanced",
@@ -186,10 +188,14 @@ def handle_continue(event):
             "id": "uuid",
             "content": "response text",
             "block_type": "text",
-            "subblocks": [...],  // Contains previous conversation blocks
-            "metadata": {...},
+            "subblocks": [],  // Empty initially, populated when drilling down
+            "metadata": {
+                "tool_results": [...],  // Tool outputs (images, animations)
+                "parent_block_id": "..." // If this is a subblock
+            },
             "created_at": "iso timestamp"
         },
+        "parent_block_id": "..." // If drilling down, shows which block was expanded
         "user_profile": {...}  // Current user profile
     }
     """
@@ -211,6 +217,7 @@ def handle_continue(event):
     )
     topic_name = body.get("topic_name")
     update_profile = body.get("update_profile")
+    parent_block_id = body.get("parent_block_id")  # For drilling down
     
     # Retrieve the session
     session = session_store.get(session_id)
@@ -241,13 +248,13 @@ def handle_continue(event):
             verbose=False,
         )
         
-        # The block now includes subblocks from previous conversation
-        # Add previous blocks as subblocks to show conversation history
-        if len(session.blocks) > 1:
-            # The latest block is the current response
-            # Previous blocks are the conversation history
-            for prev_block in session.blocks[:-1]:
-                block.subblocks.append(prev_block)
+        # If parent_block_id is provided, attach this block as a subblock
+        if parent_block_id:
+            block.metadata["parent_block_id"] = parent_block_id
+            # Find the parent block and add this as a subblock
+            parent_block = find_block_by_id(session.blocks, parent_block_id)
+            if parent_block:
+                parent_block.add_subblock(block)
         
         # Save the updated session
         session_store.save(session)
@@ -257,6 +264,10 @@ def handle_continue(event):
             "session_id": session.id,
             "block": block.to_dict(),
         }
+        
+        # Include parent info if drilling down
+        if parent_block_id:
+            response_data["parent_block_id"] = parent_block_id
         
         # Include user profile in response if available
         if session.user_profile:
@@ -276,6 +287,27 @@ def handle_continue(event):
         })
 
 
+def find_block_by_id(blocks, block_id):
+    """
+    Recursively search for a block by ID in a list of blocks.
+    
+    Args:
+        blocks: List of Block objects to search
+        block_id: The ID to find
+    
+    Returns:
+        Block if found, None otherwise
+    """
+    for block in blocks:
+        if block.id == block_id:
+            return block
+        # Recursively search subblocks
+        found = find_block_by_id(block.subblocks, block_id)
+        if found:
+            return found
+    return None
+
+
 def handle_session(event):
     """
     Get session information.
@@ -283,6 +315,7 @@ def handle_session(event):
     GET /session?id=uuid
     
     Returns the full session with all blocks and conversation history.
+    Video URLs are regenerated to ensure they're always valid.
     """
     params = event.get("queryStringParameters") or {}
     session_id = params.get("id")
@@ -297,10 +330,40 @@ def handle_session(event):
             "error": f"Session not found: {session_id}",
         })
     
+    # Convert to dict and regenerate any expired video URLs
+    session_dict = session.to_dict()
+    session_dict["blocks"] = regenerate_video_urls_in_blocks(session_dict.get("blocks", []))
+    
     return create_response(200, {
         "success": True,
-        "session": session.to_dict(),
+        "session": session_dict,
     })
+
+
+def regenerate_video_urls_in_blocks(blocks):
+    """
+    Recursively scan blocks and regenerate presigned URLs for any videos.
+    
+    Looks for tool_results with s3_key and s3_bucket in metadata,
+    and generates fresh presigned URLs.
+    """
+    from math_anim import regenerate_presigned_url
+    
+    for block in blocks:
+        # Check tool_results in metadata
+        tool_results = block.get("metadata", {}).get("tool_results", [])
+        for result in tool_results:
+            s3_key = result.get("s3_key")
+            s3_bucket = result.get("s3_bucket")
+            if s3_key and s3_bucket:
+                # Regenerate fresh presigned URL
+                result["video_url"] = regenerate_presigned_url(s3_bucket, s3_key)
+        
+        # Recursively process subblocks
+        if block.get("subblocks"):
+            regenerate_video_urls_in_blocks(block["subblocks"])
+    
+    return blocks
 
 
 def handle_search_images(event):

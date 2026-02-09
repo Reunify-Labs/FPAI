@@ -50,13 +50,14 @@ Start a new personalized tutoring session.
 ```
 
 ### **POST** `/continue`
-Continue an existing chat session.
+Continue an existing chat session. Optionally drill down into a concept by providing `parent_block_id`.
 
 **Request Body:**
 ```json
 {
     "session_id": "uuid",
     "question": "Can you explain that differently?",
+    "parent_block_id": "Optional: Block ID to drill down into (creates subblock)",
     "topic_name": "Optional: New topic for calibration",
     "update_profile": {
         "knowledge_level": "Advanced"
@@ -69,7 +70,22 @@ Continue an existing chat session.
 {
     "success": true,
     "session_id": "uuid",
-    "block": { ... },
+    "parent_block_id": "uuid (if drilling down)",
+    "block": {
+        "id": "uuid",
+        "content": "response text",
+        "block_type": "text",
+        "subblocks": [],
+        "metadata": {
+            "tool_results": [
+                {
+                    "tool_name": "search_wiki_images",
+                    "images": [...]
+                }
+            ],
+            "parent_block_id": "uuid (if this is a subblock)"
+        }
+    },
     "user_profile": { ... }
 }
 ```

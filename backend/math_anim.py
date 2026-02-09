@@ -79,14 +79,21 @@ def generate_manim_code(topic: str, model: str = "meta/llama-3.1-8b-instruct") -
         
     return ""
 
-def upload_to_s3(file_path: str, content_type: str = "video/mp4") -> str:
+def upload_to_s3(file_path: str, content_type: str = "video/mp4") -> Dict[str, str]:
     """
-    Upload a file to the configured S3 bucket and return the public URL.
-    Returns the file_path if S3 bucket is not configured.
+    Upload a file to the configured S3 bucket.
+    
+    Returns:
+        Dict with:
+        - s3_key: The permanent S3 object key (for regenerating URLs)
+        - video_url: A presigned URL valid for 1 hour
+        - bucket: The bucket name
+        
+        If S3 is not configured, returns {"video_url": file_path}
     """
     bucket_name = os.getenv("VIDEO_BUCKET")
     if not bucket_name:
-        return file_path
+        return {"video_url": file_path}
         
     s3 = boto3.client("s3")
     filename = os.path.basename(file_path)
@@ -101,13 +108,46 @@ def upload_to_s3(file_path: str, content_type: str = "video/mp4") -> str:
             ExtraArgs={"ContentType": content_type}
         )
         
-        # Construct simplified URL (using virtual-hosted style)
-        region = os.environ.get("AWS_REGION", "us-east-1")
-        url = f"https://{bucket_name}.s3.{region}.amazonaws.com/{s3_key}"
-        return url
+        # Generate a presigned URL for immediate use (1 hour)
+        presigned_url = s3.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': bucket_name, 'Key': s3_key},
+            ExpiresIn=3600  # 1 hour
+        )
+        
+        return {
+            "s3_key": s3_key,
+            "s3_bucket": bucket_name,
+            "video_url": presigned_url
+        }
     except Exception as e:
         print(f"Error uploading to S3: {e}")
-        return file_path
+        return {"video_url": file_path}
+
+
+def regenerate_presigned_url(s3_bucket: str, s3_key: str, expires_in: int = 3600) -> str:
+    """
+    Generate a fresh presigned URL for an existing S3 object.
+    Called when fetching session data to ensure URLs are always valid.
+    
+    Args:
+        s3_bucket: The bucket name
+        s3_key: The S3 object key
+        expires_in: URL validity in seconds (default 1 hour)
+    
+    Returns:
+        A fresh presigned URL
+    """
+    s3 = boto3.client("s3")
+    try:
+        return s3.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': s3_bucket, 'Key': s3_key},
+            ExpiresIn=expires_in
+        )
+    except Exception as e:
+        print(f"Error generating presigned URL: {e}")
+        return ""
 
 def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
     """
@@ -197,13 +237,15 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
                      break
         
         if final_video_path:
-             # Upload to S3 if configured
-             public_url = upload_to_s3(final_video_path)
+             # Upload to S3 if configured - returns dict with s3_key, s3_bucket, video_url
+             upload_result = upload_to_s3(final_video_path)
              
              return {
                 "success": True,
                 "video_path": final_video_path,
-                "video_url": public_url,
+                "video_url": upload_result.get("video_url"),
+                "s3_key": upload_result.get("s3_key"),      # For regenerating URLs
+                "s3_bucket": upload_result.get("s3_bucket"), # For regenerating URLs
                 "scene_name": scene_name
             }
             
