@@ -82,13 +82,24 @@ def generate_manim_code(topic: str, model: str = "z-ai/glm4.7") -> str:
     content = response.get("content", "")
     
     # Extract code from markdown blocks
-    match = re.search(r"```python(.*?)```", content, re.DOTALL)
-    if match:
-        return match.group(1).strip()
+    # Try different fence variations
+    patterns = [
+        r"```python(.*?)```",
+        r"```(.*?)```",
+    ]
+    
+    for pattern in patterns:
+        match = re.search(pattern, content, re.DOTALL | re.IGNORECASE)
+        if match:
+            code = match.group(1).strip()
+            if "from manim import" in code:
+                return code
     
     # Fallback: assume the whole content is code if no markdown
-    if "from manim import" in content:
-        return content.strip()
+    # Strip fences if present at start/end just in case
+    clean_content = content.replace("```python", "").replace("```", "").strip()
+    if "from manim import" in clean_content:
+        return clean_content
         
     return ""
 
