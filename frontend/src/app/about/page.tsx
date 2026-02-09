@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Image from "next/image"
 import { HexagonBackground } from "@/components/ui/HexagonBackground"
+import { IcebergBottom } from "@/components/ui/IcebergBottom"
 
 /* ——— Scroll-triggered fade-in hook ——— */
 function useReveal(threshold = 0.15, rootMargin = "0px 0px -10% 0px") {
@@ -327,14 +328,10 @@ export default function About() {
         <Section delay={0.15}>
           <p
             style={{
-              fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-              fontSize: "clamp(24px, 3vw, 32px)",
-              fontWeight: 600,
-              lineHeight: 1.5,
-              letterSpacing: "-0.01em",
-              color: "#FFFFFF",
-              margin: "48px 0 0 0",
-              textAlign: "center",
+              ...bodyStyle,
+              fontWeight: 500,
+              color: "rgba(255,255,255,0.85)",
+              margin: "0 0 0 0",
               paddingBottom: "160px",
             }}
           >
@@ -342,6 +339,8 @@ export default function About() {
           </p>
         </Section>
       </section>
+
+      <IcebergBottom />
     </div>
   )
 }

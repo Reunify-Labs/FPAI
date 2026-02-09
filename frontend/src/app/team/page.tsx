@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Image from "next/image"
 import { HexagonBackground } from "@/components/ui/HexagonBackground"
+import { IcebergBottom } from "@/components/ui/IcebergBottom"
 
 /* ——— Scroll-triggered fade-in hook ——— */
 function useReveal(threshold = 0.15, rootMargin = "0px 0px -10% 0px") {
@@ -53,24 +54,24 @@ const TEAM = [
     role: "CTO",
     bio: "Engineering lead driving prototype to production iteration, ensuring the highest engineering quality for every customer touchpoint.",
     image: "/assets/Thomas.jpeg",
-    x: "#",
-    linkedin: "#",
+    x: "https://x.com/owenisas",
+    linkedin: "https://www.linkedin.com/in/thomas-suen-84776a262/",
   },
   {
     name: "Justin Liao",
     role: "CEO",
     bio: "CS background with a focus on product vision, design and craftsmanship, customer obsession, people, and business growth.",
     image: "/assets/Justin.jpeg",
-    x: "#",
-    linkedin: "#",
+    x: "https://x.com/imjustinliao",
+    linkedin: "https://www.linkedin.com/in/justin-liao23/",
   },
   {
     name: "Manish Ram",
     role: "CSO",
     bio: "R&D lead innovating breakthrough technology that pushes the firm forward from day one — never stopping in creating new value for humanity.",
     image: "/assets/Manish.jpeg",
-    x: "#",
-    linkedin: "#",
+    x: "https://x.com/itsmee040",
+    linkedin: "https://www.linkedin.com/in/manishram-saravanan/",
   },
 ]
 
@@ -96,7 +97,7 @@ function PersonCard({
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        padding: "48px 36px 40px",
+        padding: "36px 36px 32px",
         borderRadius: "2px",
         border: `1px solid ${hovered ? "rgba(196, 117, 0, 0.2)" : "rgba(255,255,255,0.06)"}`,
         background: hovered
@@ -115,7 +116,7 @@ function PersonCard({
           height: "96px",
           borderRadius: "50%",
           overflow: "hidden",
-          marginBottom: "28px",
+          marginBottom: "20px",
           border: `2px solid ${hovered ? "rgba(196, 117, 0, 0.35)" : "rgba(255,255,255,0.1)"}`,
           transition: "border-color 0.4s ease-out, transform 0.4s ease-out",
           transform: hovered ? "scale(1.05)" : "scale(1)",
@@ -174,25 +175,24 @@ function PersonCard({
           fontWeight: 400,
           lineHeight: 1.7,
           color: "rgba(255,255,255,0.45)",
-          margin: "0 0 28px 0",
+          margin: "0 0 20px 0",
           textAlign: "center",
         }}
       >
         {person.bio}
       </p>
 
-      {/* Social links — @, X, L style matching footer */}
+      {/* Social links — X, L style matching footer */}
       <div style={{ display: "flex", gap: "24px", marginTop: "auto" }}>
         {[
-          { label: "@", href: `mailto:${person.name.split(" ")[0].toLowerCase()}@reunifylabs.com` },
           { label: "X", href: person.x },
           { label: "L", href: person.linkedin },
         ].map((link) => (
           <a
             key={link.label}
             href={link.href}
-            target={link.label === "@" ? undefined : "_blank"}
-            rel={link.label === "@" ? undefined : "noopener noreferrer"}
+            target="_blank"
+            rel="noopener noreferrer"
             style={{
               fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
               fontSize: "16px",
@@ -209,22 +209,6 @@ function PersonCard({
           </a>
         ))}
       </div>
-    </div>
-  )
-}
-
-/* ——— Separation SVG reused from home page ——— */
-function SeparationLine() {
-  return (
-    <div style={{ width: "100%", padding: "0 40px", boxSizing: "border-box" }}>
-      <Image
-        src="/assets/seperation.svg"
-        alt=""
-        width={1200}
-        height={2}
-        style={{ width: "100%", height: "auto", opacity: 0.6 }}
-        draggable={false}
-      />
     </div>
   )
 }
@@ -311,8 +295,8 @@ export default function Team() {
         <h1
           style={{
             fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-            fontSize: "clamp(24px, 3.5vw, 38px)",
-            fontWeight: 400,
+            fontSize: "clamp(24px, 3.5vw, 30px)",
+            fontWeight: 100,
             lineHeight: 1.65,
             textAlign: "center",
             maxWidth: "780px",
@@ -362,8 +346,6 @@ export default function Team() {
         />
       </section>
 
-      <SeparationLine />
-
       {/* ═══════════════ Founders ═══════════════ */}
       <section
         style={{
@@ -403,6 +385,8 @@ export default function Team() {
           ))}
         </div>
       </section>
+
+      <IcebergBottom />
     </div>
   )
 }

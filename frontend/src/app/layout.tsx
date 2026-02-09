@@ -44,6 +44,9 @@ export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),
   title: "First Principle AI",
   description: "AI for all builders. Learn anything from the fundamental truth.",
+  icons: {
+    icon: "/icon.svg",
+  },
   openGraph: {
     title: "First Principle AI",
     description: "AI for all builders. Learn anything from the fundamental truth.",

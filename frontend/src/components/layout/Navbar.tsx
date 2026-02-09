@@ -181,7 +181,10 @@ export function Navbar() {
               style={{ gap: "25px", paddingLeft: "35px", paddingRight: "35px" }}
             >
               {navLinks.map((link) => {
-                const isActive = pathname === link.href
+                /* Normalize trailing slash so /about/ matches /about */
+                const normPath = pathname.replace(/\/+$/, "") || "/"
+                const normHref = link.href.replace(/\/+$/, "") || "/"
+                const isActive = normPath === normHref
                 return (
                   <Link
                     key={link.href}
@@ -196,8 +199,9 @@ export function Navbar() {
                       e.currentTarget.style.color = "#FFFFFF"
                     }}
                     onMouseLeave={(e) => {
-                      const active = pathname === link.href
-                      e.currentTarget.style.color = active ? "#FFFFFF" : "#BCBCBC"
+                      const np = pathname.replace(/\/+$/, "") || "/"
+                      const nh = link.href.replace(/\/+$/, "") || "/"
+                      e.currentTarget.style.color = np === nh ? "#FFFFFF" : "#BCBCBC"
                     }}
                   >
                     {link.label}
