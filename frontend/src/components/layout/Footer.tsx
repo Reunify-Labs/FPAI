@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect } from "react"
+import { usePathname } from "next/navigation"
 import Link from "next/link"
 
 /* ——— Animated sound wave icon ———
@@ -136,11 +137,14 @@ const socials = [
 ]
 
 export function Footer() {
+  const pathname = usePathname()
+  const isAppPage = pathname.startsWith("/app")
+
   const [muted, setMuted] = useState(false)
   const [contactHovered, setContactHovered] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
-  /* Create audio on mount — plays once per page load, starts muted */
+  /* Create audio on mount — plays once per page load, starts unmuted */
   useEffect(() => {
     const audio = new Audio("/assets/MUSIC.mp3")
     audio.loop = false
@@ -163,6 +167,14 @@ export function Footer() {
     })
     return () => { audio.pause(); audio.src = "" }
   }, [])
+
+  /* Pause audio when entering /app — does NOT resume on return, only refresh restarts */
+  useEffect(() => {
+    if (!audioRef.current) return
+    if (isAppPage && !audioRef.current.paused) {
+      audioRef.current.pause()
+    }
+  }, [isAppPage])
 
   /* Sync mute state to the audio element */
   useEffect(() => {

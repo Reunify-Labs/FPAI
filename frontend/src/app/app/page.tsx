@@ -1,14 +1,362 @@
-import { Navbar } from "@/components/layout/Navbar"
+"use client"
 
-export default function App() {
+import { lazy, Suspense, useMemo, useState } from "react"
+import { ChatProvider, useChat } from "@/context/ChatContext"
+import { Sidebar } from "@/components/app/Sidebar"
+import { ErrorBoundary } from "@/components/app/ErrorBoundary"
+import ChatInput from "@/components/app/ChatInput"
+import MessageList from "@/components/app/MessageList"
+import { COLORS, FONTS } from "@/lib/constants"
+
+/* ——— Lazy-loaded modals — only pulled in when opened ——— */
+const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal"))
+const SearchModal = lazy(() => import("@/components/app/SearchModal"))
+
+/* ═══════════ View components ═══════════ */
+
+function NewBlockView() {
   return (
-    <div className="flex flex-col min-h-screen bg-black text-white pt-20">
-      <div className="container px-4 md:px-6 py-12">
-        <h1 className="text-4xl font-bold mb-8">Explore</h1>
-        <p className="text-gray-400">
-          Explore the First Principle blocks and start learning.
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        height: "100%",
+        gap: "32px",
+        padding: "40px",
+      }}
+    >
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "16px" }}>
+        <img
+          src="/assets/logo.svg"
+          alt=""
+          width={44}
+          height={44}
+          style={{ filter: "brightness(0) invert(1)", opacity: 0.15 }}
+          draggable={false}
+        />
+        <p style={{ fontFamily: FONTS.sans, fontSize: "18px", fontWeight: 400, color: COLORS.textDimmed }}>
+          What do you want to explore?
+        </p>
+      </div>
+      <ChatInput />
+    </div>
+  )
+}
+
+function BlocksView() {
+  const { state, setActiveView, deleteConversation, renameConversation } = useChat()
+  const { conversations } = state
+
+  return (
+    <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
+      <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, marginBottom: "6px", flexShrink: 0 }}>
+        Blocks
+      </h2>
+      <p style={{ color: COLORS.iconDefault, fontSize: "14px", fontFamily: FONTS.sans, marginBottom: "24px", flexShrink: 0 }}>
+        All your explorations in one place.
+      </p>
+
+      {conversations.length === 0 ? (
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <p style={{ color: COLORS.textTertiary, fontSize: "15px", fontFamily: FONTS.sans }}>
+            No blocks yet. Start exploring to build your knowledge tree.
+          </p>
+        </div>
+      ) : (
+        <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
+          {conversations.map((c) => (
+            <BlockRow
+              key={c.id}
+              id={c.id}
+              title={c.title}
+              updatedAt={c.updatedAt}
+              messageCount={c.messages.length}
+              onSelect={() => setActiveView(`chat-${c.id}`)}
+              onRename={(title) => renameConversation(c.id, title)}
+              onDelete={() => deleteConversation(c.id)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ——— Single block row in the Blocks list ——— */
+function BlockRow({
+  id,
+  title,
+  updatedAt,
+  messageCount,
+  onSelect,
+  onRename,
+  onDelete,
+}: {
+  id: string
+  title: string
+  updatedAt: string
+  messageCount: number
+  onSelect: () => void
+  onRename: (title: string) => void
+  onDelete: () => void
+}) {
+  const [hovered, setHovered] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editValue, setEditValue] = useState(title)
+
+  const confirmRename = () => {
+    if (editValue.trim()) onRename(editValue.trim())
+    setEditing(false)
+  }
+
+  /* Format relative time */
+  const timeAgo = useMemo(() => {
+    const diff = Date.now() - new Date(updatedAt).getTime()
+    const mins = Math.floor(diff / 60000)
+    if (mins < 1) return "just now"
+    if (mins < 60) return `${mins}m ago`
+    const hrs = Math.floor(mins / 60)
+    if (hrs < 24) return `${hrs}h ago`
+    const days = Math.floor(hrs / 24)
+    return `${days}d ago`
+  }, [updatedAt])
+
+  return (
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onClick={onSelect}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "12px",
+        padding: "14px 16px",
+        borderRadius: "10px",
+        cursor: "pointer",
+        background: hovered ? COLORS.hover : "transparent",
+        transition: "background 0.15s",
+      }}
+    >
+      {/* Block icon */}
+      <div
+        style={{
+          width: "36px",
+          height: "36px",
+          borderRadius: "8px",
+          background: "rgba(255,255,255,0.04)",
+          border: `1px solid ${COLORS.border}`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+        }}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={COLORS.textMuted} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 2L2 7l10 5 10-5-10-5z" />
+          <path d="M2 17l10 5 10-5" />
+          <path d="M2 12l10 5 10-5" />
+        </svg>
+      </div>
+
+      {/* Title + meta */}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {editing ? (
+          <input
+            autoFocus
+            value={editValue}
+            onChange={(e) => setEditValue(e.target.value)}
+            onBlur={confirmRename}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") confirmRename()
+              if (e.key === "Escape") setEditing(false)
+            }}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              background: COLORS.hover,
+              border: `1px solid rgba(255,255,255,0.15)`,
+              borderRadius: "4px",
+              color: COLORS.textPrimary,
+              fontSize: "14px",
+              fontFamily: FONTS.sans,
+              padding: "2px 6px",
+              outline: "none",
+            }}
+          />
+        ) : (
+          <>
+            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {title}
+            </p>
+            <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, margin: "2px 0 0" }}>
+              {messageCount} message{messageCount !== 1 ? "s" : ""} · {timeAgo}
+            </p>
+          </>
+        )}
+      </div>
+
+      {/* Actions */}
+      {hovered && !editing && (
+        <div style={{ display: "flex", gap: "6px", flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+          <button
+            onClick={() => { setEditing(true); setEditValue(title) }}
+            style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "4px", display: "flex", transition: "color 0.15s" }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.textPrimary)}
+            onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
+            aria-label="Rename"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
+              <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
+          </button>
+          <button
+            onClick={onDelete}
+            style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "4px", display: "flex", transition: "color 0.15s" }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.danger)}
+            onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
+            aria-label="Delete"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+            </svg>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function FeedbackView() {
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", padding: "40px" }}>
+      <div style={{ textAlign: "center", maxWidth: "400px" }}>
+        <div
+          style={{
+            width: "64px",
+            height: "64px",
+            borderRadius: "16px",
+            background: "rgba(255,255,255,0.05)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            margin: "0 auto 20px",
+          }}
+        >
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={COLORS.iconDefault} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3H14z" />
+            <path d="M7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3" />
+          </svg>
+        </div>
+        <h2 style={{ fontFamily: FONTS.sans, fontSize: "24px", fontWeight: 600, color: COLORS.textPrimary, marginBottom: "10px" }}>
+          Feedback
+        </h2>
+        <p style={{ color: COLORS.textTertiary, fontSize: "15px", fontFamily: FONTS.sans, lineHeight: 1.6 }}>
+          Share your thoughts and help us improve. Feedback form coming soon.
         </p>
       </div>
     </div>
+  )
+}
+
+function ChatSessionView({ chatId }: { chatId: string }) {
+  const { state } = useChat()
+  const conversation = useMemo(
+    () => state.conversations.find((c) => c.id === chatId),
+    [state.conversations, chatId],
+  )
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      <MessageList messages={conversation?.messages ?? []} />
+
+      {/* Empty state when no messages yet */}
+      {(!conversation || conversation.messages.length === 0) && (
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <p style={{ color: COLORS.textTertiary, fontSize: "14px", fontFamily: FONTS.sans }}>
+            Start a conversation.
+          </p>
+        </div>
+      )}
+
+      {/* Bottom input */}
+      <div style={{ flexShrink: 0, padding: "20px 40px 24px", display: "flex", justifyContent: "center" }}>
+        <ChatInput />
+      </div>
+    </div>
+  )
+}
+
+/* ═══════════ Content router ═══════════ */
+
+function AppContent() {
+  const { state } = useChat()
+  const { activeView, guideOpen, searchOpen } = state
+
+  const content = useMemo(() => {
+    if (activeView === "new") return <NewBlockView />
+    if (activeView === "blocks") return <BlocksView />
+    if (activeView === "feedback") return <FeedbackView />
+    if (activeView.startsWith("chat-")) return <ChatSessionView chatId={activeView.replace("chat-", "")} />
+    return <NewBlockView />
+  }, [activeView])
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 50,
+        display: "flex",
+        background: COLORS.bg,
+      }}
+    >
+      {/* Global keyframes */}
+      <style>{`
+        @keyframes cursorBlink {
+          50% { opacity: 0 }
+        }
+        @keyframes polygonBlink {
+          0%, 100% { opacity: 1 }
+          50% { opacity: 0.2 }
+        }
+      `}</style>
+
+      {/* Lazy-loaded modals */}
+      <Suspense fallback={null}>
+        {guideOpen && <GoldenGuideModal />}
+        {searchOpen && <SearchModal />}
+      </Suspense>
+
+      <Sidebar />
+
+      {/* Main content area — ErrorBoundary catches render failures */}
+      <main
+        style={{
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+          background: COLORS.bg,
+        }}
+      >
+        <ErrorBoundary>{content}</ErrorBoundary>
+      </main>
+    </div>
+  )
+}
+
+/* ═══════════════ Page entry ═══════════════
+ *  Wraps everything in ChatProvider.
+ *  This is the ONLY place the provider is mounted —
+ *  all child components access state via useChat().
+ */
+export default function AppPage() {
+  return (
+    <ChatProvider>
+      <AppContent />
+    </ChatProvider>
   )
 }

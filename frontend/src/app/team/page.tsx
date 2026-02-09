@@ -52,7 +52,7 @@ const TEAM = [
   {
     name: "Thomas Suen",
     role: "CTO",
-    bio: "Engineering lead driving prototype to production iteration, ensuring the highest engineering quality for every customer touchpoint.",
+    bio: "Engineering lead who takes ideas from prototype to production through fast, high-quality iteration. Sets the bar for reliability, performance, and clean execution so the product feels seamless and dependable.",
     image: "/assets/Thomas.jpeg",
     x: "https://x.com/owenisas",
     linkedin: "https://www.linkedin.com/in/thomas-suen-84776a262/",
@@ -60,7 +60,7 @@ const TEAM = [
   {
     name: "Justin Liao",
     role: "CEO",
-    bio: "CS background with a focus on product vision, design and craftsmanship, customer obsession, people, and business growth.",
+    bio: "Product lead with a strong technical background, focused on vision, design craftsmanship, and a relentless focus on the human experience. Leads the team, culture, and strategy while driving the business forward with speed and purpose.",
     image: "/assets/Justin.jpeg",
     x: "https://x.com/imjustinliao",
     linkedin: "https://www.linkedin.com/in/justin-liao23/",
@@ -68,7 +68,7 @@ const TEAM = [
   {
     name: "Manish Ram",
     role: "CSO",
-    bio: "R&D lead innovating breakthrough technology that pushes the firm forward from day one — never stopping in creating new value for humanity.",
+    bio: "R&D lead focused on advancing the technical frontier from day one. Constantly experiments, builds, and ships new breakthroughs that create new value and move the humanity forward.",
     image: "/assets/Manish.jpeg",
     x: "https://x.com/itsmee040",
     linkedin: "https://www.linkedin.com/in/manishram-saravanan/",

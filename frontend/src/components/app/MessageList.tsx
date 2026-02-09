@@ -1,0 +1,167 @@
+"use client"
+
+import { memo, useRef, useEffect } from "react"
+import type { Message } from "@/types/chat"
+import { COLORS, FONTS } from "@/lib/constants"
+import { UserIcon } from "./Icons"
+
+/* ═══════════════════════════════════════════════════════════
+ *  MessageBubble — renders a single message.
+ *  Memoized: only re-renders when content or streamStatus changes.
+ *  Architecture is streaming-ready: when streamStatus === "streaming",
+ *  the content updates token-by-token and the component re-renders
+ *  only for the active message.
+ * ═══════════════════════════════════════════════════════════ */
+const MessageBubble = memo(
+  function MessageBubble({ message }: { message: Message }) {
+    const isUser = message.role === "user"
+    const isStreaming = message.streamStatus === "streaming"
+
+    return (
+      <div
+        style={{
+          display: "flex",
+          gap: "12px",
+          opacity: message.streamStatus === "idle" && !message.content ? 0.5 : 1,
+          transition: "opacity 0.2s",
+        }}
+        role="article"
+        aria-label={`${isUser ? "You" : "Assistant"} said`}
+      >
+        {/* Avatar */}
+        <div
+          style={{
+            width: "32px",
+            height: "32px",
+            borderRadius: "50%",
+            background: isUser ? "rgba(255,255,255,0.08)" : COLORS.accentDim,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            marginTop: "2px",
+          }}
+        >
+          {isUser ? (
+            <UserIcon size={16} />
+          ) : (
+            <img
+              src="/assets/logo.svg"
+              alt=""
+              width={16}
+              height={16}
+              style={{ filter: "brightness(0) invert(1)", opacity: 0.7 }}
+            />
+          )}
+        </div>
+
+        {/* Content */}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <p
+            style={{
+              fontFamily: FONTS.sans,
+              fontSize: "15px",
+              color: COLORS.textPrimary,
+              margin: 0,
+              lineHeight: 1.65,
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+            }}
+          >
+            {message.content || (isStreaming ? "" : "Thinking...")}
+            {/* Streaming cursor */}
+            {isStreaming && (
+              <span
+                style={{
+                  display: "inline-block",
+                  width: "2px",
+                  height: "16px",
+                  background: COLORS.accent,
+                  marginLeft: "2px",
+                  verticalAlign: "text-bottom",
+                  animation: "cursorBlink 0.8s step-end infinite",
+                }}
+              />
+            )}
+          </p>
+
+          {/* Attachments */}
+          {message.attachments && message.attachments.length > 0 && (
+            <div style={{ display: "flex", gap: "8px", marginTop: "8px", flexWrap: "wrap" }}>
+              {message.attachments.map((a, i) => (
+                <div
+                  key={i}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "6px",
+                    background: "rgba(255,255,255,0.05)",
+                    border: `1px solid ${COLORS.border}`,
+                    fontSize: "12px",
+                    fontFamily: FONTS.sans,
+                    color: COLORS.textSecondary,
+                  }}
+                >
+                  {a.name}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  },
+  /* Custom comparison — only re-render when content or status changes */
+  (prev, next) =>
+    prev.message.content === next.message.content &&
+    prev.message.streamStatus === next.message.streamStatus,
+)
+
+/* ═══════════════════════════════════════════════════════════
+ *  MessageList — scrollable container that auto-scrolls to
+ *  bottom on new messages or streaming updates.
+ * ═══════════════════════════════════════════════════════════ */
+const MessageList = memo(function MessageList({ messages }: { messages: Message[] }) {
+  const bottomRef = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  /* Auto-scroll: only if user is near the bottom (within 150px).
+     This prevents annoying scroll jumps when the user is reading older messages. */
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const { scrollTop, scrollHeight, clientHeight } = container
+    const isNearBottom = scrollHeight - scrollTop - clientHeight < 150
+    if (isNearBottom) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" })
+    }
+  }, [messages])
+
+  if (messages.length === 0) return null
+
+  return (
+    <div
+      ref={containerRef}
+      style={{
+        flex: 1,
+        overflowY: "auto",
+        padding: "40px 40px 20px",
+        display: "flex",
+        flexDirection: "column",
+        gap: "24px",
+        maxWidth: "720px",
+        margin: "0 auto",
+        width: "100%",
+      }}
+      role="log"
+      aria-label="Chat messages"
+      aria-live="polite"
+    >
+      {messages.map((msg) => (
+        <MessageBubble key={msg.id} message={msg} />
+      ))}
+      <div ref={bottomRef} />
+    </div>
+  )
+})
+
+export default MessageList

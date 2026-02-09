@@ -114,16 +114,23 @@ function HexBlock({
 
 /* ——— Background stars (non-interactive, higher density) ——— */
 function StarField() {
-  const stars = useRef(
-    Array.from({ length: 120 }, () => ({
-      x: Math.random() * 100,
-      y: Math.random() * 100,
-      size: 0.8 + Math.random() * 2.5,
-      opacity: 0.15 + Math.random() * 0.55,
-      dur: 2 + Math.random() * 5,
-      delay: Math.random() * 5,
-    }))
-  ).current
+  /* Generate stars only on the client to avoid SSR/hydration mismatch from Math.random() */
+  const [stars, setStars] = useState<{ x: number; y: number; size: number; opacity: number; dur: number; delay: number }[]>([])
+
+  useEffect(() => {
+    setStars(
+      Array.from({ length: 120 }, () => ({
+        x: Math.random() * 100,
+        y: Math.random() * 100,
+        size: 0.8 + Math.random() * 2.5,
+        opacity: 0.15 + Math.random() * 0.55,
+        dur: 2 + Math.random() * 5,
+        delay: Math.random() * 5,
+      }))
+    )
+  }, [])
+
+  if (stars.length === 0) return null
 
   const keyframes = stars.map(
     (s, i) => `@keyframes tw${i}{0%,100%{opacity:${s.opacity}}50%{opacity:${s.opacity * 0.12}}}`
@@ -155,24 +162,31 @@ function StarField() {
 
 /* ——— Shooting stars — top-right to bottom-left across full section ——— */
 function ShootingStars() {
-  const meteors = useRef(
-    Array.from({ length: 5 }, (_, i) => {
-      const color = ["#FFFFFF", "#E0E0FF", "#FFE0C0", "#FFD8E0", "#D8E0FF"][i % 5]
-      const length = 80 + Math.random() * 60 /* visible tail length */
-      return {
-        id: i,
-        startX: 65 + Math.random() * 35, /* start right side */
-        startY: -2 + Math.random() * 15,  /* start near top */
-        length,
-        width: 1 + Math.random() * 0.8,
-        dur: 1.2 + Math.random() * 1,
-        delay: 2 + i * 6 + Math.random() * 6,
-        pause: 10 + Math.random() * 16,
-        color,
-        travel: 1800, /* travel far enough to cross the entire section */
-      }
-    })
-  ).current
+  /* Generate meteors only on the client to avoid SSR/hydration mismatch */
+  const [meteors, setMeteors] = useState<{ id: number; startX: number; startY: number; length: number; width: number; dur: number; delay: number; pause: number; color: string; travel: number }[]>([])
+
+  useEffect(() => {
+    setMeteors(
+      Array.from({ length: 5 }, (_, i) => {
+        const color = ["#FFFFFF", "#E0E0FF", "#FFE0C0", "#FFD8E0", "#D8E0FF"][i % 5]
+        const length = 80 + Math.random() * 60
+        return {
+          id: i,
+          startX: 65 + Math.random() * 35,
+          startY: -2 + Math.random() * 15,
+          length,
+          width: 1 + Math.random() * 0.8,
+          dur: 1.2 + Math.random() * 1,
+          delay: 2 + i * 6 + Math.random() * 6,
+          pause: 10 + Math.random() * 16,
+          color,
+          travel: 1800,
+        }
+      })
+    )
+  }, [])
+
+  if (meteors.length === 0) return null
 
   /*
    * The wrapper is rotated 135deg so the streak travels
