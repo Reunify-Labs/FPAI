@@ -121,8 +121,9 @@ def handle_chat(event):
         calibration_prompt = get_topic_calibration_prompt(topic_name)
         question = f"{calibration_prompt}\n\nUser's initial question: {question}"
     
-    # Create session with user profile
+    # Create session with user profile and optional client-provided session_id
     session = session_store.create(
+        session_id=body.get("session_id"),
         system_message=final_system_prompt,
         user_profile=validated_profile or {},
     )
