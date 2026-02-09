@@ -1,0 +1,147 @@
+
+import urllib.request
+import urllib.parse
+import json
+import sys
+
+BASE_URL = "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
+
+def make_request(method, endpoint, data=None):
+    url = f"{BASE_URL}{endpoint}"
+    headers = {"Content-Type": "application/json"}
+    
+    req = urllib.request.Request(url, method=method, headers=headers)
+    
+    if data:
+        json_data = json.dumps(data).encode("utf-8")
+        req.data = json_data
+        
+    try:
+        import time
+        start_time = time.time()
+        with urllib.request.urlopen(req) as response:
+            elapsed = time.time() - start_time
+            status = response.getcode()
+            body = response.read().decode("utf-8")
+            response_data = json.loads(body)
+            
+            # If accepted, poll for result
+            if status == 202 and "job_id" in response_data:
+                print(f"Request accepted (Job ID: {response_data['job_id']}). Polling for result...")
+                return poll_job(response_data['job_id'], start_time)
+                
+            return status, response_data, elapsed
+    except urllib.error.HTTPError as e:
+        elapsed = time.time() - start_time
+        return e.code, {"error": str(e), "body": e.read().decode("utf-8")}, elapsed
+    except Exception as e:
+        elapsed = time.time() - start_time
+        return 500, {"error": str(e)}, elapsed
+
+def poll_job(job_id, start_time):
+    """Poll the job endpoint until completion or timeout."""
+    import time
+    polling_url = f"{BASE_URL}/jobs/{job_id}"
+    max_retries = 60  # 120 seconds max
+    
+    for _ in range(max_retries):
+        time.sleep(2)  # Wait 2 seconds between polls
+        try:
+            req = urllib.request.Request(polling_url)
+            with urllib.request.urlopen(req) as response:
+                body = json.loads(response.read().decode("utf-8"))
+                status = body.get("status")
+                
+                if status == "COMPLETED":
+                    elapsed = time.time() - start_time
+                    # Return 200 with the result to mimic synchronous behavior for the test
+                    return 200, body.get("result"), elapsed
+                elif status == "FAILED":
+                    elapsed = time.time() - start_time
+                    return 500, {"error": body.get("error")}, elapsed
+                else:
+                    print(f"Job {job_id} status: {status}...")
+                    
+        except Exception as e:
+            print(f"Polling error: {e}")
+            
+    elapsed = time.time() - start_time
+    return 504, {"error": "Polling timed out"}, elapsed
+
+def log_result(name, status, result, file, elapsed=None):
+    time_str = f" ({elapsed:.2f}s)" if elapsed is not None else ""
+    output = f"--- {name}{time_str} ---\nStatus: {status}\nResult: {json.dumps(result, indent=2)}\n\n"
+    print(output)
+    file.write(output)
+
+def main():
+    print(f"Testing endpoints at {BASE_URL}\n")
+    
+    with open("endpoint_test_results.txt", "w") as f:
+        # 1. Health Check
+        status, result, elapsed = make_request("GET", "/health")
+        log_result("GET /health", status, result, f, elapsed)
+        
+        # 2. List Tools
+        status, result, elapsed = make_request("GET", "/tools")
+        log_result("GET /tools", status, result, f, elapsed)
+        
+        # 3. Start Chat Session
+        chat_payload = {
+            "question": "What is the capital of France?",
+            "user_profile": {
+                "user_role": "Tester",
+                "knowledge_level": "Beginner",
+                "learning_goal": "Practical",
+                "learning_style": "Textual",
+                "chosen_vibe": "Friendly",
+                "other_context": "Testing currently"
+            },
+            "topic_name": "Geography",
+            "model": "z-ai/glm4.7"
+        }
+        status, result, elapsed = make_request("POST", "/chat", chat_payload)
+        log_result("POST /chat", status, result, f, elapsed)
+        
+        session_id = result.get("session_id")
+        
+        if session_id:
+            # 4. Continue Session
+            continue_payload = {
+                "session_id": session_id,
+                "question": "Tell me more about its history.",
+                "topic_name": "History"
+            }
+            status, result, elapsed = make_request("POST", "/continue", continue_payload)
+            log_result("POST /continue", status, result, f, elapsed)
+            
+            # 5. Get Session Details
+            status, result, elapsed = make_request("GET", f"/session?id={session_id}")
+            log_result(f"GET /session?id={session_id}", status, result, f, elapsed)
+        else:
+            print("Skipping dependent tests due to missing session_id")
+            f.write("Skipping dependent tests due to missing session_id\n")
+
+        # 6. Search Images
+        status, result, elapsed = make_request("GET", "/images?query=Paris&limit=1")
+        log_result("GET /images?query=Paris&limit=1", status, result, f, elapsed)
+
+        # 7. Test Video Generation (Math)
+        print("Testing Video Generation (this may take longer)...")
+        video_payload = {
+            "question": "Can you generate an animation of a sine wave?",
+            "user_profile": {
+                "user_role": "Student",
+                "knowledge_level": "Beginner",
+                "learning_goal": "Visual",
+                "learning_style": "Visual", # Explicitly requesting visual
+                "chosen_vibe": "Helpful"
+            },
+            "topic_name": "Mathematics",
+            "model": "z-ai/glm4.7"
+        }
+        status, result, elapsed = make_request("POST", "/chat", video_payload)
+        log_result("POST /chat (Video Request)", status, result, f, elapsed)
+
+if __name__ == "__main__":
+    main()

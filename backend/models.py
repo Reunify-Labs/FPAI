@@ -157,14 +157,10 @@ class SessionStore:
     
     def create(
         self,
-        session_id: Optional[str] = None,
         system_message: Optional[str] = None,
         user_profile: Optional[Dict[str, Any]] = None,
     ) -> Session:
-        session = Session(
-            id=session_id or str(uuid.uuid4()),
-            user_profile=user_profile or {}
-        )
+        session = Session(user_profile=user_profile or {})
         if system_message:
             session.messages.append({"role": "system", "content": system_message})
         

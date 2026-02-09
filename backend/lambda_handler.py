@@ -16,6 +16,11 @@ import json
 import os
 import traceback
 
+import time
+import uuid
+import boto3
+from datetime import datetime, timedelta
+
 from agent import run_agent_with_session, execute_tool, TOOLS
 from llm_client import LLMError
 from models import session_store
@@ -25,6 +30,12 @@ from tutor_prompts import (
     validate_profile,
     DEFAULT_USER_PROFILE,
 )
+
+# Initialize clients
+lambda_client = boto3.client("lambda")
+dynamodb = boto3.resource("dynamodb")
+JOBS_TABLE_NAME = os.getenv("JOBS_TABLE")
+jobs_table = dynamodb.Table(JOBS_TABLE_NAME) if JOBS_TABLE_NAME else None
 
 
 def create_response(status_code, body, cors=True):
@@ -121,47 +132,27 @@ def handle_chat(event):
         calibration_prompt = get_topic_calibration_prompt(topic_name)
         question = f"{calibration_prompt}\n\nUser's initial question: {question}"
     
-    # Create session with user profile and optional client-provided session_id
+    # Create session with user profile
     session = session_store.create(
-        session_id=body.get("session_id"),
         system_message=final_system_prompt,
         user_profile=validated_profile or {},
     )
     
-    try:
-        # Run agent with session context
-        block = run_agent_with_session(
-            session=session,
-            user_message=question,
-            model=model,
-            verbose=False,
-        )
-        
-        # Save the session
-        session_store.save(session)
-        
-        response_data = {
-            "success": True,
-            "session_id": session.id,
-            "block": block.to_dict(),
-        }
-        
-        # Include user profile in response if it was set
-        if validated_profile:
-            response_data["user_profile"] = validated_profile
-        
-        return create_response(200, response_data)
-    except LLMError as e:
-        return create_response(502, {
-            "success": False,
-            "error": f"LLM error: {str(e)}",
-        })
-    except Exception as e:
-        traceback.print_exc()
-        return create_response(500, {
-            "success": False,
-            "error": f"Internal error: {str(e)}",
-        })
+    # Start async job
+    job_id = create_async_job(
+        session_id=session.id,
+        user_message=question,
+        model=model,
+        action="chat"
+    )
+    
+    return create_response(202, {
+        "success": True,
+        "session_id": session.id,
+        "job_id": job_id,
+        "message": "Request accepted for processing",
+        "status": "pending"
+    })
 
 
 def handle_continue(event):
@@ -240,52 +231,22 @@ def handle_continue(event):
         calibration_prompt = get_topic_calibration_prompt(topic_name)
         question = f"{calibration_prompt}\n\nUser's question: {question}"
     
-    try:
-        # Run agent with existing session context
-        block = run_agent_with_session(
-            session=session,
-            user_message=question,
-            model=model,
-            verbose=False,
-        )
-        
-        # If parent_block_id is provided, attach this block as a subblock
-        if parent_block_id:
-            block.metadata["parent_block_id"] = parent_block_id
-            # Find the parent block and add this as a subblock
-            parent_block = find_block_by_id(session.blocks, parent_block_id)
-            if parent_block:
-                parent_block.add_subblock(block)
-        
-        # Save the updated session
-        session_store.save(session)
-        
-        response_data = {
-            "success": True,
-            "session_id": session.id,
-            "block": block.to_dict(),
-        }
-        
-        # Include parent info if drilling down
-        if parent_block_id:
-            response_data["parent_block_id"] = parent_block_id
-        
-        # Include user profile in response if available
-        if session.user_profile:
-            response_data["user_profile"] = session.user_profile
-        
-        return create_response(200, response_data)
-    except LLMError as e:
-        return create_response(502, {
-            "success": False,
-            "error": f"LLM error: {str(e)}",
-        })
-    except Exception as e:
-        traceback.print_exc()
-        return create_response(500, {
-            "success": False,
-            "error": f"Internal error: {str(e)}",
-        })
+    # Start async job
+    job_id = create_async_job(
+        session_id=session.id,
+        user_message=question,
+        model=model,
+        action="continue",
+        parent_block_id=parent_block_id
+    )
+    
+    return create_response(202, {
+        "success": True,
+        "session_id": session.id,
+        "job_id": job_id,
+        "message": "Request accepted for processing",
+        "status": "pending"
+    })
 
 
 def find_block_by_id(blocks, block_id):
@@ -307,28 +268,6 @@ def find_block_by_id(blocks, block_id):
         if found:
             return found
     return None
-
-
-def handle_create_session(event):
-    """
-    Explicitly create a new session (POST /session).
-    This allows the client to get a session_id immediately before starting a possibly long-running chat.
-    """
-    try:
-        body = json.loads(event.get("body") or "{}")
-    except json.JSONDecodeError:
-        return create_response(400, {"error": "Invalid JSON body"})
-    
-    user_profile = body.get("user_profile")
-    validated_profile = validate_profile(user_profile) if user_profile else None
-    
-    session = session_store.create(user_profile=validated_profile)
-    
-    return create_response(200, {
-        "success": True,
-        "session_id": session.id,
-        "message": "Session created successfully"
-    })
 
 
 def handle_session(event):
@@ -438,20 +377,200 @@ def handle_health(event):
     """
     return create_response(200, {
         "status": "healthy",
-        "version": "1.0.0",
+        "version": "1.1.0-async",
     })
+
+
+def create_async_job(session_id, user_message, model, action, parent_block_id=None):
+    """Create a job record and trigger async processing."""
+    job_id = str(uuid.uuid4())
+    expiration = int(time.time()) + 3600  # 1 hour TTL
+    
+    # 1. Create Job Record
+    if jobs_table:
+        jobs_table.put_item(Item={
+            "id": job_id,
+            "session_id": session_id,
+            "status": "PENDING",
+            "created_at": datetime.utcnow().isoformat(),
+            "expiration_time": expiration
+        })
+    
+    # 2. Invoke Lambda Asynchronously
+    payload = {
+        "async_job": True,
+        "job_id": job_id,
+        "session_id": session_id,
+        "user_message": user_message,
+        "model": model,
+        "action": action,
+        "parent_block_id": parent_block_id
+    }
+    
+    try:
+        lambda_client.invoke(
+            FunctionName=os.environ.get("AWS_LAMBDA_FUNCTION_NAME"),
+            InvocationType="Event",  # Async
+            Payload=json.dumps(payload)
+        )
+    except Exception as e:
+        print(f"Failed to invoke async worker: {e}")
+        # Improve: Update job status to FAILED
+        if jobs_table:
+            jobs_table.update_item(
+                Key={"id": job_id},
+                UpdateExpression="SET #s = :s, #e = :e",
+                ExpressionAttributeNames={"#s": "status", "#e": "error"},
+                ExpressionAttributeValues={":s": "FAILED", ":e": str(e)}
+            )
+        raise e
+        
+    return job_id
+
+
+def process_async_job(event):
+    """
+    Worker logic to execute the agent.
+    """
+    job_id = event.get("job_id")
+    session_id = event.get("session_id")
+    user_message = event.get("user_message")
+    model = event.get("model")
+    parent_block_id = event.get("parent_block_id")
+    
+    print(f"Processing job {job_id} for session {session_id}")
+    
+    # Update status to PROCESSING
+    if jobs_table:
+        jobs_table.update_item(
+            Key={"id": job_id},
+            UpdateExpression="SET #s = :s",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":s": "PROCESSING"}
+        )
+    
+    try:
+        session = session_store.get(session_id)
+        if not session:
+            raise ValueError(f"Session {session_id} not found")
+        
+        # Run Agent
+        block = run_agent_with_session(
+            session=session,
+            user_message=user_message,
+            model=model,
+            verbose=True
+        )
+        
+        # Handle subblock logic if needed
+        if parent_block_id:
+            block.metadata["parent_block_id"] = parent_block_id
+            parent_block = find_block_by_id(session.blocks, parent_block_id)
+            if parent_block:
+                parent_block.add_subblock(block)
+        
+        # Save Session
+        session_store.save(session)
+        
+        # Prepare result
+        result_data = {
+            "success": True,
+            "session_id": session.id,
+            "block": block.to_dict(),
+        }
+        if parent_block_id:
+            result_data["parent_block_id"] = parent_block_id
+        if session.user_profile:
+            result_data["user_profile"] = session.user_profile
+            
+        # Update Job to COMPLETED
+        if jobs_table:
+            jobs_table.update_item(
+                Key={"id": job_id},
+                UpdateExpression="SET #s = :s, #r = :r, #u = :u",
+                ExpressionAttributeNames={"#s": "status", "#r": "result", "#u": "updated_at"},
+                ExpressionAttributeValues={
+                    ":s": "COMPLETED",
+                    ":r": json.dumps(result_data), # Store result as JSON string
+                    ":u": datetime.utcnow().isoformat()
+                }
+            )
+            
+    except Exception as e:
+        traceback.print_exc()
+        error_msg = str(e)
+        if jobs_table:
+            jobs_table.update_item(
+                Key={"id": job_id},
+                UpdateExpression="SET #s = :s, #e = :e, #u = :u",
+                ExpressionAttributeNames={"#s": "status", "#e": "error", "#u": "updated_at"},
+                ExpressionAttributeValues={
+                    ":s": "FAILED",
+                    ":e": error_msg,
+                    ':u': datetime.utcnow().isoformat()
+                }
+            )
+
+
+def handle_get_job(event):
+    """
+    Get job status and result.
+    GET /jobs/{job_id}
+    """
+    path_params = event.get("pathParameters") or {}
+    job_id = path_params.get("job_id")
+    
+    if not job_id:
+        return create_response(400, {"error": "Missing job_id"})
+        
+    if not jobs_table:
+        return create_response(500, {"error": "Jobs table not configured"})
+        
+    try:
+        response = jobs_table.get_item(Key={"id": job_id})
+        item = response.get("Item")
+        
+        if not item:
+            return create_response(404, {"error": "Job not found"})
+            
+        # Parse result if it's a string
+        result = item.get("result")
+        if result and isinstance(result, str):
+            try:
+                result = json.loads(result)
+            except:
+                pass
+        
+        return create_response(200, {
+            "job_id": job_id,
+            "status": item.get("status"),
+            "created_at": item.get("created_at"),
+            "updated_at": item.get("updated_at"),
+            "result": result,
+            "error": item.get("error")
+        })
+    except Exception as e:
+        return create_response(500, {"error": str(e)})
 
 
 def handler(event, context):
     """
     Main Lambda handler - routes requests to appropriate handlers.
     """
+    # Check for Async Job Payload (Self-Invocation)
+    if event.get("async_job"):
+        print("Received async job event")
+        process_async_job(event)
+        return
+        
     # Handle CORS preflight
     if event.get("httpMethod") == "OPTIONS":
         return create_response(200, "")
     
     path = event.get("path", "/")
     method = event.get("httpMethod", "GET")
+    # Handle path parameters for /jobs/{job_id}
+    resource = event.get("resource", path)  # API Gateway uses resource pattern like /jobs/{job_id}
     
     # Route requests
     if path == "/health" or path == "/":
@@ -460,11 +579,10 @@ def handler(event, context):
         return handle_chat(event)
     elif path == "/continue" and method == "POST":
         return handle_continue(event)
-    elif path == "/session":
-        if method == "POST":
-            return handle_create_session(event)
-        elif method == "GET":
-            return handle_session(event)
+    elif resource == "/jobs/{job_id}" and method == "GET":
+        return handle_get_job(event)
+    elif path == "/session" and method == "GET":
+        return handle_session(event)
     elif path == "/images":
         return handle_search_images(event)
     elif path == "/tools" and method == "GET":

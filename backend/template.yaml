@@ -45,12 +45,20 @@ Resources:
         Variables:
           OPENAI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:OPENAI_API_KEY}}'
           SESSIONS_TABLE: !Ref SessionsTable
+          JOBS_TABLE: !Ref JobsTable
           VIDEO_BUCKET: !Ref VideoBucket
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SessionsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JobsTable
         - S3CrudPolicy:
             BucketName: !Ref VideoBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource: !GetAtt FPAIBackendFunction.Arn
       Events:
         HealthCheck:
           Type: Api
@@ -81,12 +89,6 @@ Resources:
           Properties:
             Path: /session
             Method: GET
-            RestApiId: !Ref FPAIApi
-        SessionCreate:
-          Type: Api
-          Properties:
-            Path: /session
-            Method: POST
             RestApiId: !Ref FPAIApi
         Images:
           Type: Api
@@ -135,6 +137,22 @@ Resources:
         - AttributeName: id
           KeyType: HASH
       BillingMode: PAY_PER_REQUEST
+
+  # DynamoDB Table for Async Jobs
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-jobs-${Environment}
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: expiration_time
+        Enabled: true
 
   # S3 Bucket for Videos
   VideoBucket:
