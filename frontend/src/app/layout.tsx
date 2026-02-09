@@ -52,8 +52,8 @@ export const metadata: Metadata = {
     images: [
       {
         url: "/assets/Card.png",
-        width: 1200,
-        height: 630,
+        width: 1512,
+        height: 982,
         alt: "First Principle AI",
         type: "image/png",
       },
@@ -68,8 +68,8 @@ export const metadata: Metadata = {
     images: [
       {
         url: "/assets/Card.png",
-        width: 1200,
-        height: 630,
+        width: 1512,
+        height: 982,
         alt: "First Principle AI",
       },
     ],

@@ -60,4 +60,4 @@ npm run build
 - **Docs**: Internal documentation is located in `.ai_context/`.
 
 ## Contact
-- **Founder**: Justin Liao
+- **Founder**: Justin Liao, Thomas Suen, Manish Ram
