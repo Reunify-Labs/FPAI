@@ -40,7 +40,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "generate_math_animation",
-            "description": "Generate a mathematical animation video using Manim. Use this when the user asks for a visual explanation or animation of a math/physics concept.",
+            "description": "Generate a mathematical animation video using Manim. Use this ONLY when the user asks for a visual explanation of a MATHEMATICAL or PHYSICS concept (e.g. calculus, linear algebra, kinematics). Do NOT use for general topics like animals, history, or basic definitions.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -377,7 +377,11 @@ def run_agent_with_session(
         })
         session.add_assistant_message(content, tool_calls)
         
-        # Execute each tool call and create subblocks for tool results
+        # Execute each tool call and store results in metadata (not subblocks)
+        # Subblocks are only created when user drills down via /continue
+        if "tool_results" not in response_block.metadata:
+            response_block.metadata["tool_results"] = []
+        
         for tool_call in tool_calls:
             tool_id = tool_call.get("id")
             function = tool_call.get("function", {})
@@ -396,23 +400,28 @@ def run_agent_with_session(
             if verbose:
                 print(f"  Result: {json.dumps(result, indent=2)[:300]}...")
             
-            # Create a subblock for the tool result
-            tool_block = Block(
-                block_type="tool_result",
-                content=json.dumps(result),
-                metadata={
-                    "tool_name": name,
-                    "tool_call_id": tool_id,
-                    "arguments": arguments,
-                    "success": result.get("success", False),
-                }
-            )
+            # Store tool result in metadata instead of subblock
+            tool_result_entry = {
+                "tool_name": name,
+                "tool_call_id": tool_id,
+                "arguments": arguments,
+                "success": result.get("success", False),
+                "result": result,
+            }
             
-            # Add images to subblock if present
+            # Add images directly if present
             if result.get("images"):
-                tool_block.metadata["images"] = result["images"]
+                tool_result_entry["images"] = result["images"]
             
-            response_block.add_subblock(tool_block)
+            # Add video info if present (for animations)
+            if result.get("video_url"):
+                tool_result_entry["video_url"] = result["video_url"]
+            if result.get("s3_key"):
+                tool_result_entry["s3_key"] = result["s3_key"]
+            if result.get("s3_bucket"):
+                tool_result_entry["s3_bucket"] = result["s3_bucket"]
+            
+            response_block.metadata["tool_results"].append(tool_result_entry)
             
             # Add tool result message
             result_str = json.dumps(result)

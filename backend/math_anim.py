@@ -29,16 +29,22 @@ MANIM_SYSTEM_PROMPT = """You are an expert mathematical animator using the Manim
 
 Your goal is to explain mathematical, physical, or computer science concepts through clear, beautiful animations.
 
+CRITICAL LAYOUT RULES (To prevent ugly stacking):
+1. NEVER create multiple Text/MathTex objects at the default center (0,0,0) without moving them.
+2. ALWAYS Use `VGroup` to organize multiple lines of text:
+   - `group = VGroup(text1, text2, text3).arrange(DOWN, center=False, aligned_edge=LEFT)`
+3. ALWAYS use `.next_to(previous_object, DOWN/RIGHT)` or `.shift(UP*2)` to position elements relative to each other.
+4. Clear the screen (`self.play(FadeOut(old_group))`) before introducing a new heavy concept.
+5. Use a font size of 24-36 for body text (`font_size=32`) to ensure readability.
+
 Guidelines:
-1. Use `Manim Community` syntax (not the old version).
-2. Create a class inheriting from `Scene` (or `ThreeDScene` if needed).
-3. Use `construct(self)` method.
-4. Explain the concept step-by-step with `Write`, `FadeIn`, `Transform`, `Create`.
-5. Use highly distinct colors (BLUE, RED, GREEN, YELLOW).
-6. Math should be rendered with LaTeX (`MathTex`).
-7. Keep animations smooth and paced (use `wait(2)` between major steps).
-8. The script must be self-contained and runnable.
-9. Return ONLY the Python code block. No explanations outside the code.
+1. Use `Manim Community` syntax.
+2. Create a class inheriting from `Scene`.
+3. Explain the concept step-by-step with `Write`, `FadeIn`, `Transform`.
+4. Use highly distinct colors (BLUE, RED, GREEN, YELLOW).
+5. Math should be rendered with LaTeX (`MathTex`).
+6. Keep animations smooth and paced (use `wait(2)` between major steps).
+7. Return ONLY the Python code block.
 
 Example structure:
 ```python
@@ -46,14 +52,21 @@ from manim import *
 
 class ExplanationScene(Scene):
     def construct(self):
-        title = Text("Concept").scale(1.5)
+        title = Text("Concept").scale(1.5).to_edge(UP)
         self.play(Write(title))
-        self.wait(1)
-        # ... more animation ...
+        
+        # Proper layout using VGroup
+        bullets = VGroup(
+            Text("• Point 1", font_size=32),
+            Text("• Point 2", font_size=32),
+        ).arrange(DOWN, buff=0.5, aligned_edge=LEFT)
+        
+        self.play(Write(bullets))
+        self.wait(2)
 ```
 """
 
-def generate_manim_code(topic: str, model: str = "meta/llama-3.1-8b-instruct") -> str:
+def generate_manim_code(topic: str, model: str = "z-ai/glm4.7") -> str:
     """
     Generate Manim Python code for a given topic using the LLM.
     """
@@ -79,14 +92,21 @@ def generate_manim_code(topic: str, model: str = "meta/llama-3.1-8b-instruct") -
         
     return ""
 
-def upload_to_s3(file_path: str, content_type: str = "video/mp4") -> str:
+def upload_to_s3(file_path: str, content_type: str = "video/mp4") -> Dict[str, str]:
     """
-    Upload a file to the configured S3 bucket and return the public URL.
-    Returns the file_path if S3 bucket is not configured.
+    Upload a file to the configured S3 bucket.
+    
+    Returns:
+        Dict with:
+        - s3_key: The permanent S3 object key (for regenerating URLs)
+        - video_url: A presigned URL valid for 1 hour
+        - bucket: The bucket name
+        
+        If S3 is not configured, returns {"video_url": file_path}
     """
     bucket_name = os.getenv("VIDEO_BUCKET")
     if not bucket_name:
-        return file_path
+        return {"video_url": file_path}
         
     s3 = boto3.client("s3")
     filename = os.path.basename(file_path)
@@ -101,13 +121,46 @@ def upload_to_s3(file_path: str, content_type: str = "video/mp4") -> str:
             ExtraArgs={"ContentType": content_type}
         )
         
-        # Construct simplified URL (using virtual-hosted style)
-        region = os.environ.get("AWS_REGION", "us-east-1")
-        url = f"https://{bucket_name}.s3.{region}.amazonaws.com/{s3_key}"
-        return url
+        # Generate a presigned URL for immediate use (1 hour)
+        presigned_url = s3.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': bucket_name, 'Key': s3_key},
+            ExpiresIn=3600  # 1 hour
+        )
+        
+        return {
+            "s3_key": s3_key,
+            "s3_bucket": bucket_name,
+            "video_url": presigned_url
+        }
     except Exception as e:
         print(f"Error uploading to S3: {e}")
-        return file_path
+        return {"video_url": file_path}
+
+
+def regenerate_presigned_url(s3_bucket: str, s3_key: str, expires_in: int = 3600) -> str:
+    """
+    Generate a fresh presigned URL for an existing S3 object.
+    Called when fetching session data to ensure URLs are always valid.
+    
+    Args:
+        s3_bucket: The bucket name
+        s3_key: The S3 object key
+        expires_in: URL validity in seconds (default 1 hour)
+    
+    Returns:
+        A fresh presigned URL
+    """
+    s3 = boto3.client("s3")
+    try:
+        return s3.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': s3_bucket, 'Key': s3_key},
+            ExpiresIn=expires_in
+        )
+    except Exception as e:
+        print(f"Error generating presigned URL: {e}")
+        return ""
 
 def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
     """
@@ -197,13 +250,15 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
                      break
         
         if final_video_path:
-             # Upload to S3 if configured
-             public_url = upload_to_s3(final_video_path)
+             # Upload to S3 if configured - returns dict with s3_key, s3_bucket, video_url
+             upload_result = upload_to_s3(final_video_path)
              
              return {
                 "success": True,
                 "video_path": final_video_path,
-                "video_url": public_url,
+                "video_url": upload_result.get("video_url"),
+                "s3_key": upload_result.get("s3_key"),      # For regenerating URLs
+                "s3_bucket": upload_result.get("s3_bucket"), # For regenerating URLs
                 "scene_name": scene_name
             }
             
