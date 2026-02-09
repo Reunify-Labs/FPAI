@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useRef, useEffect } from "react"
 import Link from "next/link"
 
 /* ——— Animated sound wave icon ———
@@ -129,15 +129,47 @@ const fontStyle: React.CSSProperties = {
 
 /* Social link placeholders */
 const socials = [
-  { label: "@", href: "#", title: "Email" },
-  { label: "X", href: "#", title: "X / Twitter" },
-  { label: "L", href: "#", title: "LinkedIn" },
-  { label: "I", href: "#", title: "Instagram" },
+  { label: "@", href: "wjustinliao@gmail.com", title: "Email" },
+  { label: "X", href: "https://x.com/reunifylabs", title: "X / Twitter" },
+  { label: "L", href: "https://www.linkedin.com/company/reunify-labs/", title: "LinkedIn" },
+  { label: "I", href: "https://www.instagram.com/reunify_labs/", title: "Instagram" },
 ]
 
 export function Footer() {
-  const [muted, setMuted] = useState(true)
+  const [muted, setMuted] = useState(false)
   const [contactHovered, setContactHovered] = useState(false)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+
+  /* Create audio on mount — plays once per page load, starts muted */
+  useEffect(() => {
+    const audio = new Audio("/assets/MUSIC.mp3")
+    audio.loop = false
+    audio.muted = false
+    audioRef.current = audio
+    /* Try autoplay — browsers may block unmuted autoplay */
+    audio.play().catch(() => {
+      /* Blocked — start on first user interaction anywhere on the page */
+      const startOnInteraction = () => {
+        if (audioRef.current && audioRef.current.paused) {
+          audioRef.current.play().catch(() => {})
+        }
+        document.removeEventListener("click", startOnInteraction)
+        document.removeEventListener("keydown", startOnInteraction)
+        document.removeEventListener("touchstart", startOnInteraction)
+      }
+      document.addEventListener("click", startOnInteraction, { once: true })
+      document.addEventListener("keydown", startOnInteraction, { once: true })
+      document.addEventListener("touchstart", startOnInteraction, { once: true })
+    })
+    return () => { audio.pause(); audio.src = "" }
+  }, [])
+
+  /* Sync mute state to the audio element */
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.muted = muted
+    }
+  }, [muted])
 
   return (
     <footer
@@ -169,7 +201,7 @@ export function Footer() {
           position: "relative",
           height: "45px",
           /* Default width: 131px | Hover width: 350px */
-          width: contactHovered ? "350px" : "131px",
+          width: contactHovered ? "365px" : "131px",
           overflow: "hidden",
           display: "flex",
           alignItems: "center",
@@ -211,7 +243,7 @@ export function Footer() {
             /* ↓ Gap between CONTACT and @ — adjust this */
             marginLeft: "40px",
             /* ↓ Gap between @, X, L, I — adjust this */
-            gap: "40px",
+            gap: "45px",
             opacity: contactHovered ? 1 : 0,
             transition: "opacity 0.3s ease-out",
             pointerEvents: contactHovered ? "auto" : "none",
@@ -269,7 +301,16 @@ export function Footer() {
 
       {/* ——— Right: Sound toggle (circle glass) ——— */}
       <button
-        onClick={() => setMuted((prev) => !prev)}
+        onClick={() => {
+          setMuted((prev) => {
+            const next = !prev
+            /* If unmuting, ensure audio is playing (in case autoplay was blocked) */
+            if (!next && audioRef.current && audioRef.current.paused) {
+              audioRef.current.play().catch(() => {})
+            }
+            return next
+          })
+        }}
         className="relative flex items-center justify-center overflow-hidden transition-all duration-200 hover:scale-105"
         style={{
           ...glassBase,

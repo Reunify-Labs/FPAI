@@ -1,13 +1,457 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { UniverseBackground } from "./UniverseBackground"
 import { NoiseTexture } from "./NoiseTexture"
 
+/* ——— Rotating placeholder questions ——— */
+const PLACEHOLDERS = [
+  /* AI / ML */
+  "How to build an LLM from scratch?",
+  "How does Clawdbot work?",
+  "What is scaling law?",
+  "How does backpropagation actually work?",
+  "What is retrieval augmented generation?",
+  "How do transformers process language?",
+  "Why is RLHF important for alignment?",
+  "How to fine-tune an open-source model?",
+  "What makes diffusion models generate images?",
+  "I want to create multiple voice agents.",
+  "How does mixture of experts reduce compute?",
+  "What is mechanistic interpretability?",
+  "How do vision transformers see images?",
+  "Explain chain-of-thought prompting.",
+  "How does DPO differ from RLHF?",
+  "What is test-time compute scaling?",
+  "How do multimodal models fuse vision and text?",
+  "What is KV-cache and why does it matter?",
+  "How does LoRA make fine-tuning efficient?",
+  "What are state space models like Mamba?",
+
+  /* Computer Science / Engineering */
+  "How does TCP/IP work under the hood?",
+  "How to design a distributed database?",
+  "What is the CAP theorem?",
+  "How does a compiler turn code into machine instructions?",
+  "What makes Rust memory-safe without a GC?",
+  "How does a GPU parallelize computation?",
+  "Explain MapReduce in simple terms.",
+  "How does WebAssembly run near-native speed?",
+  "What is the difference between HTTP/2 and HTTP/3?",
+  "How do containers differ from virtual machines?",
+
+  /* Physics */
+  "Explain the physics of nuclear fusion.",
+  "How to build Starship?",
+  "Why are we building Data Centers in space?",
+  "What is quantum entanglement really?",
+  "How does general relativity bend spacetime?",
+  "What is the Standard Model of particle physics?",
+  "How do tokamaks confine plasma?",
+  "What are gravitational waves and how do we detect them?",
+  "Explain the double-slit experiment.",
+  "Why can't anything travel faster than light?",
+
+  /* Mathematics */
+  "Explain quantum computing like I'm five.",
+  "What is the Riemann Hypothesis?",
+  "How does gradient descent find minimums?",
+  "What are eigenvalues used for in real life?",
+  "How does Fourier transform decompose signals?",
+  "What is the P vs NP problem?",
+  "How does topology connect to machine learning?",
+  "What is information entropy?",
+
+  /* Electrical Engineering */
+  "How does a transistor actually switch?",
+  "What is CMOS and why is it everywhere?",
+  "How do phased array antennas steer beams?",
+  "What makes GaN better than silicon for power?",
+  "How does an FPGA differ from an ASIC?",
+  "How do neuromorphic chips mimic the brain?",
+  "What is RF signal processing?",
+
+  /* Bioengineering / Biotech */
+  "How does CRISPR-Cas9 edit genes?",
+  "What are mRNA vaccines and how do they work?",
+  "How do brain-computer interfaces read neurons?",
+  "What is synthetic biology?",
+  "How do AlphaFold predictions change drug discovery?",
+  "What is optogenetics?",
+  "How do organs-on-chips replace animal testing?",
+
+  /* Aerospace / Space */
+  "How does ion propulsion work?",
+  "Why is orbital mechanics counterintuitive?",
+  "What is the Oberth effect?",
+  "How do we navigate in deep space?",
+  "What makes reusable rockets economically viable?",
+]
+
+function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: (v: boolean) => void }) {
+  const [inputValue, setInputValue] = useState("")
+  const [typedText, setTypedText] = useState("")
+  const [attachHover, setAttachHover] = useState(false)
+  const [globeHover, setGlobeHover] = useState(false)
+  const [micHover, setMicHover] = useState(false)
+  const [micActive, setMicActive] = useState(false)
+  const [inputFocused, setInputFocused] = useState(false)
+  const [webSearchOn, setWebSearchOn] = useState(false)
+  const [sendHover, setSendHover] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const idxRef = useRef(0)
+
+  /* ——— Typewriter effect ———
+     Types out each question at random speed over ~2s,
+     displays for 3s (5s total), then moves to next.
+     Pauses when focused or has input. Restarts fresh on blur.
+  */
+  useEffect(() => {
+    /* Pause when typing or focused */
+    if (inputValue || inputFocused) { setTypedText(""); return }
+
+    let cancelled = false
+    let timeout: ReturnType<typeof setTimeout>
+
+    /* Pick a new random question to start fresh */
+    let next: number
+    do { next = Math.floor(Math.random() * PLACEHOLDERS.length) } while (next === idxRef.current)
+    idxRef.current = next
+
+    const typeQuestion = async () => {
+      while (!cancelled) {
+        const text = PLACEHOLDERS[idxRef.current]
+        const charCount = text.length
+        const baseDelay = 2000 / charCount
+
+        for (let i = 1; i <= charCount; i++) {
+          if (cancelled) return
+          const jitter = baseDelay * (0.4 + Math.random() * 1.2)
+          await new Promise<void>((r) => { timeout = setTimeout(r, jitter) })
+          if (cancelled) return
+          setTypedText(text.slice(0, i))
+        }
+
+        await new Promise<void>((r) => { timeout = setTimeout(r, 3000) })
+        if (cancelled) return
+
+        setTypedText("")
+
+        await new Promise<void>((r) => { timeout = setTimeout(r, 400) })
+        if (cancelled) return
+
+        let n: number
+        do { n = Math.floor(Math.random() * PLACEHOLDERS.length) } while (n === idxRef.current)
+        idxRef.current = n
+      }
+    }
+
+    typeQuestion()
+    return () => { cancelled = true; clearTimeout(timeout) }
+  }, [inputValue, inputFocused])
+
+  /* Auto-resize textarea, max 2 visible lines then scroll */
+  const handleInput = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value
+    setInputValue(val)
+    /* Activate when typing, deactivate when cleared */
+    onActiveChange(val.length > 0)
+    const ta = textareaRef.current
+    if (!ta) return
+    /* Reset to single line to measure real scrollHeight */
+    ta.style.height = `${ROW_H}px`
+    const maxH = ROW_H * 2
+    const needed = Math.min(ta.scrollHeight, maxH)
+    ta.style.height = `${needed}px`
+    ta.style.overflowY = ta.scrollHeight > maxH ? "auto" : "hidden"
+    /* Also resize the wrapper so flex layout accommodates */
+    const wrapper = ta.parentElement
+    if (wrapper) wrapper.style.height = `${needed}px`
+  }, [onActiveChange])
+
+  /* File upload handler */
+  const handleAttachClick = () => { fileInputRef.current?.click() }
+
+  /* Microphone — trigger browser speech recognition with active indicator */
+  const handleMicClick = () => {
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const W = window as any
+    const SR = W.SpeechRecognition || W.webkitSpeechRecognition
+    if (!SR) return
+    const recognition = new SR()
+    recognition.continuous = false
+    recognition.interimResults = false
+    recognition.lang = "en-US"
+    setMicActive(true)
+    recognition.onresult = (e: any) => {
+      const transcript: string = e.results[0][0].transcript
+      setInputValue((prev) => prev + transcript)
+    }
+    recognition.onend = () => setMicActive(false)
+    recognition.onerror = () => setMicActive(false)
+    recognition.start()
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+  }
+
+  /* Shared line height for consistent row sizing (font 18 × lineHeight 1.6 ≈ 29 → round to 30) */
+  const ROW_H = 30
+  const iconColor = "rgba(255,255,255,0.5)"
+  const iconColorActive = "#FFFFFF"
+
+  return (
+    <div
+      data-chat-wrapper
+      style={{
+        width: "800px",
+        maxWidth: "90vw",
+        background: active ? "rgba(0, 0, 0, 0.75)" : "rgba(0, 0, 0, 0.5)",
+        border: "1px solid #FFFFFF",
+        borderRadius: "35px",
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        padding: "20px 28px",
+        gap: "12px",
+        boxShadow: active
+          ? "0 12px 40px rgba(0,0,0,0.6), 0 0 16px rgba(255,255,255,0.08)"
+          : "none",
+        transition: "background 0.4s ease-out, box-shadow 0.4s ease-out",
+      }}
+    >
+      {/* Hidden file input for attach */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        style={{ display: "none" }}
+        onChange={(e) => {
+          /* Placeholder — handle files here */
+          const files = e.target.files
+          if (files?.length) console.log("Attached:", Array.from(files).map((f) => f.name))
+          e.target.value = ""
+        }}
+      />
+
+      {/* Row 1: Input area — textarea + typewriter placeholder */}
+      <div style={{ position: "relative", minHeight: `${ROW_H}px` }}>
+        <textarea
+          id="hero-chat-input"
+          ref={textareaRef}
+          value={inputValue}
+          onChange={handleInput}
+          onFocus={() => {
+            setInputFocused(true)
+            if (inputValue) onActiveChange(true)
+          }}
+          onBlur={() => {
+            setInputFocused(false)
+            onActiveChange(false)
+          }}
+          rows={1}
+          style={{
+            width: "100%",
+            background: "transparent",
+            border: "none",
+            outline: "none",
+            resize: "none",
+            fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+            fontSize: "18px",
+            fontWeight: 400,
+            color: "#FFFFFF",
+            lineHeight: `${ROW_H}px`,
+            padding: 0,
+            margin: 0,
+            height: `${ROW_H}px`,
+            maxHeight: `${ROW_H * 2}px`,
+            overflowY: "hidden",
+            position: "relative",
+            zIndex: 2,
+          }}
+        />
+
+        {/* Typewriter placeholder — hidden when textarea is focused or has text */}
+        {!inputValue && !inputFocused && (
+          <span
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+              fontSize: "18px",
+              fontWeight: 400,
+              color: "rgba(255, 255, 255, 0.4)",
+              lineHeight: `${ROW_H}px`,
+              height: `${ROW_H}px`,
+              pointerEvents: "none",
+              zIndex: 1,
+              whiteSpace: "nowrap",
+              display: "flex",
+              alignItems: "center",
+              boxSizing: "border-box",
+            }}
+          >
+            {typedText}
+            <span
+              style={{
+                display: "inline-block",
+                width: "1.5px",
+                height: "26px",
+                background: "rgba(255,255,255,0.4)",
+                marginLeft: "1px",
+                animation: "cursorBlink 0.8s step-end infinite",
+              }}
+            />
+          </span>
+        )}
+      </div>
+
+      {/* Row 2: buttons — same row height as text lines */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          height: `${ROW_H}px`,
+          flexShrink: 0,
+        }}
+      >
+        {/* Left icons */}
+        <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+          {/* Attach — hover white, click opens file picker */}
+          <button
+            onClick={handleAttachClick}
+            onMouseEnter={() => setAttachHover(true)}
+            onMouseLeave={() => setAttachHover(false)}
+            style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex" }}
+            aria-label="Attach file"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={attachHover ? iconColorActive : iconColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+            </svg>
+          </button>
+          {/* Web Search Toggle — pill button, toggles on/off */}
+          <button
+            onClick={() => setWebSearchOn((prev) => !prev)}
+            onMouseEnter={() => setGlobeHover(true)}
+            onMouseLeave={() => setGlobeHover(false)}
+            style={{
+              width: "33px",
+              height: "34px",
+              borderRadius: "25px",
+              background: webSearchOn ? "rgba(255, 255, 255, 0.7)" : "transparent",
+              border: webSearchOn ? "1px solid #FFFFFF" : "1px solid transparent",
+              padding: 0,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              transition: "background 0.2s, border 0.2s",
+            }}
+            aria-label="Web search"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={webSearchOn ? "#000000" : globeHover ? iconColorActive : iconColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+              <circle cx="12" cy="12" r="10" />
+              <line x1="2" y1="12" x2="22" y2="12" />
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+            </svg>
+          </button>
+        </div>
+
+        {/* Right icons */}
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          {/* Microphone — hover white, active = red glow when recording */}
+          <button
+            onClick={handleMicClick}
+            onMouseEnter={() => setMicHover(true)}
+            onMouseLeave={() => setMicHover(false)}
+            style={{
+              background: "none",
+              border: "none",
+              padding: 0,
+              cursor: "pointer",
+              display: "flex",
+              filter: micActive ? "drop-shadow(0 0 6px #C47500)" : "none",
+              transition: "filter 0.2s",
+            }}
+            aria-label="Voice input"
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke={micActive ? "#C47500" : micHover ? iconColorActive : iconColor}
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              style={{ transition: "stroke 0.2s" }}
+            >
+              <rect x="9" y="1" width="6" height="12" rx="3" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" y1="19" x2="12" y2="23" />
+              <line x1="8" y1="23" x2="16" y2="23" />
+            </svg>
+          </button>
+          {/* Send button — dimmed when empty, lights up when input has text */}
+          {(() => {
+            const hasInput = inputValue.length > 0
+            const lit = hasInput && sendHover
+            return (
+              <button
+                onMouseEnter={() => setSendHover(true)}
+                onMouseLeave={() => setSendHover(false)}
+                disabled={!hasInput}
+                style={{
+                  width: "35px",
+                  height: "35px",
+                  borderRadius: "50%",
+                  background: "rgba(255, 255, 255, 0.7)",
+                  border: "none",
+                  outline: "none",
+                  padding: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: hasInput ? "pointer" : "default",
+                  opacity: hasInput ? 1 : 0.3,
+                  boxShadow: lit
+                    ? "0px 0px 0px 4px rgba(255, 255, 255, 0.5), inset 0px 0px 2px 4px #FFFFFF"
+                    : hasInput
+                      ? "0px 0px 0px 4px rgba(255, 255, 255, 0.25), inset 0px 0px 2px 3px rgba(255, 255, 255, 0.8)"
+                      : "none",
+                  transition: "opacity 0.2s, box-shadow 0.2s",
+                }}
+                aria-label="Send"
+              >
+                {/* Polygon arrow from assets — black default, white on hover */}
+                <img
+                  src={lit ? "/assets/send_white.svg.svg" : "/assets/send_black.svg"}
+                  alt="Send"
+                  width={14}
+                  height={19}
+                  style={{
+                    display: "block",
+                    transition: "opacity 0.2s",
+                  }}
+                />
+              </button>
+            )
+          })()}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function Hero() {
-  /* ——— Mouse parallax for geometric elements ——— */
+  /* ——— Chat active state (hover OR typing OR textarea focused) ——— */
+  const [chatActive, setChatActive] = useState(false)
+
+  /* ——— Mouse parallax — direct DOM refs for performance (no React re-renders) ——— */
   const sectionRef = useRef<HTMLDivElement>(null)
-  const [mouse, setMouse] = useState({ x: 0, y: 0 })
+  const circleRef = useRef<HTMLDivElement>(null)
+  const triangleRef = useRef<SVGSVGElement>(null)
 
   useEffect(() => {
     let raf: number
@@ -15,16 +459,22 @@ export function Hero() {
     const current = { x: 0, y: 0 }
 
     const handleMove = (e: MouseEvent) => {
-      /* Normalize to -1…1 */
       target.x = (e.clientX / window.innerWidth) * 2 - 1
       target.y = (e.clientY / window.innerHeight) * 2 - 1
     }
 
     const tick = () => {
-      /* Ease toward target */
       current.x += (target.x - current.x) * 0.04
       current.y += (target.y - current.y) * 0.04
-      setMouse({ x: current.x, y: current.y })
+      /* Direct DOM writes — no setState, no re-renders */
+      if (circleRef.current) {
+        circleRef.current.style.transform =
+          `translate(calc(-50% + ${current.x * 8}px), calc(-35% + ${current.y * 6}px))`
+      }
+      if (triangleRef.current) {
+        triangleRef.current.style.transform =
+          `translateX(calc(-50% + ${current.x * -5}px)) translateY(${current.y * -4}px)`
+      }
       raf = requestAnimationFrame(tick)
     }
 
@@ -64,6 +514,14 @@ export function Hero() {
           0%, 100% { opacity: 1; }
           50%      { opacity: 0.85; }
         }
+        @keyframes cursorBlink {
+          0%, 100% { opacity: 1; }
+          50%      { opacity: 0; }
+        }
+        @keyframes fadeSlideUp {
+          from { opacity: 0; transform: translateY(30px); }
+          to   { opacity: 1; transform: translateY(0); }
+        }
       `}</style>
 
       {/* 
@@ -93,34 +551,36 @@ export function Hero() {
       <NoiseTexture />
 
       {/* Geometric Elements (Circle & Triangle) */}
-      {/* Circle — subtle mouse parallax */}
+      {/* Circle — subtle mouse parallax (ref-driven, no re-renders) */}
       <div 
+        ref={circleRef}
         className="absolute pointer-events-none z-[1]"
         style={{
           width: "min(890px, 90vh)",
           height: "min(890px, 90vh)",
           left: "50%",
           top: "50%",
-          transform: `translate(calc(-50% + ${mouse.x * 8}px), calc(-35% + ${mouse.y * 6}px))`,
+          transform: "translate(-50%, -35%)",
           border: "8px solid #C47500",
           borderRadius: "50%",
           boxSizing: "border-box",
           filter: "blur(50px)",
-          transition: "transform 0.1s linear",
+          willChange: "transform",
         }}
       />
 
-      {/* Triangle — subtle mouse parallax (opposite direction for depth) */}
+      {/* Triangle — subtle mouse parallax (ref-driven, opposite direction) */}
       <svg 
+        ref={triangleRef}
         className="absolute pointer-events-none z-[1]"
         style={{
           width: "min(1100px, 140vh)",
           height: "min(1000px, 140vh)",
           left: "50%",
           bottom: "0",
-          transform: `translateX(calc(-50% + ${mouse.x * -5}px)) translateY(${mouse.y * -4}px)`,
+          transform: "translateX(-50%)",
           filter: "blur(35px)",
-          transition: "transform 0.1s linear",
+          willChange: "transform",
         }}
         viewBox="0 0 1313 1313"
         fill="none"
@@ -257,6 +717,120 @@ export function Hero() {
             animation: "ringPulse 4s ease-in-out infinite",
           }}
         />
+      </div>
+
+      {/* ——— Hero Text: "First Principle" + subtitle ———
+          "First Principle" is vertically centered (same as star / HOME indicator).
+          Subtitle sits below it with 7px gap, left-aligned.
+      */}
+      <div
+        style={{
+          position: "absolute",
+          left: "80px",
+          /* Center only the title (80px tall) at 50% — subtitle hangs below */
+          top: "calc(50% - 40px)",
+          zIndex: 30,
+          animation: "fadeSlideUp 0.8s ease-out both",
+          animationDelay: "0.3s",
+        }}
+      >
+        <h1
+          style={{
+            fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+            fontSize: "80px",
+            fontWeight: 600,
+            color: "#FFFFFF",
+            lineHeight: "1",
+            margin: 0,
+          }}
+        >
+          First Principle
+        </h1>
+        <p
+          style={{
+            fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+            fontSize: "25px",
+            fontWeight: 400,
+            color: "#FFFFFF",
+            lineHeight: "1.4",
+            margin: 0,
+            marginTop: "7px",
+            whiteSpace: "nowrap",
+          }}
+        >
+          Think like a scientist. Learn anything from<br />
+          the fundamental truth.
+        </p>
+      </div>
+
+      {/* ——— Dark scrim overlay when chatbox area is active ———
+          Covers everything including "First Principle" text (z-30).
+          Simple color overlay — no blur on stars/geometry.
+      */}
+      <div
+        onClick={() => {
+          /* Click outside → blur textarea → exits lifted view but keeps text */
+          const ta = document.querySelector<HTMLTextAreaElement>("#hero-chat-input")
+          if (ta) ta.blur()
+        }}
+        style={{
+          position: "absolute",
+          inset: 0,
+          background: "rgba(0, 0, 0, 0.45)",
+          zIndex: 35,
+          opacity: chatActive ? 1 : 0,
+          transition: "opacity 0.4s ease-out",
+          pointerEvents: chatActive ? "auto" : "none",
+          cursor: "default",
+        }}
+      />
+
+      {/* ——— Heading + ChatBox wrapper ———
+          Bottom-anchored. Hover lifts entire group up + shows overlay.
+          Stays active while typing or textarea focused.
+      */}
+      <div
+        onClick={(e) => {
+          /* Only focus textarea if clicking the chatbox area, not the heading */
+          const target = e.target as HTMLElement
+          if (target.closest("[data-chat-wrapper]")) {
+            const ta = document.querySelector<HTMLTextAreaElement>("#hero-chat-input")
+            if (ta) ta.focus()
+          }
+        }}
+        style={{
+          position: "absolute",
+          left: "50%",
+          bottom: "calc(50% - 317px)",
+          transform: `translateX(-50%) translateY(${chatActive ? -100 : 0}px)`,
+          zIndex: 40,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: "30px",
+          transition: "transform 0.4s ease-out",
+        }}
+      >
+        <div style={{ animation: "fadeSlideUp 0.8s ease-out both", animationDelay: "0.6s" }}>
+          <span
+            style={{
+              fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+              fontSize: "35px",
+              fontWeight: 600,
+              color: "#FFFFFF",
+              whiteSpace: "nowrap",
+              textAlign: "center",
+              display: "block",
+              opacity: chatActive ? 0 : 1,
+              transition: "opacity 0.4s ease-out",
+            }}
+          >
+            How does everything work?
+          </span>
+        </div>
+        <div style={{ animation: "fadeSlideUp 0.8s ease-out both", animationDelay: "0.9s" }}>
+          <ChatBox active={chatActive} onActiveChange={setChatActive} />
+        </div>
       </div>
 
     </section>

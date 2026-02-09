@@ -36,10 +36,33 @@ const arOneSans = AR_One_Sans({
   weight: ["400", "500", "600", "700"],
 });
 
+/* metadataBase resolves relative image paths to absolute URLs.
+   Update this to your production domain when deployed. */
+const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://firstprinciple.ai";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(BASE_URL),
   title: "First Principle AI",
   description: "AI for all builders. Learn anything from the fundamental truth.",
   openGraph: {
+    title: "First Principle AI",
+    description: "AI for all builders. Learn anything from the fundamental truth.",
+    siteName: "First Principle AI",
+    url: BASE_URL,
+    images: [
+      {
+        url: "/assets/Card.png",
+        width: 1200,
+        height: 630,
+        alt: "First Principle AI",
+        type: "image/png",
+      },
+    ],
+    type: "website",
+    locale: "en_US",
+  },
+  twitter: {
+    card: "summary_large_image",
     title: "First Principle AI",
     description: "AI for all builders. Learn anything from the fundamental truth.",
     images: [
@@ -50,13 +73,10 @@ export const metadata: Metadata = {
         alt: "First Principle AI",
       },
     ],
-    type: "website",
   },
-  twitter: {
-    card: "summary_large_image",
-    title: "First Principle AI",
-    description: "AI for all builders. Learn anything from the fundamental truth.",
-    images: ["/assets/Card.png"],
+  other: {
+    /* Discord */
+    "theme-color": "#000000",
   },
 };
 

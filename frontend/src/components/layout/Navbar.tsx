@@ -14,7 +14,14 @@ const navLinks = [
 export function Navbar() {
   const pathname = usePathname()
   const [scrolled, setScrolled] = useState(false)
+  const [mounted, setMounted] = useState(false)
   const lastScrollY = useRef(0)
+
+  /* Intro animation — flip after first paint */
+  useEffect(() => {
+    const t = requestAnimationFrame(() => setMounted(true))
+    return () => cancelAnimationFrame(t)
+  }, [])
 
   useEffect(() => {
     const handleScroll = () => {
@@ -42,6 +49,7 @@ export function Navbar() {
 
   return (
     <header className="fixed top-0 left-0 w-full z-50 m-0 p-0">
+      {/* Intro animations handled via mounted state + transitions */}
       {/* 
         Navbar background:
         Figma values — Linear gradient (top→bottom), 50% fill opacity, 8px layer blur.
@@ -65,10 +73,13 @@ export function Navbar() {
           href="/"
           className="flex items-center gap-[15px] no-underline text-white visited:text-white hover:text-white"
           style={{
-            transition: "transform 0.5s cubic-bezier(0.4, 0, 0.2, 1)",
-            transform: scrolled
-              ? "translateX(calc(50vw - 50% - 20px))"
-              : "translateX(0)",
+            transition: "transform 0.6s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.6s ease-out",
+            opacity: mounted ? 1 : 0,
+            transform: !mounted
+              ? "translateX(-20px)"
+              : scrolled
+                ? "translateX(calc(50vw - 50% - 20px))"
+                : "translateX(0)",
           }}
         >
           <div className="relative w-10 h-10 shrink-0">
@@ -101,9 +112,13 @@ export function Navbar() {
         <div
           className="flex items-center gap-[15px]"
           style={{
-            transition: "opacity 0.5s cubic-bezier(0.4, 0, 0.2, 1), transform 0.5s cubic-bezier(0.4, 0, 0.2, 1)",
-            opacity: scrolled ? 0 : 1,
-            transform: scrolled ? "translateX(20px)" : "translateX(0)",
+            transition: "opacity 0.6s cubic-bezier(0.4, 0, 0.2, 1), transform 0.6s cubic-bezier(0.4, 0, 0.2, 1)",
+            opacity: !mounted ? 0 : scrolled ? 0 : 1,
+            transform: !mounted
+              ? "translateX(20px)"
+              : scrolled
+                ? "translateX(20px)"
+                : "translateX(0)",
             pointerEvents: scrolled ? "none" : "auto",
           }}
         >
