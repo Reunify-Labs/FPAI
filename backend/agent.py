@@ -52,12 +52,68 @@ TOOLS = [
                 "required": ["topic"],
             },
         },
-    }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_learner_profile",
+            "description": (
+                "Update the learner's profile based on observed behavior during the conversation. "
+                "Use this tool when you observe that the learner's actual level differs from their profile, "
+                "or when they explicitly indicate a preference change. Examples: "
+                "- Update knowledge_level to 'Advanced' if the learner uses advanced terminology correctly. "
+                "- Update knowledge_level to 'Beginner' if the learner struggles with basic concepts. "
+                "- Update learning_style if the learner asks for more code examples or visual explanations. "
+                "- Update chosen_vibe if the learner asks you to be more formal or casual."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "knowledge_level": {
+                        "type": "string",
+                        "enum": ["Beginner", "Intermediate", "Advanced"],
+                        "description": "Updated knowledge level based on observed understanding",
+                    },
+                    "learning_goal": {
+                        "type": "string",
+                        "enum": ["Academic", "Practical"],
+                        "description": "Academic (theory-focused) or Practical (application-focused)",
+                    },
+                    "learning_style": {
+                        "type": "string",
+                        "description": "Preferred content format (e.g., 'Code-heavy', 'Visual', 'Textual', 'Mixed')",
+                    },
+                    "chosen_vibe": {
+                        "type": "string",
+                        "description": "Personality/tone preference (e.g., 'Friendly', 'Professional', 'Sarcastic but helpful')",
+                    },
+                    "other_context": {
+                        "type": "string",
+                        "description": "Additional context or constraints observed",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Brief explanation of why the profile is being updated",
+                    },
+                },
+                "required": ["reason"],
+            },
+        },
+    },
 ]
 
 
-def execute_tool(name, arguments):
-    """Execute a tool by name with the given arguments."""
+def execute_tool(name, arguments, session=None):
+    """Execute a tool by name with the given arguments.
+    
+    Args:
+        name: The tool name to execute
+        arguments: Dictionary of arguments for the tool
+        session: Optional Session object (required for update_learner_profile)
+    
+    Returns:
+        Dictionary with 'success' key and tool-specific results
+    """
     if name == "search_wiki_images":
         query = arguments.get("query", "")
         limit = arguments.get("limit", 3)
@@ -83,6 +139,55 @@ def execute_tool(name, arguments):
         from math_anim import create_math_animation
         topic = arguments.get("topic", "")
         return create_math_animation(topic)
+    
+    elif name == "update_learner_profile":
+        # This tool updates the learner's profile in the session
+        if session is None:
+            return {
+                "success": False,
+                "error": "Session context required for profile updates",
+            }
+        
+        reason = arguments.get("reason", "No reason provided")
+        
+        # Get current profile or initialize empty
+        current_profile = session.user_profile or {}
+        previous_profile = current_profile.copy()
+        
+        # Update only the fields that were provided
+        updatable_fields = [
+            "knowledge_level",
+            "learning_goal",
+            "learning_style",
+            "chosen_vibe",
+            "other_context",
+        ]
+        
+        updates_made = {}
+        for field in updatable_fields:
+            if field in arguments and arguments[field]:
+                old_value = current_profile.get(field, "Not set")
+                new_value = arguments[field]
+                if old_value != new_value:
+                    current_profile[field] = new_value
+                    updates_made[field] = {"from": old_value, "to": new_value}
+        
+        if not updates_made:
+            return {
+                "success": True,
+                "message": "No changes needed - profile already matches",
+                "current_profile": current_profile,
+            }
+        
+        # Update the session's user_profile
+        session.user_profile = current_profile
+        
+        return {
+            "success": True,
+            "message": f"Profile updated: {reason}",
+            "updates": updates_made,
+            "current_profile": current_profile,
+        }
         
     else:
         return {"success": False, "error": f"Unknown tool: {name}"}
@@ -286,7 +391,7 @@ def run_agent_with_session(
             if verbose:
                 print(f"  Calling {name}({arguments})")
             
-            result = execute_tool(name, arguments)
+            result = execute_tool(name, arguments, session=session)
             
             if verbose:
                 print(f"  Result: {json.dumps(result, indent=2)[:300]}...")

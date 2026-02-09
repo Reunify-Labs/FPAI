@@ -60,6 +60,8 @@ class Session:
     blocks: List[Block] = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    # User profile for personalized tutoring
+    user_profile: Dict[str, Any] = field(default_factory=dict)
     
     def add_user_message(self, content: str) -> None:
         self.messages.append({"role": "user", "content": content})
@@ -95,6 +97,7 @@ class Session:
             "blocks": [b.to_dict() for b in self.blocks],
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "user_profile": self.user_profile,
         }
     
     @classmethod
@@ -116,12 +119,21 @@ class Session:
             except:
                 messages = []
 
+        # Handle user_profile which might be stored as JSON string
+        user_profile = data.get("user_profile", {})
+        if isinstance(user_profile, str):
+            try:
+                user_profile = json.loads(user_profile)
+            except Exception:
+                user_profile = {}
+
         return cls(
             id=data.get("id", str(uuid.uuid4())),
             messages=messages,
             blocks=blocks,
             created_at=data.get("created_at", datetime.utcnow().isoformat()),
             updated_at=data.get("updated_at", datetime.utcnow().isoformat()),
+            user_profile=user_profile,
         )
 
 
@@ -143,8 +155,12 @@ class SessionStore:
             except Exception as e:
                 print(f"Error initializing DynamoDB: {e}")
     
-    def create(self, system_message: Optional[str] = None) -> Session:
-        session = Session()
+    def create(
+        self,
+        system_message: Optional[str] = None,
+        user_profile: Optional[Dict[str, Any]] = None,
+    ) -> Session:
+        session = Session(user_profile=user_profile or {})
         if system_message:
             session.messages.append({"role": "system", "content": system_message})
         
@@ -204,6 +220,7 @@ class SessionStore:
                     "updated_at": session.updated_at,
                     "messages": json.dumps(item["messages"]),
                     "blocks": json.dumps(item["blocks"]),
+                    "user_profile": json.dumps(item["user_profile"]),
                 }
                 
                 self.table.put_item(Item=db_item)

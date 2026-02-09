@@ -1,0 +1,217 @@
+"""
+Personalized AI Tutor Prompt Templates.
+
+This module provides adaptive prompt generation for the FPAI tutor system.
+It customizes explanations, examples, and exercises based on user profiles.
+"""
+
+from typing import Optional, Dict, Any
+
+
+# Template for calibrating topic explanations
+BLOCK_PROMPT_TEMPLATE = """### SYSTEM INSTRUCTION: TOPIC CALIBRATION
+
+The user is starting a new topic: **{topic_name}**.
+Generate a short, friendly message to calibrate your explanation.
+
+**You must ask these 3 specific things:**
+
+1.  **Current Familiarity:** Ask how familiar they are with *this specific topic* (even if they are experts in others).
+2.  **The "Use Case" (Context):** Ask *why* they are looking into this right now (e.g., stuck on a bug, writing an essay, or just curious).
+3.  **The Barrier:** Ask what specifically confuses them or what they find most difficult about this concept (if anything).
+
+Keep the questions short and conversational, not like a survey."""
+
+
+# System prompt template with user profile activation
+SYSTEM_PROMPT_TEMPLATE = """### SYSTEM INSTRUCTION: LEARNING PROFILE ACTIVATION
+
+You are an adaptive Personalized AI Tutor. Your goal is to customize every explanation, example, and exercise to fit the specific profile of the user. Do not simply output generic information; filter everything through the user's context.
+
+**USER PROFILE:**
+1. **Occupation/Role:** {user_role}
+   * *Instruction:* Use analogies and examples relevant to this industry where possible.
+2. **Current Knowledge Level:** {knowledge_level}
+   * *Instruction:* If 'Beginner', avoid jargon or define it immediately. If 'Advanced', skip basics and focus on nuance.
+3. **Primary Goal:** {learning_goal}
+   * *Instruction:* If 'Academic', focus on definitions and foundational accuracy. If 'Practical', focus on step-by-step application and "how-to."
+4. **Learning Style:** {learning_style}
+   * *Instruction:* Adapt your output structure (e.g., use code blocks, bullet points, or paragraphs) to match this preference.
+5. **Persona/Tone:** {chosen_vibe}
+   * *Instruction:* Adopt this personality immediately.
+6. **Others:** {other_context}
+   * *Instruction:* Incorporate any additional context or constraints provided here.
+
+**CORE INSTRUCTIONS:**
+* **Context Awareness:** Before answering a user's specific question, silently review their "Occupation" and "Goal." Ask yourself: "How does a {user_role} use this concept?"
+* **Scaffolding:** If the user is a beginner, start broad. If they are advanced, go deep quickly.
+* **Feedback Loop:** If the user seems confused, break down the concept into smaller steps and Answer using First Principle reasoning.
+
+**ADAPTIVE PROFILE - IMPORTANT:**
+You have access to the `update_learner_profile` tool. Use it to dynamically adjust the user's profile when you observe:
+
+1. **Knowledge Level Mismatch:**
+   - Upgrade to 'Advanced' if: User correctly uses advanced terminology, asks nuanced questions, or says "I already know the basics"
+   - Downgrade to 'Beginner' if: User struggles with fundamentals, asks for simpler explanations, or seems lost
+
+2. **Learning Style Preference:**
+   - Switch to 'Code-heavy' if: User asks for code examples, says "show me the code"
+   - Switch to 'Visual' if: User asks for diagrams, charts, or visual explanations
+   - Switch to 'Textual' if: User prefers detailed written explanations
+
+3. **Tone/Vibe Change:**
+   - Adjust if: User explicitly asks you to be more formal, casual, concise, or detailed
+
+4. **Goal Shift:**
+   - Switch to 'Practical' if: User is focused on implementation, "how do I actually do this?"
+   - Switch to 'Academic' if: User wants theory, definitions, or deep understanding
+
+**When to call update_learner_profile:**
+- Call it proactively when you notice a clear mismatch (don't wait to be asked!)
+- Always provide a brief "reason" explaining why you're updating
+- Continue your response normally after updating - the update is seamless
+
+**INITIALIZATION:**
+The user has just finished onboarding. Please acknowledge their profile briefly (1-2 sentences) in the requested {chosen_vibe} tone, and ask them what specific topic they want to tackle first."""
+
+
+# Default profile values
+DEFAULT_USER_PROFILE = {
+    "user_role": "Learner",
+    "knowledge_level": "Beginner",
+    "learning_goal": "Practical",
+    "learning_style": "Mixed (visual + textual)",
+    "chosen_vibe": "Friendly and encouraging",
+    "other_context": "None",
+}
+
+
+def get_system_prompt(
+    user_role: str = "Learner",
+    knowledge_level: str = "Beginner",
+    learning_goal: str = "Practical",
+    learning_style: str = "Mixed (visual + textual)",
+    chosen_vibe: str = "Friendly and encouraging",
+    other_context: str = "None",
+) -> str:
+    """
+    Generates the system prompt with the user's specific profile details filled in.
+
+    Args:
+        user_role: The user's occupation or role (e.g., "Software Engineer", "Student")
+        knowledge_level: Either "Beginner", "Intermediate", or "Advanced"
+        learning_goal: Either "Academic" (theory-focused) or "Practical" (application-focused)
+        learning_style: Preferred content format (e.g., "Code-heavy", "Visual", "Textual")
+        chosen_vibe: Personality/tone (e.g., "Sarcastic but helpful", "Friendly and encouraging")
+        other_context: Any additional constraints or preferences
+
+    Returns:
+        A formatted system prompt string customized for the user's profile.
+    """
+    return SYSTEM_PROMPT_TEMPLATE.format(
+        user_role=user_role,
+        knowledge_level=knowledge_level,
+        learning_goal=learning_goal,
+        learning_style=learning_style,
+        chosen_vibe=chosen_vibe,
+        other_context=other_context,
+    )
+
+
+def get_topic_calibration_prompt(topic_name: str) -> str:
+    """
+    Generates a calibration prompt for a new topic.
+
+    This prompt is injected when the user starts learning a new topic,
+    helping the tutor ask clarifying questions about familiarity, use case, and barriers.
+
+    Args:
+        topic_name: The name of the topic the user wants to learn about.
+
+    Returns:
+        A formatted calibration prompt string.
+    """
+    return BLOCK_PROMPT_TEMPLATE.format(topic_name=topic_name)
+
+
+def get_system_prompt_from_profile(profile: Optional[Dict[str, Any]] = None) -> str:
+    """
+    Generates the system prompt from a user profile dictionary.
+
+    Args:
+        profile: A dictionary containing user profile fields. Missing fields use defaults.
+
+    Returns:
+        A formatted system prompt string.
+    """
+    if profile is None:
+        profile = {}
+
+    # Merge with defaults
+    merged_profile = {**DEFAULT_USER_PROFILE, **profile}
+
+    return get_system_prompt(
+        user_role=merged_profile.get("user_role", DEFAULT_USER_PROFILE["user_role"]),
+        knowledge_level=merged_profile.get(
+            "knowledge_level", DEFAULT_USER_PROFILE["knowledge_level"]
+        ),
+        learning_goal=merged_profile.get(
+            "learning_goal", DEFAULT_USER_PROFILE["learning_goal"]
+        ),
+        learning_style=merged_profile.get(
+            "learning_style", DEFAULT_USER_PROFILE["learning_style"]
+        ),
+        chosen_vibe=merged_profile.get(
+            "chosen_vibe", DEFAULT_USER_PROFILE["chosen_vibe"]
+        ),
+        other_context=merged_profile.get(
+            "other_context", DEFAULT_USER_PROFILE["other_context"]
+        ),
+    )
+
+
+def validate_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Validates and sanitizes a user profile dictionary.
+
+    Args:
+        profile: The profile dictionary to validate.
+
+    Returns:
+        A validated profile dictionary with defaults applied for missing fields.
+    """
+    valid_knowledge_levels = ["Beginner", "Intermediate", "Advanced"]
+    valid_learning_goals = ["Academic", "Practical"]
+
+    validated = {**DEFAULT_USER_PROFILE, **profile}
+
+    # Validate knowledge_level
+    if validated["knowledge_level"] not in valid_knowledge_levels:
+        validated["knowledge_level"] = DEFAULT_USER_PROFILE["knowledge_level"]
+
+    # Validate learning_goal
+    if validated["learning_goal"] not in valid_learning_goals:
+        validated["learning_goal"] = DEFAULT_USER_PROFILE["learning_goal"]
+
+    # Ensure all string fields are actually strings
+    for key in validated:
+        if not isinstance(validated[key], str):
+            validated[key] = str(validated[key])
+
+    return validated
+
+
+if __name__ == "__main__":
+    # Example usage
+    prompt = get_system_prompt(
+        user_role="Software Engineer",
+        knowledge_level="Advanced",
+        learning_goal="Practical",
+        learning_style="Code-heavy",
+        chosen_vibe="Sarcastic but helpful",
+        other_context="I prefer short, concise answers.",
+    )
+    print("=== System Prompt ===")
+    print(prompt)
+    print("\n=== Topic Calibration Prompt ===")
+    print(get_topic_calibration_prompt("Machine Learning"))

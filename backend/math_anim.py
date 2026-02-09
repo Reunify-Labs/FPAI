@@ -134,13 +134,21 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
     # Try running with 'manim -ql' (quality low)
     try:
         # Determine manim executable
-        # If running in venv, use relative path if possible, or assume 'manim' in path
+        # Try to locate manim executable
         manim_cmd = "manim"
-        if os.path.exists("venv/bin/manim"):
-            manim_cmd = "venv/bin/manim"
-        elif os.path.exists("/var/lang/bin/manim"): # AWS Lambda default path sometimes
-             manim_cmd = "manim" 
-            
+        # Standard locations check
+        for path in ["/var/lang/bin/manim", "/usr/local/bin/manim", "venv/bin/manim"]:
+            if os.path.exists(path):
+                manim_cmd = path
+                break
+        
+        # Log discovered path and version for debugging
+        try:
+            version_check = subprocess.run([manim_cmd, "--version"], capture_output=True, text=True, timeout=10)
+            print(f"Found Manim at: {manim_cmd}, Version: {version_check.stdout.strip()}")
+        except Exception as e:
+            print(f"Failed to check Manim version at {manim_cmd}: {e}")
+
         # Parse class name (scene name)
         class_match = re.search(r"class\s+(\w+)\s*\(.*Scene\)", code)
         scene_name = class_match.group(1) if class_match else "ExplanationScene"
@@ -150,12 +158,12 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
         
         cmd = [manim_cmd, "-ql", filepath, scene_name, "--media_dir", output_dir, "-o", output_filename]
         
-        # Increase timeout for complex animations
+        # Increase timeout for complex animations (Lambda has 900s timeout)
         result = subprocess.run(
             cmd, 
             capture_output=True, 
             text=True, 
-            timeout=300  # 5 minutes max render
+            timeout=850  # 14m 10s max render time
         )
         
         if result.returncode != 0:

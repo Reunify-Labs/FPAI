@@ -24,8 +24,8 @@ Parameters:
 
 Globals:
   Function:
-    Timeout: 300
-    MemorySize: 1024
+    Timeout: 900
+    MemorySize: 3008
     Environment:
       Variables:
         ENVIRONMENT: !Ref Environment
