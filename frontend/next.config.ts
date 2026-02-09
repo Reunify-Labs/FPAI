@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  /* Disable the dev indicator so it doesn't overlap the footer */
+  devIndicators: false,
 };
 
 export default nextConfig;

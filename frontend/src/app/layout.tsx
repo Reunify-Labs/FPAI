@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Source_Sans_3, AR_One_Sans } from "next/font/google";
+import { Geist, Geist_Mono, Source_Sans_3, AR_One_Sans, Overpass_Mono } from "next/font/google";
 import { Navbar } from "@/components/layout/Navbar";
+import { PageIndicator } from "@/components/layout/PageIndicator";
+import { Footer } from "@/components/layout/Footer";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -20,6 +22,13 @@ const sourceSans = Source_Sans_3({
   weight: ["400"],
 });
 
+// Overpass Mono — used for page indicator
+const overpassMono = Overpass_Mono({
+  variable: "--font-overpass-mono",
+  subsets: ["latin"],
+  weight: ["400"],
+});
+
 // AR One Sans — used for nav links and buttons
 const arOneSans = AR_One_Sans({
   variable: "--font-ar-one-sans",
@@ -30,6 +39,25 @@ const arOneSans = AR_One_Sans({
 export const metadata: Metadata = {
   title: "First Principle AI",
   description: "AI for all builders. Learn anything from the fundamental truth.",
+  openGraph: {
+    title: "First Principle AI",
+    description: "AI for all builders. Learn anything from the fundamental truth.",
+    images: [
+      {
+        url: "/assets/Card.png",
+        width: 1200,
+        height: 630,
+        alt: "First Principle AI",
+      },
+    ],
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "First Principle AI",
+    description: "AI for all builders. Learn anything from the fundamental truth.",
+    images: ["/assets/Card.png"],
+  },
 };
 
 export default function RootLayout({
@@ -40,12 +68,14 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${sourceSans.variable} ${arOneSans.variable} antialiased bg-black text-white min-h-screen flex flex-col`}
+        className={`${geistSans.variable} ${geistMono.variable} ${sourceSans.variable} ${overpassMono.variable} ${arOneSans.variable} antialiased bg-black text-white min-h-screen flex flex-col`}
       >
         <Navbar />
+        <PageIndicator />
         <main className="flex-1 w-full flex flex-col pt-16">
           {children}
         </main>
+        <Footer />
       </body>
     </html>
   );

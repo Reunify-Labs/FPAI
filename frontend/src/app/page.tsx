@@ -10,11 +10,7 @@ export default function Home() {
       <Mission />
       <FundamentalBlocks />
       <Inspiration />
-      
-      {/* Simple Footer */}
-      <footer className="py-8 border-t border-white/10 text-center text-xs text-gray-600">
-        <p>&copy; {new Date().getFullYear()} First Principle AI. All rights reserved.</p>
-      </footer>
+      {/* Footer is now in layout.tsx (fixed, global) */}
     </div>
   )
 }

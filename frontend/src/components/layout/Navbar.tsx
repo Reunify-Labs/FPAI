@@ -123,34 +123,40 @@ export function Navbar() {
               height: "45px",
               borderRadius: "55px",
               background: "rgba(0, 0, 0, 0.25)",
-              backdropFilter: "blur(4px)",
-              WebkitBackdropFilter: "blur(4px)",
-              boxShadow: [
-                "0px 0px 4px 0px rgba(255, 255, 255, 1)",
-                "inset 0 1px 1px 0 rgba(255, 255, 255, 0.15)",
-                "inset 0 -1px 1px 0 rgba(0, 0, 0, 0.2)",
-                "inset 0 0 8px 0 rgba(255, 255, 255, 0.04)",
-              ].join(", "),
-              border: "1px solid rgba(255, 255, 255, 0.12)",
+              backdropFilter: "blur(16px)",
+              WebkitBackdropFilter: "blur(16px)",
+              boxShadow:
+                "0px 0px 4px rgba(255,255,255,0.9), " +
+                "0px 2px 8px rgba(0,0,0,0.25), " +
+                "inset 0px 1px 1px rgba(255,255,255,0.08), " +
+                "inset 0px -1px 1px rgba(0,0,0,0.12)",
+              border: "1px solid rgba(255, 255, 255, 0.06)",
             }}
           >
-            {/* Specular highlight */}
+            {/* Specular highlight — Light -45°/80% */}
             <div
               className="absolute inset-0 pointer-events-none"
               style={{
                 borderRadius: "inherit",
                 background:
-                  "linear-gradient(135deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.06) 40%, transparent 60%, transparent 100%)",
+                  "linear-gradient(135deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.08) 35%, transparent 55%, transparent 100%)",
               }}
             />
-
-            {/* Dispersion */}
+            {/* Dispersion — chromatic fringe */}
             <div
               className="absolute inset-0 pointer-events-none"
               style={{
                 borderRadius: "inherit",
                 background:
-                  "linear-gradient(135deg, rgba(180,200,255,0.04) 0%, transparent 35%, transparent 65%, rgba(255,200,180,0.04) 100%)",
+                  "linear-gradient(135deg, rgba(140,180,255,0.07) 0%, transparent 30%, transparent 70%, rgba(255,160,140,0.07) 100%)",
+              }}
+            />
+            {/* Frost (4) */}
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                borderRadius: "inherit",
+                background: "rgba(255,255,255,0.015)",
               }}
             />
 
