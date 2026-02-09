@@ -19,6 +19,12 @@ import traceback
 from agent import run_agent_with_session, execute_tool, TOOLS
 from llm_client import LLMError
 from models import session_store
+from tutor_prompts import (
+    get_system_prompt_from_profile,
+    get_topic_calibration_prompt,
+    validate_profile,
+    DEFAULT_USER_PROFILE,
+)
 
 
 def create_response(status_code, body, cors=True):
@@ -41,10 +47,22 @@ def create_response(status_code, body, cors=True):
 
 def handle_chat(event):
     """
-    Start a new chat session.
+    Start a new chat session with personalized tutor support.
     
     POST /chat
-    Body: {"question": "user question", "system_prompt": "optional system prompt"}
+    Body: {
+        "question": "user question",
+        "system_prompt": "optional system prompt (overrides tutor profile)",
+        "user_profile": {
+            "user_role": "Software Engineer",
+            "knowledge_level": "Beginner|Intermediate|Advanced",
+            "learning_goal": "Academic|Practical",
+            "learning_style": "Code-heavy|Visual|Textual|Mixed",
+            "chosen_vibe": "Friendly and encouraging|Sarcastic but helpful|...",
+            "other_context": "Any additional preferences"
+        },
+        "topic_name": "optional topic for calibration questions"
+    }
     
     Returns:
     {
@@ -57,7 +75,8 @@ def handle_chat(event):
             "subblocks": [],
             "metadata": {...},
             "created_at": "iso timestamp"
-        }
+        },
+        "user_profile": {...}  // The validated user profile used
     }
     """
     try:
@@ -70,15 +89,43 @@ def handle_chat(event):
         return create_response(400, {"error": "Missing 'question' field"})
     
     system_prompt = body.get("system_prompt")
-    model = body.get("model") or os.getenv("OPENAI_MODEL", "meta/llama-3.1-8b-instruct")
-    
-    # Create a new session
-    default_system = (
-        "You are a helpful assistant that can search for images on Wikipedia. "
-        "When a user asks for images or visual content, use the search_wiki_images tool. "
-        "After getting image results, describe what you found and provide the image URLs."
+    model = body.get("model") or os.getenv(
+        "OPENAI_MODEL", "meta/llama-3.1-8b-instruct"
     )
-    session = session_store.create(system_message=system_prompt or default_system)
+    
+    # Handle user profile for personalized tutoring
+    user_profile = body.get("user_profile", {})
+    topic_name = body.get("topic_name")
+    
+    # Validate and merge with defaults
+    validated_profile = validate_profile(user_profile) if user_profile else None
+    
+    # Generate the system prompt based on profile or use provided/default
+    if system_prompt:
+        # User provided explicit system prompt, use it
+        final_system_prompt = system_prompt
+    elif validated_profile:
+        # Generate personalized tutor prompt from profile
+        final_system_prompt = get_system_prompt_from_profile(validated_profile)
+    else:
+        # Default fallback system prompt
+        final_system_prompt = (
+            "You are a helpful assistant that can search for images on Wikipedia. "
+            "When a user asks for images or visual content, use the search_wiki_images "
+            "tool. After getting image results, describe what you found and provide "
+            "the image URLs."
+        )
+    
+    # If topic_name is provided, prepend calibration prompt
+    if topic_name:
+        calibration_prompt = get_topic_calibration_prompt(topic_name)
+        question = f"{calibration_prompt}\n\nUser's initial question: {question}"
+    
+    # Create session with user profile
+    session = session_store.create(
+        system_message=final_system_prompt,
+        user_profile=validated_profile or {},
+    )
     
     try:
         # Run agent with session context
@@ -92,11 +139,17 @@ def handle_chat(event):
         # Save the session
         session_store.save(session)
         
-        return create_response(200, {
+        response_data = {
             "success": True,
             "session_id": session.id,
             "block": block.to_dict(),
-        })
+        }
+        
+        # Include user profile in response if it was set
+        if validated_profile:
+            response_data["user_profile"] = validated_profile
+        
+        return create_response(200, response_data)
     except LLMError as e:
         return create_response(502, {
             "success": False,
@@ -112,10 +165,18 @@ def handle_chat(event):
 
 def handle_continue(event):
     """
-    Continue an existing chat session.
+    Continue an existing chat session with personalized tutor support.
     
     POST /continue
-    Body: {"session_id": "uuid", "question": "follow-up question"}
+    Body: {
+        "session_id": "uuid",
+        "question": "follow-up question",
+        "topic_name": "optional new topic for calibration questions",
+        "update_profile": {  // Optional: update user profile mid-session
+            "knowledge_level": "Advanced",
+            ...
+        }
+    }
     
     Returns:
     {
@@ -128,7 +189,8 @@ def handle_continue(event):
             "subblocks": [...],  // Contains previous conversation blocks
             "metadata": {...},
             "created_at": "iso timestamp"
-        }
+        },
+        "user_profile": {...}  // Current user profile
     }
     """
     try:
@@ -144,7 +206,11 @@ def handle_continue(event):
     if not question:
         return create_response(400, {"error": "Missing 'question' field"})
     
-    model = body.get("model") or os.getenv("OPENAI_MODEL", "meta/llama-3.1-8b-instruct")
+    model = body.get("model") or os.getenv(
+        "OPENAI_MODEL", "meta/llama-3.1-8b-instruct"
+    )
+    topic_name = body.get("topic_name")
+    update_profile = body.get("update_profile")
     
     # Retrieve the session
     session = session_store.get(session_id)
@@ -153,6 +219,18 @@ def handle_continue(event):
             "success": False,
             "error": f"Session not found: {session_id}",
         })
+    
+    # Update user profile if requested
+    if update_profile and isinstance(update_profile, dict):
+        # Merge with existing profile
+        current_profile = session.user_profile or {}
+        merged_profile = {**current_profile, **update_profile}
+        session.user_profile = validate_profile(merged_profile)
+    
+    # If topic_name is provided, prepend calibration prompt for the new topic
+    if topic_name:
+        calibration_prompt = get_topic_calibration_prompt(topic_name)
+        question = f"{calibration_prompt}\n\nUser's question: {question}"
     
     try:
         # Run agent with existing session context
@@ -174,11 +252,17 @@ def handle_continue(event):
         # Save the updated session
         session_store.save(session)
         
-        return create_response(200, {
+        response_data = {
             "success": True,
             "session_id": session.id,
             "block": block.to_dict(),
-        })
+        }
+        
+        # Include user profile in response if available
+        if session.user_profile:
+            response_data["user_profile"] = session.user_profile
+        
+        return create_response(200, response_data)
     except LLMError as e:
         return create_response(502, {
             "success": False,
