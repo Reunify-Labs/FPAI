@@ -141,6 +141,11 @@ jobs:
               echo "::warning::No tests found, skipping coverage requirements"
             fi
           }
+        env:
+          AWS_DEFAULT_REGION: us-east-1
+          AWS_ACCESS_KEY_ID: dummy
+          AWS_SECRET_ACCESS_KEY: dummy
+          JOBS_TABLE: fpai-jobs-test
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
@@ -226,13 +231,13 @@ jobs:
           print(f"\nHandler functions found: {handler_functions}")
 
           # Basic validation
-          expected_routes = ["/", "/health", "/chat", "/images", "/tools"]
+          expected_routes = ["/", "/health", "/chat", "/images", "/tools", "/jobs/{job_id}"]
           missing_routes = [r for r in expected_routes if r not in routes_found]
           if missing_routes:
               print(f"\n⚠️ Warning: Expected routes not found in handler: {missing_routes}")
 
           # Check for orphan handlers
-          expected_handlers = ["handle_health", "handle_chat", "handle_search_images", "handle_tools"]
+          expected_handlers = ["handle_health", "handle_chat", "handle_search_images", "handle_tools", "handle_get_job"]
           orphan_handlers = [h for h in handler_functions if h not in expected_handlers]
           if orphan_handlers:
               print(f"\n⚠️ Warning: Unused handlers found: {orphan_handlers}")
@@ -269,6 +274,11 @@ jobs:
               print(f'❌ Import failed: {e}')
               sys.exit(1)
           "
+        env:
+          AWS_DEFAULT_REGION: us-east-1
+          AWS_ACCESS_KEY_ID: dummy
+          AWS_SECRET_ACCESS_KEY: dummy
+          JOBS_TABLE: fpai-jobs-test
 
   # ============================================
   # QUALITY GATE (all checks must pass)

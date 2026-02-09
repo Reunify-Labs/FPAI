@@ -58,7 +58,7 @@ Resources:
             - Effect: Allow
               Action:
                 - lambda:InvokeFunction
-              Resource: !GetAtt FPAIBackendFunction.Arn
+              Resource: "*" # Wildcard to break circular dependency with self-invocation
       Events:
         HealthCheck:
           Type: Api
