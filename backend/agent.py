@@ -237,7 +237,7 @@ def run_agent(
                 tools=TOOLS,
                 tool_choice="auto",
                 max_tokens=1024,
-                timeout=60,
+                timeout=120,
             )
         except LLMError as e:
             if verbose:
@@ -343,7 +343,7 @@ def run_agent_with_session(
                 tools=TOOLS,
                 tool_choice="auto",
                 max_tokens=1024,
-                timeout=60,
+                timeout=120,
             )
         except LLMError as e:
             if verbose:
