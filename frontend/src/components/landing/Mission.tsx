@@ -244,7 +244,7 @@ export function Mission() {
           transition: "opacity 0.9s ease-out 0.15s, transform 0.9s ease-out 0.15s",
         }}
       >
-        AI For Builders
+        AI For Innovators
       </h2>
 
       {/* Mission text — each character opacity driven by scroll */}
