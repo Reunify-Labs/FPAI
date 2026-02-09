@@ -1,91 +1,536 @@
 "use client"
 
-import { motion } from "framer-motion"
+import Link from "next/link"
+import { useState, useCallback, useRef, useEffect } from "react"
+
+/* ——— Feature data ——— */
+const FEATURES = [
+  {
+    title: "FROM 0 TO 1",
+    subtitle: "Every topic begins with a main block that gives you the big picture, then you can create subblocks for any concept and keep diving down to the lowest level until you fully understand. It follows first-principles reasoning, so each step is intentional and builds toward real understanding.",
+    video: "",
+    home: { top: "5%", right: "12%" } as React.CSSProperties,
+  },
+  {
+    title: "NEVER LOSE CONTEXT",
+    subtitle: "Traditional chat turns learning into a long scroll where you forget where you were. With the block interface, your main block stays visible and subblocks branch out, so you can track your progress and jump back anytime.",
+    video: "",
+    home: { top: "50%", left: "16%" } as React.CSSProperties,
+  },
+  {
+    title: "ADAPTIVE LEARNING",
+    subtitle: "As you learn, the system remembers your background / levels and what you have already learned across the blocks you've created. Each new block you create is tailored to your current understanding, so the explanation stays consistent and picks up exactly where you left off.",
+    video: "",
+    home: { top: "95%", right: "16%" } as React.CSSProperties,
+  },
+]
+
+/* ——— Hexagon constants ——— */
+const HEX_SIZE = 50
+const HEX_VB = `0 0 ${HEX_SIZE} ${HEX_SIZE}`
+const HEX_POINTS = "48,25 36.5,44.9 13.5,44.9 2,25 13.5,5.1 36.5,5.1"
+
+function PauseIcon() {
+  return (
+    <>
+      <rect x="18" y="17" width="5" height="16" rx="1" fill="#000000" />
+      <rect x="27" y="17" width="5" height="16" rx="1" fill="#000000" />
+    </>
+  )
+}
+
+function PlayIcon() {
+  return <polygon points="21,16 21,34 35,25" fill="#000000" />
+}
+
+/* ——— Static hex button — scales slightly on hover ——— */
+function HexBlock({
+  state,
+  homeStyle,
+  onMouseEnter,
+  onMouseLeave,
+  onClick,
+}: {
+  state: "default" | "playing" | "paused"
+  homeStyle: React.CSSProperties
+  onMouseEnter: () => void
+  onMouseLeave: () => void
+  onClick: () => void
+}) {
+  const active = state !== "default"
+  const [hovered, setHovered] = useState(false)
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        ...homeStyle,
+        zIndex: 10,
+      }}
+    >
+      <button
+        onMouseEnter={() => { setHovered(true); onMouseEnter() }}
+        onMouseLeave={() => { setHovered(false); onMouseLeave() }}
+        onClick={onClick}
+        style={{
+          background: "none",
+          border: "none",
+          padding: 0,
+          cursor: "pointer",
+          width: `${HEX_SIZE}px`,
+          height: `${HEX_SIZE}px`,
+          outline: "none",
+          transform: hovered || active ? "scale(1.15)" : "scale(1)",
+          transition: "transform 0.25s ease-out",
+        }}
+      >
+        <svg
+          width={HEX_SIZE}
+          height={HEX_SIZE}
+          viewBox={HEX_VB}
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          style={{ display: "block", width: "100%", height: "100%", overflow: "visible" }}
+        >
+          <polygon
+            points={HEX_POINTS}
+            fill={active ? "#FFFFFF" : "rgba(255, 255, 255, 0.3)"}
+            stroke="#FFFFFF"
+            strokeWidth="1"
+            style={{
+              filter: active
+                ? "drop-shadow(0px 0px 12px rgba(255, 255, 255, 0.9))"
+                : "drop-shadow(0px 0px 8px rgba(255, 255, 255, 0.6))",
+              transition: "fill 0.3s ease-out, filter 0.3s ease-out",
+            }}
+          />
+          {state === "playing" && <PauseIcon />}
+          {state === "paused" && <PlayIcon />}
+        </svg>
+      </button>
+    </div>
+  )
+}
+
+/* ——— Background stars (non-interactive, higher density) ——— */
+function StarField() {
+  const stars = useRef(
+    Array.from({ length: 120 }, () => ({
+      x: Math.random() * 100,
+      y: Math.random() * 100,
+      size: 0.8 + Math.random() * 2.5,
+      opacity: 0.15 + Math.random() * 0.55,
+      dur: 2 + Math.random() * 5,
+      delay: Math.random() * 5,
+    }))
+  ).current
+
+  const keyframes = stars.map(
+    (s, i) => `@keyframes tw${i}{0%,100%{opacity:${s.opacity}}50%{opacity:${s.opacity * 0.12}}}`
+  ).join("")
+
+  return (
+    <>
+      <style>{keyframes}</style>
+      {stars.map((s, i) => (
+        <div
+          key={i}
+          style={{
+            position: "absolute",
+            left: `${s.x}%`,
+            top: `${s.y}%`,
+            width: `${s.size}px`,
+            height: `${s.size}px`,
+            borderRadius: "50%",
+            background: "#FFFFFF",
+            filter: s.size > 2 ? `blur(${s.size * 0.4}px)` : "none",
+            animation: `tw${i} ${s.dur}s ease-in-out ${s.delay}s infinite`,
+            pointerEvents: "none",
+          }}
+        />
+      ))}
+    </>
+  )
+}
+
+/* ——— Shooting stars — top-right to bottom-left across full section ——— */
+function ShootingStars() {
+  const meteors = useRef(
+    Array.from({ length: 5 }, (_, i) => {
+      const color = ["#FFFFFF", "#E0E0FF", "#FFE0C0", "#FFD8E0", "#D8E0FF"][i % 5]
+      const length = 80 + Math.random() * 60 /* visible tail length */
+      return {
+        id: i,
+        startX: 65 + Math.random() * 35, /* start right side */
+        startY: -2 + Math.random() * 15,  /* start near top */
+        length,
+        width: 1 + Math.random() * 0.8,
+        dur: 1.2 + Math.random() * 1,
+        delay: 2 + i * 6 + Math.random() * 6,
+        pause: 10 + Math.random() * 16,
+        color,
+        travel: 1800, /* travel far enough to cross the entire section */
+      }
+    })
+  ).current
+
+  /*
+   * The wrapper is rotated 135deg so the streak travels
+   * from top-right toward bottom-left.
+   * Gradient: transparent → color (tail on the right = trailing edge)
+   */
+  const keyframes = meteors.map((m) => {
+    const flyPct = Math.max(6, Math.round((m.dur / (m.dur + m.pause)) * 100))
+    return `@keyframes meteor${m.id}{
+      0%{opacity:0;transform:translateX(0)}
+      1%{opacity:0.6}
+      ${flyPct}%{opacity:0;transform:translateX(${m.travel}px)}
+      100%{opacity:0;transform:translateX(${m.travel}px)}
+    }`
+  }).join("\n")
+
+  return (
+    <>
+      <style>{keyframes}</style>
+      {meteors.map((m) => (
+        <div
+          key={m.id}
+          style={{
+            position: "absolute",
+            left: `${m.startX}%`,
+            top: `${m.startY}%`,
+            transform: "rotate(135deg)", /* top-right → bottom-left */
+            transformOrigin: "0 0",
+            pointerEvents: "none",
+          }}
+        >
+          {/* Streak: gradient trails behind (transparent left = leading edge, color right = tail) */}
+          <div
+            style={{
+              width: `${m.length}px`,
+              height: `${m.width}px`,
+              background: `linear-gradient(90deg, transparent, ${m.color})`,
+              opacity: 0,
+              borderRadius: "2px",
+              filter: `blur(0.5px) drop-shadow(0px 0px 4px ${m.color})`,
+              animation: `meteor${m.id} ${m.dur + m.pause}s linear ${m.delay}s infinite`,
+            }}
+          />
+        </div>
+      ))}
+    </>
+  )
+}
 
 export function FundamentalBlocks() {
+  const [activeIdx, setActiveIdx] = useState<number | null>(null)
+  const [paused, setPaused] = useState(false)
+  const [locked, setLocked] = useState(false)
+  const sectionRef = useRef<HTMLElement>(null)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    const el = sectionRef.current
+    if (!el) return
+    const io = new IntersectionObserver(
+      ([entry]) => { if (entry.isIntersecting) { setVisible(true); io.disconnect() } },
+      { threshold: 0.01, rootMargin: "-15% 0px -15% 0px" }
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+
+  const handleMouseEnter = useCallback((i: number) => {
+    if (locked && activeIdx === i) return
+    setActiveIdx(i)
+    setPaused(false)
+    setLocked(false)
+  }, [locked, activeIdx])
+
+  const handleMouseLeave = useCallback(() => {
+    if (!locked) {
+      setActiveIdx(null)
+      setPaused(false)
+    }
+  }, [locked])
+
+  const handleClick = useCallback(() => {
+    setPaused((prev) => {
+      const next = !prev
+      setLocked(next)
+      return next
+    })
+  }, [])
+
+  const getState = (i: number): "default" | "playing" | "paused" => {
+    if (activeIdx !== i) return "default"
+    return paused ? "paused" : "playing"
+  }
+
   return (
-    <section className="py-24 bg-black relative overflow-hidden">
-      <div className="container px-4 md:px-6 relative z-10 flex flex-col items-center text-center space-y-12">
-        
-        {/* Header */}
-        <motion.div
-           initial={{ opacity: 0, y: 20 }}
-           whileInView={{ opacity: 1, y: 0 }}
-           viewport={{ once: true }}
-           transition={{ duration: 0.6 }}
-           className="space-y-4"
-        >
-          <div className="h-px w-full max-w-xs bg-gradient-to-r from-transparent via-orange-500/50 to-transparent mx-auto mb-8" />
-          <h2 className="text-3xl md:text-4xl font-bold text-white">
-            Fundamental Blocks
-          </h2>
-          <p className="text-gray-400 max-w-xl mx-auto">
-            We built a block interface that aligns with people's intuition and First Principle reasoning.
-          </p>
-        </motion.div>
+    <section
+      ref={sectionRef}
+      style={{
+        background: "#000000",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        position: "relative",
+        paddingTop: "50px",
+        paddingBottom: "60px",
+        minHeight: "100vh",
+        boxSizing: "border-box",
+        overflow: "hidden",
+      }}
+    >
+      {/* ——— Stars wrapper — contains stars + content, stops before the separation line ——— */}
+      <div style={{ position: "relative", width: "100%", display: "flex", flexDirection: "column", alignItems: "center", overflow: "hidden" }}>
+      {/* Background stars + shooting stars — clipped to this wrapper */}
+      <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 0 }}>
+        <StarField />
+        <ShootingStars />
+      </div>
 
-        {/* Blocks Visual - CSS Hexagons */}
-        <div className="relative w-full max-w-3xl h-[400px] flex items-center justify-center">
-          
-          {/* Center Block */}
-          <motion.div 
-            initial={{ scale: 0.8, opacity: 0 }}
-            whileInView={{ scale: 1, opacity: 1 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.8 }}
-            className="w-64 h-64 md:w-80 md:h-80 relative flex items-center justify-center group cursor-pointer"
-          >
-             {/* Hexagon Shape using SVG for better control */}
-             <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-2xl">
-                <polygon points="50 0, 95 25, 95 75, 50 100, 5 75, 5 25" className="fill-gray-900 stroke-gray-700 stroke-1" />
-                {/* Inner Hexagon */}
-                <polygon points="50 10, 85 30, 85 70, 50 90, 15 70, 15 30" className="fill-black/50 stroke-gray-600 stroke-[0.5]" />
-             </svg>
-             
-             {/* Inner Content */}
-             <div className="absolute inset-0 flex items-center justify-center">
-                <span className="text-white font-bold text-xl tracking-widest opacity-80 group-hover:opacity-100 transition-opacity">
-                  EXPLORE
-                </span>
-             </div>
-             
-             {/* Glow Effect */}
-             <div className="absolute inset-0 bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity duration-500 rounded-full blur-xl" />
-          </motion.div>
+      {/* Title */}
+      <h2
+        style={{
+          fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+          fontSize: "40px",
+          fontWeight: 700,
+          color: "#FFFFFF",
+          textAlign: "center",
+          margin: 0,
+          position: "relative",
+          zIndex: 1,
+          opacity: visible ? 1 : 0,
+          transform: visible ? "translateY(0)" : "translateY(24px)",
+          transition: "opacity 0.9s ease-out 0.15s, transform 0.9s ease-out 0.15s",
+        }}
+      >
+        Fundamental Blocks
+      </h2>
 
-          {/* Floating Small Blocks */}
-          <motion.div 
-             animate={{ y: [0, -20, 0] }}
-             transition={{ repeat: Infinity, duration: 4, ease: "easeInOut" }}
-             className="absolute left-10 md:left-20 top-1/2 -translate-y-1/2 w-16 h-16 opacity-50"
-          >
-             <svg viewBox="0 0 100 100" className="w-full h-full">
-                <polygon points="50 0, 95 25, 95 75, 50 100, 5 75, 5 25" className="fill-gray-800" />
-             </svg>
-          </motion.div>
+      {/* Subtitle */}
+      <p
+        style={{
+          fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+          fontSize: "22px",
+          fontWeight: 400,
+          color: "#FFFFFF",
+          textAlign: "center",
+          margin: 0,
+          marginTop: "12px",
+          padding: "0 40px",
+          whiteSpace: "nowrap",
+          position: "relative",
+          zIndex: 1,
+          opacity: visible ? 1 : 0,
+          transform: visible ? "translateY(0)" : "translateY(24px)",
+          transition: "opacity 0.9s ease-out 0.35s, transform 0.9s ease-out 0.35s",
+        }}
+      >
+        We built a block interface that aligns with people&apos;s intuition and First Principle reasoning.
+      </p>
 
-           <motion.div 
-             animate={{ y: [0, 20, 0] }}
-             transition={{ repeat: Infinity, duration: 5, ease: "easeInOut", delay: 1 }}
-             className="absolute right-10 md:right-20 top-1/3 w-12 h-12 opacity-50"
-          >
-              <svg viewBox="0 0 100 100" className="w-full h-full">
-                <polygon points="50 0, 95 25, 95 75, 50 100, 5 75, 5 25" className="fill-gray-800" />
-             </svg>
-          </motion.div>
+      {/* Center area */}
+      <div
+        style={{
+          position: "relative",
+          width: "100%",
+          display: "flex",
+          justifyContent: "center",
+          marginTop: "70px",
+          zIndex: 1,
+          opacity: visible ? 1 : 0,
+          transform: visible ? "translateY(0)" : "translateY(30px)",
+          transition: "opacity 1s ease-out 0.55s, transform 1s ease-out 0.55s",
+        }}
+      >
+        {/* Logo-anchored container */}
+        <div style={{ position: "relative", width: "340px", height: "390px" }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/assets/logo.svg"
+            alt=""
+            style={{
+              width: "100%",
+              height: "100%",
+              filter: "blur(10px)",
+              opacity: activeIdx !== null ? 0.15 : 0.6,
+              userSelect: "none",
+              pointerEvents: "none",
+              transition: "opacity 0.4s ease-out",
+            }}
+          />
 
-           <motion.div 
-             animate={{ y: [0, -15, 0] }}
-             transition={{ repeat: Infinity, duration: 6, ease: "easeInOut", delay: 0.5 }}
-             className="absolute right-20 bottom-1/4 w-14 h-14 opacity-50"
-          >
-              <svg viewBox="0 0 100 100" className="w-full h-full">
-                <polygon points="50 0, 95 25, 95 75, 50 100, 5 75, 5 25" className="fill-gray-800" />
-             </svg>
-          </motion.div>
-
+          {/* EXPLORE link — centered on logo */}
+          {activeIdx === null && (
+            <Link
+              href="/app"
+              style={{
+                position: "absolute",
+                left: "50%",
+                top: "50%",
+                transform: "translate(-50%, -50%)",
+                fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                fontSize: "50px",
+                fontWeight: 400,
+                lineHeight: "63px",
+                textAlign: "center",
+                color: "#FFFFFF",
+                textShadow: "0px 4px 4px rgba(0, 0, 0, 0.25)",
+                filter: "blur(2px)",
+                textDecoration: "none",
+                transition: "filter 0.3s ease-out",
+                cursor: "pointer",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.filter = "blur(0px)"
+                const line = e.currentTarget.querySelector("span") as HTMLElement
+                if (line) line.style.opacity = "1"
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.filter = "blur(2px)"
+                const line = e.currentTarget.querySelector("span") as HTMLElement
+                if (line) line.style.opacity = "0"
+              }}
+            >
+              EXPLORE
+              <span
+                style={{
+                  display: "block",
+                  width: "98%",
+                  height: "3px",
+                  background: "#FFFFFF",
+                  margin: "4px auto 0",
+                  opacity: 0,
+                  transition: "opacity 0.3s ease-out",
+                }}
+              />
+            </Link>
+          )}
         </div>
 
+        {/* Feature content overlay */}
+        {activeIdx !== null && (
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              top: "-15px",
+              transform: "translateX(-50%)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              pointerEvents: "none",
+            }}
+          >
+            <div
+              key={`video-${activeIdx}`}
+              style={{
+                width: "750px",
+                maxWidth: "80vw",
+                aspectRatio: "873 / 441",
+                borderRadius: "12px",
+                background: "rgba(255, 255, 255, 0.03)",
+                border: "1px solid rgba(255, 255, 255, 0.08)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+                animation: "featureFadeIn 0.5s ease-out both",
+              }}
+            >
+              <span
+                style={{
+                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                  fontSize: "16px",
+                  color: "rgba(255, 255, 255, 0.2)",
+                }}
+              >
+                Video coming soon
+              </span>
+            </div>
+            <h3
+              key={`title-${activeIdx}`}
+              style={{
+                fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                fontSize: "28px",
+                fontWeight: 400,
+                color: "#FFFFFF",
+                margin: 0,
+                marginTop: "14px",
+                textAlign: "left",
+                textTransform: "uppercase",
+                animation: "featureFadeIn 0.5s ease-out 0.1s both",
+              }}
+            >
+              {FEATURES[activeIdx].title}
+            </h3>
+            <p
+              key={`desc-${activeIdx}`}
+              style={{
+                fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                fontSize: "17px",
+                fontWeight: 400,
+                color: "rgba(255, 255, 255, 0.7)",
+                margin: 0,
+                marginTop: "6px",
+                textAlign: "left",
+                animation: "featureFadeIn 0.5s ease-out 0.2s both",
+              }}
+            >
+              {FEATURES[activeIdx].subtitle}
+            </p>
+          </div>
+        )}
+
+        {/* ——— 3 Hexagon blocks (static position, scale on hover) ——— */}
+        {FEATURES.map((feat, i) => (
+          <HexBlock
+            key={i}
+            state={getState(i)}
+            homeStyle={feat.home}
+            onMouseEnter={() => handleMouseEnter(i)}
+            onMouseLeave={handleMouseLeave}
+            onClick={handleClick}
+          />
+        ))}
+
+        {/* Animation keyframes */}
+        <style>{`
+          @keyframes featureFadeIn {
+            from { opacity: 0; transform: translateY(16px); }
+            to { opacity: 1; transform: translateY(0); }
+          }
+        `}</style>
+      </div>
+
+      {/* Bottom spacing inside stars wrapper — stars fill this area */}
+      <div style={{ height: "250px", width: "100%", flexShrink: 0 }} />
+      </div>{/* ← close stars wrapper */}
+
+      {/* Separation line — outside stars wrapper, no stars here */}
+      <div
+        style={{
+          width: "100%",
+          display: "flex",
+          justifyContent: "center",
+          position: "relative",
+          zIndex: 1,
+        }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/assets/seperation.svg"
+          alt=""
+          style={{
+            width: "100%",
+            maxWidth: "1512px",
+            height: "auto",
+            display: "block",
+          }}
+        />
       </div>
     </section>
   )

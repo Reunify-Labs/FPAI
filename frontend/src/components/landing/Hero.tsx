@@ -95,6 +95,7 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
   const [micActive, setMicActive] = useState(false)
+  const recognitionRef = useRef<ReturnType<typeof Object> | null>(null)
   const [inputFocused, setInputFocused] = useState(false)
   const [webSearchOn, setWebSearchOn] = useState(false)
   const [sendHover, setSendHover] = useState(false)
@@ -162,9 +163,11 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
     /* Reset to single line to measure real scrollHeight */
     ta.style.height = `${ROW_H}px`
     const maxH = ROW_H * 2
-    const needed = Math.min(ta.scrollHeight, maxH)
+    const raw = ta.scrollHeight
+    /* Clamp: never shrink below ROW_H (1 line), never exceed ROW_H*2 (2 lines) */
+    const needed = Math.max(ROW_H, Math.min(raw, maxH))
     ta.style.height = `${needed}px`
-    ta.style.overflowY = ta.scrollHeight > maxH ? "auto" : "hidden"
+    ta.style.overflowY = raw > maxH ? "auto" : "hidden"
     /* Also resize the wrapper so flex layout accommodates */
     const wrapper = ta.parentElement
     if (wrapper) wrapper.style.height = `${needed}px`
@@ -173,9 +176,17 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
   /* File upload handler */
   const handleAttachClick = () => { fileInputRef.current?.click() }
 
-  /* Microphone — trigger browser speech recognition with active indicator */
+  /* Microphone — toggle: click to start, click again to stop */
   const handleMicClick = () => {
     /* eslint-disable @typescript-eslint/no-explicit-any */
+    /* If already recording, stop and reset */
+    if (micActive && recognitionRef.current) {
+      (recognitionRef.current as any).stop()
+      recognitionRef.current = null
+      setMicActive(false)
+      return
+    }
+
     const W = window as any
     const SR = W.SpeechRecognition || W.webkitSpeechRecognition
     if (!SR) return
@@ -183,13 +194,14 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
     recognition.continuous = false
     recognition.interimResults = false
     recognition.lang = "en-US"
+    recognitionRef.current = recognition
     setMicActive(true)
     recognition.onresult = (e: any) => {
       const transcript: string = e.results[0][0].transcript
       setInputValue((prev) => prev + transcript)
     }
-    recognition.onend = () => setMicActive(false)
-    recognition.onerror = () => setMicActive(false)
+    recognition.onend = () => { setMicActive(false); recognitionRef.current = null }
+    recognition.onerror = () => { setMicActive(false); recognitionRef.current = null }
     recognition.start()
     /* eslint-enable @typescript-eslint/no-explicit-any */
   }
@@ -234,7 +246,7 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
       />
 
       {/* Row 1: Input area — textarea + typewriter placeholder */}
-      <div style={{ position: "relative", minHeight: `${ROW_H}px` }}>
+      <div style={{ position: "relative", height: `${ROW_H}px`, minHeight: `${ROW_H}px` }}>
         <textarea
           id="hero-chat-input"
           ref={textareaRef}
@@ -307,7 +319,10 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
       </div>
 
       {/* Row 2: buttons — same row height as text lines */}
+      {/* onMouseDown preventDefault keeps focus on the textarea so onBlur doesn't fire
+          when the user clicks any of these buttons while the chatbox is lifted */}
       <div
+        onMouseDown={(e) => e.preventDefault()}
         style={{
           display: "flex",
           alignItems: "center",
@@ -791,9 +806,15 @@ export function Hero() {
       */}
       <div
         onClick={(e) => {
-          /* Only focus textarea if clicking the chatbox area, not the heading */
+          /* Only focus textarea if clicking the chatbox background/input area,
+             NOT if clicking a button, icon, or other interactive element */
           const target = e.target as HTMLElement
-          if (target.closest("[data-chat-wrapper]")) {
+          if (
+            target.closest("[data-chat-wrapper]") &&
+            !target.closest("button") &&
+            !target.closest("a") &&
+            !target.closest("svg")
+          ) {
             const ta = document.querySelector<HTMLTextAreaElement>("#hero-chat-input")
             if (ta) ta.focus()
           }

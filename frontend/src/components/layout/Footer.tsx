@@ -129,7 +129,7 @@ const fontStyle: React.CSSProperties = {
 
 /* Social link placeholders */
 const socials = [
-  { label: "@", href: "wjustinliao@gmail.com", title: "Email" },
+  { label: "@", href: "mailto:wjustinliao@gmail.com", title: "Email" },
   { label: "X", href: "https://x.com/reunifylabs", title: "X / Twitter" },
   { label: "L", href: "https://www.linkedin.com/company/reunify-labs/", title: "LinkedIn" },
   { label: "I", href: "https://www.instagram.com/reunify_labs/", title: "Instagram" },
