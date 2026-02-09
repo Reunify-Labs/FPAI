@@ -208,6 +208,11 @@ jobs:
           import re
 
           # Parse lambda_handler.py
+          import unittest.mock as mock
+          import sys
+          mock_boto = mock.MagicMock()
+          sys.modules['boto3'] = mock_boto
+          
           with open("lambda_handler.py", "r") as f:
               content = f.read()
               tree = ast.parse(content)
@@ -251,6 +256,10 @@ jobs:
           python -c "
           import sys
           try:
+              import unittest.mock as mock
+              mock_boto = mock.MagicMock()
+              sys.modules['boto3'] = mock_boto
+
               from lambda_handler import handler
               print('✅ Lambda handler imports successfully')
               
