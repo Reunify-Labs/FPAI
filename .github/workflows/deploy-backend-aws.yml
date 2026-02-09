@@ -338,7 +338,7 @@ jobs:
             --resolve-s3 \
             --resolve-image-repos \
             --capabilities CAPABILITY_IAM \
-            --parameter-overrides "Environment=${{ env.ENVIRONMENT }}"
+            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=z-ai/glm4.7"
 
       - name: Get API Endpoint
         id: get-endpoint
