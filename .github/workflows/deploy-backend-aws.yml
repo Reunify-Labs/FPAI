@@ -214,10 +214,10 @@ jobs:
 
           # Extract routes from handler function
           routes_in_code = []
-          route_pattern = r'path\s*==\s*["\']([^"\']+)["\']'
+          route_pattern = r'(path|resource)\s*==\s*["\']([^"\']+)["\']'
           method_pattern = r'method\s*==\s*["\']([^"\']+)["\']'
 
-          routes_found = re.findall(route_pattern, content)
+          routes_found = [m[1] for m in re.findall(route_pattern, content)]
           print(f"Found {len(routes_found)} route definitions in code:")
           for route in routes_found:
               print(f"  - {route}")

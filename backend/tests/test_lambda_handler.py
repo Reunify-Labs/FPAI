@@ -9,13 +9,14 @@ import os
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import lambda_handler
-from lambda_handler import handler, create_response
 from unittest.mock import patch, MagicMock
 
-# Mock boto3 for all tests
+# Mock boto3 for all tests (must happen BEFORE importing local modules)
 mock_boto3 = MagicMock()
 sys.modules['boto3'] = mock_boto3
+
+import lambda_handler
+from lambda_handler import handler, create_response
 
 
 
