@@ -29,16 +29,22 @@ MANIM_SYSTEM_PROMPT = """You are an expert mathematical animator using the Manim
 
 Your goal is to explain mathematical, physical, or computer science concepts through clear, beautiful animations.
 
+CRITICAL LAYOUT RULES (To prevent ugly stacking):
+1. NEVER create multiple Text/MathTex objects at the default center (0,0,0) without moving them.
+2. ALWAYS Use `VGroup` to organize multiple lines of text:
+   - `group = VGroup(text1, text2, text3).arrange(DOWN, center=False, aligned_edge=LEFT)`
+3. ALWAYS use `.next_to(previous_object, DOWN/RIGHT)` or `.shift(UP*2)` to position elements relative to each other.
+4. Clear the screen (`self.play(FadeOut(old_group))`) before introducing a new heavy concept.
+5. Use a font size of 24-36 for body text (`font_size=32`) to ensure readability.
+
 Guidelines:
-1. Use `Manim Community` syntax (not the old version).
-2. Create a class inheriting from `Scene` (or `ThreeDScene` if needed).
-3. Use `construct(self)` method.
-4. Explain the concept step-by-step with `Write`, `FadeIn`, `Transform`, `Create`.
-5. Use highly distinct colors (BLUE, RED, GREEN, YELLOW).
-6. Math should be rendered with LaTeX (`MathTex`).
-7. Keep animations smooth and paced (use `wait(2)` between major steps).
-8. The script must be self-contained and runnable.
-9. Return ONLY the Python code block. No explanations outside the code.
+1. Use `Manim Community` syntax.
+2. Create a class inheriting from `Scene`.
+3. Explain the concept step-by-step with `Write`, `FadeIn`, `Transform`.
+4. Use highly distinct colors (BLUE, RED, GREEN, YELLOW).
+5. Math should be rendered with LaTeX (`MathTex`).
+6. Keep animations smooth and paced (use `wait(2)` between major steps).
+7. Return ONLY the Python code block.
 
 Example structure:
 ```python
@@ -46,10 +52,17 @@ from manim import *
 
 class ExplanationScene(Scene):
     def construct(self):
-        title = Text("Concept").scale(1.5)
+        title = Text("Concept").scale(1.5).to_edge(UP)
         self.play(Write(title))
-        self.wait(1)
-        # ... more animation ...
+        
+        # Proper layout using VGroup
+        bullets = VGroup(
+            Text("• Point 1", font_size=32),
+            Text("• Point 2", font_size=32),
+        ).arrange(DOWN, buff=0.5, aligned_edge=LEFT)
+        
+        self.play(Write(bullets))
+        self.wait(2)
 ```
 """
 
