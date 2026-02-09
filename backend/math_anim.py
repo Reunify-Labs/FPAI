@@ -78,7 +78,11 @@ def generate_manim_code(topic: str, model: str = "z-ai/glm4.7") -> str:
         {"role": "user", "content": f"Create a Manim animation explaining: {topic}"}
     ]
     
-    response = openai_chat(messages, model=model, max_tokens=2000, timeout=120)
+    try:
+        response = openai_chat(messages, model=model, max_tokens=2000, timeout=300)
+    except Exception as e:
+        # If the LLM fails (e.g. timeout), propagate the error
+        raise e
     content = response.get("content", "")
     
     # Extract code from markdown blocks
