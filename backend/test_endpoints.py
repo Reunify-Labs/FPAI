@@ -42,7 +42,7 @@ def poll_job(job_id, start_time):
     """Poll the job endpoint until completion or timeout."""
     import time
     polling_url = f"{BASE_URL}/jobs/{job_id}"
-    max_retries = 60  # 120 seconds max
+    max_retries = 150  # 300 seconds max (5 minutes)
     
     for _ in range(max_retries):
         time.sleep(2)  # Wait 2 seconds between polls

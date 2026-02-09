@@ -78,7 +78,7 @@ def generate_manim_code(topic: str, model: str = "z-ai/glm4.7") -> str:
         {"role": "user", "content": f"Create a Manim animation explaining: {topic}"}
     ]
     
-    response = openai_chat(messages, model=model, max_tokens=2000)
+    response = openai_chat(messages, model=model, max_tokens=2000, timeout=120)
     content = response.get("content", "")
     
     # Extract code from markdown blocks
