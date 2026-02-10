@@ -4,7 +4,7 @@ import { memo, useRef, useEffect } from "react"
 import type { Message } from "@/types/chat"
 import { COLORS, FONTS } from "@/lib/constants"
 import { UserIcon } from "./Icons"
-import { InlineRich } from "@/components/ui/RichText"
+import { InlineRich, Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "@/components/blocks/MediaPlaceholder"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 
@@ -64,33 +64,38 @@ const MessageBubble = memo(
 
         {/* Content */}
         <div style={{ flex: 1, minWidth: 0 }}>
-          <p
-            style={{
-              fontFamily: FONTS.sans,
-              fontSize: "15px",
-              color: COLORS.textPrimary,
-              margin: 0,
-              lineHeight: 1.65,
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-word",
-            }}
-          >
-            <InlineRich text={displayText} variant="chat" />
-            {/* Streaming cursor */}
-            {isStreaming && (
-              <span
+          <div style={{ wordBreak: "break-word" }}>
+            {message.role === "assistant" && !isStreaming ? (
+              <Markdownish content={displayText} variant="chat" />
+            ) : (
+              <p
                 style={{
-                  display: "inline-block",
-                  width: "2px",
-                  height: "16px",
-                  background: COLORS.accent,
-                  marginLeft: "2px",
-                  verticalAlign: "text-bottom",
-                  animation: "cursorBlink 0.8s step-end infinite",
+                  fontFamily: FONTS.sans,
+                  fontSize: "15px",
+                  color: COLORS.textPrimary,
+                  margin: 0,
+                  lineHeight: 1.65,
+                  whiteSpace: "pre-wrap",
                 }}
-              />
+              >
+                <InlineRich text={displayText} variant="chat" />
+                {/* Streaming cursor */}
+                {isStreaming && (
+                  <span
+                    style={{
+                      display: "inline-block",
+                      width: "2px",
+                      height: "16px",
+                      background: COLORS.accent,
+                      marginLeft: "2px",
+                      verticalAlign: "text-bottom",
+                      animation: "cursorBlink 0.8s step-end infinite",
+                    }}
+                  />
+                )}
+              </p>
             )}
-          </p>
+          </div>
 
           {/* Embedded media extracted from URLs in assistant content */}
           {message.role === "assistant" && media.length > 0 && (

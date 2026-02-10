@@ -6,18 +6,17 @@ import { COLORS, FONTS } from "@/lib/constants"
 
 type Variant = "view" | "card" | "chat"
 
-const VARIANT_STYLES: Record<
-  Exclude<Variant, "chat">,
-  {
-    h2: { fontSize: string; margin: string; color: string }
-    h3: { fontSize: string; margin: string; color: string }
-    p: { fontSize: string; margin: string; color: string; lineHeight: number }
-    bullet: { fontSize: string; color: string; lineHeight: string }
-    table: { fontSize: string }
-    code: { fontSize: string }
-    math: { margin: string }
-  }
-> = {
+type VariantStyle = {
+  h2: { fontSize: string; margin: string; color: string }
+  h3: { fontSize: string; margin: string; color: string }
+  p: { fontSize: string; margin: string; color: string; lineHeight: number }
+  bullet: { fontSize: string; color: string; lineHeight: string }
+  table: { fontSize: string }
+  code: { fontSize: string }
+  math: { margin: string }
+}
+
+const VARIANT_STYLES: Record<Variant, VariantStyle> = {
   view: {
     h2: { fontSize: "16px", margin: "18px 0 6px", color: COLORS.textPrimary },
     h3: { fontSize: "14px", margin: "14px 0 4px", color: COLORS.textSecondary },
@@ -35,6 +34,15 @@ const VARIANT_STYLES: Record<
     table: { fontSize: "11px" },
     code: { fontSize: "11px" },
     math: { margin: "8px 0" },
+  },
+  chat: {
+    h2: { fontSize: "16px", margin: "16px 0 6px", color: COLORS.textPrimary },
+    h3: { fontSize: "14px", margin: "12px 0 4px", color: COLORS.textSecondary },
+    p: { fontSize: "15px", margin: "6px 0", color: COLORS.textPrimary, lineHeight: 1.65 },
+    bullet: { fontSize: "15px", color: COLORS.textPrimary, lineHeight: "24px" },
+    table: { fontSize: "13px" },
+    code: { fontSize: "13px" },
+    math: { margin: "10px 0" },
   },
 }
 
@@ -82,8 +90,7 @@ function findNextIndex(haystack: string, from: number, needle: string): number {
 
 function renderInline(text: string, variant: Variant, allowBold = true): React.ReactNode[] {
   const nodes: React.ReactNode[] = []
-  const codeFontSize =
-    variant === "view" ? VARIANT_STYLES.view.code.fontSize : variant === "card" ? VARIANT_STYLES.card.code.fontSize : "13px"
+  const codeFontSize = VARIANT_STYLES[variant].code.fontSize
 
   let cursor = 0
   let key = 0
@@ -228,7 +235,7 @@ function extractSingleLineBlockMath(trimmed: string): { kind: "dollars" | "brack
   return null
 }
 
-export function Markdownish({ content, variant = "view" }: { content: string; variant?: Exclude<Variant, "chat"> }) {
+export function Markdownish({ content, variant = "view" }: { content: string; variant?: Variant }) {
   const styles = VARIANT_STYLES[variant]
   const lines = content.split("\n")
   const elements: React.ReactNode[] = []
@@ -242,7 +249,10 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     const body = tableRows.slice(2)
 
     elements.push(
-      <div key={`tbl-${elements.length}`} style={{ overflowX: "auto", margin: variant === "view" ? "10px 0" : "8px 0" }}>
+      <div
+        key={`tbl-${elements.length}`}
+        style={{ overflowX: "auto", margin: variant === "card" ? "8px 0" : "10px 0" }}
+      >
         <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: FONTS.sans, fontSize: styles.table.fontSize }}>
           <thead>
             <tr>
@@ -251,7 +261,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
                   key={i}
                   style={{
                     textAlign: "left",
-                    padding: variant === "view" ? "6px 10px" : "4px 8px",
+                    padding: variant === "card" ? "4px 8px" : "6px 10px",
                     borderBottom: `1px solid ${COLORS.borderLight}`,
                     color: COLORS.textSecondary,
                     fontWeight: 600,
@@ -270,7 +280,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
                   <td
                     key={ci}
                     style={{
-                      padding: variant === "view" ? "5px 10px" : "4px 8px",
+                      padding: variant === "card" ? "4px 8px" : "5px 10px",
                       borderBottom: `1px solid ${COLORS.border}`,
                       color: COLORS.textMuted,
                       whiteSpace: "nowrap",
@@ -345,6 +355,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     }
 
     if (trimmed === "") continue
+    if (/^•\s*$/.test(trimmed)) continue
 
     if (trimmed.startsWith("## ")) {
       elements.push(
@@ -382,14 +393,62 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
       continue
     }
 
+    const ordered = trimmed.match(/^(\d+)([.)])\s+(.+)$/)
+    if (ordered) {
+      const label = `${ordered[1]}${ordered[2]}`
+      const text = ordered[3]
+      elements.push(
+        <div
+          key={i}
+          style={{
+            display: "flex",
+            gap: variant === "card" ? "6px" : "8px",
+            margin: variant === "card" ? "2px 0" : "3px 0",
+            paddingLeft: "4px",
+          }}
+        >
+          <span
+            style={{
+              color: COLORS.textTertiary,
+              fontSize: styles.bullet.fontSize,
+              lineHeight: styles.bullet.lineHeight,
+              flexShrink: 0,
+              minWidth: "24px",
+              textAlign: "right",
+            }}
+          >
+            {label}
+          </span>
+          <span style={{ fontFamily: FONTS.sans, fontSize: styles.bullet.fontSize, color: styles.bullet.color, lineHeight: styles.bullet.lineHeight }}>
+            <InlineRich text={text} variant={variant} />
+          </span>
+        </div>,
+      )
+      continue
+    }
+
     if (trimmed.startsWith("- ")) {
       elements.push(
-        <div key={i} style={{ display: "flex", gap: variant === "view" ? "8px" : "6px", margin: variant === "view" ? "3px 0" : "2px 0", paddingLeft: "4px" }}>
+        <div key={i} style={{ display: "flex", gap: variant === "card" ? "6px" : "8px", margin: variant === "card" ? "2px 0" : "3px 0", paddingLeft: "4px" }}>
           <span style={{ color: COLORS.textTertiary, fontSize: styles.bullet.fontSize, lineHeight: styles.bullet.lineHeight, flexShrink: 0 }}>
             •
           </span>
           <span style={{ fontFamily: FONTS.sans, fontSize: styles.bullet.fontSize, color: styles.bullet.color, lineHeight: styles.bullet.lineHeight }}>
             <InlineRich text={trimmed.replace(/^-\\s+/, "")} variant={variant} />
+          </span>
+        </div>,
+      )
+      continue
+    }
+
+    if (trimmed.startsWith("• ")) {
+      elements.push(
+        <div key={i} style={{ display: "flex", gap: variant === "card" ? "6px" : "8px", margin: variant === "card" ? "2px 0" : "3px 0", paddingLeft: "4px" }}>
+          <span style={{ color: COLORS.textTertiary, fontSize: styles.bullet.fontSize, lineHeight: styles.bullet.lineHeight, flexShrink: 0 }}>
+            •
+          </span>
+          <span style={{ fontFamily: FONTS.sans, fontSize: styles.bullet.fontSize, color: styles.bullet.color, lineHeight: styles.bullet.lineHeight }}>
+            <InlineRich text={trimmed.replace(/^•\\s+/, "")} variant={variant} />
           </span>
         </div>,
       )

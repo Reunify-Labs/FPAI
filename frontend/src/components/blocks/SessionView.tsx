@@ -660,18 +660,22 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
                     return (
                       <div style={{ flex: 1, minWidth: 0 }}>
                         {extracted.text.trim().length > 0 && (
-                          <p
-                            style={{
-                              fontFamily: FONTS.sans,
-                              fontSize: "14px",
-                              color: msg.role === "user" ? COLORS.textPrimary : COLORS.textMuted,
-                              margin: 0,
-                              lineHeight: 1.6,
-                              whiteSpace: "pre-wrap",
-                            }}
-                          >
-                            <InlineRich text={extracted.text} variant="chat" />
-                          </p>
+                          msg.role === "assistant" ? (
+                            <Markdownish content={extracted.text} variant="chat" />
+                          ) : (
+                            <p
+                              style={{
+                                fontFamily: FONTS.sans,
+                                fontSize: "14px",
+                                color: msg.role === "user" ? COLORS.textPrimary : COLORS.textMuted,
+                                margin: 0,
+                                lineHeight: 1.6,
+                                whiteSpace: "pre-wrap",
+                              }}
+                            >
+                              <InlineRich text={extracted.text} variant="chat" />
+                            </p>
+                          )
                         )}
 
                         {msg.role === "assistant" && extracted.media.length > 0 && (
