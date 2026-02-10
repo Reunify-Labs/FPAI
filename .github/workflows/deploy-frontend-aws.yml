@@ -447,7 +447,8 @@ jobs:
                   | .SSLSupportMethod = "sni-only"
                   | .MinimumProtocolVersion = "TLSv1.2_2021"
                   | .CloudFrontDefaultCertificate = false
-                  | del(.IAMCertificateId)
+                  # Avoid read-only / conflicting fields from GetDistributionConfig output.
+                  | del(.IAMCertificateId, .CertificateSource, .Certificate)
                 )
               ' "$UPDATED_CONFIG_FILE" > "${UPDATED_CONFIG_FILE}.tmp" && mv "${UPDATED_CONFIG_FILE}.tmp" "$UPDATED_CONFIG_FILE"
             fi
