@@ -10,6 +10,9 @@ class LLMError(Exception):
     pass
 
 
+DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+
 def _get_hf_token(explicit_token=None):
     if explicit_token:
         return explicit_token
@@ -96,6 +99,29 @@ def _normalize_content(content: Any) -> str:
                 parts.append(part)
         return "\n".join(parts)
     return str(content)
+
+
+def _normalize_openai_base_url(base_url: str | None) -> str:
+    """
+    Normalize OpenAI base URL so the SDK points at the API root.
+
+    Accepts common misconfigurations:
+    - https://api.openai.com      -> https://api.openai.com/v1
+    - https://api.openai.com/v1/  -> https://api.openai.com/v1
+    - .../v1/responses            -> .../v1
+    """
+    if not base_url or not str(base_url).strip():
+        return DEFAULT_OPENAI_BASE_URL
+
+    normalized = str(base_url).strip().rstrip("/")
+
+    if normalized.endswith("/responses"):
+        normalized = normalized[: -len("/responses")]
+
+    if normalized == "https://api.openai.com":
+        normalized = DEFAULT_OPENAI_BASE_URL
+
+    return normalized
 
 
 def _convert_tools_for_responses(tools: List[Dict[str, Any]] | None) -> List[Dict[str, Any]] | None:
@@ -273,7 +299,8 @@ def openai_chat(
         dict with 'content' (str or None) and 'tool_calls' (list or None),
         normalized to the legacy shape expected by the agent loop.
     """
-    base_url = base_url or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    raw_base_url = base_url or os.getenv("OPENAI_BASE_URL")
+    normalized_base_url = _normalize_openai_base_url(raw_base_url)
     api_key = api_key or os.getenv("OPENAI_API_KEY")
     if not api_key:
         raise LLMError("Missing OPENAI_API_KEY")
@@ -283,7 +310,7 @@ def openai_chat(
     except Exception as exc:
         raise LLMError(f"OpenAI SDK import failed: {exc}") from exc
 
-    client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout)
+    client = OpenAI(api_key=api_key, base_url=normalized_base_url, timeout=timeout)
 
     request_payload: Dict[str, Any] = {
         "model": model,
@@ -301,7 +328,26 @@ def openai_chat(
     try:
         response = client.responses.create(**request_payload)
     except Exception as exc:
-        raise LLMError(f"OpenAI Responses API error: {exc}") from exc
+        # If base URL is misconfigured and returns 404, retry once against
+        # the official OpenAI API root to keep production resilient.
+        message = str(exc)
+        should_retry_default_base = (
+            normalized_base_url != DEFAULT_OPENAI_BASE_URL
+            and "404" in message
+        )
+
+        if should_retry_default_base:
+            try:
+                fallback_client = OpenAI(
+                    api_key=api_key,
+                    base_url=DEFAULT_OPENAI_BASE_URL,
+                    timeout=timeout,
+                )
+                response = fallback_client.responses.create(**request_payload)
+            except Exception as retry_exc:
+                raise LLMError(f"OpenAI Responses API error: {retry_exc}") from retry_exc
+        else:
+            raise LLMError(f"OpenAI Responses API error: {exc}") from exc
 
     return {
         "content": _extract_response_content(response),
