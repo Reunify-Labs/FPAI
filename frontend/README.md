@@ -189,10 +189,24 @@ Static export deployed to **AWS S3 + CloudFront**.
 - `trailingSlash` ensures `/about` generates `about/index.html` (required for S3 default document resolution)
 - Push to `main` triggers deployment pipeline
 
+### Custom Domain (CloudFront)
+
+This repo deploys the frontend to **S3 + CloudFront** via GitHub Actions. To attach a custom domain (e.g. `app.example.com` or `example.com`):
+
+1. Create an **ACM certificate in `us-east-1`** (CloudFront requirement) that covers every domain you want (e.g. `example.com` and `www.example.com`).
+2. Validate the certificate via DNS (Route 53 is easiest, otherwise copy the CNAME validation records to your DNS provider).
+3. Set GitHub **Repository Variables**:
+   - `FRONTEND_SITE_URL`: `https://app.example.com` (used for `metadataBase` + smoke test)
+   - `FRONTEND_CUSTOM_DOMAINS`: `app.example.com` (or `example.com,www.example.com`)
+   - `FRONTEND_ACM_CERT_ARN`: ACM cert ARN in `us-east-1`
+4. Create DNS records pointing to the CloudFront distribution:
+   - For subdomains (e.g. `app.` or `www.`): `CNAME` → `<distribution>.cloudfront.net`
+   - For apex/root (`example.com`): use Route 53 `A/AAAA ALIAS` (or an `ANAME/ALIAS` feature at your DNS provider)
+5. Trigger a deploy (push to `main` or run the workflow) to apply the CloudFront alias + cert update.
+
 ### OG / Link Preview
 
-- `metadataBase` in `layout.tsx` must match the deployed domain
-- Currently: `https://dn8xgw7mpxgwe.cloudfront.net` (update to `firstprinciple.ai` when domain is connected)
+- `metadataBase` in `layout.tsx` is driven by `NEXT_PUBLIC_SITE_URL` (or falls back to the CloudFront domain).
 - Card image: `public/assets/Card.png` (1512x982)
 
 ## Design System
