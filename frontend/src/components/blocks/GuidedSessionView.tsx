@@ -5,6 +5,7 @@ import { useChat } from "@/context/ChatContext"
 import type { Conversation } from "@/types/chat"
 import { COLORS, FONTS } from "@/lib/constants"
 import { startBackendSession } from "@/lib/api"
+import { BlockChatInputBar } from "./SessionView"
 
 type DemoStep = "idle" | "generatingBlock"
 
@@ -53,21 +54,11 @@ export function GuidedSessionView() {
   const [backendError, setBackendError] = useState<string | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
 
   /* Auto-scroll transcript to bottom when messages change */
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
   }, [transcript.length])
-
-  /* Auto-focus input when step changes */
-  useEffect(() => {
-    if (step === "idle") {
-      /* Small delay so DOM is ready */
-      const t = setTimeout(() => inputRef.current?.focus(), 120)
-      return () => clearTimeout(t)
-    }
-  }, [step])
 
   const handleSubmit = useCallback(async () => {
     const text = inputValue.trim()
@@ -133,7 +124,6 @@ export function GuidedSessionView() {
 
   /* ════════════ Pre-block guided chat UI ════════════ */
   const isInputDisabled = step === "generatingBlock"
-  const hasInput = inputValue.trim().length > 0
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: COLORS.bg }}>
@@ -179,75 +169,25 @@ export function GuidedSessionView() {
         )}
       </div>
 
-      {/* ── Bottom input ── */}
-      <div style={{ flexShrink: 0, padding: "12px 40px 16px", borderTop: `1px solid ${COLORS.border}` }}>
-        {backendError && (
-          <p style={{ maxWidth: "720px", margin: "0 auto 10px", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+      {/* ── Bottom input (matches home page ChatInput via shared component) ── */}
+      {backendError && (
+        <div style={{ padding: "0 40px 4px", display: "flex", justifyContent: "center" }}>
+          <p style={{ maxWidth: "720px", width: "100%", margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
             Backend error: {backendError}
           </p>
-        )}
-        <div style={{ maxWidth: "720px", margin: "0 auto", display: "flex", gap: "8px", alignItems: "center" }}>
-          <input
-            ref={inputRef}
-            type="text"
-            placeholder={
-              step === "idle"
-                ? "Type your topic, e.g. \"How does Clawdbot work?\""
-                : "Generating..."
-            }
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            onKeyDown={handleKeyDown}
-            disabled={isInputDisabled}
-            style={{
-              flex: 1,
-              background: "rgba(255,255,255,0.03)",
-              border: `1px solid ${COLORS.border}`,
-              borderRadius: "10px",
-              padding: "10px 14px",
-              color: COLORS.textPrimary,
-              fontSize: "14px",
-              fontFamily: FONTS.sans,
-              outline: "none",
-              transition: "border-color 0.15s",
-              opacity: isInputDisabled ? 0.5 : 1,
-            }}
-            onFocus={(e) => (e.currentTarget.style.borderColor = "rgba(255,255,255,0.15)")}
-            onBlur={(e) => (e.currentTarget.style.borderColor = COLORS.border)}
-          />
-          <button
-            onClick={handleSend}
-            disabled={isInputDisabled || !hasInput}
-            style={{
-              width: "36px",
-              height: "36px",
-              borderRadius: "10px",
-              border: "none",
-              background: hasInput && !isInputDisabled ? COLORS.textPrimary : "rgba(255,255,255,0.04)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: hasInput && !isInputDisabled ? "pointer" : "default",
-              transition: "all 0.15s",
-              flexShrink: 0,
-            }}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke={hasInput && !isInputDisabled ? "#000" : COLORS.textTertiary}
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <line x1="22" y1="2" x2="11" y2="13" />
-              <polygon points="22 2 15 22 11 13 2 9 22 2" />
-            </svg>
-          </button>
         </div>
-      </div>
+      )}
+      <BlockChatInputBar
+        value={inputValue}
+        onChange={setInputValue}
+        onSend={handleSend}
+        disabled={isInputDisabled}
+        placeholder={
+          step === "idle"
+            ? "Type your topic, e.g. \"How does Clawdbot work?\""
+            : "Generating…"
+        }
+      />
     </div>
   )
 }

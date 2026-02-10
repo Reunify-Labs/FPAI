@@ -18,13 +18,13 @@ type VariantStyle = {
 
 const VARIANT_STYLES: Record<Variant, VariantStyle> = {
   view: {
-    h2: { fontSize: "16px", margin: "18px 0 6px", color: COLORS.textPrimary },
-    h3: { fontSize: "14px", margin: "14px 0 4px", color: COLORS.textSecondary },
-    p: { fontSize: "14px", margin: "5px 0", color: COLORS.textMuted, lineHeight: 1.7 },
-    bullet: { fontSize: "14px", color: COLORS.textMuted, lineHeight: "22px" },
-    table: { fontSize: "13px" },
-    code: { fontSize: "12px" },
-    math: { margin: "10px 0" },
+    h2: { fontSize: "20px", margin: "28px 0 10px", color: COLORS.textPrimary },
+    h3: { fontSize: "16px", margin: "22px 0 8px", color: COLORS.textPrimary },
+    p: { fontSize: "15px", margin: "8px 0", color: COLORS.textPrimary, lineHeight: 1.75 },
+    bullet: { fontSize: "15px", color: COLORS.textPrimary, lineHeight: "24px" },
+    table: { fontSize: "14px" },
+    code: { fontSize: "13px" },
+    math: { margin: "14px 0" },
   },
   card: {
     h2: { fontSize: "13px", margin: "12px 0 4px", color: COLORS.textPrimary },
@@ -149,7 +149,7 @@ function renderInline(text: string, variant: Variant, allowBold = true): React.R
       }
       const inner = text.slice(cursor + 2, end)
       nodes.push(
-        <strong key={`b-${key++}`} style={{ fontWeight: 600, color: COLORS.textSecondary }}>
+        <strong key={`b-${key++}`} style={{ fontWeight: 600, color: COLORS.textPrimary }}>
           {renderInline(inner, variant, false)}
         </strong>,
       )
@@ -357,20 +357,22 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     if (trimmed === "") continue
     if (/^•\s*$/.test(trimmed)) continue
 
-    if (trimmed.startsWith("## ")) {
+    /* ── Headings: # / ## / ### ── */
+    if (trimmed.startsWith("# ") && !trimmed.startsWith("## ")) {
       elements.push(
-        <h3
+        <h2
           key={i}
           style={{
             fontFamily: FONTS.sans,
-            fontSize: styles.h2.fontSize,
-            fontWeight: 600,
-            color: styles.h2.color,
-            margin: styles.h2.margin,
+            fontSize: variant === "view" ? "24px" : styles.h2.fontSize,
+            fontWeight: 700,
+            color: COLORS.textPrimary,
+            margin: variant === "view" ? "32px 0 12px" : styles.h2.margin,
+            lineHeight: 1.3,
           }}
         >
-          <InlineRich text={trimmed.replace(/^##\\s+/, "")} variant={variant} />
-        </h3>,
+          <InlineRich text={trimmed.replace(/^#\s+/, "")} variant={variant} />
+        </h2>,
       )
       continue
     }
@@ -385,10 +387,30 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
             fontWeight: 600,
             color: styles.h3.color,
             margin: styles.h3.margin,
+            lineHeight: 1.35,
           }}
         >
-          <InlineRich text={trimmed.replace(/^###\\s+/, "")} variant={variant} />
+          <InlineRich text={trimmed.replace(/^###\s+/, "")} variant={variant} />
         </h4>,
+      )
+      continue
+    }
+
+    if (trimmed.startsWith("## ")) {
+      elements.push(
+        <h3
+          key={i}
+          style={{
+            fontFamily: FONTS.sans,
+            fontSize: styles.h2.fontSize,
+            fontWeight: 600,
+            color: styles.h2.color,
+            margin: styles.h2.margin,
+            lineHeight: 1.35,
+          }}
+        >
+          <InlineRich text={trimmed.replace(/^##\s+/, "")} variant={variant} />
+        </h3>,
       )
       continue
     }
@@ -427,14 +449,29 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
       continue
     }
 
+    /* ── Horizontal rule ── */
+    if (/^---+$/.test(trimmed) || /^\*\*\*+$/.test(trimmed)) {
+      elements.push(
+        <hr
+          key={i}
+          style={{
+            border: "none",
+            borderTop: `1px solid ${COLORS.border}`,
+            margin: variant === "view" ? "24px 0" : "12px 0",
+          }}
+        />,
+      )
+      continue
+    }
+
     if (trimmed.startsWith("- ")) {
       elements.push(
-        <div key={i} style={{ display: "flex", gap: variant === "card" ? "6px" : "8px", margin: variant === "card" ? "2px 0" : "3px 0", paddingLeft: "4px" }}>
+        <div key={i} style={{ display: "flex", gap: variant === "card" ? "6px" : "8px", margin: variant === "card" ? "2px 0" : "4px 0", paddingLeft: "4px" }}>
           <span style={{ color: COLORS.textTertiary, fontSize: styles.bullet.fontSize, lineHeight: styles.bullet.lineHeight, flexShrink: 0 }}>
             •
           </span>
           <span style={{ fontFamily: FONTS.sans, fontSize: styles.bullet.fontSize, color: styles.bullet.color, lineHeight: styles.bullet.lineHeight }}>
-            <InlineRich text={trimmed.replace(/^-\\s+/, "")} variant={variant} />
+            <InlineRich text={trimmed.replace(/^-\s+/, "")} variant={variant} />
           </span>
         </div>,
       )
@@ -443,12 +480,12 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
 
     if (trimmed.startsWith("• ")) {
       elements.push(
-        <div key={i} style={{ display: "flex", gap: variant === "card" ? "6px" : "8px", margin: variant === "card" ? "2px 0" : "3px 0", paddingLeft: "4px" }}>
+        <div key={i} style={{ display: "flex", gap: variant === "card" ? "6px" : "8px", margin: variant === "card" ? "2px 0" : "4px 0", paddingLeft: "4px" }}>
           <span style={{ color: COLORS.textTertiary, fontSize: styles.bullet.fontSize, lineHeight: styles.bullet.lineHeight, flexShrink: 0 }}>
             •
           </span>
           <span style={{ fontFamily: FONTS.sans, fontSize: styles.bullet.fontSize, color: styles.bullet.color, lineHeight: styles.bullet.lineHeight }}>
-            <InlineRich text={trimmed.replace(/^•\\s+/, "")} variant={variant} />
+            <InlineRich text={trimmed.replace(/^•\s+/, "")} variant={variant} />
           </span>
         </div>,
       )

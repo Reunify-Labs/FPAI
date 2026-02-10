@@ -10,6 +10,7 @@ import { continueBackendSession, fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { InlineRich, Markdownish } from "@/components/ui/RichText"
 import { extractMediaFromText } from "@/lib/mediaFromText"
+import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -130,6 +131,16 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
   const maxDepth = session.blocks.reduce((max, b) => Math.max(max, b.depth), 0)
   const isBackendMode = !!backendId
 
+  /* ════════════ Thread siblings (all blocks in the same thread at the same depth) ════════════
+   *  Instead of viewing one block at a time in a thread, all thread siblings
+   *  are rendered in a single scrollable view. */
+  const threadBlocks = useMemo(() => {
+    if (!activeBlock) return []
+    return session.blocks.filter(
+      (b) => b.threadId === activeBlock.threadId && b.depth === activeBlock.depth,
+    )
+  }, [activeBlock, session.blocks])
+
   /* ════════════ Auto-scroll on block change ════════════ */
 
   useEffect(() => {
@@ -140,8 +151,20 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
     setBackendId(backendSessionId)
   }, [backendSessionId])
 
+  /* Scroll to the active block within the thread scroll container.
+     We calculate the offset relative to the scrollRef container so
+     ▲ Prev / ▼ Next buttons reliably scroll to the top of each block. */
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+    const container = scrollRef.current
+    const el = document.getElementById(`thread-block-${session.activeBlockId}`)
+    if (container && el) {
+      const containerRect = container.getBoundingClientRect()
+      const elRect = el.getBoundingClientRect()
+      const offset = elRect.top - containerRect.top + container.scrollTop
+      container.scrollTo({ top: offset - 12, behavior: "smooth" })
+    } else if (container) {
+      container.scrollTo({ top: 0, behavior: "smooth" })
+    }
   }, [session.activeBlockId])
 
   useEffect(() => {
@@ -243,11 +266,14 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
       const parent = prev.blocks.find((b) => b.id === prev.activeBlockId)
       if (!parent) return prev
       const newDepth = parent.depth + 1
-      /* Create child block at depth+1, new thread, status=learning.
-         Uses the richer content template for a realistic demo. */
+      /* Count existing children of this parent to determine the sub-block number.
+         Naming: "sublock 1", "sublock 2", "sublock 3"… per the diagram. */
+      const existingChildren = prev.blocks.filter((b) => b.parentId === parent.id)
+      const childNum = existingChildren.length + 1
+      const depthLabel = newDepth === 1 ? "sublock" : "sub-sublock"
       const newBlock: Block = {
         id: nextId("block"),
-        title: `Deeper: ${desc}`,
+        title: `${depthLabel} ${childNum}`,
         depth: newDepth,
         parentId: parent.id,
         threadId: `thread-${nextId("t")}`,
@@ -298,16 +324,23 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
       const threadSiblings = prev.blocks.filter(
         (b) => b.threadId === current.threadId && b.depth === current.depth,
       )
-      /* Append new thread block after the last sibling in this thread */
+      /* Append new thread block after the last sibling in this thread.
+         Naming uses dot notation from the FIRST block in the thread:
+         e.g. first block is "sublock 3", thread siblings become
+         "sublock 3.1", "sublock 3.2", etc. — matching the diagram. */
+      const firstInThread = threadSiblings[0]
+      const baseTitle = firstInThread?.title ?? current.title
+      const threadIdx = threadSiblings.length // .1 = second block, .2 = third, etc.
+      const newTitle = `${baseTitle}.${threadIdx}`
       const newBlock: Block = {
         id: nextId("block"),
-        title: `Next step after: ${current.title}`,
+        title: newTitle,
         depth: current.depth,
         parentId: current.parentId,
         threadId: current.threadId,
         status: "learning",
-        summary: `Continuation (step ${threadSiblings.length + 1}) in thread.`,
-        content: `## Next Step\n\nThis block continues the thread after **${current.title}**.\n\nPlaceholder content demonstrating:\n\n- Thread step ${threadSiblings.length + 1} at depth ${current.depth}\n- Same thread (vertical progression)\n\n### Coming next\nA natural follow-up topic building on the previous block.`,
+        summary: `Thread continuation .${threadIdx} — same depth, building on "${current.title}".`,
+        content: `## ${newTitle}\n\nThis block continues the thread after **${current.title}**.\n\nPlaceholder content demonstrating:\n\n- Thread step ${threadIdx} at depth ${current.depth}\n- Same thread (vertical progression)\n\n### Coming next\nA natural follow-up topic building on the previous block.`,
         media: [],
         messages: [],
       }
@@ -513,14 +546,10 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
           </p>
         </div>
 
-        {/* Row 3: navigation buttons */}
+        {/* Row 3: thread navigation (▲ Prev / ▼ Next — vertical arrows for threads) */}
         <div style={{ display: "flex", alignItems: "center", gap: "4px", paddingLeft: "34px" }}>
-          <NavBtn label="← Root" onClick={navigateToRoot} disabled={activeBlock.depth === 0 && !activeBlock.parentId} />
-          <NavBtn label="↑ Parent" onClick={navigateToParent} disabled={!hasParent} />
-          <NavBtn label="↓ Child" onClick={navigateToFirstChild} disabled={!hasChild} />
-          <div style={{ width: "1px", height: "16px", background: COLORS.border, margin: "0 4px" }} />
-          <NavBtn label="◀ Prev" onClick={() => navigateThread("prev")} disabled={!threadNav.hasPrev} />
-          <NavBtn label="Next ▶" onClick={() => navigateThread("next")} disabled={!threadNav.hasNext} />
+          <NavBtn label="▲ Prev" onClick={() => navigateThread("prev")} disabled={!threadNav.hasPrev} />
+          <NavBtn label="▼ Next" onClick={() => navigateThread("next")} disabled={!threadNav.hasNext} />
           {threadNav.total > 1 && (
             <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginLeft: "6px" }}>
               {threadNav.idx + 1}/{threadNav.total} in thread
@@ -529,9 +558,16 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
         </div>
       </header>
 
-      {/* ══════════ Scrollable single-block body ══════════ */}
-      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
-        <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "28px 40px 20px", flex: 1 }}>
+      {/* ══════════ Content area with Parent (left) / Child (right) edge buttons ══════════ */}
+      <div style={{ flex: 1, display: "flex", overflow: "hidden", position: "relative" }}>
+        {/* LEFT edge — Parent */}
+        <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <EdgeNavBtn label="←" sublabel="Parent" onClick={navigateToParent} disabled={!hasParent} />
+        </div>
+
+        {/* Scrollable body — renders ALL thread siblings in a scrollable view */}
+        <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
+          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "28px 40px 20px", flex: 1 }}>
           {backendError && (
             <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
               <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
@@ -540,46 +576,123 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
             </div>
           )}
 
-          {/* ── Block header ── */}
-          <div style={{ marginBottom: "20px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
-              <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
-                Depth {activeBlock.depth}
-              </span>
-              <span style={{ fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 500, color: statusStyle.text, background: statusStyle.bg, padding: "3px 10px", borderRadius: "5px", textTransform: "capitalize" }}>
-                {activeBlock.status}
-              </span>
-              {activeBlock.messages.length > 0 && (
-                <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginLeft: "auto" }}>
-                  {activeBlock.messages.length} message{activeBlock.messages.length !== 1 ? "s" : ""}
-                </span>
-              )}
-            </div>
-            <h2 style={{ fontFamily: FONTS.sans, fontSize: "22px", fontWeight: 600, color: COLORS.textPrimary, margin: 0, lineHeight: 1.35 }}>
-              {activeBlock.title}
-            </h2>
-            {activeBlock.summary && (
-              <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: "8px 0 0", lineHeight: 1.55 }}>
-                {activeBlock.summary}
-              </p>
-            )}
-          </div>
+          {/* ── Render each thread block sequentially (scrollable thread) ── */}
+          {threadBlocks.map((block, idx) => {
+            const isActive = block.id === activeBlock.id
+            const blockStatus = STATUS_COLORS[block.status ?? "draft"]
+            const isLast = idx === threadBlocks.length - 1
+            const displayMsgs = isActive ? block.messages : block.messages.slice(-2)
 
-          {/* ── Block content (markdown-ish) ── */}
-          <div style={{ marginBottom: "24px" }}>
-            <Markdownish content={activeBlock.content} variant="view" />
-          </div>
+            return (
+              <div
+                key={block.id}
+                id={`thread-block-${block.id}`}
+                onClick={() => { if (!isActive) navigate(block.id) }}
+                style={{
+                  marginBottom: isLast ? 0 : "8px",
+                  paddingBottom: isLast ? 0 : "24px",
+                  borderBottom: isLast ? "none" : `1px dashed ${COLORS.border}`,
+                  cursor: isActive ? "default" : "pointer",
+                  opacity: isActive ? 1 : 0.65,
+                  transition: "opacity 0.2s",
+                }}
+                onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.opacity = "0.85" }}
+                onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.opacity = "0.65" }}
+              >
+                {/* ── Chat messages ON TOP (like OpenAI) ── */}
+                {displayMsgs.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
+                    {displayMsgs.map((msg) => {
+                      const isUser = msg.role === "user"
+                      const extracted = msg.role === "assistant"
+                        ? extractMediaFromText(msg.text, { idPrefix: msg.id })
+                        : { text: msg.text, media: [] }
 
-          {/* ── Media placeholders ── */}
-          {activeBlock.media && activeBlock.media.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "24px" }}>
-              {activeBlock.media.map((item) => (
-                <MediaPlaceholder key={item.id} item={item} />
-              ))}
-            </div>
-          )}
+                      if (isUser) {
+                        /* ── User message: right-aligned bubble ── */
+                        return (
+                          <div key={msg.id} style={{ display: "flex", justifyContent: "flex-end" }}>
+                            <div style={{
+                              maxWidth: "80%",
+                              background: "rgba(255,255,255,0.08)",
+                              borderRadius: "18px 18px 4px 18px",
+                              padding: "10px 16px",
+                            }}>
+                              <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
+                                <InlineRich text={extracted.text} variant="chat" />
+                              </p>
+                            </div>
+                          </div>
+                        )
+                      }
 
-          {/* ── Action bar ── */}
+                      /* ── Assistant message: left-aligned with avatar ── */
+                      return (
+                        <div key={msg.id} style={{ display: "flex", gap: "10px", alignItems: "flex-start" }}>
+                          <div style={{ width: "28px", height: "28px", borderRadius: "50%", background: COLORS.accentDim, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: "2px" }}>
+                            <span style={{ fontFamily: FONTS.mono, fontSize: "9px", fontWeight: 700, color: COLORS.accent }}>AI</span>
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            {extracted.text.trim().length > 0 && (
+                              <Markdownish content={extracted.text} variant="chat" />
+                            )}
+                            {extracted.media.length > 0 && (
+                              <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
+                                {extracted.media.map((item) => (
+                                  <MediaPlaceholder key={item.id} item={item} />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {/* ── Block header (below chat, like AI's structured response) ── */}
+                <div style={{ marginBottom: "16px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
+                    {threadBlocks.length > 1 && (
+                      <span style={{ fontFamily: FONTS.mono, fontSize: "10px", fontWeight: 600, color: isActive ? COLORS.accent : COLORS.textTertiary, background: isActive ? COLORS.accentDim : "rgba(255,255,255,0.04)", padding: "2px 8px", borderRadius: "4px" }}>
+                        {idx + 1}/{threadBlocks.length}
+                      </span>
+                    )}
+                    <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
+                      Depth {block.depth}
+                    </span>
+                    <span style={{ fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 500, color: blockStatus.text, background: blockStatus.bg, padding: "3px 10px", borderRadius: "5px", textTransform: "capitalize" }}>
+                      {block.status}
+                    </span>
+                  </div>
+                  <h2 style={{ fontFamily: FONTS.sans, fontSize: isActive ? "22px" : "18px", fontWeight: 600, color: COLORS.textPrimary, margin: 0, lineHeight: 1.35 }}>
+                    {block.title}
+                  </h2>
+                  {block.summary && (
+                    <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: "8px 0 0", lineHeight: 1.55 }}>
+                      {block.summary}
+                    </p>
+                  )}
+                </div>
+
+                {/* Block content */}
+                <div style={{ marginBottom: "16px" }}>
+                  <Markdownish content={block.content} variant="view" />
+                </div>
+
+                {/* Media */}
+                {block.media && block.media.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "16px" }}>
+                    {block.media.map((item) => (
+                      <MediaPlaceholder key={item.id} item={item} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+
+          {/* ── Action bar (below all thread blocks) ── */}
           <div style={{ display: "flex", gap: "8px", marginBottom: "24px", paddingTop: "12px", borderTop: `1px solid ${COLORS.border}` }}>
             <ActionBtn
               label="+ Sub Block"
@@ -589,7 +702,6 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
               onClick={() => {
                 setSubBlockFormOpen((p) => {
                   if (!p && lastUserQuestion) {
-                    /* Pre-fill with the last local chat question for a smooth demo */
                     setSubBlockInput(lastUserQuestion)
                   }
                   return !p
@@ -637,90 +749,24 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
             </div>
           )}
 
-          {/* ── Local chat messages ── */}
-          {activeBlock.messages.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "16px", marginBottom: "16px", paddingTop: "16px", borderTop: `1px solid ${COLORS.border}` }}>
-              <p style={{ fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 500, color: COLORS.textTertiary, textTransform: "uppercase", letterSpacing: "0.05em", margin: 0 }}>
-                Block Chat
-              </p>
-              {activeBlock.messages.map((msg) => (
-                <div key={msg.id} style={{ display: "flex", gap: "10px", alignItems: "flex-start" }}>
-                  {/* Avatar matching existing chat UI */}
-                  <div style={{ width: "28px", height: "28px", borderRadius: "50%", background: msg.role === "user" ? "rgba(255,255,255,0.08)" : COLORS.accentDim, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: "2px" }}>
-                    <span style={{ fontFamily: FONTS.mono, fontSize: "9px", fontWeight: 700, color: msg.role === "user" ? COLORS.textSecondary : COLORS.accent }}>
-                      {msg.role === "user" ? "U" : "AI"}
-                    </span>
-                  </div>
-                  {(() => {
-                    const extracted =
-                      msg.role === "assistant"
-                        ? extractMediaFromText(msg.text, { idPrefix: msg.id })
-                        : { text: msg.text, media: [] }
+          <div ref={chatEndRef} />
+          </div>
+        </div>
 
-                    return (
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        {extracted.text.trim().length > 0 && (
-                          msg.role === "assistant" ? (
-                            <Markdownish content={extracted.text} variant="chat" />
-                          ) : (
-                            <p
-                              style={{
-                                fontFamily: FONTS.sans,
-                                fontSize: "14px",
-                                color: msg.role === "user" ? COLORS.textPrimary : COLORS.textMuted,
-                                margin: 0,
-                                lineHeight: 1.6,
-                                whiteSpace: "pre-wrap",
-                              }}
-                            >
-                              <InlineRich text={extracted.text} variant="chat" />
-                            </p>
-                          )
-                        )}
-
-                        {msg.role === "assistant" && extracted.media.length > 0 && (
-                          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
-                            {extracted.media.map((item) => (
-                              <MediaPlaceholder key={item.id} item={item} />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })()}
-                </div>
-              ))}
-              <div ref={chatEndRef} />
-            </div>
-          )}
+        {/* RIGHT edge — Child */}
+        <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <EdgeNavBtn label="→" sublabel="Child" onClick={navigateToFirstChild} disabled={!hasChild} />
         </div>
       </div>
 
-      {/* ══════════ Bottom chat input (pinned) ══════════ */}
-      <div style={{ flexShrink: 0, padding: "12px 40px 16px", borderTop: `1px solid ${COLORS.border}` }}>
-        <div style={{ maxWidth: "720px", margin: "0 auto", display: "flex", gap: "8px", alignItems: "center" }}>
-          <input
-            type="text"
-            placeholder="Ask about this block…"
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") void handleSendMessage() }}
-            disabled={isSendingMessage || isMutating}
-            style={{ flex: 1, background: "rgba(255,255,255,0.03)", border: `1px solid ${COLORS.border}`, borderRadius: "10px", padding: "10px 14px", color: COLORS.textPrimary, fontSize: "14px", fontFamily: FONTS.sans, outline: "none", transition: "border-color 0.15s" }}
-            onFocus={(e) => (e.currentTarget.style.borderColor = "rgba(255,255,255,0.15)")}
-            onBlur={(e) => (e.currentTarget.style.borderColor = COLORS.border)}
-          />
-          <button
-            onClick={() => { void handleSendMessage() }}
-            disabled={!chatInput.trim() || isSendingMessage || isMutating}
-            style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: chatInput.trim() && !isSendingMessage && !isMutating ? COLORS.textPrimary : "rgba(255,255,255,0.04)", display: "flex", alignItems: "center", justifyContent: "center", cursor: chatInput.trim() && !isSendingMessage && !isMutating ? "pointer" : "default", transition: "all 0.15s", flexShrink: 0 }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={chatInput.trim() && !isSendingMessage && !isMutating ? "#000" : COLORS.textTertiary} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-              <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
-            </svg>
-          </button>
-        </div>
-      </div>
+      {/* ══════════ Bottom chat input (matches home page ChatInput exactly) ══════════ */}
+      <BlockChatInputBar
+        value={chatInput}
+        onChange={setChatInput}
+        onSend={() => { void handleSendMessage() }}
+        disabled={isSendingMessage || isMutating}
+        placeholder="Ask about this block…"
+      />
     </div>
   )
 }
@@ -782,6 +828,30 @@ function ActionBtn({
   )
 }
 
+/* ── Edge navigation button (Parent left / Child right) ── */
+function EdgeNavBtn({ label, sublabel, onClick, disabled }: { label: string; sublabel: string; onClick: () => void; disabled: boolean }) {
+  const [h, setH] = useState(false)
+  return (
+    <button
+      onClick={onClick} disabled={disabled}
+      onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)}
+      title={sublabel}
+      style={{
+        display: "flex", flexDirection: "column", alignItems: "center", gap: "2px",
+        background: disabled ? "transparent" : h ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.02)",
+        border: `1px solid ${disabled ? "transparent" : h ? COLORS.borderLight : COLORS.border}`,
+        borderRadius: "8px", padding: "10px 6px",
+        cursor: disabled ? "default" : "pointer",
+        opacity: disabled ? 0.2 : 1,
+        transition: `all 0.15s ${EASE_OUT}`, outline: "none",
+      }}
+    >
+      <span style={{ fontFamily: FONTS.sans, fontSize: "16px", color: h && !disabled ? COLORS.textPrimary : COLORS.textSecondary }}>{label}</span>
+      <span style={{ fontFamily: FONTS.sans, fontSize: "9px", color: COLORS.textTertiary, textTransform: "uppercase", letterSpacing: "0.04em" }}>{sublabel}</span>
+    </button>
+  )
+}
+
 function MapButton({ onClick }: { onClick: () => void }) {
   const [h, setH] = useState(false)
   return (
@@ -804,5 +874,185 @@ function MapButton({ onClick }: { onClick: () => void }) {
       </svg>
       Map
     </button>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════
+ *  BlockChatInputBar — Two-row input matching home page ChatInput.
+ *
+ *  Row 1: text input (16px, transparent, same font)
+ *  Row 2: left (attach + web-search), right (mic + send)
+ *
+ *  Exported so GuidedSessionView can reuse the same component.
+ * ═══════════════════════════════════════════════════════════ */
+
+const INPUT_ROW = 30 // matches ROW_HEIGHT from constants
+
+interface BlockChatInputBarProps {
+  value: string
+  onChange: (v: string) => void
+  onSend: () => void
+  disabled?: boolean
+  placeholder?: string
+}
+
+export function BlockChatInputBar({ value, onChange, onSend, disabled, placeholder }: BlockChatInputBarProps) {
+  const [focused, setFocused] = useState(false)
+  const [sendHover, setSendHover] = useState(false)
+  const [attachHover, setAttachHover] = useState(false)
+  const [globeHover, setGlobeHover] = useState(false)
+  const [micHover, setMicHover] = useState(false)
+  const [webSearch, setWebSearch] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  /* Speech recognition — append transcript to current value */
+  const onTranscript = useCallback(
+    (text: string) => onChange(value + text),
+    [value, onChange],
+  )
+  const mic = useSpeechRecognition(onTranscript)
+
+  const hasInput = value.length > 0
+  const lit = hasInput && sendHover
+
+  return (
+    <div style={{ flexShrink: 0, padding: "12px 40px 20px", display: "flex", justifyContent: "center" }}>
+      <div
+        style={{
+          width: "720px",
+          maxWidth: "85vw",
+          background: "rgba(255,255,255,0.04)",
+          border: `1px solid ${COLORS.borderMedium}`,
+          borderRadius: "24px",
+          boxSizing: "border-box",
+          display: "flex",
+          flexDirection: "column",
+          padding: "18px 24px",
+          gap: "12px",
+          transition: "border-color 0.3s, background 0.3s",
+          opacity: disabled ? 0.5 : 1,
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.borderColor = "rgba(255,255,255,0.2)"; e.currentTarget.style.background = "rgba(255,255,255,0.06)" }}
+        onMouseLeave={(e) => { if (!focused) { e.currentTarget.style.borderColor = COLORS.borderMedium; e.currentTarget.style.background = "rgba(255,255,255,0.04)" } }}
+      >
+        {/* Hidden file input */}
+        <input ref={fileRef} type="file" multiple style={{ display: "none" }} onChange={(e) => { if (e.target.files?.length) console.log("Attached:", Array.from(e.target.files).map((f) => f.name)); e.target.value = "" }} />
+
+        {/* Row 1: text input */}
+        <div style={{ position: "relative", height: `${INPUT_ROW}px`, minHeight: `${INPUT_ROW}px` }}>
+          <input
+            ref={inputRef}
+            type="text"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onSend() } }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            disabled={disabled}
+            placeholder={placeholder}
+            style={{
+              width: "100%",
+              background: "transparent",
+              border: "none",
+              outline: "none",
+              fontFamily: FONTS.sans,
+              fontSize: "16px",
+              fontWeight: 400,
+              color: COLORS.textPrimary,
+              lineHeight: `${INPUT_ROW}px`,
+              height: `${INPUT_ROW}px`,
+              padding: 0,
+              margin: 0,
+            }}
+          />
+        </div>
+
+        {/* Row 2: action buttons */}
+        <div
+          onMouseDown={(e) => e.preventDefault()}
+          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: `${INPUT_ROW}px`, flexShrink: 0 }}
+        >
+          {/* Left: Attach + Web search */}
+          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+            {/* Attach */}
+            <button
+              onClick={() => fileRef.current?.click()}
+              onMouseEnter={() => setAttachHover(true)}
+              onMouseLeave={() => setAttachHover(false)}
+              style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex" }}
+              aria-label="Attach file"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={attachHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
+            </button>
+            {/* Web search toggle */}
+            <button
+              onClick={() => setWebSearch((p) => !p)}
+              onMouseEnter={() => setGlobeHover(true)}
+              onMouseLeave={() => setGlobeHover(false)}
+              style={{
+                width: "30px", height: "30px", borderRadius: "25px",
+                background: webSearch ? "rgba(255,255,255,0.7)" : "transparent",
+                border: webSearch ? "1px solid #FFFFFF" : "1px solid transparent",
+                padding: 0, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
+                transition: "background 0.2s, border 0.2s",
+              }}
+              aria-label="Toggle web search"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={webSearch ? "#000" : globeHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+                <circle cx="12" cy="12" r="10" /><line x1="2" y1="12" x2="22" y2="12" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+              </svg>
+            </button>
+          </div>
+
+          {/* Right: Mic + Send */}
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            {/* Mic — wired to useSpeechRecognition */}
+            <button
+              onClick={mic.toggle}
+              onMouseEnter={() => setMicHover(true)}
+              onMouseLeave={() => setMicHover(false)}
+              style={{
+                background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex",
+                filter: mic.active ? `drop-shadow(0 0 6px ${COLORS.accent})` : "none",
+                transition: "filter 0.2s",
+              }}
+              aria-label={mic.active ? "Stop recording" : "Start voice input"}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={mic.active ? COLORS.accent : micHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+                <rect x="9" y="1" width="6" height="12" rx="3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" />
+              </svg>
+            </button>
+            {/* Send */}
+            <button
+              onClick={onSend}
+              onMouseEnter={() => setSendHover(true)}
+              onMouseLeave={() => setSendHover(false)}
+              disabled={!hasInput || disabled}
+              style={{
+                width: "32px", height: "32px", borderRadius: "50%",
+                background: "rgba(255,255,255,0.7)",
+                border: "none", outline: "none", padding: 0,
+                display: "flex", alignItems: "center", justifyContent: "center",
+                cursor: hasInput && !disabled ? "pointer" : "default",
+                opacity: hasInput && !disabled ? 1 : 0.25,
+                boxShadow: lit
+                  ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
+                  : hasInput
+                  ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
+                  : "none",
+                transition: "opacity 0.2s, box-shadow 0.2s",
+                flexShrink: 0,
+              }}
+              aria-label="Send message"
+            >
+              <img src={lit ? "/assets/send_white.svg" : "/assets/send_black.svg"} alt="" width={12} height={16} style={{ display: "block", transition: "opacity 0.2s" }} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }
