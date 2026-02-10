@@ -371,6 +371,7 @@ def run_agent_with_session(
     max_turns=5,
     verbose=True,
     extra_system_message=None,
+    persist_block=True,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -381,6 +382,9 @@ def run_agent_with_session(
         model: Model to use (defaults to OPENAI_MODEL env var)
         max_turns: Maximum conversation turns (to prevent infinite loops)
         verbose: Print intermediate steps
+        extra_system_message: Optional non-persistent system instruction for this run only
+        persist_block: When True, append the generated Block to session.blocks. When False, the
+            caller is responsible for attaching/persisting the returned Block (e.g. as a subblock).
     
     Returns:
         Block object containing the response
@@ -430,7 +434,8 @@ def run_agent_with_session(
                 print(f"Error: {e}")
             response_block.content = f"Error: {e}"
             response_block.metadata["error"] = str(e)
-            session.add_block(response_block)
+            if persist_block:
+                session.add_block(response_block)
             return response_block
         
         content = response.get("content")
@@ -446,7 +451,8 @@ def run_agent_with_session(
         if not tool_calls:
             response_block.content = content or ""
             session.add_assistant_message(content)
-            session.add_block(response_block)
+            if persist_block:
+                session.add_block(response_block)
             return response_block
         
         # Add assistant message with tool calls
@@ -514,7 +520,8 @@ def run_agent_with_session(
     
     response_block.content = "Max turns reached without final response"
     response_block.metadata["max_turns_reached"] = True
-    session.add_block(response_block)
+    if persist_block:
+        session.add_block(response_block)
     return response_block
 
 

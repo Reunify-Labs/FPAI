@@ -512,6 +512,9 @@ def process_async_job(event):
             model=model,
             verbose=True,
             extra_system_message=extra_system_message,
+            # When drilling down, the new block should live only under the parent (tree),
+            # not duplicated as a new root-level block.
+            persist_block=not bool(parent_block_id),
         )
         
         # Handle subblock attachment after agent response
@@ -520,6 +523,10 @@ def process_async_job(event):
             parent_block = find_block_by_id(session.blocks, parent_block_id)
             if parent_block:
                 parent_block.add_subblock(block)
+            else:
+                # Defensive fallback: if the parent cannot be found, keep the block visible
+                # by adding it at the root rather than dropping it.
+                session.add_block(block)
         
         # Save Session
         session_store.save(session)
