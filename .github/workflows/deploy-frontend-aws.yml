@@ -376,7 +376,6 @@ jobs:
             >/dev/null
 
       - name: Ensure CloudFront config (root object + optional custom domain)
-        id: cloudfront_config
         run: |
           set -euo pipefail
 
@@ -455,7 +454,6 @@ jobs:
 
           if [ "$NEED_UPDATE" -eq 0 ]; then
             echo "No CloudFront config updates required"
-            echo "updated=0" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -466,11 +464,6 @@ jobs:
             >/dev/null
 
           echo "CloudFront distribution update submitted"
-          echo "updated=1" >> "$GITHUB_OUTPUT"
-
-      - name: Wait for CloudFront deployment (if config changed)
-        if: steps.cloudfront_config.outputs.updated == '1'
-        run: aws cloudfront wait distribution-deployed --id "$CLOUDFRONT_DISTRIBUTION_ID"
 
       - name: Invalidate CloudFront cache
         run: |
