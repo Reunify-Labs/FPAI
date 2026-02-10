@@ -39,8 +39,7 @@ const arOneSans = AR_One_Sans({
 
 /* metadataBase resolves relative image paths to absolute URLs.
    Update this to your production domain when deployed. */
-const RAW_SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://dn8xgw7mpxgwe.cloudfront.net"
-const BASE_URL = /^https?:\/\//i.test(RAW_SITE_URL) ? RAW_SITE_URL : `https://${RAW_SITE_URL}`
+const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://dn8xgw7mpxgwe.cloudfront.net";
 
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),
