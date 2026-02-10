@@ -1,13 +1,12 @@
 "use client"
 
 import React, { useState, useCallback, useRef, useEffect } from "react"
-import type { Session } from "@/types/block"
-import { SessionView } from "./SessionView"
+import { useChat } from "@/context/ChatContext"
+import type { Conversation } from "@/types/chat"
 import { COLORS, FONTS } from "@/lib/constants"
-import { fetchBackendSession, startBackendSession } from "@/lib/api"
-import { toUiSession } from "@/lib/blockSession"
+import { startBackendSession } from "@/lib/api"
 
-type DemoStep = "idle" | "generatingBlock" | "blockActive"
+type DemoStep = "idle" | "generatingBlock"
 
 /* Pre-block transcript message — simple chat bubble data */
 interface TranscriptMsg {
@@ -47,11 +46,10 @@ export function buildSubBlockContent(concept: string, parentTitle: string, depth
 }
 
 export function GuidedSessionView() {
+  const { dispatch } = useChat()
   const [step, setStep] = useState<DemoStep>("idle")
   const [transcript, setTranscript] = useState<TranscriptMsg[]>([])
   const [inputValue, setInputValue] = useState("")
-  const [session, setSession] = useState<Session | null>(null)
-  const [backendSessionId, setBackendSessionId] = useState<string | null>(null)
   const [backendError, setBackendError] = useState<string | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -89,19 +87,22 @@ export function GuidedSessionView() {
       const run = await startBackendSession({
         question: text,
       })
-      const backend = await fetchBackendSession(run.sessionId)
-      const mapped = toUiSession(backend, {
-        activeBlockId: run.blockId,
-        questionFallback: text,
-      })
-
-      if (!mapped.blocks.length) {
-        throw new Error("Backend returned an empty session.")
+      const now = new Date().toISOString()
+      const conv: Conversation = {
+        id: run.sessionId,
+        kind: "block",
+        backendSessionId: run.sessionId,
+        title: text.length > 78 ? `${text.slice(0, 78).trimEnd()}...` : text,
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
       }
 
-      setSession(mapped)
-      setBackendSessionId(run.sessionId)
-      setStep("blockActive")
+      dispatch({
+        type: "UPSERT_CONVERSATION",
+        conversation: conv,
+        makeActiveView: `block-${run.sessionId}`,
+      })
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error"
       setBackendError(message)
@@ -116,7 +117,7 @@ export function GuidedSessionView() {
         },
       ])
     }
-  }, [inputValue, step])
+  }, [inputValue, step, dispatch])
 
   /* ════════════ Input handler ════════════ */
   const handleKeyDown = useCallback(
@@ -129,14 +130,6 @@ export function GuidedSessionView() {
   const handleSend = useCallback(() => {
     void handleSubmit()
   }, [handleSubmit])
-
-  /* ════════════════════════════════════════════
-   *  Once the Main Block is generated, hand off
-   *  to SessionView for the full block experience.
-   * ════════════════════════════════════════════ */
-  if (step === "blockActive" && session) {
-    return <SessionView initialSession={session} backendSessionId={backendSessionId ?? undefined} />
-  }
 
   /* ════════════ Pre-block guided chat UI ════════════ */
   const isInputDisabled = step === "generatingBlock"

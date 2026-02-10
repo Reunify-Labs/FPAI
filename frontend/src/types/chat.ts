@@ -25,6 +25,8 @@ export interface Message {
 /** A conversation (block) — contains an ordered list of messages */
 export interface Conversation {
   id: string
+  /** Whether this conversation is a classic chat thread or a block-session tree */
+  kind?: "chat" | "block"
   /** Backend session id returned by /chat */
   backendSessionId?: string
   title: string
@@ -36,7 +38,7 @@ export interface Conversation {
 }
 
 /** Top-level sidebar view identifiers */
-export type SidebarView = "new" | "blocks" | "feedback" | string // string for "chat-{id}"
+export type SidebarView = "new" | "blocks" | "feedback" | string // string for "chat-{id}" or "block-{sessionId}"
 
 /** Chat-level feature toggles per input */
 export interface InputFeatures {
@@ -54,6 +56,7 @@ export type ChatAction =
   | { type: "OPEN_SEARCH" }
   | { type: "CLOSE_SEARCH" }
   | { type: "ADD_CONVERSATION"; conversation: Conversation }
+  | { type: "UPSERT_CONVERSATION"; conversation: Conversation; makeActiveView?: SidebarView }
   | { type: "DELETE_CONVERSATION"; id: string }
   | { type: "RENAME_CONVERSATION"; id: string; title: string }
   | { type: "SET_CONVERSATION_SESSION_ID"; id: string; sessionId: string }

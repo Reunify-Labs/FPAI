@@ -10,6 +10,9 @@ import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { CLAWDBOT_SESSION } from "@/data/clawdbot-session"
 import { COLORS, FONTS } from "@/lib/constants"
+import { fetchBackendSession } from "@/lib/api"
+import { toUiSession } from "@/lib/blockSession"
+import type { Session } from "@/types/block"
 
 /* ——— Lazy-loaded modals — only pulled in when opened ——— */
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal"))
@@ -55,6 +58,8 @@ function BlocksView() {
         <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
           {conversations.map((c) => {
             const isDemo = c.id === DEMO_SESSION_ID
+            const isBlockSession = c.kind === "block"
+            const blockSessionId = c.backendSessionId || c.id
             return (
               <BlockRow
                 key={c.id}
@@ -62,9 +67,15 @@ function BlocksView() {
                 title={c.title}
                 updatedAt={c.updatedAt}
                 /* Demo shows block-specific meta instead of message count */
-                subtitle={isDemo ? "5 blocks · 3 depths" : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`}
-                isBlockSession={isDemo}
-                onSelect={() => setActiveView(isDemo ? "block-session-demo" : `chat-${c.id}`)}
+                subtitle={
+                  isDemo
+                    ? "5 blocks · 3 depths"
+                    : isBlockSession
+                    ? "Block session"
+                    : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`
+                }
+                isBlockSession={isDemo || isBlockSession}
+                onSelect={() => setActiveView(isDemo ? "block-session-demo" : isBlockSession ? `block-${blockSessionId}` : `chat-${c.id}`)}
                 onRename={(title) => renameConversation(c.id, title)}
                 onDelete={() => deleteConversation(c.id)}
               />
@@ -273,6 +284,69 @@ function ChatSessionView({ chatId }: { chatId: string }) {
   )
 }
 
+function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
+  const { state } = useChat()
+  const conversation = useMemo(
+    () => state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId),
+    [state.conversations, sessionId],
+  )
+
+  const [session, setSession] = useState<Session | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+
+    void (async () => {
+      setSession(null)
+      setError(null)
+
+      try {
+        const backend = await fetchBackendSession(sessionId)
+        if (cancelled) return
+        setSession(
+          toUiSession(backend, {
+            questionFallback: conversation?.title,
+          }),
+        )
+      } catch (e) {
+        if (cancelled) return
+        const message = e instanceof Error ? e.message : "Unknown error"
+        setError(message)
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [sessionId, conversation?.title])
+
+  if (error) {
+    return (
+      <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%" }}>
+        <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 8px" }}>
+          Failed to load session
+        </h2>
+        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.danger, lineHeight: 1.6 }}>
+          {error}
+        </p>
+      </div>
+    )
+  }
+
+  if (!session) {
+    return (
+      <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%" }}>
+        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary }}>
+          Loading session...
+        </p>
+      </div>
+    )
+  }
+
+  return <SessionView initialSession={session} backendSessionId={sessionId} />
+}
+
 /* ═══════════ Content router ═══════════ */
 
 function AppContent() {
@@ -301,6 +375,7 @@ function AppContent() {
     if (activeView === "feedback") return <FeedbackView />
     /* Block session view — loads the Clawdbot demo session */
     if (activeView === "block-session-demo") return <SessionView initialSession={CLAWDBOT_SESSION} />
+    if (activeView.startsWith("block-")) return <BackendBlockSessionView sessionId={activeView.replace("block-", "")} />
     if (activeView.startsWith("chat-")) return <ChatSessionView chatId={activeView.replace("chat-", "")} />
     return <GuidedSessionView key={resetKey} />
   }, [activeView, resetKey])

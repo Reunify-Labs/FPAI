@@ -28,7 +28,7 @@ import { requestAssistantReply } from "@/lib/api"
 /* Demo block session appears in both the Blocks list and Sidebar recents.
    Its special ID "demo-clawdbot" is used to route to the block-session-demo view. */
 const MOCK_RECENTS: Conversation[] = [
-  { id: "demo-clawdbot", title: "How does Clawdbot work?", createdAt: "2026-02-08T10:00:00Z", updatedAt: "2026-02-08T10:00:00Z", messages: [] },
+  { id: "demo-clawdbot", kind: "block", title: "How does Clawdbot work?", createdAt: "2026-02-08T10:00:00Z", updatedAt: "2026-02-08T10:00:00Z", messages: [] },
 ]
 const initialState: ChatState = {
   conversations: MOCK_RECENTS,
@@ -71,9 +71,18 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         activeView: `chat-${action.conversation.id}`,
       }
 
+    case "UPSERT_CONVERSATION": {
+      const filtered = state.conversations.filter((c) => c.id !== action.conversation.id)
+      return {
+        ...state,
+        conversations: [action.conversation, ...filtered],
+        activeView: action.makeActiveView ?? state.activeView,
+      }
+    }
+
     case "DELETE_CONVERSATION": {
       const filtered = state.conversations.filter((c) => c.id !== action.id)
-      const wasActive = state.activeView === `chat-${action.id}`
+      const wasActive = state.activeView === `chat-${action.id}` || state.activeView === `block-${action.id}`
       return {
         ...state,
         conversations: filtered,
@@ -187,6 +196,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     (title: string): Conversation => {
       const conv: Conversation = {
         id: generateId(),
+        kind: "chat",
         title,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),

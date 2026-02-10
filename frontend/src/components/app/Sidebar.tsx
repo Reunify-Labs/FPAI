@@ -321,7 +321,9 @@ export const Sidebar = memo(function Sidebar() {
             {conversations.map((c) => {
               /* Demo block session routes to block-session-demo; others to chat-{id} */
               const isDemo = c.id === "demo-clawdbot"
-              const viewKey = isDemo ? "block-session-demo" : `chat-${c.id}`
+              const isBlock = c.kind === "block"
+              const blockSessionId = c.backendSessionId || c.id
+              const viewKey = isDemo ? "block-session-demo" : isBlock ? `block-${blockSessionId}` : `chat-${c.id}`
               return (
                 <RecentItem
                   key={c.id}
