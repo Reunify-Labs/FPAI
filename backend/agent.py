@@ -236,7 +236,7 @@ def run_agent(
                 model=model,
                 tools=TOOLS,
                 tool_choice="auto",
-                max_tokens=4096,
+                max_tokens=16192,
                 timeout=120,
             )
         except LLMError as e:
@@ -342,7 +342,7 @@ def run_agent_with_session(
                 model=model,
                 tools=TOOLS,
                 tool_choice="auto",
-                max_tokens=4096,
+                max_tokens=16192,
                 timeout=120,
             )
         except LLMError as e:

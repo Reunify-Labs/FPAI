@@ -82,7 +82,7 @@ def openai_chat(
     messages,
     model="gpt-5.2",
     temperature=0.7,
-    max_tokens=4096,
+    max_tokens=16192,
     timeout=30,
     api_key=None,
     base_url=None,
