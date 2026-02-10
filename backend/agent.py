@@ -213,7 +213,7 @@ def run_agent(
     Returns:
         The final response from the agent
     """
-    model = model or os.getenv("OPENAI_MODEL", "meta/llama-3.1-8b-instruct")
+    model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
     
     system_message = system_message or (
         "You are a helpful assistant that can search for images on Wikipedia. "
@@ -236,7 +236,7 @@ def run_agent(
                 model=model,
                 tools=TOOLS,
                 tool_choice="auto",
-                max_tokens=1024,
+                max_tokens=4096,
                 timeout=120,
             )
         except LLMError as e:
@@ -315,7 +315,7 @@ def run_agent_with_session(
     """
     from models import Block
     
-    model = model or os.getenv("OPENAI_MODEL", "meta/llama-3.1-8b-instruct")
+    model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
     
     # Add user message to session
     session.add_user_message(user_message)
@@ -342,7 +342,7 @@ def run_agent_with_session(
                 model=model,
                 tools=TOOLS,
                 tool_choice="auto",
-                max_tokens=1024,
+                max_tokens=4096,
                 timeout=120,
             )
         except LLMError as e:
