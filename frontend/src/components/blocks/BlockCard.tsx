@@ -4,6 +4,7 @@ import React, { useState, useCallback, useRef, useEffect } from "react"
 import type { Block } from "@/types/block"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
+import { Markdownish } from "@/components/ui/RichText"
 
 /* ═══════════════════════════════════════════════════════════
  *  BlockCard — renders a single Block in the tree.
@@ -283,7 +284,7 @@ export const BlockCard = React.memo(function BlockCard({
           overflowY: "auto",
         }}
       >
-        <BlockContent content={block.content} />
+        <Markdownish content={block.content} variant="card" />
       </div>
 
       {/* ════════════ Media ════════════ */}
@@ -622,168 +623,5 @@ function MiniNavBtn({
     >
       {label}
     </button>
-  )
-}
-
-/* ═══════════════════════════════════════════════════════════
- *  BlockContent — simple markdown-ish renderer
- *  Handles: ##/### headings, bullet lists, tables, paragraphs
- * ═══════════════════════════════════════════════════════════ */
-function BlockContent({ content }: { content: string }) {
-  const lines = content.split("\n")
-  const elements: React.ReactNode[] = []
-  let tableRows: string[][] = []
-  let inTable = false
-
-  const flushTable = () => {
-    if (tableRows.length < 2) return
-    const headers = tableRows[0]
-    const body = tableRows.slice(2)
-    elements.push(
-      <div key={`table-${elements.length}`} style={{ overflowX: "auto", margin: "8px 0" }}>
-        <table
-          style={{
-            width: "100%",
-            borderCollapse: "collapse",
-            fontFamily: FONTS.sans,
-            fontSize: "11px",
-          }}
-        >
-          <thead>
-            <tr>
-              {headers.map((h, i) => (
-                <th
-                  key={i}
-                  style={{
-                    textAlign: "left",
-                    padding: "4px 8px",
-                    borderBottom: `1px solid ${COLORS.borderLight}`,
-                    color: COLORS.textSecondary,
-                    fontWeight: 600,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {h.trim()}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {body.map((row, ri) => (
-              <tr key={ri}>
-                {row.map((cell, ci) => (
-                  <td
-                    key={ci}
-                    style={{
-                      padding: "4px 8px",
-                      borderBottom: `1px solid ${COLORS.border}`,
-                      color: COLORS.textMuted,
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {cell.trim()}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>,
-    )
-    tableRows = []
-    inTable = false
-  }
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-
-    if (line.includes("|") && line.trim().startsWith("|")) {
-      const cells = line.split("|").filter((c) => c.trim() !== "")
-      if (!inTable) inTable = true
-      tableRows.push(cells)
-      continue
-    } else if (inTable) {
-      flushTable()
-    }
-
-    if (line.trim() === "") continue
-
-    if (line.startsWith("## ")) {
-      elements.push(
-        <h4
-          key={i}
-          style={{ fontFamily: FONTS.sans, fontSize: "13px", fontWeight: 600, color: COLORS.textPrimary, margin: "12px 0 4px" }}
-        >
-          {line.replace("## ", "")}
-        </h4>,
-      )
-      continue
-    }
-
-    if (line.startsWith("### ")) {
-      elements.push(
-        <h5
-          key={i}
-          style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600, color: COLORS.textSecondary, margin: "10px 0 3px" }}
-        >
-          {line.replace("### ", "")}
-        </h5>,
-      )
-      continue
-    }
-
-    if (line.trimStart().startsWith("- ")) {
-      const text = line.trimStart().replace(/^- /, "")
-      elements.push(
-        <div key={i} style={{ display: "flex", gap: "6px", margin: "2px 0", paddingLeft: "4px" }}>
-          <span style={{ color: COLORS.textTertiary, fontSize: "11px", lineHeight: "18px", flexShrink: 0 }}>•</span>
-          <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textMuted, lineHeight: "18px" }}>
-            <InlineMarkdown text={text} />
-          </span>
-        </div>,
-      )
-      continue
-    }
-
-    elements.push(
-      <p key={i} style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textMuted, margin: "4px 0", lineHeight: 1.65 }}>
-        <InlineMarkdown text={line} />
-      </p>,
-    )
-  }
-
-  if (inTable) flushTable()
-  return <>{elements}</>
-}
-
-/* ——— Inline: **bold**, `code` ——— */
-function InlineMarkdown({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/)
-  return (
-    <>
-      {parts.map((part, i) => {
-        if (part.startsWith("**") && part.endsWith("**")) {
-          return <strong key={i} style={{ fontWeight: 600, color: COLORS.textSecondary }}>{part.slice(2, -2)}</strong>
-        }
-        if (part.startsWith("`") && part.endsWith("`")) {
-          return (
-            <code
-              key={i}
-              style={{
-                fontFamily: "monospace",
-                fontSize: "11px",
-                background: "rgba(255,255,255,0.06)",
-                padding: "1px 4px",
-                borderRadius: "3px",
-                color: COLORS.textSecondary,
-              }}
-            >
-              {part.slice(1, -1)}
-            </code>
-          )
-        }
-        return <span key={i}>{part}</span>
-      })}
-    </>
   )
 }

@@ -4,6 +4,7 @@ import { memo, useRef, useEffect } from "react"
 import type { Message } from "@/types/chat"
 import { COLORS, FONTS } from "@/lib/constants"
 import { UserIcon } from "./Icons"
+import { InlineRich } from "@/components/ui/RichText"
 
 /* ═══════════════════════════════════════════════════════════
  *  MessageBubble — renders a single message.
@@ -68,7 +69,7 @@ const MessageBubble = memo(
               wordBreak: "break-word",
             }}
           >
-            {message.content || (isStreaming ? "" : "Thinking...")}
+            <InlineRich text={message.content || (isStreaming ? "" : "Thinking...")} variant="chat" />
             {/* Streaming cursor */}
             {isStreaming && (
               <span

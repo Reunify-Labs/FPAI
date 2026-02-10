@@ -8,6 +8,7 @@ import { buildSubBlockContent } from "./GuidedSessionView"
 import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
 import { continueBackendSession, fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
+import { InlineRich, Markdownish } from "@/components/ui/RichText"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -565,7 +566,7 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
 
           {/* ── Block content (markdown-ish) ── */}
           <div style={{ marginBottom: "24px" }}>
-            <BlockContent content={activeBlock.content} />
+            <Markdownish content={activeBlock.content} variant="view" />
           </div>
 
           {/* ── Media placeholders ── */}
@@ -650,7 +651,9 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
                     </span>
                   </div>
                   <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: msg.role === "user" ? COLORS.textPrimary : COLORS.textMuted, margin: 0, lineHeight: 1.6, flex: 1 }}>
-                    {msg.text}
+                    <span style={{ whiteSpace: "pre-wrap" }}>
+                      <InlineRich text={msg.text} variant="chat" />
+                    </span>
                   </p>
                 </div>
               ))}
@@ -769,74 +772,4 @@ function MapButton({ onClick }: { onClick: () => void }) {
       Map
     </button>
   )
-}
-
-/* ═══════════════════════════════════════════════════════════
- *  BlockContent — renders block markdown-ish content.
- *  Handles: ## / ### headings, bullet lists, tables, paragraphs,
- *  **bold**, `code`. Consistent with the existing chat typography.
- * ═══════════════════════════════════════════════════════════ */
-
-function BlockContent({ content }: { content: string }) {
-  const lines = content.split("\n")
-  const elements: React.ReactNode[] = []
-  let tableRows: string[][] = []
-  let inTable = false
-
-  const flushTable = () => {
-    if (tableRows.length < 2) return
-    const headers = tableRows[0]
-    const body = tableRows.slice(2)
-    elements.push(
-      <div key={`tbl-${elements.length}`} style={{ overflowX: "auto", margin: "10px 0" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: FONTS.sans, fontSize: "13px" }}>
-          <thead>
-            <tr>{headers.map((h, i) => <th key={i} style={{ textAlign: "left", padding: "6px 10px", borderBottom: `1px solid ${COLORS.borderLight}`, color: COLORS.textSecondary, fontWeight: 600 }}>{h.trim()}</th>)}</tr>
-          </thead>
-          <tbody>
-            {body.map((row, ri) => <tr key={ri}>{row.map((c, ci) => <td key={ci} style={{ padding: "5px 10px", borderBottom: `1px solid ${COLORS.border}`, color: COLORS.textMuted }}>{c.trim()}</td>)}</tr>)}
-          </tbody>
-        </table>
-      </div>,
-    )
-    tableRows = []; inTable = false
-  }
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (line.includes("|") && line.trim().startsWith("|")) {
-      tableRows.push(line.split("|").filter((c) => c.trim() !== ""))
-      if (!inTable) inTable = true
-      continue
-    } else if (inTable) flushTable()
-    if (line.trim() === "") continue
-    if (line.startsWith("## ")) {
-      elements.push(<h3 key={i} style={{ fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600, color: COLORS.textPrimary, margin: "18px 0 6px" }}>{line.replace("## ", "")}</h3>)
-      continue
-    }
-    if (line.startsWith("### ")) {
-      elements.push(<h4 key={i} style={{ fontFamily: FONTS.sans, fontSize: "14px", fontWeight: 600, color: COLORS.textSecondary, margin: "14px 0 4px" }}>{line.replace("### ", "")}</h4>)
-      continue
-    }
-    if (line.trimStart().startsWith("- ")) {
-      elements.push(
-        <div key={i} style={{ display: "flex", gap: "8px", margin: "3px 0", paddingLeft: "4px" }}>
-          <span style={{ color: COLORS.textTertiary, fontSize: "13px", lineHeight: "22px", flexShrink: 0 }}>•</span>
-          <span style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, lineHeight: "22px" }}><InlineMd text={line.trimStart().replace(/^- /, "")} /></span>
-        </div>,
-      )
-      continue
-    }
-    elements.push(<p key={i} style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: "5px 0", lineHeight: 1.7 }}><InlineMd text={line} /></p>)
-  }
-  if (inTable) flushTable()
-  return <>{elements}</>
-}
-
-function InlineMd({ text }: { text: string }) {
-  return <>{text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((p, i) => {
-    if (p.startsWith("**") && p.endsWith("**")) return <strong key={i} style={{ fontWeight: 600, color: COLORS.textSecondary }}>{p.slice(2, -2)}</strong>
-    if (p.startsWith("`") && p.endsWith("`")) return <code key={i} style={{ fontFamily: "monospace", fontSize: "12px", background: "rgba(255,255,255,0.06)", padding: "1px 5px", borderRadius: "3px", color: COLORS.textSecondary }}>{p.slice(1, -1)}</code>
-    return <span key={i}>{p}</span>
-  })}</>
 }

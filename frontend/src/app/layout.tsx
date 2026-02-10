@@ -3,6 +3,7 @@ import { Geist, Geist_Mono, Source_Sans_3, AR_One_Sans, Overpass_Mono } from "ne
 import { Navbar } from "@/components/layout/Navbar";
 import { PageIndicator } from "@/components/layout/PageIndicator";
 import { Footer } from "@/components/layout/Footer";
+import "katex/dist/katex.min.css";
 import "./globals.css";
 
 const geistSans = Geist({
