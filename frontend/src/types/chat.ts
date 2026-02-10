@@ -25,6 +25,8 @@ export interface Message {
 /** A conversation (block) — contains an ordered list of messages */
 export interface Conversation {
   id: string
+  /** Backend session id returned by /chat */
+  backendSessionId?: string
   title: string
   /** ISO timestamp of creation */
   createdAt: string
@@ -54,8 +56,10 @@ export type ChatAction =
   | { type: "ADD_CONVERSATION"; conversation: Conversation }
   | { type: "DELETE_CONVERSATION"; id: string }
   | { type: "RENAME_CONVERSATION"; id: string; title: string }
+  | { type: "SET_CONVERSATION_SESSION_ID"; id: string; sessionId: string }
   | { type: "ADD_MESSAGE"; conversationId: string; message: Message }
   | { type: "UPDATE_MESSAGE"; conversationId: string; messageId: string; content: string; streamStatus?: StreamStatus }
+  | { type: "SET_IS_SENDING"; isSending: boolean }
   | { type: "SET_INPUT_VALUE"; value: string }
   | { type: "SET_INPUT_FEATURES"; features: Partial<InputFeatures> }
 
@@ -69,4 +73,6 @@ export interface ChatState {
   /** Current input value — lifted so it persists across view switches */
   inputValue: string
   inputFeatures: InputFeatures
+  /** True while waiting for backend response */
+  isSending: boolean
 }

@@ -5,6 +5,7 @@ import {
   useContext,
   useReducer,
   useCallback,
+  useRef,
   type ReactNode,
   type Dispatch,
 } from "react"
@@ -13,11 +14,11 @@ import type {
   ChatAction,
   Conversation,
   Message,
-  StreamStatus,
   SidebarView,
   InputFeatures,
 } from "@/types/chat"
 import { generateId } from "@/lib/constants"
+import { requestAssistantReply } from "@/lib/api"
 
 /* ═══════════════════════════════════════════════════════════
  *  Chat Reducer — pure function, easy to test, no side effects.
@@ -29,7 +30,6 @@ import { generateId } from "@/lib/constants"
 const MOCK_RECENTS: Conversation[] = [
   { id: "demo-clawdbot", title: "How does Clawdbot work?", createdAt: "2026-02-08T10:00:00Z", updatedAt: "2026-02-08T10:00:00Z", messages: [] },
 ]
-
 const initialState: ChatState = {
   conversations: MOCK_RECENTS,
   activeView: "new",
@@ -38,6 +38,7 @@ const initialState: ChatState = {
   searchOpen: false,
   inputValue: "",
   inputFeatures: { webSearch: false },
+  isSending: false,
 }
 
 function chatReducer(state: ChatState, action: ChatAction): ChatState {
@@ -88,6 +89,14 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         ),
       }
 
+    case "SET_CONVERSATION_SESSION_ID":
+      return {
+        ...state,
+        conversations: state.conversations.map((c) =>
+          c.id === action.id ? { ...c, backendSessionId: action.sessionId } : c,
+        ),
+      }
+
     case "ADD_MESSAGE": {
       const now = new Date().toISOString()
       return {
@@ -117,6 +126,9 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         ),
       }
 
+    case "SET_IS_SENDING":
+      return { ...state, isSending: action.isSending }
+
     case "SET_INPUT_VALUE":
       return { ...state, inputValue: action.value }
 
@@ -143,7 +155,7 @@ interface ChatContextValue {
   addConversation: (title: string) => Conversation
   deleteConversation: (id: string) => void
   renameConversation: (id: string, title: string) => void
-  sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => void
+  sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => Promise<void>
   setInputValue: (value: string) => void
   setInputFeatures: (features: Partial<InputFeatures>) => void
 }
@@ -152,6 +164,7 @@ const ChatContext = createContext<ChatContextValue | null>(null)
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(chatReducer, initialState)
+  const sendingRef = useRef(false)
 
   const setActiveView = useCallback(
     (view: SidebarView) => {
@@ -196,28 +209,68 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const sendMessage = useCallback(
-    (conversationId: string, content: string, attachments?: Message["attachments"]) => {
-      const msg: Message = {
+    async (conversationId: string, content: string, attachments?: Message["attachments"]) => {
+      const trimmed = content.trim()
+      if (!trimmed || sendingRef.current) return
+
+      const existingConversation = state.conversations.find((c) => c.id === conversationId)
+      const userMessage: Message = {
         id: generateId(),
         role: "user",
-        content,
+        content: trimmed,
         createdAt: new Date().toISOString(),
         attachments,
       }
-      dispatch({ type: "ADD_MESSAGE", conversationId, message: msg })
-
-      /* TODO: Wire to backend — create assistant placeholder then stream tokens via
-         dispatch({ type: "UPDATE_MESSAGE", ... }) with streamStatus transitions. */
-      const assistantMsg: Message = {
-        id: generateId(),
+      const assistantMessageId = generateId()
+      const assistantPlaceholder: Message = {
+        id: assistantMessageId,
         role: "assistant",
         content: "",
         createdAt: new Date().toISOString(),
-        streamStatus: "idle",
+        streamStatus: "streaming",
       }
-      dispatch({ type: "ADD_MESSAGE", conversationId, message: assistantMsg })
+
+      sendingRef.current = true
+      dispatch({ type: "SET_IS_SENDING", isSending: true })
+      dispatch({ type: "ADD_MESSAGE", conversationId, message: userMessage })
+      dispatch({ type: "ADD_MESSAGE", conversationId, message: assistantPlaceholder })
+
+      try {
+        const reply = await requestAssistantReply({
+          question: trimmed,
+          sessionId: existingConversation?.backendSessionId,
+        })
+
+        if (reply.sessionId && reply.sessionId !== existingConversation?.backendSessionId) {
+          dispatch({
+            type: "SET_CONVERSATION_SESSION_ID",
+            id: conversationId,
+            sessionId: reply.sessionId,
+          })
+        }
+
+        dispatch({
+          type: "UPDATE_MESSAGE",
+          conversationId,
+          messageId: assistantMessageId,
+          content: reply.content,
+          streamStatus: "complete",
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown error"
+        dispatch({
+          type: "UPDATE_MESSAGE",
+          conversationId,
+          messageId: assistantMessageId,
+          content: `Backend error: ${message}`,
+          streamStatus: "error",
+        })
+      } finally {
+        sendingRef.current = false
+        dispatch({ type: "SET_IS_SENDING", isSending: false })
+      }
     },
-    [],
+    [state.conversations],
   )
 
   const setInputValue = useCallback(

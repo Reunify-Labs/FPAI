@@ -14,8 +14,8 @@ import { COLORS, FONTS, ROW_HEIGHT } from "@/lib/constants"
  * ═══════════════════════════════════════════════════════════ */
 
 const ChatInput = memo(function ChatInput() {
-  const { state, setInputValue, setInputFeatures } = useChat()
-  const { inputValue, inputFeatures } = state
+  const { state, setInputValue, setInputFeatures, addConversation, sendMessage } = useChat()
+  const { inputValue, inputFeatures, activeView, isSending } = state
 
   const [inputFocused, setInputFocused] = useState(false)
   const [attachHover, setAttachHover] = useState(false)
@@ -41,6 +41,33 @@ const ChatInput = memo(function ChatInput() {
 
   const hasInput = inputValue.length > 0
   const lit = hasInput && sendHover
+  const getConversationTitle = useCallback(
+    (text: string) => (text.length > 44 ? `${text.slice(0, 44).trimEnd()}...` : text),
+    [],
+  )
+
+  const handleSend = useCallback(async () => {
+    const content = inputValue.trim()
+    if (!content || isSending) return
+
+    let conversationId: string
+    if (activeView.startsWith("chat-")) {
+      conversationId = activeView.replace("chat-", "")
+    } else {
+      conversationId = addConversation(getConversationTitle(content)).id
+    }
+
+    setInputValue("")
+    await sendMessage(conversationId, content)
+  }, [
+    inputValue,
+    isSending,
+    activeView,
+    addConversation,
+    getConversationTitle,
+    setInputValue,
+    sendMessage,
+  ])
 
   return (
     <div
@@ -90,6 +117,12 @@ const ChatInput = memo(function ChatInput() {
           ref={textareaRef}
           value={inputValue}
           onChange={handleChange}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault()
+              void handleSend()
+            }
+          }}
           onFocus={() => setInputFocused(true)}
           onBlur={() => setInputFocused(false)}
           rows={1}
@@ -233,9 +266,10 @@ const ChatInput = memo(function ChatInput() {
 
           {/* Send */}
           <button
+            onClick={() => void handleSend()}
             onMouseEnter={() => setSendHover(true)}
             onMouseLeave={() => setSendHover(false)}
-            disabled={!hasInput}
+            disabled={!hasInput || isSending}
             style={{
               width: "32px",
               height: "32px",
@@ -247,8 +281,8 @@ const ChatInput = memo(function ChatInput() {
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              cursor: hasInput ? "pointer" : "default",
-              opacity: hasInput ? 1 : 0.25,
+              cursor: hasInput && !isSending ? "pointer" : "default",
+              opacity: hasInput && !isSending ? 1 : 0.25,
               boxShadow: lit
                 ? "0px 0px 0px 4px rgba(255, 255, 255, 0.5), inset 0px 0px 2px 4px #FFFFFF"
                 : hasInput
@@ -256,10 +290,10 @@ const ChatInput = memo(function ChatInput() {
                 : "none",
               transition: "opacity 0.2s, box-shadow 0.2s",
             }}
-            aria-label="Send message"
+            aria-label={isSending ? "Sending message" : "Send message"}
           >
             <img
-              src={lit ? "/assets/send_white.svg.svg" : "/assets/send_black.svg"}
+              src={lit ? "/assets/send_white.svg" : "/assets/send_black.svg"}
               alt=""
               width={12}
               height={16}

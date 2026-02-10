@@ -1,9 +1,11 @@
 "use client"
 
 import React, { useState, useCallback, useRef, useEffect } from "react"
-import type { Session, Block } from "@/types/block"
+import type { Session } from "@/types/block"
 import { SessionView } from "./SessionView"
-import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
+import { COLORS, FONTS } from "@/lib/constants"
+import { fetchBackendSession, startBackendSession } from "@/lib/api"
+import { toUiSession } from "@/lib/blockSession"
 
 /* ═══════════════════════════════════════════════════════════
  *  GuidedSessionView — Scripted interactive demo workflow.
@@ -45,50 +47,6 @@ function gid(prefix: string): string {
 }
 
 /* ═══════════════════════════════════════════════════════════
- *  Main Block content template.
- *  Builds a structured markdown overview from the user's topic.
- * ═══════════════════════════════════════════════════════════ */
-function buildMainBlockContent(topic: string, calibration: string): string {
-  /* Extract a short "noun form" from the topic for headings.
-     e.g. "How does Clawdbot work?" → "Clawdbot" */
-  const noun = topic
-    .replace(/^(how|what|why|when|where|can|does|do|is|are|will|should)\s+/i, "")
-    .replace(/\s*(work|function|operate|happen|exist)\??$/i, "")
-    .replace(/\?$/, "")
-    .trim() || topic.replace(/\?$/, "").trim()
-
-  return [
-    `## How ${noun} Works – High-Level Overview`,
-    "",
-    `This is your personalized Main Block for **"${topic}"**.`,
-    calibration
-      ? `Based on your background and goals, this overview is tailored to give you a solid first-principles understanding.`
-      : `This overview breaks the topic into its fundamental components so you can build understanding from the ground up.`,
-    "",
-    `### 1. Core Architecture`,
-    `Every system has a structural foundation. For ${noun}, this means understanding the key components, how they are organized, and why each one exists. We start here because structure determines behavior.`,
-    "",
-    `### 2. Operating Principles`,
-    `Once you see the structure, the next question is: *how does it actually work?* This section covers the fundamental mechanisms — the physics, logic, or rules that make ${noun} function.`,
-    "",
-    `### 3. Key Subsystems`,
-    `${noun} is not a monolith. It is made of interconnected subsystems, each responsible for a specific function. Understanding these parts individually is the first step to understanding the whole.`,
-    "",
-    `### 4. Integration and Control`,
-    `How do the subsystems communicate and coordinate? This section covers the control flow — the "brain" that ties everything together and makes ${noun} behave as a unified system.`,
-    "",
-    `### What you'll learn`,
-    `- The fundamental building blocks of ${noun}`,
-    `- How each subsystem works at a first-principles level`,
-    `- How the parts integrate into a working whole`,
-    `- Where to go deeper (create Sub Blocks for any section)`,
-    "",
-    `---`,
-    `*Base Main Block generated from your topic and follow-up answers. Click "+ Sub Block" on any section to dive deeper.*`,
-  ].join("\n")
-}
-
-/* ═══════════════════════════════════════════════════════════
  *  Sub-block content template.
  *  Used by SessionView when creating sub blocks.
  * ═══════════════════════════════════════════════════════════ */
@@ -115,10 +73,11 @@ export function buildSubBlockContent(concept: string, parentTitle: string, depth
 export function GuidedSessionView() {
   const [step, setStep] = useState<DemoStep>("idle")
   const [topic, setTopic] = useState("")
-  const [calibration, setCalibration] = useState("")
   const [transcript, setTranscript] = useState<TranscriptMsg[]>([])
   const [inputValue, setInputValue] = useState("")
   const [session, setSession] = useState<Session | null>(null)
+  const [backendSessionId, setBackendSessionId] = useState<string | null>(null)
+  const [backendError, setBackendError] = useState<string | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -142,6 +101,7 @@ export function GuidedSessionView() {
     const text = inputValue.trim()
     if (!text) return
 
+    setBackendError(null)
     setTopic(text)
     setInputValue("")
 
@@ -174,11 +134,11 @@ export function GuidedSessionView() {
   }, [inputValue])
 
   /* ════════════ Step 2: User answers follow-up questions ════════════ */
-  const handleFollowupSubmit = useCallback(() => {
+  const handleFollowupSubmit = useCallback(async () => {
     const text = inputValue.trim()
     if (!text) return
 
-    setCalibration(text)
+    setBackendError(null)
     setInputValue("")
 
     /* Add user's answer to transcript */
@@ -188,48 +148,44 @@ export function GuidedSessionView() {
     /* Transition: generating Main Block */
     setStep("generatingBlock")
 
-    /* System message */
-    setTimeout(() => {
-      const sysMsg: TranscriptMsg = {
-        id: gid("t"),
-        role: "system",
-        text: "Generating your Main Block…",
-      }
-      setTranscript((prev) => [...prev, sysMsg])
-    }, 300)
+    const sysMsg: TranscriptMsg = {
+      id: gid("t"),
+      role: "system",
+      text: "Generating your Main Block...",
+    }
+    setTranscript((prev) => [...prev, sysMsg])
 
-    /* After a short delay, create the Main Block and transition */
-    setTimeout(() => {
-      const mainBlockId = gid("block")
-      const threadId = gid("thread")
-
-      const mainBlock: Block = {
-        id: mainBlockId,
-        title: `${topic} – High-Level Overview`,
-        depth: 0,
-        parentId: null,
-        threadId,
-        status: "confirmed",
-        summary: `First-principles overview of "${topic}", tailored to your background and goals.`,
-        content: buildMainBlockContent(topic, text),
-        media: [
-          { id: gid("m"), type: "diagram", source: "", label: `${topic} — System Diagram` },
-          { id: gid("m"), type: "image", source: "", label: `${topic} — Key Components` },
-        ],
-        messages: [],
-      }
-
-      const newSession: Session = {
-        id: gid("session"),
+    try {
+      const run = await startBackendSession({
         question: topic,
-        createdAt: new Date().toISOString(),
-        blocks: [mainBlock],
-        activeBlockId: mainBlockId,
+        learnerContext: text,
+      })
+      const backend = await fetchBackendSession(run.sessionId)
+      const mapped = toUiSession(backend, {
+        activeBlockId: run.blockId,
+        questionFallback: topic,
+      })
+
+      if (!mapped.blocks.length) {
+        throw new Error("Backend returned an empty session.")
       }
 
-      setSession(newSession)
+      setSession(mapped)
+      setBackendSessionId(run.sessionId)
       setStep("blockActive")
-    }, 1200)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error"
+      setBackendError(message)
+      setStep("awaitFollowupAnswer")
+      setTranscript((prev) => [
+        ...prev,
+        {
+          id: gid("t"),
+          role: "assistant",
+          text: `I couldn't create the session from backend: ${message}\n\nPlease try again.`,
+        },
+      ])
+    }
   }, [inputValue, topic])
 
   /* ════════════ Input handler ════════════ */
@@ -237,14 +193,14 @@ export function GuidedSessionView() {
     (e: React.KeyboardEvent) => {
       if (e.key !== "Enter") return
       if (step === "idle") handleTopicSubmit()
-      else if (step === "awaitFollowupAnswer") handleFollowupSubmit()
+      else if (step === "awaitFollowupAnswer") void handleFollowupSubmit()
     },
     [step, handleTopicSubmit, handleFollowupSubmit],
   )
 
   const handleSend = useCallback(() => {
     if (step === "idle") handleTopicSubmit()
-    else if (step === "awaitFollowupAnswer") handleFollowupSubmit()
+    else if (step === "awaitFollowupAnswer") void handleFollowupSubmit()
   }, [step, handleTopicSubmit, handleFollowupSubmit])
 
   /* ════════════════════════════════════════════
@@ -252,7 +208,7 @@ export function GuidedSessionView() {
    *  to SessionView for the full block experience.
    * ════════════════════════════════════════════ */
   if (step === "blockActive" && session) {
-    return <SessionView initialSession={session} />
+    return <SessionView initialSession={session} backendSessionId={backendSessionId ?? undefined} />
   }
 
   /* ════════════ Pre-block guided chat UI ════════════ */
@@ -305,6 +261,11 @@ export function GuidedSessionView() {
 
       {/* ── Bottom input ── */}
       <div style={{ flexShrink: 0, padding: "12px 40px 16px", borderTop: `1px solid ${COLORS.border}` }}>
+        {backendError && (
+          <p style={{ maxWidth: "720px", margin: "0 auto 10px", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+            Backend error: {backendError}
+          </p>
+        )}
         <div style={{ maxWidth: "720px", margin: "0 auto", display: "flex", gap: "8px", alignItems: "center" }}>
           <input
             ref={inputRef}

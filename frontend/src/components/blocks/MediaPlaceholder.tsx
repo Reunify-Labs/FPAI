@@ -1,162 +1,214 @@
 "use client"
 
-import React, { useState } from "react"
+import React, { useMemo, useState } from "react"
 import type { MediaItem } from "@/types/block"
 import { COLORS, FONTS } from "@/lib/constants"
 
-/* ═══════════════════════════════════════════════════════════
- *  Media Placeholder Components
- *
- *  Since we have no real media assets yet, each type renders
- *  a styled placeholder card with an icon + label.
- *  These will later be replaced with real embeds/images.
- * ═══════════════════════════════════════════════════════════ */
+function toYouTubeEmbed(url: string): string | null {
+  try {
+    const parsed = new URL(url)
+    if (parsed.hostname.includes("youtu.be")) {
+      const id = parsed.pathname.replace("/", "").trim()
+      return id ? `https://www.youtube.com/embed/${id}` : null
+    }
+    if (parsed.hostname.includes("youtube.com")) {
+      const id = parsed.searchParams.get("v")?.trim()
+      return id ? `https://www.youtube.com/embed/${id}` : null
+    }
+  } catch {
+    return null
+  }
+  return null
+}
 
-/* ——— Shared placeholder shell ——— */
-function PlaceholderShell({
-  icon,
-  label,
+function isLikelyImageUrl(url: string): boolean {
+  return /\.(png|jpe?g|gif|webp|svg)(\?.*)?$/i.test(url)
+}
+
+function isLikelyVideoUrl(url: string): boolean {
+  return /\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(url)
+}
+
+function MediaShell({
   typeLabel,
+  label,
+  source,
+  children,
 }: {
-  icon: React.ReactNode
-  label?: string
   typeLabel: string
+  label?: string
+  source?: string
+  children: React.ReactNode
 }) {
-  const [hovered, setHovered] = useState(false)
-
   return (
     <div
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       style={{
-        display: "flex",
-        alignItems: "center",
-        gap: "10px",
-        padding: "12px 14px",
-        borderRadius: "10px",
-        background: hovered ? "rgba(255,255,255,0.04)" : "rgba(255,255,255,0.02)",
-        border: `1px solid ${hovered ? COLORS.borderLight : COLORS.border}`,
-        transition: "all 0.2s ease",
-        cursor: "default",
+        borderRadius: "12px",
+        background: "rgba(255,255,255,0.02)",
+        border: `1px solid ${COLORS.border}`,
+        overflow: "hidden",
       }}
     >
       <div
         style={{
-          width: "36px",
-          height: "36px",
-          borderRadius: "8px",
-          background: "rgba(255,255,255,0.04)",
           display: "flex",
           alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
+          gap: "8px",
+          padding: "10px 12px",
+          borderBottom: `1px solid ${COLORS.border}`,
+          background: "rgba(255,255,255,0.02)",
         }}
       >
-        {icon}
-      </div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <p
+        <span
           style={{
-            fontFamily: FONTS.sans,
-            fontSize: "12px",
-            fontWeight: 500,
-            color: COLORS.textTertiary,
-            margin: 0,
+            fontFamily: FONTS.mono,
+            fontSize: "10px",
             textTransform: "uppercase",
-            letterSpacing: "0.04em",
+            letterSpacing: "0.05em",
+            color: COLORS.textTertiary,
           }}
         >
           {typeLabel}
-        </p>
+        </span>
         {label && (
-          <p
+          <span
             style={{
               fontFamily: FONTS.sans,
-              fontSize: "13px",
+              fontSize: "12px",
               color: COLORS.textSecondary,
-              margin: "2px 0 0",
               overflow: "hidden",
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
             }}
           >
             {label}
-          </p>
+          </span>
+        )}
+        {source && (
+          <a
+            href={source}
+            target="_blank"
+            rel="noreferrer"
+            style={{
+              marginLeft: "auto",
+              fontFamily: FONTS.sans,
+              fontSize: "11px",
+              color: COLORS.accent,
+              textDecoration: "none",
+            }}
+          >
+            Open
+          </a>
         )}
       </div>
+      <div style={{ padding: "10px 12px" }}>{children}</div>
     </div>
   )
 }
 
-/* ——— Type-specific icons ——— */
-
-function ImageIcon() {
+function FallbackCard({ item }: { item: MediaItem }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.textTertiary} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-      <circle cx="8.5" cy="8.5" r="1.5" />
-      <polyline points="21 15 16 10 5 21" />
-    </svg>
+    <MediaShell typeLabel={item.type} label={item.label} source={item.source}>
+      <p
+        style={{
+          margin: 0,
+          fontFamily: FONTS.sans,
+          fontSize: "13px",
+          lineHeight: 1.6,
+          color: COLORS.textTertiary,
+        }}
+      >
+        Media source is unavailable.
+      </p>
+    </MediaShell>
   )
 }
 
-function VideoIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.textTertiary} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-      <polygon points="23 7 16 12 23 17 23 7" />
-      <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-    </svg>
-  )
-}
+export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: { item: MediaItem }) {
+  const [failed, setFailed] = useState(false)
+  const source = item.source?.trim() || ""
 
-function DiagramIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.textTertiary} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="7" height="7" />
-      <rect x="14" y="3" width="7" height="7" />
-      <rect x="14" y="14" width="7" height="7" />
-      <rect x="3" y="14" width="7" height="7" />
-    </svg>
-  )
-}
+  const embedUrl = useMemo(() => (source ? toYouTubeEmbed(source) : null), [source])
+  const shouldRenderImage =
+    !failed &&
+    !!source &&
+    (item.type === "image" || (item.type === "diagram" && isLikelyImageUrl(source)))
+  const shouldRenderVideo =
+    !failed &&
+    !!source &&
+    (item.type === "video" || item.type === "animation" || isLikelyVideoUrl(source))
 
-function AnimationIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.textTertiary} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-      <polygon points="5 3 19 12 5 21 5 3" />
-    </svg>
-  )
-}
+  if (!source) return <FallbackCard item={item} />
 
-const ICON_MAP: Record<string, React.FC> = {
-  image: ImageIcon,
-  video: VideoIcon,
-  diagram: DiagramIcon,
-  animation: AnimationIcon,
-}
+  if (shouldRenderImage) {
+    return (
+      <MediaShell typeLabel={item.type} label={item.label} source={source}>
+        <img
+          src={source}
+          alt={item.label || "Generated image"}
+          onError={() => setFailed(true)}
+          style={{
+            width: "100%",
+            maxHeight: "420px",
+            objectFit: "contain",
+            borderRadius: "8px",
+            background: "rgba(0,0,0,0.2)",
+          }}
+          loading="lazy"
+        />
+      </MediaShell>
+    )
+  }
 
-const LABEL_MAP: Record<string, string> = {
-  image: "Image",
-  video: "Video",
-  diagram: "Diagram",
-  animation: "Animation",
-}
+  if (embedUrl) {
+    return (
+      <MediaShell typeLabel={item.type} label={item.label} source={source}>
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            paddingTop: "56.25%",
+            borderRadius: "8px",
+            overflow: "hidden",
+            background: "rgba(0,0,0,0.2)",
+          }}
+        >
+          <iframe
+            src={embedUrl}
+            title={item.label || "Embedded video"}
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowFullScreen
+            style={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              border: "none",
+            }}
+          />
+        </div>
+      </MediaShell>
+    )
+  }
 
-/* ——— Exported component ——— */
+  if (shouldRenderVideo) {
+    return (
+      <MediaShell typeLabel={item.type} label={item.label} source={source}>
+        <video
+          src={source}
+          controls
+          preload="metadata"
+          onError={() => setFailed(true)}
+          style={{
+            width: "100%",
+            maxHeight: "420px",
+            borderRadius: "8px",
+            background: "rgba(0,0,0,0.3)",
+          }}
+        />
+      </MediaShell>
+    )
+  }
 
-export const MediaPlaceholder = React.memo(function MediaPlaceholder({
-  item,
-}: {
-  item: MediaItem
-}) {
-  const IconComponent = ICON_MAP[item.type] ?? ImageIcon
-  const typeLabel = LABEL_MAP[item.type] ?? "Media"
-
-  return (
-    <PlaceholderShell
-      icon={<IconComponent />}
-      label={item.label}
-      typeLabel={typeLabel}
-    />
-  )
+  return <FallbackCard item={item} />
 })

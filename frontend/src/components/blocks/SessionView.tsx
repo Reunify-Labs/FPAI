@@ -6,6 +6,8 @@ import { MediaPlaceholder } from "./MediaPlaceholder"
 import { BlockMap } from "./BlockMap"
 import { buildSubBlockContent } from "./GuidedSessionView"
 import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
+import { continueBackendSession, fetchBackendSession } from "@/lib/api"
+import { toUiSession } from "@/lib/blockSession"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -53,14 +55,30 @@ const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
 
 interface SessionViewProps {
   initialSession: Session
+  backendSessionId?: string
 }
 
-export function SessionView({ initialSession }: SessionViewProps) {
+function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
+  const oldMessages = new Map(previous.blocks.map((b) => [b.id, b.messages]))
+  return {
+    ...incoming,
+    blocks: incoming.blocks.map((block) => ({
+      ...block,
+      messages: oldMessages.get(block.id) ?? block.messages,
+    })),
+  }
+}
+
+export function SessionView({ initialSession, backendSessionId }: SessionViewProps) {
   const [session, setSession] = useState<Session>(initialSession)
+  const [backendId, setBackendId] = useState<string | undefined>(backendSessionId)
   const [mapOpen, setMapOpen] = useState(false)
   const [subBlockFormOpen, setSubBlockFormOpen] = useState(false)
   const [subBlockInput, setSubBlockInput] = useState("")
   const [chatInput, setChatInput] = useState("")
+  const [isMutating, setIsMutating] = useState(false)
+  const [isSendingMessage, setIsSendingMessage] = useState(false)
+  const [backendError, setBackendError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
   const subBlockInputRef = useRef<HTMLInputElement>(null)
@@ -108,8 +126,17 @@ export function SessionView({ initialSession }: SessionViewProps) {
   const hasChild = !!activeBlock && session.blocks.some((b) => b.parentId === activeBlock.id)
   const totalBlocks = session.blocks.length
   const maxDepth = session.blocks.reduce((max, b) => Math.max(max, b.depth), 0)
+  const isBackendMode = !!backendId
 
   /* ════════════ Auto-scroll on block change ════════════ */
+
+  useEffect(() => {
+    setSession(initialSession)
+  }, [initialSession])
+
+  useEffect(() => {
+    setBackendId(backendSessionId)
+  }, [backendSessionId])
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })
@@ -122,6 +149,30 @@ export function SessionView({ initialSession }: SessionViewProps) {
   useEffect(() => {
     if (subBlockFormOpen) subBlockInputRef.current?.focus()
   }, [subBlockFormOpen])
+
+  const refreshFromBackend = useCallback(
+    async (sessionId: string, preferredActiveBlockId?: string) => {
+      const backendSession = await fetchBackendSession(sessionId)
+
+      setSession((previous) => {
+        const mapped = toUiSession(backendSession, { questionFallback: previous.question })
+        const merged = mergeMessagesFromPrevious(previous, mapped)
+
+        const preferred = preferredActiveBlockId && merged.blocks.some((b) => b.id === preferredActiveBlockId)
+          ? preferredActiveBlockId
+          : undefined
+        const existing = previous.activeBlockId && merged.blocks.some((b) => b.id === previous.activeBlockId)
+          ? previous.activeBlockId
+          : undefined
+
+        return {
+          ...merged,
+          activeBlockId: preferred || existing || merged.blocks[0]?.id || "",
+        }
+      })
+    },
+    [],
+  )
 
   /* ════════════ Navigation ════════════ */
 
@@ -156,9 +207,36 @@ export function SessionView({ initialSession }: SessionViewProps) {
 
   /* ════════════ Create Sub Block (depth+1 child) ════════════ */
 
-  const handleCreateSubBlock = useCallback(() => {
-    if (!subBlockInput.trim() || !activeBlock) return
+  const handleCreateSubBlock = useCallback(async () => {
+    if (!subBlockInput.trim() || !activeBlock || isMutating) return
     const desc = subBlockInput.trim()
+
+    if (isBackendMode && backendId) {
+      setIsMutating(true)
+      setBackendError(null)
+      try {
+        const run = await continueBackendSession({
+          sessionId: backendId,
+          question: desc,
+          parentBlockId: activeBlock.id,
+        })
+
+        if (run.sessionId !== backendId) {
+          setBackendId(run.sessionId)
+        }
+
+        await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
+        setSubBlockInput("")
+        setSubBlockFormOpen(false)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown error"
+        setBackendError(message)
+      } finally {
+        setIsMutating(false)
+      }
+      return
+    }
+
     setSession((prev) => {
       const parent = prev.blocks.find((b) => b.id === prev.activeBlockId)
       if (!parent) return prev
@@ -181,12 +259,37 @@ export function SessionView({ initialSession }: SessionViewProps) {
     })
     setSubBlockInput("")
     setSubBlockFormOpen(false)
-  }, [subBlockInput, activeBlock])
+  }, [subBlockInput, activeBlock, isMutating, isBackendMode, backendId, refreshFromBackend])
 
   /* ════════════ Add Block to Thread (same depth, same thread) ════════════ */
 
-  const handleAddToThread = useCallback(() => {
-    if (!activeBlock) return
+  const handleAddToThread = useCallback(async () => {
+    if (!activeBlock || isMutating) return
+
+    if (isBackendMode && backendId) {
+      setIsMutating(true)
+      setBackendError(null)
+      try {
+        const run = await continueBackendSession({
+          sessionId: backendId,
+          question: `Continue this thread after "${activeBlock.title}". Keep it at the same conceptual depth and move to the next logical step.`,
+          parentBlockId: activeBlock.parentId || undefined,
+        })
+
+        if (run.sessionId !== backendId) {
+          setBackendId(run.sessionId)
+        }
+
+        await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown error"
+        setBackendError(message)
+      } finally {
+        setIsMutating(false)
+      }
+      return
+    }
+
     setSession((prev) => {
       const current = prev.blocks.find((b) => b.id === prev.activeBlockId)
       if (!current) return prev
@@ -214,7 +317,7 @@ export function SessionView({ initialSession }: SessionViewProps) {
       newBlocks.splice(lastIdx + 1, 0, newBlock)
       return { ...prev, blocks: newBlocks, activeBlockId: newBlock.id }
     })
-  }, [activeBlock])
+  }, [activeBlock, isMutating, isBackendMode, backendId, refreshFromBackend])
 
   /* ════════════ Local Chat (per block) ════════════
    *
@@ -231,24 +334,97 @@ export function SessionView({ initialSession }: SessionViewProps) {
 
   const [lastUserQuestion, setLastUserQuestion] = useState("")
 
-  const handleSendMessage = useCallback(() => {
-    if (!chatInput.trim() || !activeBlock) return
+  const handleSendMessage = useCallback(async () => {
+    if (!chatInput.trim() || !activeBlock || isSendingMessage) return
     const text = chatInput.trim()
+    const targetBlockId = activeBlock.id
+    const placeholderId = nextId("msg")
+
     setChatInput("")
     setLastUserQuestion(text)
+    setBackendError(null)
+    setIsSendingMessage(true)
 
     setSession((prev) => {
-      const block = prev.blocks.find((b) => b.id === prev.activeBlockId)
-      const userMsg: BlockChatMessage = { id: nextId("msg"), role: "user", text, createdAt: new Date().toISOString() }
+      const userMsg: BlockChatMessage = {
+        id: nextId("msg"),
+        role: "user",
+        text,
+        createdAt: new Date().toISOString(),
+      }
+      const placeholder: BlockChatMessage = {
+        id: placeholderId,
+        role: "assistant",
+        text: "Thinking...",
+        createdAt: new Date().toISOString(),
+      }
+      return {
+        ...prev,
+        blocks: prev.blocks.map((b) =>
+          b.id === targetBlockId ? { ...b, messages: [...b.messages, userMsg, placeholder] } : b,
+        ),
+      }
+    })
 
-      /* Context-aware fake AI reply */
+    if (isBackendMode && backendId) {
+      try {
+        const run = await continueBackendSession({
+          sessionId: backendId,
+          question: text,
+          parentBlockId: targetBlockId,
+        })
+
+        if (run.sessionId !== backendId) {
+          setBackendId(run.sessionId)
+        }
+
+        setSession((prev) => ({
+          ...prev,
+          blocks: prev.blocks.map((b) =>
+            b.id === targetBlockId
+              ? {
+                  ...b,
+                  messages: b.messages.map((m) =>
+                    m.id === placeholderId
+                      ? { ...m, text: run.blockContent?.trim() || "Generated a new sub-block from backend." }
+                      : m,
+                  ),
+                }
+              : b,
+          ),
+        }))
+
+        await refreshFromBackend(run.sessionId, run.blockId ?? targetBlockId)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown error"
+        setBackendError(message)
+        setSession((prev) => ({
+          ...prev,
+          blocks: prev.blocks.map((b) =>
+            b.id === targetBlockId
+              ? {
+                  ...b,
+                  messages: b.messages.map((m) =>
+                    m.id === placeholderId ? { ...m, text: `Backend error: ${message}` } : m,
+                  ),
+                }
+              : b,
+          ),
+        }))
+      } finally {
+        setIsSendingMessage(false)
+      }
+      return
+    }
+
+    setSession((prev) => {
+      const block = prev.blocks.find((b) => b.id === targetBlockId)
       const lowerText = text.toLowerCase()
       const isDeeper = /\b(deeper|explain|detail|break down|go into|more about|focus on|claw|mechanism|subsystem|component)\b/.test(lowerText)
       const isNext = /\b(next|continue|move on|what('s| is) after|proceed|step)\b/.test(lowerText)
 
       let replyText: string
       if (isDeeper) {
-        /* Extract the likely topic from the user's question */
         const mention = text.replace(/^(can you |please |could you |i want to |let's |let me )/i, "").replace(/\?$/, "").trim()
         replyText = `Great question. Let's create a dedicated sub block for **"${mention}"** so we can break it down properly.\n\nClick the **"+ Sub Block"** button below — I've pre-filled the topic for you.`
       } else if (isNext) {
@@ -257,20 +433,21 @@ export function SessionView({ initialSession }: SessionViewProps) {
         replyText = `That's an interesting angle on "${block?.title ?? "this topic"}". You can keep asking questions here, or use **"+ Sub Block"** to dive deeper into any specific concept, or **"+ Thread"** to continue to the next step.`
       }
 
-      const aiMsg: BlockChatMessage = {
-        id: nextId("msg"),
-        role: "assistant",
-        text: replyText,
-        createdAt: new Date(Date.now() + 500).toISOString(),
-      }
       return {
         ...prev,
         blocks: prev.blocks.map((b) =>
-          b.id === prev.activeBlockId ? { ...b, messages: [...b.messages, userMsg, aiMsg] } : b,
+          b.id === targetBlockId
+            ? {
+                ...b,
+                messages: b.messages.map((m) => (m.id === placeholderId ? { ...m, text: replyText } : m)),
+              }
+            : b,
         ),
       }
     })
-  }, [chatInput, activeBlock])
+
+    setIsSendingMessage(false)
+  }, [chatInput, activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend])
 
   const statusStyle = STATUS_COLORS[activeBlock?.status ?? "draft"]
 
@@ -303,6 +480,11 @@ export function SessionView({ initialSession }: SessionViewProps) {
           <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, flexShrink: 0 }}>
             {totalBlocks} block{totalBlocks !== 1 ? "s" : ""} · D0–{maxDepth}
           </span>
+          {isBackendMode && (
+            <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, flexShrink: 0 }}>
+              {isMutating || isSendingMessage ? "syncing..." : "backend"}
+            </span>
+          )}
           <MapButton onClick={() => setMapOpen(true)} />
         </div>
 
@@ -348,6 +530,14 @@ export function SessionView({ initialSession }: SessionViewProps) {
       {/* ══════════ Scrollable single-block body ══════════ */}
       <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
         <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "28px 40px 20px", flex: 1 }}>
+          {backendError && (
+            <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
+              <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+                Backend error: {backendError}
+              </p>
+            </div>
+          )}
+
           {/* ── Block header ── */}
           <div style={{ marginBottom: "20px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
@@ -393,6 +583,7 @@ export function SessionView({ initialSession }: SessionViewProps) {
               label="+ Sub Block"
               title="Create a deeper sub-block (depth+1)"
               active={subBlockFormOpen}
+              disabled={isMutating || isSendingMessage}
               onClick={() => {
                 setSubBlockFormOpen((p) => {
                   if (!p && lastUserQuestion) {
@@ -406,7 +597,8 @@ export function SessionView({ initialSession }: SessionViewProps) {
             <ActionBtn
               label="+ Thread"
               title="Add next step in this thread"
-              onClick={handleAddToThread}
+              disabled={isMutating || isSendingMessage}
+              onClick={() => { void handleAddToThread() }}
             />
           </div>
 
@@ -424,19 +616,20 @@ export function SessionView({ initialSession }: SessionViewProps) {
                   value={subBlockInput}
                   onChange={(e) => setSubBlockInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") handleCreateSubBlock()
+                    if (e.key === "Enter") void handleCreateSubBlock()
                     if (e.key === "Escape") { setSubBlockFormOpen(false); setSubBlockInput("") }
                   }}
+                  disabled={isMutating}
                   style={{ flex: 1, background: "rgba(255,255,255,0.04)", border: `1px solid rgba(196,117,0,0.2)`, borderRadius: "8px", padding: "8px 12px", color: COLORS.textPrimary, fontSize: "13px", fontFamily: FONTS.sans, outline: "none", transition: "border-color 0.15s" }}
                   onFocus={(e) => (e.currentTarget.style.borderColor = COLORS.accent)}
                   onBlur={(e) => (e.currentTarget.style.borderColor = "rgba(196,117,0,0.2)")}
                 />
                 <button
-                  onClick={handleCreateSubBlock}
-                  disabled={!subBlockInput.trim()}
-                  style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600, color: subBlockInput.trim() ? "#000" : COLORS.textTertiary, background: subBlockInput.trim() ? COLORS.accent : "rgba(255,255,255,0.04)", border: "none", borderRadius: "8px", padding: "8px 16px", cursor: subBlockInput.trim() ? "pointer" : "default", transition: "all 0.15s", flexShrink: 0 }}
+                  onClick={() => { void handleCreateSubBlock() }}
+                  disabled={!subBlockInput.trim() || isMutating}
+                  style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600, color: subBlockInput.trim() && !isMutating ? "#000" : COLORS.textTertiary, background: subBlockInput.trim() && !isMutating ? COLORS.accent : "rgba(255,255,255,0.04)", border: "none", borderRadius: "8px", padding: "8px 16px", cursor: subBlockInput.trim() && !isMutating ? "pointer" : "default", transition: "all 0.15s", flexShrink: 0 }}
                 >
-                  Create
+                  {isMutating ? "Creating..." : "Create"}
                 </button>
               </div>
             </div>
@@ -475,17 +668,18 @@ export function SessionView({ initialSession }: SessionViewProps) {
             placeholder="Ask about this block…"
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") handleSendMessage() }}
+            onKeyDown={(e) => { if (e.key === "Enter") void handleSendMessage() }}
+            disabled={isSendingMessage || isMutating}
             style={{ flex: 1, background: "rgba(255,255,255,0.03)", border: `1px solid ${COLORS.border}`, borderRadius: "10px", padding: "10px 14px", color: COLORS.textPrimary, fontSize: "14px", fontFamily: FONTS.sans, outline: "none", transition: "border-color 0.15s" }}
             onFocus={(e) => (e.currentTarget.style.borderColor = "rgba(255,255,255,0.15)")}
             onBlur={(e) => (e.currentTarget.style.borderColor = COLORS.border)}
           />
           <button
-            onClick={handleSendMessage}
-            disabled={!chatInput.trim()}
-            style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: chatInput.trim() ? COLORS.textPrimary : "rgba(255,255,255,0.04)", display: "flex", alignItems: "center", justifyContent: "center", cursor: chatInput.trim() ? "pointer" : "default", transition: "all 0.15s", flexShrink: 0 }}
+            onClick={() => { void handleSendMessage() }}
+            disabled={!chatInput.trim() || isSendingMessage || isMutating}
+            style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: chatInput.trim() && !isSendingMessage && !isMutating ? COLORS.textPrimary : "rgba(255,255,255,0.04)", display: "flex", alignItems: "center", justifyContent: "center", cursor: chatInput.trim() && !isSendingMessage && !isMutating ? "pointer" : "default", transition: "all 0.15s", flexShrink: 0 }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={chatInput.trim() ? "#000" : COLORS.textTertiary} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={chatInput.trim() && !isSendingMessage && !isMutating ? "#000" : COLORS.textTertiary} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
               <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
             </svg>
           </button>
@@ -519,19 +713,34 @@ function NavBtn({ label, onClick, disabled }: { label: string; onClick: () => vo
   )
 }
 
-function ActionBtn({ label, title, active, onClick }: { label: string; title: string; active?: boolean; onClick: () => void }) {
+function ActionBtn({
+  label,
+  title,
+  active,
+  disabled,
+  onClick,
+}: {
+  label: string
+  title: string
+  active?: boolean
+  disabled?: boolean
+  onClick: () => void
+}) {
   const [h, setH] = useState(false)
   return (
     <button
-      onClick={onClick} title={title}
+      onClick={onClick}
+      title={title}
+      disabled={disabled}
       onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)}
       style={{
         fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
-        color: active ? COLORS.accent : h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: active ? COLORS.accentDim : h ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.02)",
-        border: `1px solid ${active ? "rgba(196,117,0,0.25)" : h ? COLORS.borderLight : COLORS.border}`,
+        color: disabled ? COLORS.textTertiary : active ? COLORS.accent : h ? COLORS.textPrimary : COLORS.textSecondary,
+        background: disabled ? "rgba(255,255,255,0.02)" : active ? COLORS.accentDim : h ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.02)",
+        border: `1px solid ${disabled ? COLORS.border : active ? "rgba(196,117,0,0.25)" : h ? COLORS.borderLight : COLORS.border}`,
         borderRadius: "8px", padding: "7px 14px",
-        cursor: "pointer", transition: `all 0.15s ${EASE_OUT}`, outline: "none",
+        cursor: disabled ? "default" : "pointer", transition: `all 0.15s ${EASE_OUT}`, outline: "none",
+        opacity: disabled ? 0.55 : 1,
       }}
     >{label}</button>
   )
