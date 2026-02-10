@@ -81,12 +81,22 @@ def test_process_async_job_logic():
          patch('lambda_handler.run_agent_with_session') as mock_run_agent:
         
         mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-123",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
         mock_get_table.return_value = mock_table
         
         mock_session = MagicMock()
         mock_session.id = "sess-456"
         mock_session.user_profile = {}
         mock_session_store.get.return_value = mock_session
+        # Avoid tripping the idempotency fast-path via MagicMock truthiness.
+        mock_session_store.items_table = None
+        mock_session_store.table = None
         
         mock_block = MagicMock()
         mock_block.to_dict.return_value = {"content": "response"}

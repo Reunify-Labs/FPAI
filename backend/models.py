@@ -2,7 +2,11 @@
 Data models for the FPAI backend API.
 
 This module defines the Block class and session management for chat functionality.
-It now supports persistent storage using DynamoDB when the SESSIONS_TABLE environment variable is set.
+It supports persistent storage using DynamoDB when the SESSIONS_TABLE environment variable is set.
+
+Sessions are stored as:
+- Session metadata in SESSIONS_TABLE (one item per session)
+- Append-only session events (messages + blocks) in SESSION_ITEMS_TABLE (many items per session)
 """
 
 import uuid
@@ -11,7 +15,7 @@ import json
 import boto3
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 from botocore.exceptions import ClientError
 
 
@@ -62,6 +66,8 @@ class Session:
     updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
     # User profile for personalized tutoring
     user_profile: Dict[str, Any] = field(default_factory=dict)
+    # Stored separately in DynamoDB metadata, but surfaced as the first system message on load.
+    system_prompt: str = ""
     
     def add_user_message(self, content: str) -> None:
         self.messages.append({"role": "user", "content": content})
@@ -321,30 +327,74 @@ class UserStore:
 class SessionStore:
     """
     Session store that abstracts between in-memory and DynamoDB.
+
+    DynamoDB layout:
+    - SESSIONS_TABLE: one item per session (metadata only)
+    - SESSION_ITEMS_TABLE: append-only events per session, keyed by (session_id, sk)
     """
     
     def __init__(self):
         self._local_sessions: Dict[str, Session] = {}
         self.table_name = os.getenv("SESSIONS_TABLE")
+        self.items_table_name = os.getenv("SESSION_ITEMS_TABLE")
         self.dynamodb = None
         self.table = None
+        self.items_table = None
         
         if self.table_name:
             try:
                 self.dynamodb = boto3.resource("dynamodb")
                 self.table = self.dynamodb.Table(self.table_name)
+                if self.items_table_name:
+                    self.items_table = self.dynamodb.Table(self.items_table_name)
             except Exception as e:
                 print(f"Error initializing DynamoDB: {e}")
+
+    @staticmethod
+    def _json_loads_or_default(value: Any, default: Any):
+        if value is None:
+            return default
+        if isinstance(value, (dict, list)):
+            return value
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except Exception:
+                return default
+        return default
+
+    @staticmethod
+    def _iso_to_epoch_ms(iso_str: str) -> int:
+        """
+        Parse an ISO timestamp (naive treated as UTC) to epoch milliseconds.
+        """
+        if not iso_str or not isinstance(iso_str, str):
+            return int(datetime.now(tz=timezone.utc).timestamp() * 1000)
+        try:
+            dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return int(dt.timestamp() * 1000)
+        except Exception:
+            return int(datetime.now(tz=timezone.utc).timestamp() * 1000)
+
+    @staticmethod
+    def _make_event_sk(event_ms: int, job_id: str) -> str:
+        # 13-digit ms timestamp keeps lexicographic ordering aligned with time.
+        safe_job = job_id or str(uuid.uuid4())
+        return f"EVT#{event_ms:013d}#{safe_job}"
     
     def create(
         self,
         system_message: Optional[str] = None,
         user_profile: Optional[Dict[str, Any]] = None,
     ) -> Session:
-        session = Session(user_profile=user_profile or {})
+        session = Session(user_profile=user_profile or {}, system_prompt=system_message or "")
+        # Keep system prompt as the first message for compatibility with existing agent logic.
         if system_message:
             session.messages.append({"role": "system", "content": system_message})
-        
+
+        # Persist metadata only (messages/blocks are stored as events).
         self.save(session)
         return session
     
@@ -353,11 +403,80 @@ class SessionStore:
             try:
                 response = self.table.get_item(Key={"id": session_id})
                 item = response.get("Item")
-                if item:
-                    # DynamoDB Decimals need to be handled if we use them, but we serialize complex objects to JSON strings or rely on basic types
-                    # For simplicity, we'll assume standard JSON-dumpable types
-                    return Session.from_dict(item)
-                return None
+                if not item:
+                    return None
+
+                # Metadata
+                user_profile = self._json_loads_or_default(item.get("user_profile"), {})
+                system_prompt = item.get("system_prompt") or ""
+                session = Session(
+                    id=item.get("id", session_id),
+                    messages=[],
+                    blocks=[],
+                    created_at=item.get("created_at", datetime.utcnow().isoformat()),
+                    updated_at=item.get("updated_at", datetime.utcnow().isoformat()),
+                    user_profile=user_profile if isinstance(user_profile, dict) else {},
+                    system_prompt=system_prompt,
+                )
+
+                # Re-hydrate system prompt as first system message (if present).
+                if system_prompt:
+                    session.messages.append({"role": "system", "content": system_prompt})
+
+                if not self.items_table:
+                    return session
+
+                # Fetch all events (paginated).
+                events: List[Dict[str, Any]] = []
+                start_key = None
+                while True:
+                    from boto3.dynamodb.conditions import Key
+
+                    query_kwargs = {
+                        "KeyConditionExpression": Key("session_id").eq(session_id),
+                        "ScanIndexForward": True,
+                    }
+                    if start_key:
+                        query_kwargs["ExclusiveStartKey"] = start_key
+
+                    resp = self.items_table.query(**query_kwargs)
+                    events.extend(resp.get("Items") or [])
+                    start_key = resp.get("LastEvaluatedKey")
+                    if not start_key:
+                        break
+
+                # Build messages + blocks from events.
+                blocks_map: Dict[str, Block] = {}
+                parent_by_id: Dict[str, Optional[str]] = {}
+                block_order: List[str] = []
+
+                for ev in events:
+                    sk = ev.get("sk") or ""
+                    if not isinstance(sk, str) or not sk.startswith("EVT#"):
+                        continue
+
+                    msgs = self._json_loads_or_default(ev.get("messages_json"), [])
+                    if isinstance(msgs, list):
+                        session.messages.extend([m for m in msgs if isinstance(m, dict)])
+
+                    block_data = self._json_loads_or_default(ev.get("block_json"), None)
+                    if isinstance(block_data, dict):
+                        b = Block.from_dict(block_data)
+                        blocks_map[b.id] = b
+                        parent = ev.get("parent_block_id") or None
+                        parent_by_id[b.id] = parent if isinstance(parent, str) and parent.strip() else None
+                        block_order.append(b.id)
+
+                roots: List[Block] = []
+                for bid in block_order:
+                    parent_id = parent_by_id.get(bid)
+                    if parent_id and parent_id in blocks_map:
+                        blocks_map[parent_id].add_subblock(blocks_map[bid])
+                    else:
+                        roots.append(blocks_map[bid])
+
+                session.blocks = roots
+                return session
             except ClientError as e:
                 print(f"DynamoDB get error: {e}")
                 return None
@@ -367,52 +486,112 @@ class SessionStore:
     def save(self, session: Session) -> None:
         if self.table:
             try:
-                # Convert complex nested objects (blocks, messages) to JSON strings for simpler DynamoDB storage
-                # Alternatively, we can use a recursive function to convert everything to DynamoDB-compatible Map/List
-                # But JSON string for 'messages' and 'blocks' is often safer to avoid deep nesting limits
-                
-                # However, let's try to store as native maps/lists first. Boto3 handles this well mostly.
-                # If nested too deep, we might fallback to JSON strings.
-                # Let's use to_dict().
-                item = session.to_dict()
-                
-                # Convert floats to Decimal? Boto3 does not do this automatically for floats in dicts unless we use a serializer.
-                # But we mostly have strings and lists.
-                
-                # IMPORTANT: Boto3 DynamoDB expects Decimals for numbers.
-                # For safety against float errors, let's just dump complex fields to JSON strings?
-                # No, better: standard implementation usually just passes the dict.
-                # Issue: Boto3 doesn't like float type for numbers.
-                # To be safe and quick, we will serialize 'blocks' and 'messages' as JSON strings.
-                
-                # item["messages"] = json.dumps(item["messages"])
-                # item["blocks"] = json.dumps(item["blocks"])
-                # Actually, let's rely on native types but handle floats if any.
-                # We don't really have floats in our model yet (maybe in metadata?).
-                
-                # For robustness, we'll scan and convert float to Decimal if needed, OR just use json serialization for the whole blob? No, that defeats the purpose of columns.
-                
-                # Let's simplify:
-                # Store core fields as attributes.
-                # Store 'messages' and 'blocks' as JSON strings to avoid schema issues and float issues.
+                # Persist metadata only. Messages + blocks are stored as append-only events.
                 db_item = {
                     "id": session.id,
                     "created_at": session.created_at,
                     "updated_at": session.updated_at,
-                    "messages": json.dumps(item["messages"]),
-                    "blocks": json.dumps(item["blocks"]),
-                    "user_profile": json.dumps(item["user_profile"]),
+                    "system_prompt": session.system_prompt or (
+                        session.messages[0].get("content") if session.messages and session.messages[0].get("role") == "system" else ""
+                    ),
+                    "user_profile": json.dumps(session.user_profile or {}),
                 }
-                
+
                 self.table.put_item(Item=db_item)
             except Exception as e:
                 print(f"DynamoDB save error: {e}")
         else:
             self._local_sessions[session.id] = session
+
+    def append_event(
+        self,
+        session_id: str,
+        *,
+        job_id: str,
+        event_created_at: Optional[str],
+        messages: List[Dict[str, Any]],
+        block: Optional[Block],
+        parent_block_id: Optional[str] = None,
+        action: Optional[str] = None,
+        model: Optional[str] = None,
+    ) -> str:
+        """
+        Append a single immutable session event. This is the primary write path for session content.
+
+        Returns the computed event sort key (sk).
+        """
+        if not session_id:
+            raise ValueError("session_id required")
+        if not job_id:
+            raise ValueError("job_id required")
+
+        event_ms = self._iso_to_epoch_ms(event_created_at or "")
+        sk = self._make_event_sk(event_ms, job_id)
+
+        # Local mode: events are implicit in the in-memory Session object, so no-op.
+        # If DynamoDB is configured but SESSION_ITEMS_TABLE is missing, fail loudly.
+        if self.table and not self.items_table:
+            raise RuntimeError("SESSION_ITEMS_TABLE is required when using DynamoDB session storage")
+        if not self.items_table:
+            return sk
+
+        block_dict = block.to_dict() if block else None
+        item = {
+            "session_id": session_id,
+            "sk": sk,
+            "kind": "event",
+            "job_id": job_id,
+            "created_at": event_created_at or datetime.utcnow().isoformat(),
+            "messages_json": json.dumps(messages or []),
+            "block_id": block.id if block else "",
+            "parent_block_id": parent_block_id or "",
+            "block_json": json.dumps(block_dict) if isinstance(block_dict, dict) else "",
+        }
+        if action:
+            item["action"] = action
+        if model:
+            item["model"] = model
+
+        try:
+            # Idempotent by (session_id, sk): retries will hit ConditionalCheckFailedException.
+            self.items_table.put_item(
+                Item=item,
+                ConditionExpression="attribute_not_exists(sk)",
+            )
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                # Already written; treat as success.
+                return sk
+            raise
+
+        return sk
     
     def delete(self, session_id: str) -> bool:
         if self.table:
             try:
+                # Best-effort delete events first (avoid orphaned items).
+                if self.items_table:
+                    start_key = None
+                    while True:
+                        from boto3.dynamodb.conditions import Key
+
+                        query_kwargs = {
+                            "KeyConditionExpression": Key("session_id").eq(session_id),
+                            "ProjectionExpression": "session_id, sk",
+                        }
+                        if start_key:
+                            query_kwargs["ExclusiveStartKey"] = start_key
+
+                        resp = self.items_table.query(**query_kwargs)
+                        items = resp.get("Items") or []
+                        if items:
+                            with self.items_table.batch_writer() as batch:
+                                for it in items:
+                                    batch.delete_item(Key={"session_id": it["session_id"], "sk": it["sk"]})
+                        start_key = resp.get("LastEvaluatedKey")
+                        if not start_key:
+                            break
+
                 self.table.delete_item(Key={"id": session_id})
                 return True
             except ClientError:

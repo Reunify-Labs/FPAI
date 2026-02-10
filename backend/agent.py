@@ -372,6 +372,7 @@ def run_agent_with_session(
     verbose=True,
     extra_system_message=None,
     persist_block=True,
+    block_id=None,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -385,6 +386,7 @@ def run_agent_with_session(
         extra_system_message: Optional non-persistent system instruction for this run only
         persist_block: When True, append the generated Block to session.blocks. When False, the
             caller is responsible for attaching/persisting the returned Block (e.g. as a subblock).
+        block_id: Optional explicit Block.id (used for idempotent async job processing).
     
     Returns:
         Block object containing the response
@@ -406,13 +408,17 @@ def run_agent_with_session(
             messages.insert(0, {"role": "system", "content": extra_system_message})
 
     # Create a block for this response
-    response_block = Block(
-        block_type="text",
-        metadata={
+    block_kwargs = {
+        "block_type": "text",
+        "metadata": {
             "user_message": user_message,
             "model": model,
-        }
-    )
+        },
+    }
+    if isinstance(block_id, str) and block_id.strip():
+        block_kwargs["id"] = block_id.strip()
+
+    response_block = Block(**block_kwargs)
 
     forced_tool_choice = _forced_tool_choice_for_user_message(user_message, user_profile=session.user_profile)
     

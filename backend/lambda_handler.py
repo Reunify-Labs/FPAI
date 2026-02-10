@@ -242,6 +242,9 @@ def handle_continue(event):
         current_profile = session.user_profile or {}
         merged_profile = {**current_profile, **update_profile}
         session.user_profile = validate_profile(merged_profile)
+        session.updated_at = datetime.utcnow().isoformat()
+        # Persist profile updates immediately (metadata-only write).
+        session_store.save(session)
     
     # If topic_name is provided, prepend calibration prompt for the new topic
     if topic_name:
@@ -460,10 +463,67 @@ def process_async_job(event):
     user_message = event.get("user_message")
     model = event.get("model")
     parent_block_id = event.get("parent_block_id")
+    action = event.get("action")
     
     print(f"Processing job {job_id} for session {session_id}")
     
     table = get_jobs_table()
+
+    job_created_at = None
+    # Idempotency: if this job already wrote its session event, don't rerun the agent.
+    try:
+        if table and job_id:
+            job_item = table.get_item(Key={"id": job_id}).get("Item") or {}
+            job_created_at = job_item.get("created_at")
+            if job_item.get("status") == "COMPLETED":
+                print(f"Job {job_id} already COMPLETED; skipping.")
+                return
+
+            # If the session event already exists (previous attempt wrote it), complete the job now.
+            if getattr(session_store, "items_table", None) and session_id and job_created_at:
+                event_ms = session_store._iso_to_epoch_ms(job_created_at)
+                event_sk = session_store._make_event_sk(event_ms, job_id)
+                existing = session_store.items_table.get_item(Key={"session_id": session_id, "sk": event_sk}).get("Item")
+                if existing and existing.get("block_json"):
+                    try:
+                        block_dict = json.loads(existing.get("block_json") or "{}")
+                    except Exception:
+                        block_dict = {}
+
+                    # Load user_profile from session metadata (avoid rehydrating whole session).
+                    user_profile = {}
+                    try:
+                        meta = session_store.table.get_item(Key={"id": session_id}).get("Item") if session_store.table else None
+                        if meta and meta.get("user_profile"):
+                            user_profile = json.loads(meta.get("user_profile") or "{}")
+                    except Exception:
+                        user_profile = {}
+
+                    result_data = {
+                        "success": True,
+                        "session_id": session_id,
+                        "block": block_dict,
+                    }
+                    if existing.get("parent_block_id"):
+                        result_data["parent_block_id"] = existing.get("parent_block_id")
+                    if user_profile:
+                        result_data["user_profile"] = user_profile
+
+                    table.update_item(
+                        Key={"id": job_id},
+                        UpdateExpression="SET #s = :s, #r = :r, #u = :u",
+                        ExpressionAttributeNames={"#s": "status", "#r": "result", "#u": "updated_at"},
+                        ExpressionAttributeValues={
+                            ":s": "COMPLETED",
+                            ":r": json.dumps(result_data),
+                            ":u": datetime.utcnow().isoformat(),
+                        },
+                    )
+                    print(f"Job {job_id} completed via existing session event.")
+                    return
+    except Exception as e:
+        # Non-fatal; proceed with normal processing.
+        print(f"Idempotency check failed: {e}")
     
     # Update status to PROCESSING
     if table:
@@ -478,6 +538,8 @@ def process_async_job(event):
         session = session_store.get(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found")
+
+        base_message_count = len(session.messages)
 
         extra_system_message = None
         if parent_block_id:
@@ -512,23 +574,30 @@ def process_async_job(event):
             model=model,
             verbose=True,
             extra_system_message=extra_system_message,
+            block_id=job_id,
             # When drilling down, the new block should live only under the parent (tree),
             # not duplicated as a new root-level block.
             persist_block=not bool(parent_block_id),
         )
         
-        # Handle subblock attachment after agent response
+        # Handle subblock attachment metadata after agent response
         if parent_block_id:
             block.metadata["parent_block_id"] = parent_block_id
-            parent_block = find_block_by_id(session.blocks, parent_block_id)
-            if parent_block:
-                parent_block.add_subblock(block)
-            else:
-                # Defensive fallback: if the parent cannot be found, keep the block visible
-                # by adding it at the root rather than dropping it.
-                session.add_block(block)
-        
-        # Save Session
+
+        # Persist the new content as an append-only event.
+        new_messages = session.messages[base_message_count:]
+        session_store.append_event(
+            session_id=session.id,
+            job_id=job_id,
+            event_created_at=job_created_at,
+            messages=new_messages,
+            block=block,
+            parent_block_id=parent_block_id,
+            action=action,
+            model=model,
+        )
+
+        # Save session metadata (updated_at, user_profile, system_prompt).
         session_store.save(session)
         
         # Prepare result

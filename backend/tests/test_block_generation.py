@@ -25,8 +25,8 @@ def test_run_agent_with_session_does_not_persist_root_block_when_disabled():
     assert [m.get("role") for m in session.messages] == ["user", "assistant"]
 
 
-def test_process_async_job_drilldown_attaches_only_as_subblock():
-    """Drill-down via parent_block_id should attach the new block under the parent only."""
+def test_process_async_job_drilldown_persists_event_with_parent_block_id():
+    """Drill-down via parent_block_id should be recorded as an event with parent_block_id."""
     from lambda_handler import process_async_job
     from models import Block, Session
 
@@ -44,22 +44,32 @@ def test_process_async_job_drilldown_attaches_only_as_subblock():
 
     def fake_run_agent_with_session(**kwargs):
         assert kwargs.get("persist_block") is False
+        assert kwargs.get("block_id") == "job-123"
         return Block(content="Child response")
 
     with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
         "lambda_handler.session_store"
     ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run:
         mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-123",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
         mock_get_table.return_value = mock_table
         mock_store.get.return_value = session
         mock_store.save.return_value = None
+        mock_store.items_table = None
+        mock_store.table = None
         mock_run.side_effect = fake_run_agent_with_session
 
         process_async_job(event)
 
-    assert len(session.blocks) == 1
-    assert session.blocks[0].id == parent.id
-    assert len(parent.subblocks) == 1
-    assert parent.subblocks[0].content == "Child response"
-    assert parent.subblocks[0].metadata.get("parent_block_id") == parent.id
-
+    mock_store.append_event.assert_called_once()
+    _, kwargs = mock_store.append_event.call_args
+    assert kwargs.get("parent_block_id") == parent.id
+    assert kwargs.get("job_id") == "job-123"
+    assert isinstance(kwargs.get("block"), Block)
+    assert kwargs["block"].metadata.get("parent_block_id") == parent.id

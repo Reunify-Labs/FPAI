@@ -45,12 +45,15 @@ Resources:
         Variables:
           OPENAI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:OPENAI_API_KEY}}'
           SESSIONS_TABLE: !Ref SessionsTable
+          SESSION_ITEMS_TABLE: !Ref SessionItemsTable
           JOBS_TABLE: !Ref JobsTable
           USERS_TABLE: !Ref UsersTable
           VIDEO_BUCKET: !Ref VideoBucket
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SessionsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SessionItemsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref JobsTable
         - DynamoDBCrudPolicy:
@@ -145,6 +148,23 @@ Resources:
       KeySchema:
         - AttributeName: id
           KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+
+  # DynamoDB Table for Session Items (messages + blocks as append-only events)
+  SessionItemsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-session-items-${Environment}
+      AttributeDefinitions:
+        - AttributeName: session_id
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: session_id
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
       BillingMode: PAY_PER_REQUEST
 
   # DynamoDB Table for Async Jobs
