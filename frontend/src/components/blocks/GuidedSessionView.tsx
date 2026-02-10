@@ -7,31 +7,7 @@ import { COLORS, FONTS } from "@/lib/constants"
 import { fetchBackendSession, startBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 
-/* ═══════════════════════════════════════════════════════════
- *  GuidedSessionView — Scripted interactive demo workflow.
- *
- *  State machine:
- *
- *    idle                → user types topic, presses send
- *    askFollowups        → AI asks 3 follow-up questions
- *    awaitFollowupAnswer → user types combined answer
- *    generatingBlock     → brief spinner (~1.2s), builds Main Block
- *    blockActive         → renders SessionView with the generated session
- *
- *  All content is deterministic / hard-coded but incorporates
- *  the user's actual typed text (topic + calibration answer)
- *  so it looks realistic on camera.
- *
- *  Reset: parent passes a new `key` to re-mount this component
- *  whenever the user clicks "New Block" again.
- * ═══════════════════════════════════════════════════════════ */
-
-type DemoStep =
-  | "idle"
-  | "askFollowups"
-  | "awaitFollowupAnswer"
-  | "generatingBlock"
-  | "blockActive"
+type DemoStep = "idle" | "generatingBlock" | "blockActive"
 
 /* Pre-block transcript message — simple chat bubble data */
 interface TranscriptMsg {
@@ -72,7 +48,6 @@ export function buildSubBlockContent(concept: string, parentTitle: string, depth
 
 export function GuidedSessionView() {
   const [step, setStep] = useState<DemoStep>("idle")
-  const [topic, setTopic] = useState("")
   const [transcript, setTranscript] = useState<TranscriptMsg[]>([])
   const [inputValue, setInputValue] = useState("")
   const [session, setSession] = useState<Session | null>(null)
@@ -89,81 +64,35 @@ export function GuidedSessionView() {
 
   /* Auto-focus input when step changes */
   useEffect(() => {
-    if (step === "idle" || step === "awaitFollowupAnswer") {
+    if (step === "idle") {
       /* Small delay so DOM is ready */
       const t = setTimeout(() => inputRef.current?.focus(), 120)
       return () => clearTimeout(t)
     }
   }, [step])
 
-  /* ════════════ Step 1: User types the main question ════════════ */
-  const handleTopicSubmit = useCallback(() => {
+  const handleSubmit = useCallback(async () => {
     const text = inputValue.trim()
-    if (!text) return
-
-    setBackendError(null)
-    setTopic(text)
-    setInputValue("")
-
-    /* Add user message to transcript */
-    const userMsg: TranscriptMsg = { id: gid("t"), role: "user", text }
-    setTranscript((prev) => [...prev, userMsg])
-
-    /* Transition: show follow-up questions after a brief delay */
-    setStep("askFollowups")
-
-    setTimeout(() => {
-      const aiMsg: TranscriptMsg = {
-        id: gid("t"),
-        role: "assistant",
-        text: [
-          `Great — **"${text}"** is a fantastic topic to break down from first principles.`,
-          "",
-          "Before I build your Main Block, I want to tailor it for you:",
-          "",
-          "1. **What's your background** with this topic? (beginner, some experience, expert)",
-          "2. **What's your goal?** (exam prep, building a project, pure curiosity, etc.)",
-          "3. **How deep should we go?** (high-level overview vs. full first-principles breakdown)",
-          "",
-          "Just give me a quick combined answer and I'll generate your personalized starting block.",
-        ].join("\n"),
-      }
-      setTranscript((prev) => [...prev, aiMsg])
-      setStep("awaitFollowupAnswer")
-    }, 600)
-  }, [inputValue])
-
-  /* ════════════ Step 2: User answers follow-up questions ════════════ */
-  const handleFollowupSubmit = useCallback(async () => {
-    const text = inputValue.trim()
-    if (!text) return
+    if (!text || step === "generatingBlock") return
 
     setBackendError(null)
     setInputValue("")
 
-    /* Add user's answer to transcript */
-    const userMsg: TranscriptMsg = { id: gid("t"), role: "user", text }
-    setTranscript((prev) => [...prev, userMsg])
-
-    /* Transition: generating Main Block */
     setStep("generatingBlock")
-
-    const sysMsg: TranscriptMsg = {
-      id: gid("t"),
-      role: "system",
-      text: "Generating your Main Block...",
-    }
-    setTranscript((prev) => [...prev, sysMsg])
+    setTranscript((prev) => [
+      ...prev,
+      { id: gid("t"), role: "user", text },
+      { id: gid("t"), role: "system", text: "Generating your Main Block..." },
+    ])
 
     try {
       const run = await startBackendSession({
-        question: topic,
-        learnerContext: text,
+        question: text,
       })
       const backend = await fetchBackendSession(run.sessionId)
       const mapped = toUiSession(backend, {
         activeBlockId: run.blockId,
-        questionFallback: topic,
+        questionFallback: text,
       })
 
       if (!mapped.blocks.length) {
@@ -176,7 +105,8 @@ export function GuidedSessionView() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error"
       setBackendError(message)
-      setStep("awaitFollowupAnswer")
+      setStep("idle")
+      setInputValue(text)
       setTranscript((prev) => [
         ...prev,
         {
@@ -186,22 +116,19 @@ export function GuidedSessionView() {
         },
       ])
     }
-  }, [inputValue, topic])
+  }, [inputValue, step])
 
   /* ════════════ Input handler ════════════ */
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key !== "Enter") return
-      if (step === "idle") handleTopicSubmit()
-      else if (step === "awaitFollowupAnswer") void handleFollowupSubmit()
+      if (e.key === "Enter") void handleSubmit()
     },
-    [step, handleTopicSubmit, handleFollowupSubmit],
+    [handleSubmit],
   )
 
   const handleSend = useCallback(() => {
-    if (step === "idle") handleTopicSubmit()
-    else if (step === "awaitFollowupAnswer") void handleFollowupSubmit()
-  }, [step, handleTopicSubmit, handleFollowupSubmit])
+    void handleSubmit()
+  }, [handleSubmit])
 
   /* ════════════════════════════════════════════
    *  Once the Main Block is generated, hand off
@@ -212,7 +139,7 @@ export function GuidedSessionView() {
   }
 
   /* ════════════ Pre-block guided chat UI ════════════ */
-  const isInputDisabled = step === "askFollowups" || step === "generatingBlock"
+  const isInputDisabled = step === "generatingBlock"
   const hasInput = inputValue.trim().length > 0
 
   return (
@@ -273,9 +200,7 @@ export function GuidedSessionView() {
             placeholder={
               step === "idle"
                 ? "Type your topic, e.g. \"How does Clawdbot work?\""
-                : step === "awaitFollowupAnswer"
-                ? "Answer the questions above…"
-                : "Generating…"
+                : "Generating..."
             }
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
