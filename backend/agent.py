@@ -7,6 +7,7 @@ to invoke tools like Wikipedia image search.
 
 import json
 import os
+import re
 
 from llm_client import LLMError, openai_chat
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url
@@ -18,7 +19,11 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "search_wiki_images",
-            "description": "Search Wikipedia Commons for images related to a topic. Use this when the user asks for images, pictures, or visual content about something.",
+            "description": (
+                "Search Wikimedia Commons for images related to a topic. "
+                "Use this when the user asks for images/pictures/visuals, OR when adding 1-3 images would materially "
+                "improve understanding (especially for visual or mixed learners)."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -40,7 +45,13 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "generate_math_animation",
-            "description": "Generate a mathematical animation video using Manim. Use this ONLY when the user asks for a visual explanation of a MATHEMATICAL or PHYSICS concept (e.g. calculus, linear algebra, kinematics). Do NOT use for general topics like animals, history, or basic definitions.",
+            "description": (
+                "Generate a short mathematical animation video using Manim. "
+                "Use this when a visual would significantly help explain a MATHEMATICAL or PHYSICS concept "
+                "(especially graphs/functions, sine/cosine waves, geometry, calculus, kinematics), "
+                "or when the learner prefers visual/mixed learning. "
+                "Keep the animation simple and short. Do NOT use for general topics like animals, history, or basic definitions."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -101,6 +112,62 @@ TOOLS = [
         },
     },
 ]
+
+_VISUAL_OPT_OUT_RE = re.compile(
+    r"\b(text only|no visuals|no visual|no images|no image|no pictures|no picture|no video|no animation|no tools)\b",
+    re.IGNORECASE,
+)
+_IMAGE_REQUEST_RE = re.compile(r"\b(image|images|picture|pictures|photo|photos)\b", re.IGNORECASE)
+_ANIMATION_REQUEST_RE = re.compile(
+    r"\b(animate|animation|video|visualize|visualise|plot|graph)\b",
+    re.IGNORECASE,
+)
+_MATH_VISUAL_RE = re.compile(
+    r"\b(sine|sinusoid|sinusoidal|sin|cosine|cos|tangent|tan|trigonometry|trig|fourier|wave|oscillation|harmonic|frequency|amplitude|phase|derivative|integral|calculus|algebra|matrix|vector|geometry|kinematics|projectile|velocity|acceleration)\b",
+    re.IGNORECASE,
+)
+
+
+def _learning_style_wants_visuals(user_profile):
+    style = ""
+    if isinstance(user_profile, dict):
+        style = str(user_profile.get("learning_style") or "")
+    # Treat missing style as Mixed, since the block UI is visual by nature.
+    if not style.strip():
+        style = "Mixed"
+    return bool(re.search(r"visual|mixed", style, re.IGNORECASE))
+
+
+def _forced_tool_choice_for_user_message(user_message: str, user_profile=None):
+    """
+    Decide whether to force a specific tool call on the first turn.
+
+    Important: forcing a tool on every turn can cause loops. This is intended for turn 0 only.
+    """
+    if not isinstance(user_message, str):
+        return None
+
+    text = user_message.strip()
+    if not text:
+        return None
+
+    if _VISUAL_OPT_OUT_RE.search(text):
+        return "none"
+
+    # If the user explicitly asks for images, force the image search tool.
+    if _IMAGE_REQUEST_RE.search(text):
+        return {"type": "function", "name": "search_wiki_images"}
+
+    wants_visuals = _learning_style_wants_visuals(user_profile)
+    is_math_visual = bool(_MATH_VISUAL_RE.search(text))
+    asks_for_visual = bool(_ANIMATION_REQUEST_RE.search(text))
+
+    # For math/physics concepts that are inherently visual (graphs/waves/functions),
+    # proactively generate a short animation for visual/mixed learners.
+    if is_math_visual and (asks_for_visual or wants_visuals):
+        return {"type": "function", "name": "generate_math_animation"}
+
+    return None
 
 
 def execute_tool(name, arguments, session=None):
@@ -216,15 +283,19 @@ def run_agent(
     model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
     
     system_message = system_message or (
-        "You are a helpful assistant that can search for images on Wikipedia. "
-        "When a user asks for images or visual content, use the search_wiki_images tool. "
-        "After getting image results, describe what you found and provide the image URLs."
+        "You are a helpful assistant with access to tools for visuals. "
+        "Use search_wiki_images to fetch 1-3 relevant reference images when visuals help. "
+        "Use generate_math_animation to generate a short animation for math/physics concepts (graphs, waves, geometry) "
+        "when a visual explanation would materially improve understanding. "
+        "After using tools, incorporate the results into your response."
     )
     
     messages = [
         {"role": "system", "content": system_message},
         {"role": "user", "content": user_message},
     ]
+
+    forced_tool_choice = _forced_tool_choice_for_user_message(user_message)
     
     for turn in range(max_turns):
         if verbose:
@@ -235,7 +306,7 @@ def run_agent(
                 messages,
                 model=model,
                 tools=TOOLS,
-                tool_choice="auto",
+                tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
                 max_tokens=16192,
                 timeout=120,
             )
@@ -299,6 +370,7 @@ def run_agent_with_session(
     model=None,
     max_turns=5,
     verbose=True,
+    extra_system_message=None,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -322,7 +394,13 @@ def run_agent_with_session(
     
     # Get messages from session context
     messages = session.get_context_messages()
-    
+    if extra_system_message and isinstance(extra_system_message, str) and extra_system_message.strip():
+        # Keep the extra instruction system-level, but do not persist it in the session history.
+        if messages and messages[0].get("role") == "system":
+            messages.insert(1, {"role": "system", "content": extra_system_message})
+        else:
+            messages.insert(0, {"role": "system", "content": extra_system_message})
+
     # Create a block for this response
     response_block = Block(
         block_type="text",
@@ -331,6 +409,8 @@ def run_agent_with_session(
             "model": model,
         }
     )
+
+    forced_tool_choice = _forced_tool_choice_for_user_message(user_message, user_profile=session.user_profile)
     
     for turn in range(max_turns):
         if verbose:
@@ -341,7 +421,7 @@ def run_agent_with_session(
                 messages,
                 model=model,
                 tools=TOOLS,
-                tool_choice="auto",
+                tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
                 max_tokens=16192,
                 timeout=120,
             )

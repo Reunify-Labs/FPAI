@@ -1,6 +1,12 @@
 const DEFAULT_API_BASE = "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
-const POLL_INTERVAL_MS = 1200
-const POLL_TIMEOUT_MS = 120000
+const POLL_TIMEOUT_MS = 15 * 60 * 1000
+
+function pollIntervalMs(elapsedMs: number): number {
+  if (elapsedMs < 30_000) return 1200
+  if (elapsedMs < 2 * 60_000) return 2000
+  if (elapsedMs < 8 * 60_000) return 5000
+  return 8000
+}
 
 const API_BASE =
   (process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || DEFAULT_API_BASE).replace(/\/+$/, "")
@@ -159,6 +165,7 @@ async function pollJobResult(jobId: string, signal?: AbortSignal): Promise<Backe
   const startedAt = Date.now()
 
   while (Date.now() - startedAt < POLL_TIMEOUT_MS) {
+    const elapsedMs = Date.now() - startedAt
     const job = await fetchJson<JobStatusResponse>(`/jobs/${encodeURIComponent(jobId)}`, {
       method: "GET",
       signal,
@@ -177,7 +184,7 @@ async function pollJobResult(jobId: string, signal?: AbortSignal): Promise<Backe
       throw new Error(job.error || "Backend job failed")
     }
 
-    await wait(POLL_INTERVAL_MS, signal)
+    await wait(pollIntervalMs(elapsedMs), signal)
   }
 
   throw new Error("Timed out waiting for backend response")

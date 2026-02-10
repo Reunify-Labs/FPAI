@@ -137,10 +137,11 @@ def handle_chat(event):
     else:
         # Default fallback system prompt
         final_system_prompt = (
-            "You are a helpful assistant that can search for images on Wikipedia. "
-            "When a user asks for images or visual content, use the search_wiki_images "
-            "tool. After getting image results, describe what you found and provide "
-            "the image URLs."
+            "You are a helpful assistant with access to tools for visuals. "
+            "Use search_wiki_images to fetch 1-3 relevant reference images when visuals help. "
+            "Use generate_math_animation to generate a short animation for math/physics concepts (graphs, waves, geometry) "
+            "when a visual explanation would materially improve understanding. "
+            "After using tools, incorporate the results into your response."
         )
     
     # If topic_name is provided, prepend calibration prompt
@@ -477,36 +478,40 @@ def process_async_job(event):
         session = session_store.get(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found")
-        
-        # For sub-block creation: inject both SYSTEM_PROMPT_TEMPLATE (user context)
-        # and BLOCK_PROMPT_TEMPLATE (parent block topic context) BEFORE running the agent
+
+        extra_system_message = None
         if parent_block_id:
+            # When drilling down into a parent block, give the model a small amount of
+            # non-persistent context so it answers directly (no calibration templates).
             parent_block = find_block_by_id(session.blocks, parent_block_id)
             if parent_block:
-                # Determine topic from parent block metadata or content
                 parent_topic = parent_block.metadata.get("topic_name", "")
                 if not parent_topic:
                     content_preview = (parent_block.content or "")[:100].strip()
                     parent_topic = content_preview if content_preview else "the current topic"
-                
-                # Rebuild system message with both templates for full context
-                user_profile = session.user_profile or {}
-                system_prompt = get_system_prompt_from_profile(user_profile)
-                topic_prompt = get_topic_calibration_prompt(parent_topic)
-                combined_system = f"{system_prompt}\n\n{topic_prompt}"
-                
-                # Update the session's system message so the agent has full context
-                if session.messages and session.messages[0].get("role") == "system":
-                    session.messages[0]["content"] = combined_system
-                else:
-                    session.messages.insert(0, {"role": "system", "content": combined_system})
+
+                # Keep excerpt small to avoid bloating context.
+                parent_excerpt = (parent_block.content or "").strip()
+                if len(parent_excerpt) > 800:
+                    parent_excerpt = parent_excerpt[:800].rsplit(" ", 1)[0] + "..."
+
+                extra_system_message = (
+                    "SUB-BLOCK CONTEXT:\n"
+                    f"- Parent block topic: {parent_topic}\n"
+                    "- Answer the user's question directly.\n"
+                    "- Do NOT ask onboarding/calibration questions.\n"
+                    "- If something is unclear, ask at most one clarifying question.\n"
+                    "\n"
+                    f"Parent block excerpt (for context):\n{parent_excerpt}"
+                )
         
         # Run Agent
         block = run_agent_with_session(
             session=session,
             user_message=user_message,
             model=model,
-            verbose=True
+            verbose=True,
+            extra_system_message=extra_system_message,
         )
         
         # Handle subblock attachment after agent response
