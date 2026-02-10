@@ -196,7 +196,7 @@ This repo deploys the frontend to **S3 + CloudFront** via GitHub Actions. To att
 1. Create an **ACM certificate in `us-east-1`** (CloudFront requirement) that covers every domain you want (e.g. `example.com` and `www.example.com`).
 2. Validate the certificate via DNS (Route 53 is easiest, otherwise copy the CNAME validation records to your DNS provider).
 3. Set GitHub **Repository Variables**:
-   - `FRONTEND_SITE_URL`: `https://app.example.com` (used for `metadataBase` + smoke test)
+   - `FRONTEND_SITE_URL`: `https://app.example.com` (include `https://`; used for `metadataBase` + smoke test)
    - `FRONTEND_CUSTOM_DOMAINS`: `app.example.com` (or `example.com,www.example.com`)
    - `FRONTEND_ACM_CERT_ARN`: ACM cert ARN in `us-east-1`
 4. Create DNS records pointing to the CloudFront distribution:

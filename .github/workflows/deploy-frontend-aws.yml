@@ -477,6 +477,9 @@ jobs:
 
           DISTRIBUTION_DOMAIN="$(aws cloudfront get-distribution --id "$CLOUDFRONT_DISTRIBUTION_ID" --query 'Distribution.DomainName' --output text)"
           SITE_URL="${FRONTEND_SITE_URL:-}"
+          if [ -n "$SITE_URL" ] && ! printf '%s' "$SITE_URL" | grep -qiE '^https?://'; then
+            SITE_URL="https://$SITE_URL"
+          fi
           if [ -z "$SITE_URL" ]; then
             SITE_URL="https://$DISTRIBUTION_DOMAIN"
           fi
