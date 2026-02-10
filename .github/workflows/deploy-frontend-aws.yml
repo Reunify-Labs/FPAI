@@ -21,13 +21,6 @@ env:
   S3_BUCKET: ${{ vars.FRONTEND_S3_BUCKET }}
   CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.FRONTEND_CLOUDFRONT_DISTRIBUTION_ID }}
   AWS_ROLE_TO_ASSUME: arn:aws:iam::675177356722:role/GitHubActionsDeployer
-  # Optional custom domain support (set these GitHub repo Variables to enable):
-  # - FRONTEND_SITE_URL: e.g. https://app.example.com (used for metadataBase + smoke test)
-  # - FRONTEND_CUSTOM_DOMAINS: e.g. app.example.com or example.com,www.example.com (CloudFront aliases)
-  # - FRONTEND_ACM_CERT_ARN: ACM cert ARN in us-east-1 (required for CloudFront aliases)
-  FRONTEND_SITE_URL: ${{ vars.FRONTEND_SITE_URL }}
-  FRONTEND_CUSTOM_DOMAINS: ${{ vars.FRONTEND_CUSTOM_DOMAINS }}
-  FRONTEND_ACM_CERT_ARN: ${{ vars.FRONTEND_ACM_CERT_ARN }}
 
 jobs:
   # ============================================
@@ -289,7 +282,6 @@ jobs:
         working-directory: frontend
         env:
           NODE_ENV: production
-          NEXT_PUBLIC_SITE_URL: ${{ env.FRONTEND_SITE_URL }}
         run: |
           npm run build
           # Verify static export was created
@@ -375,87 +367,27 @@ jobs:
             --key "index.html" \
             >/dev/null
 
-      - name: Ensure CloudFront config (root object + optional custom domain)
+      - name: Ensure CloudFront default root object is index.html
         run: |
           set -euo pipefail
 
           DIST_CONFIG_FILE="$(mktemp)"
           UPDATED_CONFIG_FILE="$(mktemp)"
-          CURRENT_CONFIG_FILE="$(mktemp)"
 
           aws cloudfront get-distribution-config \
             --id "$CLOUDFRONT_DISTRIBUTION_ID" \
             > "$DIST_CONFIG_FILE"
 
           ETAG="$(jq -r '.ETag' "$DIST_CONFIG_FILE")"
-          jq '.DistributionConfig' "$DIST_CONFIG_FILE" > "$CURRENT_CONFIG_FILE"
-          cp "$CURRENT_CONFIG_FILE" "$UPDATED_CONFIG_FILE"
-
-          NEED_UPDATE=0
-
-          CURRENT_ROOT_OBJECT="$(jq -r '.DefaultRootObject // empty' "$CURRENT_CONFIG_FILE")"
+          CURRENT_ROOT_OBJECT="$(jq -r '.DistributionConfig.DefaultRootObject // empty' "$DIST_CONFIG_FILE")"
 
           if [ "$CURRENT_ROOT_OBJECT" = "index.html" ]; then
             echo "CloudFront DefaultRootObject is already index.html"
-          else
-            echo "Updating DefaultRootObject to index.html (current: ${CURRENT_ROOT_OBJECT:-<empty>})"
-            jq '.DefaultRootObject = "index.html"' "$UPDATED_CONFIG_FILE" > "${UPDATED_CONFIG_FILE}.tmp" && mv "${UPDATED_CONFIG_FILE}.tmp" "$UPDATED_CONFIG_FILE"
-            NEED_UPDATE=1
-          fi
-
-          if [ -n "${FRONTEND_CUSTOM_DOMAINS:-}" ]; then
-            if [ -z "${FRONTEND_ACM_CERT_ARN:-}" ]; then
-              echo "::error::Missing GitHub variable FRONTEND_ACM_CERT_ARN (required when FRONTEND_CUSTOM_DOMAINS is set)"
-              exit 1
-            fi
-
-            # Accept comma/space/newline separated domains.
-            DOMAINS_JSON="$(printf '%s\n' "$FRONTEND_CUSTOM_DOMAINS" | tr ',' '\n' | sed 's/^ *//;s/ *$//' | sed '/^$/d' | jq -R -s 'split(\"\\n\") | map(select(length>0))')"
-            DESIRED_QTY="$(printf '%s' "$DOMAINS_JSON" | jq 'length')"
-
-            CURRENT_ALIASES="$(jq -c '.Aliases.Items // []' "$CURRENT_CONFIG_FILE")"
-            if [ "$CURRENT_ALIASES" != "$DOMAINS_JSON" ]; then
-              echo "Updating CloudFront Aliases to: $FRONTEND_CUSTOM_DOMAINS"
-              jq --argjson items "$DOMAINS_JSON" '.Aliases = {Quantity: ($items|length), Items: $items}' "$UPDATED_CONFIG_FILE" > "${UPDATED_CONFIG_FILE}.tmp" && mv "${UPDATED_CONFIG_FILE}.tmp" "$UPDATED_CONFIG_FILE"
-              NEED_UPDATE=1
-            else
-              echo "CloudFront Aliases already match desired domains"
-            fi
-
-            CURRENT_ACM_ARN="$(jq -r '.ViewerCertificate.ACMCertificateArn // empty' "$CURRENT_CONFIG_FILE")"
-            if [ "$CURRENT_ACM_ARN" != "$FRONTEND_ACM_CERT_ARN" ]; then
-              echo "Updating CloudFront ViewerCertificate ACMCertificateArn"
-              NEED_UPDATE=1
-            fi
-
-            CURRENT_SSL_METHOD="$(jq -r '.ViewerCertificate.SSLSupportMethod // empty' "$CURRENT_CONFIG_FILE")"
-            if [ "$CURRENT_SSL_METHOD" != "sni-only" ]; then
-              NEED_UPDATE=1
-            fi
-
-            CURRENT_MIN_TLS="$(jq -r '.ViewerCertificate.MinimumProtocolVersion // empty' "$CURRENT_CONFIG_FILE")"
-            if [ "$CURRENT_MIN_TLS" != "TLSv1.2_2021" ]; then
-              NEED_UPDATE=1
-            fi
-
-            if [ "$NEED_UPDATE" -eq 1 ]; then
-              jq --arg arn "$FRONTEND_ACM_CERT_ARN" '
-                .ViewerCertificate = (
-                  (.ViewerCertificate // {})
-                  | .ACMCertificateArn = $arn
-                  | .SSLSupportMethod = "sni-only"
-                  | .MinimumProtocolVersion = "TLSv1.2_2021"
-                  | .CloudFrontDefaultCertificate = false
-                  | del(.IAMCertificateId)
-                )
-              ' "$UPDATED_CONFIG_FILE" > "${UPDATED_CONFIG_FILE}.tmp" && mv "${UPDATED_CONFIG_FILE}.tmp" "$UPDATED_CONFIG_FILE"
-            fi
-          fi
-
-          if [ "$NEED_UPDATE" -eq 0 ]; then
-            echo "No CloudFront config updates required"
             exit 0
           fi
+
+          echo "Updating DefaultRootObject to index.html (current: ${CURRENT_ROOT_OBJECT:-<empty>})"
+          jq '.DistributionConfig | .DefaultRootObject = "index.html"' "$DIST_CONFIG_FILE" > "$UPDATED_CONFIG_FILE"
 
           aws cloudfront update-distribution \
             --id "$CLOUDFRONT_DISTRIBUTION_ID" \
@@ -476,10 +408,7 @@ jobs:
           set -euo pipefail
 
           DISTRIBUTION_DOMAIN="$(aws cloudfront get-distribution --id "$CLOUDFRONT_DISTRIBUTION_ID" --query 'Distribution.DomainName' --output text)"
-          SITE_URL="${FRONTEND_SITE_URL:-}"
-          if [ -z "$SITE_URL" ]; then
-            SITE_URL="https://$DISTRIBUTION_DOMAIN"
-          fi
+          SITE_URL="https://$DISTRIBUTION_DOMAIN"
           MAX_ATTEMPTS=12
           ATTEMPT=1
 
