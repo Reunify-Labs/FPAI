@@ -5,6 +5,8 @@ import type { Message } from "@/types/chat"
 import { COLORS, FONTS } from "@/lib/constants"
 import { UserIcon } from "./Icons"
 import { InlineRich } from "@/components/ui/RichText"
+import { MediaPlaceholder } from "@/components/blocks/MediaPlaceholder"
+import { extractMediaFromText } from "@/lib/mediaFromText"
 
 /* ═══════════════════════════════════════════════════════════
  *  MessageBubble — renders a single message.
@@ -17,6 +19,10 @@ const MessageBubble = memo(
   function MessageBubble({ message }: { message: Message }) {
     const isUser = message.role === "user"
     const isStreaming = message.streamStatus === "streaming"
+    const shouldExtractMedia = message.role === "assistant" && !!message.content && !isStreaming
+    const extracted = shouldExtractMedia ? extractMediaFromText(message.content, { idPrefix: message.id }) : null
+    const displayText = message.content ? extracted?.text ?? message.content : isStreaming ? "" : "Thinking..."
+    const media = extracted?.media ?? []
 
     return (
       <div
@@ -69,7 +75,7 @@ const MessageBubble = memo(
               wordBreak: "break-word",
             }}
           >
-            <InlineRich text={message.content || (isStreaming ? "" : "Thinking...")} variant="chat" />
+            <InlineRich text={displayText} variant="chat" />
             {/* Streaming cursor */}
             {isStreaming && (
               <span
@@ -85,6 +91,15 @@ const MessageBubble = memo(
               />
             )}
           </p>
+
+          {/* Embedded media extracted from URLs in assistant content */}
+          {message.role === "assistant" && media.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
+              {media.map((item) => (
+                <MediaPlaceholder key={item.id} item={item} />
+              ))}
+            </div>
+          )}
 
           {/* Attachments */}
           {message.attachments && message.attachments.length > 0 && (

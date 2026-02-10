@@ -9,6 +9,7 @@ import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
 import { continueBackendSession, fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { InlineRich, Markdownish } from "@/components/ui/RichText"
+import { extractMediaFromText } from "@/lib/mediaFromText"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -650,11 +651,39 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
                       {msg.role === "user" ? "U" : "AI"}
                     </span>
                   </div>
-                  <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: msg.role === "user" ? COLORS.textPrimary : COLORS.textMuted, margin: 0, lineHeight: 1.6, flex: 1 }}>
-                    <span style={{ whiteSpace: "pre-wrap" }}>
-                      <InlineRich text={msg.text} variant="chat" />
-                    </span>
-                  </p>
+                  {(() => {
+                    const extracted =
+                      msg.role === "assistant"
+                        ? extractMediaFromText(msg.text, { idPrefix: msg.id })
+                        : { text: msg.text, media: [] }
+
+                    return (
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        {extracted.text.trim().length > 0 && (
+                          <p
+                            style={{
+                              fontFamily: FONTS.sans,
+                              fontSize: "14px",
+                              color: msg.role === "user" ? COLORS.textPrimary : COLORS.textMuted,
+                              margin: 0,
+                              lineHeight: 1.6,
+                              whiteSpace: "pre-wrap",
+                            }}
+                          >
+                            <InlineRich text={extracted.text} variant="chat" />
+                          </p>
+                        )}
+
+                        {msg.role === "assistant" && extracted.media.length > 0 && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
+                            {extracted.media.map((item) => (
+                              <MediaPlaceholder key={item.id} item={item} />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
                 </div>
               ))}
               <div ref={chatEndRef} />
