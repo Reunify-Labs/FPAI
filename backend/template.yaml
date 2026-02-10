@@ -14,12 +14,12 @@ Parameters:
 
   OpenAIBaseUrl:
     Type: String
-    Default: https://integrate.api.nvidia.com/v1
+    Default: https://api.openai.com/v1
     Description: Base URL for OpenAI-compatible API
 
   OpenAIModel:
     Type: String
-    Default: z-ai/glm4.7
+    Default: gpt-5.2
     Description: Model to use for chat completions
 
 Globals:

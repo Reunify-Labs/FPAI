@@ -80,9 +80,9 @@ def hf_generate_text(
 
 def openai_chat(
     messages,
-    model="gpt-3.5-turbo",
+    model="gpt-5.2",
     temperature=0.7,
-    max_tokens=256,
+    max_tokens=16192,
     timeout=30,
     api_key=None,
     base_url=None,
@@ -106,7 +106,7 @@ def openai_chat(
     Returns:
         dict with 'content' (str or None) and 'tool_calls' (list or None)
     """
-    base_url = base_url or os.getenv("OPENAI_BASE_URL", "http://localhost:1234/v1")
+    base_url = base_url or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
     api_key = api_key or os.getenv("OPENAI_API_KEY")
     headers = {}
     if api_key:
