@@ -66,7 +66,7 @@ class ExplanationScene(Scene):
 ```
 """
 
-def generate_manim_code(topic: str, model: str = "z-ai/glm4.7") -> str:
+def generate_manim_code(topic: str, model: str = "gpt-5.2") -> str:
     """
     Generate Manim Python code for a given topic using the LLM.
     """

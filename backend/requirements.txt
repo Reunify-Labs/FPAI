@@ -7,8 +7,7 @@ numpy>=1.24.0,<2.0.0
 boto3>=1.26.0
 
 # LLM & API
-# All HTTP requests currently use urllib (built-in)
-# All JSON handling uses json (built-in)
+openai>=2.0.0
 
 # Optional: For local development testing
 pytest>=7.0.0

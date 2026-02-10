@@ -3,6 +3,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from typing import Any, Dict, List
 
 
 class LLMError(Exception):
@@ -78,6 +79,171 @@ def hf_generate_text(
     raise LLMError("Unexpected Hugging Face response format")
 
 
+def _normalize_content(content: Any) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        # Best effort for structured content parts.
+        parts = []
+        for part in content:
+            if isinstance(part, dict):
+                text = part.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+            elif isinstance(part, str):
+                parts.append(part)
+        return "\n".join(parts)
+    return str(content)
+
+
+def _convert_tools_for_responses(tools: List[Dict[str, Any]] | None) -> List[Dict[str, Any]] | None:
+    if not tools:
+        return None
+
+    converted: List[Dict[str, Any]] = []
+    for tool in tools:
+        if tool.get("type") != "function":
+            converted.append(tool)
+            continue
+
+        fn = tool.get("function", {})
+        name = fn.get("name")
+        if not name:
+            continue
+
+        converted.append(
+            {
+                "type": "function",
+                "name": name,
+                "description": fn.get("description", ""),
+                "parameters": fn.get("parameters", {"type": "object", "properties": {}}),
+            }
+        )
+    return converted
+
+
+def _convert_messages_to_responses_input(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Convert chat-completions style message history into Responses API input items.
+    """
+    items: List[Dict[str, Any]] = []
+
+    for msg in messages:
+        role = msg.get("role")
+
+        if role in {"system", "user", "assistant"}:
+            items.append(
+                {
+                    "role": role,
+                    "content": _normalize_content(msg.get("content")),
+                }
+            )
+
+            # If this assistant turn included tool calls, include them as typed items
+            # so subsequent tool outputs can be matched by call_id.
+            if role == "assistant":
+                for tool_call in msg.get("tool_calls") or []:
+                    function = tool_call.get("function", {})
+                    name = function.get("name")
+                    if not name:
+                        continue
+
+                    raw_arguments = function.get("arguments", "{}")
+                    if not isinstance(raw_arguments, str):
+                        raw_arguments = json.dumps(raw_arguments)
+
+                    call_id = tool_call.get("id") or tool_call.get("call_id")
+                    if not call_id:
+                        continue
+
+                    items.append(
+                        {
+                            "type": "function_call",
+                            "call_id": call_id,
+                            "name": name,
+                            "arguments": raw_arguments,
+                        }
+                    )
+
+            continue
+
+        if role == "tool":
+            call_id = msg.get("tool_call_id")
+            if not call_id:
+                continue
+
+            items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": call_id,
+                    "output": _normalize_content(msg.get("content")),
+                }
+            )
+            continue
+
+    return items
+
+
+def _extract_response_content(response: Any) -> str | None:
+    text = getattr(response, "output_text", None)
+    if text:
+        return text
+
+    output_items = getattr(response, "output", None) or []
+    text_parts: List[str] = []
+    for item in output_items:
+        if getattr(item, "type", "") != "message":
+            continue
+
+        item_content = getattr(item, "content", None) or []
+        for part in item_content:
+            part_type = getattr(part, "type", "")
+            if part_type in {"output_text", "text"}:
+                value = getattr(part, "text", None)
+                if value:
+                    text_parts.append(value)
+
+    if text_parts:
+        return "\n".join(text_parts)
+    return None
+
+
+def _extract_tool_calls(response: Any) -> List[Dict[str, Any]]:
+    output_items = getattr(response, "output", None) or []
+    calls: List[Dict[str, Any]] = []
+
+    for item in output_items:
+        if getattr(item, "type", "") != "function_call":
+            continue
+
+        name = getattr(item, "name", None)
+        if not name:
+            continue
+
+        arguments = getattr(item, "arguments", "{}")
+        if not isinstance(arguments, str):
+            arguments = json.dumps(arguments)
+
+        call_id = getattr(item, "call_id", None) or getattr(item, "id", None)
+        if not call_id:
+            continue
+
+        calls.append(
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": arguments,
+                },
+            }
+        )
+
+    return calls
+
+
 def openai_chat(
     messages,
     model="gpt-5.2",
@@ -90,7 +256,7 @@ def openai_chat(
     tool_choice=None,
 ):
     """
-    Send a chat completion request to an OpenAI-compatible API.
+    Send a request using the official OpenAI Responses API.
     
     Args:
         messages: List of message dicts with 'role' and 'content'
@@ -104,41 +270,43 @@ def openai_chat(
         tool_choice: Optional tool choice strategy ("auto", "none", or specific tool)
     
     Returns:
-        dict with 'content' (str or None) and 'tool_calls' (list or None)
+        dict with 'content' (str or None) and 'tool_calls' (list or None),
+        normalized to the legacy shape expected by the agent loop.
     """
     base_url = base_url or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
     api_key = api_key or os.getenv("OPENAI_API_KEY")
-    headers = {}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    payload = {
-        "model": model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
-    if tools:
-        payload["tools"] = tools
-    if tool_choice:
-        payload["tool_choice"] = tool_choice
-    url = f"{base_url.rstrip('/')}/chat/completions"
-    status, text = _http_post_json(url, payload, headers=headers, timeout=timeout)
+    if not api_key:
+        raise LLMError("Missing OPENAI_API_KEY")
+
     try:
-        data = json.loads(text) if text else None
-    except json.JSONDecodeError:
-        data = None
-    if status >= 400:
-        if isinstance(data, dict) and data.get("error"):
-            raise LLMError(f"OpenAI-compatible error ({status}): {data['error']}")
-        raise LLMError(f"OpenAI-compatible error ({status}): {text}")
-    if isinstance(data, dict) and data.get("choices"):
-        choice = data["choices"][0]
-        message = choice.get("message", {})
-        return {
-            "content": message.get("content"),
-            "tool_calls": message.get("tool_calls"),
-        }
-    raise LLMError("Unexpected OpenAI-compatible response format")
+        from openai import OpenAI
+    except Exception as exc:
+        raise LLMError(f"OpenAI SDK import failed: {exc}") from exc
+
+    client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout)
+
+    request_payload: Dict[str, Any] = {
+        "model": model,
+        "input": _convert_messages_to_responses_input(messages),
+        "temperature": temperature,
+        "max_output_tokens": max_tokens,
+    }
+
+    converted_tools = _convert_tools_for_responses(tools)
+    if converted_tools:
+        request_payload["tools"] = converted_tools
+    if tool_choice:
+        request_payload["tool_choice"] = tool_choice
+
+    try:
+        response = client.responses.create(**request_payload)
+    except Exception as exc:
+        raise LLMError(f"OpenAI Responses API error: {exc}") from exc
+
+    return {
+        "content": _extract_response_content(response),
+        "tool_calls": _extract_tool_calls(response) or None,
+    }
 
 
 def generate_text(
