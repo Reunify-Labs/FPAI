@@ -46,12 +46,15 @@ Resources:
           OPENAI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:OPENAI_API_KEY}}'
           SESSIONS_TABLE: !Ref SessionsTable
           JOBS_TABLE: !Ref JobsTable
+          USERS_TABLE: !Ref UsersTable
           VIDEO_BUCKET: !Ref VideoBucket
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SessionsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref JobsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
         - S3CrudPolicy:
             BucketName: !Ref VideoBucket
         - Statement:
@@ -159,6 +162,28 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: expiration_time
         Enabled: true
+
+  # DynamoDB Table for Users (auth later; table may be empty initially)
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-users-${Environment}
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: email
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      GlobalSecondaryIndexes:
+        - IndexName: email-index
+          KeySchema:
+            - AttributeName: email
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
 
   # S3 Bucket for Videos
   VideoBucket:

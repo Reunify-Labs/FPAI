@@ -137,6 +137,187 @@ class Session:
         )
 
 
+@dataclass
+class User:
+    """
+    Minimal user record for future authentication.
+
+    Note: The table may be empty initially (no registration yet).
+    """
+
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    email: str = ""
+    display_name: str = ""
+    profile: Dict[str, Any] = field(default_factory=dict)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "email": self.email,
+            "display_name": self.display_name,
+            "profile": self.profile,
+            "metadata": self.metadata,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "User":
+        profile = data.get("profile", {})
+        if isinstance(profile, str):
+            try:
+                profile = json.loads(profile)
+            except Exception:
+                profile = {}
+
+        metadata = data.get("metadata", {})
+        if isinstance(metadata, str):
+            try:
+                metadata = json.loads(metadata)
+            except Exception:
+                metadata = {}
+
+        return cls(
+            id=data.get("id", str(uuid.uuid4())),
+            email=data.get("email", "") or "",
+            display_name=data.get("display_name", "") or "",
+            profile=profile if isinstance(profile, dict) else {},
+            metadata=metadata if isinstance(metadata, dict) else {},
+            created_at=data.get("created_at", datetime.utcnow().isoformat()),
+            updated_at=data.get("updated_at", datetime.utcnow().isoformat()),
+        )
+
+
+class UserStore:
+    """
+    User store that abstracts between in-memory and DynamoDB.
+    """
+
+    def __init__(self):
+        self._local_users: Dict[str, User] = {}
+        self.table_name = os.getenv("USERS_TABLE")
+        self.dynamodb = None
+        self.table = None
+
+        if self.table_name:
+            try:
+                self.dynamodb = boto3.resource("dynamodb")
+                self.table = self.dynamodb.Table(self.table_name)
+            except Exception as e:
+                print(f"Error initializing Users DynamoDB: {e}")
+
+    def create(
+        self,
+        email: str = "",
+        display_name: str = "",
+        profile: Optional[Dict[str, Any]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        user_id: Optional[str] = None,
+    ) -> User:
+        user = User(
+            id=user_id or str(uuid.uuid4()),
+            email=email or "",
+            display_name=display_name or "",
+            profile=profile or {},
+            metadata=metadata or {},
+        )
+        self.save(user)
+        return user
+
+    def get(self, user_id: str) -> Optional[User]:
+        if not user_id:
+            return None
+
+        if self.table:
+            try:
+                response = self.table.get_item(Key={"id": user_id})
+                item = response.get("Item")
+                return User.from_dict(item) if item else None
+            except ClientError as e:
+                print(f"Users DynamoDB get error: {e}")
+                return None
+        return self._local_users.get(user_id)
+
+    def get_by_email(self, email: str) -> Optional[User]:
+        if not email:
+            return None
+
+        email_norm = email.strip().lower()
+        if not email_norm:
+            return None
+
+        if self.table:
+            try:
+                from boto3.dynamodb.conditions import Key
+
+                resp = self.table.query(
+                    IndexName="email-index",
+                    KeyConditionExpression=Key("email").eq(email_norm),
+                    Limit=1,
+                )
+                items = resp.get("Items") or []
+                return User.from_dict(items[0]) if items else None
+            except Exception as e:
+                # If the index isn't present or query fails, avoid scanning in prod by default.
+                print(f"Users DynamoDB query by email error: {e}")
+                return None
+
+        for u in self._local_users.values():
+            if (u.email or "").strip().lower() == email_norm:
+                return u
+        return None
+
+    def save(self, user: User) -> None:
+        user.updated_at = datetime.utcnow().isoformat()
+
+        if self.table:
+            try:
+                item = user.to_dict()
+                db_item = {
+                    "id": item["id"],
+                    # Store normalized email for stable lookups via GSI.
+                    "email": (item.get("email") or "").strip().lower(),
+                    "display_name": item.get("display_name") or "",
+                    "created_at": item.get("created_at") or datetime.utcnow().isoformat(),
+                    "updated_at": item.get("updated_at") or datetime.utcnow().isoformat(),
+                    "profile": json.dumps(item.get("profile") or {}),
+                    "metadata": json.dumps(item.get("metadata") or {}),
+                }
+                self.table.put_item(Item=db_item)
+            except Exception as e:
+                print(f"Users DynamoDB save error: {e}")
+        else:
+            self._local_users[user.id] = user
+
+    def delete(self, user_id: str) -> bool:
+        if not user_id:
+            return False
+
+        if self.table:
+            try:
+                self.table.delete_item(Key={"id": user_id})
+                return True
+            except ClientError:
+                return False
+
+        if user_id in self._local_users:
+            del self._local_users[user_id]
+            return True
+        return False
+
+    def list_all(self) -> List[str]:
+        if self.table:
+            try:
+                response = self.table.scan(ProjectionExpression="id")
+                return [item["id"] for item in response.get("Items", [])]
+            except Exception:
+                return []
+        return list(self._local_users.keys())
+
+
 class SessionStore:
     """
     Session store that abstracts between in-memory and DynamoDB.
@@ -257,3 +438,6 @@ class SessionStore:
 
 # Global session store instance
 session_store = SessionStore()
+
+# Global user store instance
+user_store = UserStore()
