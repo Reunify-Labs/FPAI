@@ -279,6 +279,7 @@ export function Inspiration() {
 
   /* Kick off cycle whenever activeIdx changes */
   useEffect(() => {
+    /* eslint-disable-next-line react-hooks/set-state-in-effect */
     setLightOn(false) /* light off while belt slides */
     startCycle()
     return clearCycle

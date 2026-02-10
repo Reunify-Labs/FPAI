@@ -118,6 +118,8 @@ function StarField() {
   const [stars, setStars] = useState<{ x: number; y: number; size: number; opacity: number; dur: number; delay: number }[]>([])
 
   useEffect(() => {
+    /* One-time client-side initialization — safe to set state here */
+    /* eslint-disable-next-line react-hooks/set-state-in-effect */
     setStars(
       Array.from({ length: 120 }, () => ({
         x: Math.random() * 100,
@@ -166,6 +168,8 @@ function ShootingStars() {
   const [meteors, setMeteors] = useState<{ id: number; startX: number; startY: number; length: number; width: number; dur: number; delay: number; pause: number; color: string; travel: number }[]>([])
 
   useEffect(() => {
+    /* One-time client-side initialization — safe to set state here */
+    /* eslint-disable-next-line react-hooks/set-state-in-effect */
     setMeteors(
       Array.from({ length: 5 }, (_, i) => {
         const color = ["#FFFFFF", "#E0E0FF", "#FFE0C0", "#FFD8E0", "#D8E0FF"][i % 5]

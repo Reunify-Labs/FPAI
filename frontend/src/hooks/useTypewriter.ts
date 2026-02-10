@@ -10,6 +10,7 @@ import { PLACEHOLDERS } from "@/lib/constants"
  */
 export function useTypewriter(paused: boolean): string {
   const [typedText, setTypedText] = useState("")
+  /* eslint-disable-next-line react-hooks/purity -- one-time random seed is intentional */
   const idxRef = useRef(Math.floor(Math.random() * PLACEHOLDERS.length))
 
   useEffect(() => {

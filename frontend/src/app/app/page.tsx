@@ -12,6 +12,18 @@ import { COLORS, FONTS } from "@/lib/constants"
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal"))
 const SearchModal = lazy(() => import("@/components/app/SearchModal"))
 
+/* ——— Utility: relative time display ——— */
+function formatTimeAgo(updatedAt: string): string {
+  const diff = Date.now() - new Date(updatedAt).getTime()
+  const mins = Math.floor(diff / 60000)
+  if (mins < 1) return "just now"
+  if (mins < 60) return `${mins}m ago`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h ago`
+  const days = Math.floor(hrs / 24)
+  return `${days}d ago`
+}
+
 /* ═══════════ View components ═══════════ */
 
 function NewBlockView() {
@@ -86,7 +98,6 @@ function BlocksView() {
 
 /* ——— Single block row in the Blocks list ——— */
 function BlockRow({
-  id,
   title,
   updatedAt,
   messageCount,
@@ -112,16 +123,7 @@ function BlockRow({
   }
 
   /* Format relative time */
-  const timeAgo = useMemo(() => {
-    const diff = Date.now() - new Date(updatedAt).getTime()
-    const mins = Math.floor(diff / 60000)
-    if (mins < 1) return "just now"
-    if (mins < 60) return `${mins}m ago`
-    const hrs = Math.floor(mins / 60)
-    if (hrs < 24) return `${hrs}h ago`
-    const days = Math.floor(hrs / 24)
-    return `${days}d ago`
-  }, [updatedAt])
+  const timeAgo = formatTimeAgo(updatedAt)
 
   return (
     <div

@@ -109,7 +109,8 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
      Pauses when focused or has input. Restarts fresh on blur.
   */
   useEffect(() => {
-    /* Pause when typing or focused */
+    /* Pause when typing or focused — clear placeholder text */
+    /* eslint-disable-next-line react-hooks/set-state-in-effect */
     if (inputValue || inputFocused) { setTypedText(""); return }
 
     let cancelled = false
@@ -151,6 +152,9 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
     typeQuestion()
     return () => { cancelled = true; clearTimeout(timeout) }
   }, [inputValue, inputFocused])
+
+  /* Shared line height for consistent row sizing (font 18 × lineHeight 1.6 ≈ 29 → round to 30) */
+  const ROW_H = 30
 
   /* Auto-resize textarea, max 2 visible lines then scroll */
   const handleInput = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -206,8 +210,6 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
     /* eslint-enable @typescript-eslint/no-explicit-any */
   }
 
-  /* Shared line height for consistent row sizing (font 18 × lineHeight 1.6 ≈ 29 → round to 30) */
-  const ROW_H = 30
   const iconColor = "rgba(255,255,255,0.5)"
   const iconColorActive = "#FFFFFF"
 

@@ -43,6 +43,8 @@ export function NoiseTexture() {
         ctx.fillRect(x, y, 1, 1)
       }
       
+      /* One-time client-side initialization — safe to set state here */
+      /* eslint-disable-next-line react-hooks/set-state-in-effect */
       setDataUrl(canvas.toDataURL("image/png"))
     }
   }, [])
