@@ -318,13 +318,46 @@ jobs:
 
       - name: Upload HTML files with no-cache
         run: |
+          HTML_CACHE_CONTROL="no-cache,no-store,must-revalidate"
+
           # Upload all HTML files (Next.js creates one per page)
           find frontend/out -name "*.html" | while read html_file; do
             relative_path="${html_file#frontend/out/}"
             aws s3 cp "$html_file" "s3://$S3_BUCKET/$relative_path" \
-              --cache-control "no-cache,no-store,must-revalidate" \
+              --cache-control "$HTML_CACHE_CONTROL" \
               --content-type "text/html; charset=utf-8" \
               --only-show-errors
+
+            # CloudFront + private S3 origins do not resolve /route or /route/ to /route/index.html.
+            # Publish alias keys so both URL shapes work for exported pages.
+            if [[ "$relative_path" == */index.html ]] && [ "$relative_path" != "index.html" ]; then
+              route_key="${relative_path%/index.html}"
+
+              # Skip internal/special pages.
+              case "$route_key" in
+                _*|404)
+                  continue
+                  ;;
+              esac
+
+              # /about -> object key "about"
+              aws s3api put-object \
+                --bucket "$S3_BUCKET" \
+                --key "$route_key" \
+                --body "$html_file" \
+                --cache-control "$HTML_CACHE_CONTROL" \
+                --content-type "text/html; charset=utf-8" \
+                >/dev/null
+
+              # /about/ -> object key "about/"
+              aws s3api put-object \
+                --bucket "$S3_BUCKET" \
+                --key "$route_key/" \
+                --body "$html_file" \
+                --cache-control "$HTML_CACHE_CONTROL" \
+                --content-type "text/html; charset=utf-8" \
+                >/dev/null
+            fi
           done
 
       - name: Verify index.html exists in S3
@@ -379,24 +412,32 @@ jobs:
           MAX_ATTEMPTS=12
           ATTEMPT=1
 
-          echo "Running smoke test against $SITE_URL"
+          echo "Running smoke test against $SITE_URL (/, /about, /team, /app, /demo)"
 
           while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
-            HTTP_CODE="$(curl -sS -L -o /tmp/cloudfront-home.html -w '%{http_code}' "$SITE_URL/" || true)"
+            FAILED=0
+            for path in / /about /team /app /demo; do
+              HTTP_CODE="$(curl -sS -L -o /tmp/cloudfront-smoke.html -w '%{http_code}' "$SITE_URL$path" || true)"
+              if [ "$HTTP_CODE" != "200" ] || grep -q "<Code>AccessDenied</Code>" /tmp/cloudfront-smoke.html; then
+                echo "Path $path failed (status: ${HTTP_CODE:-unknown})"
+                FAILED=1
+                break
+              fi
+            done
 
-            if [ "$HTTP_CODE" = "200" ] && ! grep -q "<Code>AccessDenied</Code>" /tmp/cloudfront-home.html; then
+            if [ "$FAILED" -eq 0 ]; then
               echo "Smoke test passed on attempt $ATTEMPT"
               exit 0
             fi
 
             if [ "$ATTEMPT" -eq "$MAX_ATTEMPTS" ]; then
-              echo "::error::CloudFront smoke test failed after $MAX_ATTEMPTS attempts (status: ${HTTP_CODE:-unknown})"
+              echo "::error::CloudFront smoke test failed after $MAX_ATTEMPTS attempts"
               echo "First lines of response:"
-              sed -n '1,30p' /tmp/cloudfront-home.html || true
+              sed -n '1,30p' /tmp/cloudfront-smoke.html || true
               exit 1
             fi
 
-            echo "Attempt $ATTEMPT/$MAX_ATTEMPTS not ready (status: ${HTTP_CODE:-unknown}); retrying in 20s..."
+            echo "Attempt $ATTEMPT/$MAX_ATTEMPTS not ready; retrying in 20s..."
             ATTEMPT=$((ATTEMPT + 1))
             sleep 20
           done
