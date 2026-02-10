@@ -204,6 +204,22 @@ def test_dynamodb_event_storage_roundtrip_matches_session_shape():
             }
         )
 
+        job_resp = handler(
+            {
+                "httpMethod": "GET",
+                "path": "/jobs/job-2",
+                "resource": "/jobs/{job_id}",
+                "pathParameters": {"job_id": "job-2"},
+            },
+            None,
+        )
+        assert job_resp["statusCode"] == 200
+        job_body = json.loads(job_resp["body"])
+        assert job_body.get("status") == "COMPLETED"
+        assert isinstance(job_body.get("result"), dict)
+        assert job_body["result"].get("block", {}).get("id") == "job-2"
+        assert job_body["result"].get("parent_block_id") == "job-1"
+
         resp = handler(
             {
                 "httpMethod": "GET",
@@ -232,4 +248,3 @@ def test_dynamodb_event_storage_roundtrip_matches_session_shape():
     child = root["subblocks"][0]
     assert child["id"] == "job-2"
     assert child.get("metadata", {}).get("parent_block_id") == "job-1"
-
