@@ -1,9 +1,5 @@
-import sys
 from unittest.mock import MagicMock
 import pytest
-
-# Mock boto3 for all tests in the session
-mock_boto3 = MagicMock()
 
 # Setup default mock behaviors for DynamoDB
 mock_table = MagicMock()
@@ -14,13 +10,9 @@ mock_table.update_item.return_value = {}
 
 mock_db_resource = MagicMock()
 mock_db_resource.Table.return_value = mock_table
-mock_boto3.resource.return_value = mock_db_resource
 
 mock_lambda = MagicMock()
 mock_lambda.invoke.return_value = {"StatusCode": 202, "Payload": MagicMock()}
-mock_boto3.client.return_value = mock_lambda
-
-sys.modules['boto3'] = mock_boto3
 
 @pytest.fixture(autouse=True)
 def mock_aws_env(monkeypatch):
@@ -31,3 +23,15 @@ def mock_aws_env(monkeypatch):
     monkeypatch.setenv("JOBS_TABLE", "fpai-jobs-test")
     monkeypatch.setenv("SESSIONS_TABLE", "fpai-sessions-test")
     monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "fpai-backend-test")
+
+
+@pytest.fixture(autouse=True)
+def mock_boto3(monkeypatch):
+    """
+    Patch boto3's resource/client methods without replacing the boto3 module.
+    This keeps boto3 submodules (e.g. boto3.dynamodb.conditions) importable.
+    """
+    import boto3
+
+    monkeypatch.setattr(boto3, "resource", MagicMock(return_value=mock_db_resource))
+    monkeypatch.setattr(boto3, "client", MagicMock(return_value=mock_lambda))
