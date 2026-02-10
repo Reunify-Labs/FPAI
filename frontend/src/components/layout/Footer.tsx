@@ -144,31 +144,50 @@ export function Footer() {
   const [contactHovered, setContactHovered] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
-  /* Create audio on mount — plays once per page load, starts unmuted */
+  /* Create audio on mount — but NEVER on /app pages.
+     Plays once per page load on landing/about/team pages, starts unmuted.
+     If the user later navigates to /app the audio is paused and listeners removed. */
   useEffect(() => {
+    /* Skip audio entirely when starting on /app */
+    if (isAppPage) return
+
     const audio = new Audio("/assets/MUSIC.mp3")
     audio.loop = false
     audio.muted = false
     audioRef.current = audio
+
+    /* Cleanup helpers — shared between autoplay fallback and unmount */
+    const removeListeners = () => {
+      document.removeEventListener("click", startOnInteraction)
+      document.removeEventListener("keydown", startOnInteraction)
+      document.removeEventListener("touchstart", startOnInteraction)
+    }
+
+    const startOnInteraction = () => {
+      if (audioRef.current && audioRef.current.paused) {
+        audioRef.current.play().catch(() => {})
+      }
+      removeListeners()
+    }
+
     /* Try autoplay — browsers may block unmuted autoplay */
     audio.play().catch(() => {
       /* Blocked — start on first user interaction anywhere on the page */
-      const startOnInteraction = () => {
-        if (audioRef.current && audioRef.current.paused) {
-          audioRef.current.play().catch(() => {})
-        }
-        document.removeEventListener("click", startOnInteraction)
-        document.removeEventListener("keydown", startOnInteraction)
-        document.removeEventListener("touchstart", startOnInteraction)
-      }
       document.addEventListener("click", startOnInteraction, { once: true })
       document.addEventListener("keydown", startOnInteraction, { once: true })
       document.addEventListener("touchstart", startOnInteraction, { once: true })
     })
-    return () => { audio.pause(); audio.src = "" }
+
+    return () => {
+      removeListeners()
+      audio.pause()
+      audio.src = ""
+      audioRef.current = null
+    }
+    /* eslint-disable-next-line react-hooks/exhaustive-deps -- only run on mount */
   }, [])
 
-  /* Pause audio when entering /app — does NOT resume on return, only refresh restarts */
+  /* Pause audio when navigating INTO /app from another page */
   useEffect(() => {
     if (!audioRef.current) return
     if (isAppPage && !audioRef.current.paused) {

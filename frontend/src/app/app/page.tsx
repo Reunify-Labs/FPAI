@@ -1,11 +1,14 @@
 "use client"
 
-import { lazy, Suspense, useMemo, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import ChatInput from "@/components/app/ChatInput"
 import MessageList from "@/components/app/MessageList"
+import { SessionView } from "@/components/blocks/SessionView"
+import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
+import { CLAWDBOT_SESSION } from "@/data/clawdbot-session"
 import { COLORS, FONTS } from "@/lib/constants"
 
 /* ——— Lazy-loaded modals — only pulled in when opened ——— */
@@ -24,38 +27,10 @@ function formatTimeAgo(updatedAt: string): string {
   return `${days}d ago`
 }
 
-/* ═══════════ View components ═══════════ */
+/* Demo session ID — used to route to block-session-demo view */
+const DEMO_SESSION_ID = "demo-clawdbot"
 
-function NewBlockView() {
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        height: "100%",
-        gap: "32px",
-        padding: "40px",
-      }}
-    >
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "16px" }}>
-        <img
-          src="/assets/logo.svg"
-          alt=""
-          width={44}
-          height={44}
-          style={{ filter: "brightness(0) invert(1)", opacity: 0.15 }}
-          draggable={false}
-        />
-        <p style={{ fontFamily: FONTS.sans, fontSize: "18px", fontWeight: 400, color: COLORS.textDimmed }}>
-          What do you want to explore?
-        </p>
-      </div>
-      <ChatInput />
-    </div>
-  )
-}
+/* ═══════════ View components ═══════════ */
 
 function BlocksView() {
   const { state, setActiveView, deleteConversation, renameConversation } = useChat()
@@ -66,7 +41,7 @@ function BlocksView() {
       <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, marginBottom: "6px", flexShrink: 0 }}>
         Blocks
       </h2>
-      <p style={{ color: COLORS.iconDefault, fontSize: "14px", fontFamily: FONTS.sans, marginBottom: "24px", flexShrink: 0 }}>
+      <p style={{ color: COLORS.iconDefault, fontSize: "14px", fontFamily: FONTS.sans, marginBottom: "16px", flexShrink: 0 }}>
         All your explorations in one place.
       </p>
 
@@ -78,18 +53,23 @@ function BlocksView() {
         </div>
       ) : (
         <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
-          {conversations.map((c) => (
-            <BlockRow
-              key={c.id}
-              id={c.id}
-              title={c.title}
-              updatedAt={c.updatedAt}
-              messageCount={c.messages.length}
-              onSelect={() => setActiveView(`chat-${c.id}`)}
-              onRename={(title) => renameConversation(c.id, title)}
-              onDelete={() => deleteConversation(c.id)}
-            />
-          ))}
+          {conversations.map((c) => {
+            const isDemo = c.id === DEMO_SESSION_ID
+            return (
+              <BlockRow
+                key={c.id}
+                id={c.id}
+                title={c.title}
+                updatedAt={c.updatedAt}
+                /* Demo shows block-specific meta instead of message count */
+                subtitle={isDemo ? "5 blocks · 3 depths" : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`}
+                isBlockSession={isDemo}
+                onSelect={() => setActiveView(isDemo ? "block-session-demo" : `chat-${c.id}`)}
+                onRename={(title) => renameConversation(c.id, title)}
+                onDelete={() => deleteConversation(c.id)}
+              />
+            )
+          })}
         </div>
       )}
     </div>
@@ -100,7 +80,8 @@ function BlocksView() {
 function BlockRow({
   title,
   updatedAt,
-  messageCount,
+  subtitle,
+  isBlockSession,
   onSelect,
   onRename,
   onDelete,
@@ -108,7 +89,8 @@ function BlockRow({
   id: string
   title: string
   updatedAt: string
-  messageCount: number
+  subtitle: string
+  isBlockSession?: boolean
   onSelect: () => void
   onRename: (title: string) => void
   onDelete: () => void
@@ -141,21 +123,21 @@ function BlockRow({
         transition: "background 0.15s",
       }}
     >
-      {/* Block icon */}
+      {/* Block icon — accent tint for block sessions */}
       <div
         style={{
           width: "36px",
           height: "36px",
           borderRadius: "8px",
-          background: "rgba(255,255,255,0.04)",
-          border: `1px solid ${COLORS.border}`,
+          background: isBlockSession ? COLORS.accentDim : "rgba(255,255,255,0.04)",
+          border: `1px solid ${isBlockSession ? "rgba(196,117,0,0.2)" : COLORS.border}`,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
         }}
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={COLORS.textMuted} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={isBlockSession ? COLORS.accent : COLORS.textMuted} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
           <path d="M12 2L2 7l10 5 10-5-10-5z" />
           <path d="M2 17l10 5 10-5" />
           <path d="M2 12l10 5 10-5" />
@@ -193,7 +175,7 @@ function BlockRow({
               {title}
             </p>
             <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, margin: "2px 0 0" }}>
-              {messageCount} message{messageCount !== 1 ? "s" : ""} · {timeAgo}
+              {subtitle} · {timeAgo}
             </p>
           </>
         )}
@@ -297,13 +279,31 @@ function AppContent() {
   const { state } = useChat()
   const { activeView, guideOpen, searchOpen } = state
 
+  /* Reset key: every time the user clicks "New Block" while already
+     on the "new" view, we increment the key to force a full remount
+     of GuidedSessionView, giving a clean demo slate. */
+  const resetKeyRef = useRef(0)
+  const prevViewRef = useRef(activeView)
+  const [resetKey, setResetKey] = useState(0)
+
+  useEffect(() => {
+    if (activeView === "new") {
+      /* Increment if we're re-entering "new" or already there (re-click) */
+      resetKeyRef.current += 1
+      setResetKey(resetKeyRef.current)
+    }
+    prevViewRef.current = activeView
+  }, [activeView])
+
   const content = useMemo(() => {
-    if (activeView === "new") return <NewBlockView />
+    if (activeView === "new") return <GuidedSessionView key={resetKey} />
     if (activeView === "blocks") return <BlocksView />
     if (activeView === "feedback") return <FeedbackView />
+    /* Block session view — loads the Clawdbot demo session */
+    if (activeView === "block-session-demo") return <SessionView initialSession={CLAWDBOT_SESSION} />
     if (activeView.startsWith("chat-")) return <ChatSessionView chatId={activeView.replace("chat-", "")} />
-    return <NewBlockView />
-  }, [activeView])
+    return <GuidedSessionView key={resetKey} />
+  }, [activeView, resetKey])
 
   return (
     <div

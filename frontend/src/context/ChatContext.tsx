@@ -24,12 +24,10 @@ import { generateId } from "@/lib/constants"
  *  All state transitions are explicit and traceable.
  * ═══════════════════════════════════════════════════════════ */
 
+/* Demo block session appears in both the Blocks list and Sidebar recents.
+   Its special ID "demo-clawdbot" is used to route to the block-session-demo view. */
 const MOCK_RECENTS: Conversation[] = [
-  { id: "1", title: "How do I build a Clawbot?", createdAt: "2026-02-01T00:00:00Z", updatedAt: "2026-02-01T00:00:00Z", messages: [] },
-  { id: "2", title: "I want to build iPhone 20", createdAt: "2026-02-02T00:00:00Z", updatedAt: "2026-02-02T00:00:00Z", messages: [] },
-  { id: "3", title: "Explain e=mc^2, I am a begin...", createdAt: "2026-02-03T00:00:00Z", updatedAt: "2026-02-03T00:00:00Z", messages: [] },
-  { id: "4", title: "How to build friends?", createdAt: "2026-02-04T00:00:00Z", updatedAt: "2026-02-04T00:00:00Z", messages: [] },
-  { id: "5", title: "How does booster work by S...", createdAt: "2026-02-05T00:00:00Z", updatedAt: "2026-02-05T00:00:00Z", messages: [] },
+  { id: "demo-clawdbot", title: "How does Clawdbot work?", createdAt: "2026-02-08T10:00:00Z", updatedAt: "2026-02-08T10:00:00Z", messages: [] },
 ]
 
 const initialState: ChatState = {

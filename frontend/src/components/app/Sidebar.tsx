@@ -318,17 +318,22 @@ export const Sidebar = memo(function Sidebar() {
             Recents
           </p>
           <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px" }}>
-            {conversations.map((c) => (
-              <RecentItem
-                key={c.id}
-                id={c.id}
-                title={c.title}
-                isActive={activeView === `chat-${c.id}`}
-                onSelect={() => setActiveView(`chat-${c.id}`)}
-                onRename={renameConversation}
-                onDelete={deleteConversation}
-              />
-            ))}
+            {conversations.map((c) => {
+              /* Demo block session routes to block-session-demo; others to chat-{id} */
+              const isDemo = c.id === "demo-clawdbot"
+              const viewKey = isDemo ? "block-session-demo" : `chat-${c.id}`
+              return (
+                <RecentItem
+                  key={c.id}
+                  id={c.id}
+                  title={c.title}
+                  isActive={activeView === viewKey}
+                  onSelect={() => setActiveView(viewKey)}
+                  onRename={renameConversation}
+                  onDelete={deleteConversation}
+                />
+              )
+            })}
           </div>
         </div>
       )}
