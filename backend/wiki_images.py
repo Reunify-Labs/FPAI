@@ -15,22 +15,37 @@ def _http_get_json(base_url, params, timeout=20):
     req.add_header("User-Agent", "fpapi-demo/1.0")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            try:
+                return json.loads(resp.read().decode("utf-8"))
+            except json.JSONDecodeError as exc:
+                raise WikiImageError("Wiki API returned invalid JSON") from exc
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8") if exc.fp else ""
         raise WikiImageError(f"Wiki API error ({exc.code}): {body}")
+    except urllib.error.URLError as exc:
+        reason = getattr(exc, "reason", exc)
+        raise WikiImageError(f"Wiki API request failed: {reason}") from exc
 
 
 def search_wiki_images(
     query, limit=1, wiki_api="https://commons.wikimedia.org/w/api.php"
 ):
+    query_text = str(query or "").strip()
+    if not query_text:
+        raise WikiImageError("Missing search query")
+
+    try:
+        limit_value = int(limit)
+    except (TypeError, ValueError) as exc:
+        raise WikiImageError("Invalid limit: must be an integer between 1 and 10") from exc
+
     search_params = {
         "action": "query",
         "format": "json",
         "list": "search",
-        "srsearch": query,
+        "srsearch": query_text,
         "srnamespace": 6,
-        "srlimit": max(1, min(10, int(limit))),
+        "srlimit": max(1, min(10, limit_value)),
     }
     search_data = _http_get_json(wiki_api, search_params)
     results = search_data.get("query", {}).get("search", [])

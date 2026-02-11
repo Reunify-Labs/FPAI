@@ -5,16 +5,18 @@ sys.path.insert(0, ".")
 from agent import _forced_tool_choice_for_user_message
 
 
-def test_forces_math_animation_for_sine_waves_by_default():
+def test_defaults_to_image_tool_for_general_math_without_animation_signal():
     choice = _forced_tool_choice_for_user_message("tell me about sin waves", user_profile={})
     assert isinstance(choice, dict)
     assert choice.get("type") == "function"
-    assert choice.get("name") == "generate_math_animation"
+    assert choice.get("name") == "search_wiki_images"
 
 
-def test_does_not_force_math_animation_for_graph_database():
+def test_defaults_to_image_tool_for_non_math_topics():
     choice = _forced_tool_choice_for_user_message("tell me about graph databases", user_profile={})
-    assert choice is None
+    assert isinstance(choice, dict)
+    assert choice.get("type") == "function"
+    assert choice.get("name") == "search_wiki_images"
 
 
 def test_forces_image_tool_when_user_asks_for_images():
@@ -29,10 +31,20 @@ def test_respects_text_only_opt_out():
     assert choice == "none"
 
 
-def test_does_not_force_animation_for_textual_learners_without_explicit_visual_request():
+def test_defaults_to_image_tool_for_textual_learners_without_opt_out():
     choice = _forced_tool_choice_for_user_message(
         "tell me about sine waves",
         user_profile={"learning_style": "Textual"},
     )
-    assert choice is None
+    assert isinstance(choice, dict)
+    assert choice.get("name") == "search_wiki_images"
 
+
+def test_forces_math_animation_when_user_explicitly_requests_animation_steps():
+    choice = _forced_tool_choice_for_user_message(
+        "Animate sine wave evolution over time step-by-step",
+        user_profile={},
+    )
+    assert isinstance(choice, dict)
+    assert choice.get("type") == "function"
+    assert choice.get("name") == "generate_math_animation"

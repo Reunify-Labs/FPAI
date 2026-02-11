@@ -127,6 +127,82 @@ def test_images_missing_query():
     assert "error" in body
 
 
+def test_images_invalid_limit_query_param():
+    """Invalid GET limit should return 400 instead of crashing."""
+    event = {
+        "httpMethod": "GET",
+        "path": "/images",
+        "queryStringParameters": {"query": "Paris", "limit": "not-a-number"},
+    }
+
+    response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "limit" in body.get("error", "")
+
+
+def test_images_invalid_limit_post_body():
+    """Invalid POST limit should return 400."""
+    event = {
+        "httpMethod": "POST",
+        "path": "/images",
+        "body": json.dumps({"query": "Paris", "limit": "abc"}),
+    }
+
+    response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "limit" in body.get("error", "")
+
+
+def test_images_method_not_allowed():
+    """Only GET and POST are accepted on /images."""
+    event = {
+        "httpMethod": "PUT",
+        "path": "/images",
+    }
+
+    response = handler(event, None)
+
+    assert response["statusCode"] == 405
+    body = json.loads(response["body"])
+    assert "Method not allowed" in body.get("error", "")
+
+
+def test_images_upstream_error_maps_to_502():
+    """Tool execution errors should surface as 502 for /images."""
+    event = {
+        "httpMethod": "GET",
+        "path": "/images",
+        "queryStringParameters": {"query": "Paris", "limit": "1"},
+    }
+
+    with patch("lambda_handler.execute_tool") as mock_execute_tool:
+        mock_execute_tool.return_value = {"success": False, "error": "Wiki API request failed: timeout"}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 502
+    body = json.loads(response["body"])
+    assert body.get("error", "").startswith("Wiki API request failed")
+
+
+def test_images_no_results_maps_to_404():
+    """No-image result should map to 404 for /images."""
+    event = {
+        "httpMethod": "GET",
+        "path": "/images",
+        "queryStringParameters": {"query": "Paris", "limit": "1"},
+    }
+
+    with patch("lambda_handler.execute_tool") as mock_execute_tool:
+        mock_execute_tool.return_value = {"success": False, "error": "No valid images found for 'Paris'"}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 404
+
+
 def test_create_response_cors():
     """Test response creation with CORS headers."""
     response = create_response(200, {"test": "data"})

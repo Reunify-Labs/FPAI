@@ -137,11 +137,13 @@ def handle_chat(event):
     else:
         # Default fallback system prompt
         final_system_prompt = (
-            "You are a helpful assistant with access to tools for visuals. "
-            "Use search_wiki_images to fetch 1-3 relevant reference images when visuals help. "
-            "Use generate_math_animation to generate a short animation for math/physics concepts (graphs, waves, geometry) "
-            "when a visual explanation would materially improve understanding. "
-            "After using tools, incorporate the results into your response."
+            "You are a helpful assistant with access to visual tools. "
+            "For each normal response, include at least one relevant static image by calling search_wiki_images "
+            "(unless the user explicitly asks for text-only/no visuals). "
+            "Use generate_math_animation only for math/physics explanations where motion or step-by-step state changes are essential; "
+            "do not use it when a static image is enough. "
+            "If you use generate_math_animation, also include at least one static image via search_wiki_images. "
+            "After tool use, integrate the outputs clearly into your response."
         )
     
     # If topic_name is provided, prepend calibration prompt
@@ -355,17 +357,25 @@ def handle_search_images(event):
     GET /images?query=...&limit=3
     POST /images  Body: {"query": "...", "limit": 3}
     """
-    if event.get("httpMethod") == "GET":
+    method = event.get("httpMethod")
+    if method == "GET":
         params = event.get("queryStringParameters") or {}
         query = params.get("query", "")
-        limit = int(params.get("limit", 3))
-    else:
+        raw_limit = params.get("limit", 3)
+    elif method == "POST":
         try:
             body = json.loads(event.get("body", "{}"))
-            query = body.get("query", "")
-            limit = int(body.get("limit", 3))
-        except (json.JSONDecodeError, ValueError):
-            return create_response(400, {"error": "Invalid request"})
+        except json.JSONDecodeError:
+            return create_response(400, {"error": "Invalid JSON body"})
+        query = body.get("query", "")
+        raw_limit = body.get("limit", 3)
+    else:
+        return create_response(405, {"error": f"Method not allowed: {method}"})
+
+    try:
+        limit = int(raw_limit)
+    except (TypeError, ValueError):
+        return create_response(400, {"error": "Invalid 'limit' parameter; must be an integer"})
     
     if not query:
         return create_response(400, {"error": "Missing 'query' parameter"})
@@ -374,8 +384,10 @@ def handle_search_images(event):
     
     if result.get("success"):
         return create_response(200, result)
-    else:
+    elif str(result.get("error", "")).startswith("No valid images found"):
         return create_response(404, result)
+    else:
+        return create_response(502, result)
 
 
 def handle_tools(event):

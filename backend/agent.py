@@ -21,8 +21,8 @@ TOOLS = [
             "name": "search_wiki_images",
             "description": (
                 "Search Wikimedia Commons for images related to a topic. "
-                "Use this when the user asks for images/pictures/visuals, OR when adding 1-3 images would materially "
-                "improve understanding (especially for visual or mixed learners)."
+                "Default visual tool: include at least 1 relevant image in each normal answer unless the user explicitly asks for text-only/no visuals. "
+                "Use for photos, diagrams, maps, charts, objects, places, people, or any concept where a static reference image helps."
             ),
             "parameters": {
                 "type": "object",
@@ -47,10 +47,10 @@ TOOLS = [
             "name": "generate_math_animation",
             "description": (
                 "Generate a short mathematical animation video using Manim. "
-                "Use this when a visual would significantly help explain a MATHEMATICAL or PHYSICS concept "
-                "(especially graphs/functions, sine/cosine waves, geometry, calculus, kinematics), "
-                "or when the learner prefers visual/mixed learning. "
-                "Keep the animation simple and short. Do NOT use for general topics like animals, history, or basic definitions."
+                "Use ONLY for math/physics concepts where motion or step-by-step state changes are essential "
+                "(e.g., transforming equations, changing graphs over time, geometric constructions, kinematics, wave behavior). "
+                "Do NOT use when a static image is sufficient, and do NOT use for general/non-math topics. "
+                "Keep animations short and focused, then still include at least one static image via search_wiki_images."
             ),
             "parameters": {
                 "type": "object",
@@ -126,6 +126,10 @@ _MATH_VISUAL_RE = re.compile(
     r"\b(sine|sinusoid|sinusoidal|sin|cosine|cos|tangent|tan|trigonometry|trig|fourier|wave|oscillation|harmonic|frequency|amplitude|phase|derivative|integral|calculus|algebra|matrix|vector|geometry|kinematics|projectile|velocity|acceleration)\b",
     re.IGNORECASE,
 )
+_ANIMATION_STRONG_SIGNAL_RE = re.compile(
+    r"\b(animate|animation|video|show me (the )?steps|step[- ]by[- ]step|over time|evolution|transform|transition)\b",
+    re.IGNORECASE,
+)
 
 
 def _learning_style_wants_visuals(user_profile):
@@ -161,13 +165,14 @@ def _forced_tool_choice_for_user_message(user_message: str, user_profile=None):
     wants_visuals = _learning_style_wants_visuals(user_profile)
     is_math_visual = bool(_MATH_VISUAL_RE.search(text))
     asks_for_visual = bool(_ANIMATION_REQUEST_RE.search(text))
+    strong_animation_signal = bool(_ANIMATION_STRONG_SIGNAL_RE.search(text))
 
-    # For math/physics concepts that are inherently visual (graphs/waves/functions),
-    # proactively generate a short animation for visual/mixed learners.
-    if is_math_visual and (asks_for_visual or wants_visuals):
+    # Use animation only when math/physics content and the user clearly wants motion/steps.
+    if is_math_visual and (strong_animation_signal or (asks_for_visual and wants_visuals)):
         return {"type": "function", "name": "generate_math_animation"}
 
-    return None
+    # Default: include at least one static image in normal responses.
+    return {"type": "function", "name": "search_wiki_images"}
 
 
 def execute_tool(name, arguments, session=None):
@@ -201,6 +206,8 @@ def execute_tool(name, arguments, session=None):
             return {"success": True, "images": verified_images}
         except WikiImageError as e:
             return {"success": False, "error": str(e)}
+        except Exception as e:
+            return {"success": False, "error": f"Image search failed: {e}"}
     
     elif name == "generate_math_animation":
         from math_anim import create_math_animation
@@ -283,11 +290,13 @@ def run_agent(
     model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
     
     system_message = system_message or (
-        "You are a helpful assistant with access to tools for visuals. "
-        "Use search_wiki_images to fetch 1-3 relevant reference images when visuals help. "
-        "Use generate_math_animation to generate a short animation for math/physics concepts (graphs, waves, geometry) "
-        "when a visual explanation would materially improve understanding. "
-        "After using tools, incorporate the results into your response."
+        "You are a helpful assistant with access to visual tools. "
+        "For each normal response, include at least one relevant static image by calling search_wiki_images "
+        "(unless the user explicitly asks for text-only/no visuals). "
+        "Use generate_math_animation only for math/physics explanations where motion or step-by-step state changes are essential; "
+        "do not use it when a static image is enough. "
+        "If you use generate_math_animation, also include at least one static image via search_wiki_images. "
+        "After tool use, integrate the outputs clearly into your response."
     )
     
     messages = [
