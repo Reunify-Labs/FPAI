@@ -1,10 +1,11 @@
 "use client"
 
-import React, { useState, useCallback, useRef, useEffect } from "react"
+import React, { useState, useCallback, useRef, useEffect, useMemo } from "react"
 import type { Block } from "@/types/block"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
 import { Markdownish } from "@/components/ui/RichText"
+import { extractMediaFromText, mergeMediaItems } from "@/lib/mediaFromText"
 
 /* ═══════════════════════════════════════════════════════════
  *  BlockCard — renders a single Block in the tree.
@@ -151,6 +152,14 @@ export const BlockCard = React.memo(function BlockCard({
   }, [threadInfo.nextId, onSelect])
 
   const statusStyle = STATUS_COLORS[block.status] ?? STATUS_COLORS.draft
+  const extractedBlock = useMemo(
+    () => extractMediaFromText(block.content, { idPrefix: `${block.id}-card` }),
+    [block.content, block.id],
+  )
+  const mergedBlockMedia = useMemo(
+    () => mergeMediaItems(block.media ?? [], extractedBlock.media),
+    [block.media, extractedBlock.media],
+  )
 
   return (
     <article
@@ -284,13 +293,15 @@ export const BlockCard = React.memo(function BlockCard({
           overflowY: "auto",
         }}
       >
-        <Markdownish content={block.content} variant="card" />
+        {extractedBlock.text.trim().length > 0 && (
+          <Markdownish content={extractedBlock.text} variant="card" />
+        )}
       </div>
 
       {/* ════════════ Media ════════════ */}
-      {block.media && block.media.length > 0 && (
+      {mergedBlockMedia.length > 0 && (
         <div style={{ padding: "0 16px 12px", display: "flex", flexDirection: "column", gap: "6px" }}>
-          {block.media.map((item) => (
+          {mergedBlockMedia.map((item) => (
             <MediaPlaceholder key={item.id} item={item} />
           ))}
         </div>

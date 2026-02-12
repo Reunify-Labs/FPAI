@@ -5,6 +5,7 @@ import { useChat } from "@/context/ChatContext"
 import type { Conversation } from "@/types/chat"
 import { COLORS, FONTS } from "@/lib/constants"
 import { startBackendSession } from "@/lib/api"
+import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 import { BlockChatInputBar } from "./SessionView"
 
 type DemoStep = "idle" | "generatingBlock"
@@ -60,8 +61,8 @@ export function GuidedSessionView() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
   }, [transcript.length])
 
-  const handleSubmit = useCallback(async () => {
-    const text = inputValue.trim()
+  const submitQuestion = useCallback(async (rawText: string) => {
+    const text = rawText.trim()
     if (!text || step === "generatingBlock") return
 
     setBackendError(null)
@@ -108,19 +109,19 @@ export function GuidedSessionView() {
         },
       ])
     }
-  }, [inputValue, step, dispatch])
+  }, [step, dispatch])
 
-  /* ════════════ Input handler ════════════ */
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === "Enter") void handleSubmit()
-    },
-    [handleSubmit],
-  )
+  useEffect(() => {
+    const bootQuestion = consumeLandingBootstrapQuestion()
+    if (!bootQuestion) return
+    // Landing-page handoff intentionally starts a run on mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void submitQuestion(bootQuestion)
+  }, [submitQuestion])
 
   const handleSend = useCallback(() => {
-    void handleSubmit()
-  }, [handleSubmit])
+    void submitQuestion(inputValue)
+  }, [submitQuestion, inputValue])
 
   /* ════════════ Pre-block guided chat UI ════════════ */
   const isInputDisabled = step === "generatingBlock"

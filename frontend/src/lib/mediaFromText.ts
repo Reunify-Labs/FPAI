@@ -1,6 +1,7 @@
 import type { MediaItem, MediaType } from "@/types/block"
 
 const URL_RE = /\bhttps?:\/\/[^\s<>()]+/gi
+const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/gi
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg)$/i
 const VIDEO_EXT_RE = /\.(mp4|webm|ogg|mov|m4v)$/i
 
@@ -28,6 +29,23 @@ function classifyMedia(url: string): { type: MediaType; source: string } | null 
   }
 
   return null
+}
+
+function classifyMarkdownImage(url: string): { type: MediaType; source: string } | null {
+  const source = url.trim()
+  if (!source) return null
+
+  try {
+    new URL(source)
+  } catch {
+    return null
+  }
+
+  // Markdown image syntax implies image intent, but keep extension-based video support.
+  const classified = classifyMedia(source)
+  if (!classified) return { type: "image", source }
+  if (classified.type === "video") return classified
+  return { type: "image", source }
 }
 
 function normalizeLabel(label: string): string {
@@ -69,13 +87,46 @@ export function extractMediaFromText(
     const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/)
     if (headingMatch) lastHeading = headingMatch[1].trim()
 
-    const matches = Array.from(line.matchAll(URL_RE))
-    if (matches.length === 0) {
-      keptLines.push(line)
-      continue
+    let extractedAny = false
+
+    const markdownImageMatches = Array.from(line.matchAll(MARKDOWN_IMAGE_RE))
+    for (const match of markdownImageMatches) {
+      if (media.length >= maxItems) break
+
+      const alt = normalizeLabel(match[1] || "")
+      const rawUrl = stripTrailingPunctuation(match[2] || "")
+      if (!rawUrl) continue
+
+      const classified = classifyMarkdownImage(rawUrl)
+      if (!classified) continue
+
+      if (seen.has(classified.source)) {
+        extractedAny = true
+        continue
+      }
+
+      const type: MediaType =
+        classified.type === "video" && /animation/i.test(`${lastHeading} ${alt}`)
+          ? "animation"
+          : classified.type
+      const label = alt || normalizeLabel(lastHeading) || (type === "image" ? "Image" : "Video")
+
+      media.push({
+        id: `${idPrefix}-media-${media.length + 1}`,
+        type,
+        source: classified.source,
+        label,
+      })
+
+      seen.add(classified.source)
+      extractedAny = true
     }
 
-    let extractedAny = false
+    const matches = Array.from(line.matchAll(URL_RE))
+    if (matches.length === 0) {
+      if (!extractedAny) keptLines.push(line)
+      continue
+    }
 
     for (const match of matches) {
       if (media.length >= maxItems) break
@@ -130,3 +181,18 @@ export function extractMediaFromText(
   return { text, media }
 }
 
+export function mergeMediaItems(...lists: MediaItem[][]): MediaItem[] {
+  const merged: MediaItem[] = []
+  const seen = new Set<string>()
+
+  for (const list of lists) {
+    for (const item of list || []) {
+      const sourceKey = item.source?.trim() || item.id
+      if (!sourceKey || seen.has(sourceKey)) continue
+      seen.add(sourceKey)
+      merged.push(item)
+    }
+  }
+
+  return merged
+}

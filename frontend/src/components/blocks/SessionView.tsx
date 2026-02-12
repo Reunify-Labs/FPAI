@@ -9,7 +9,7 @@ import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
 import { continueBackendSession, fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { InlineRich, Markdownish } from "@/components/ui/RichText"
-import { extractMediaFromText } from "@/lib/mediaFromText"
+import { extractMediaFromText, mergeMediaItems } from "@/lib/mediaFromText"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 
 /* ═══════════════════════════════════════════════════════════
@@ -582,6 +582,8 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
             const blockStatus = STATUS_COLORS[block.status ?? "draft"]
             const isLast = idx === threadBlocks.length - 1
             const displayMsgs = isActive ? block.messages : block.messages.slice(-2)
+            const extractedBlock = extractMediaFromText(block.content, { idPrefix: `${block.id}-content` })
+            const mergedBlockMedia = mergeMediaItems(block.media ?? [], extractedBlock.media)
 
             return (
               <div
@@ -677,13 +679,15 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
 
                 {/* Block content */}
                 <div style={{ marginBottom: "16px" }}>
-                  <Markdownish content={block.content} variant="view" />
+                  {extractedBlock.text.trim().length > 0 && (
+                    <Markdownish content={extractedBlock.text} variant="view" />
+                  )}
                 </div>
 
                 {/* Media */}
-                {block.media && block.media.length > 0 && (
+                {mergedBlockMedia.length > 0 && (
                   <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "16px" }}>
-                    {block.media.map((item) => (
+                    {mergedBlockMedia.map((item) => (
                       <MediaPlaceholder key={item.id} item={item} />
                     ))}
                   </div>

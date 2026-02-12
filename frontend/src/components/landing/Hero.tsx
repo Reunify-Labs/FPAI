@@ -1,8 +1,10 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { useRouter } from "next/navigation"
 import { UniverseBackground } from "./UniverseBackground"
 import { NoiseTexture } from "./NoiseTexture"
+import { stashLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -88,7 +90,15 @@ const PLACEHOLDERS = [
   "What makes reusable rockets economically viable?",
 ]
 
-function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: (v: boolean) => void }) {
+function ChatBox({
+  active,
+  onActiveChange,
+  onSubmit,
+}: {
+  active: boolean
+  onActiveChange: (v: boolean) => void
+  onSubmit: (text: string) => void
+}) {
   const [inputValue, setInputValue] = useState("")
   const [typedText, setTypedText] = useState("")
   const [attachHover, setAttachHover] = useState(false)
@@ -212,6 +222,11 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
 
   const iconColor = "rgba(255,255,255,0.5)"
   const iconColorActive = "#FFFFFF"
+  const handleSubmit = useCallback(() => {
+    const text = inputValue.trim()
+    if (!text) return
+    onSubmit(text)
+  }, [inputValue, onSubmit])
 
   return (
     <div
@@ -254,6 +269,12 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
           ref={textareaRef}
           value={inputValue}
           onChange={handleInput}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault()
+              handleSubmit()
+            }
+          }}
           onFocus={() => {
             setInputFocused(true)
             if (inputValue) onActiveChange(true)
@@ -416,6 +437,7 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
             const lit = hasInput && sendHover
             return (
               <button
+                onClick={handleSubmit}
                 onMouseEnter={() => setSendHover(true)}
                 onMouseLeave={() => setSendHover(false)}
                 disabled={!hasInput}
@@ -462,8 +484,17 @@ function ChatBox({ active, onActiveChange }: { active: boolean; onActiveChange: 
 }
 
 export function Hero() {
+  const router = useRouter()
   /* ——— Chat active state (hover OR typing OR textarea focused) ——— */
   const [chatActive, setChatActive] = useState(false)
+  const handleHeroSubmit = useCallback((text: string) => {
+    const question = text.trim()
+    if (!question) return
+
+    stashLandingBootstrapQuestion(question)
+    setChatActive(false)
+    router.push("/app")
+  }, [router])
 
   /* ——— Mouse parallax — direct DOM refs for performance (no React re-renders) ——— */
   const sectionRef = useRef<HTMLDivElement>(null)
@@ -852,7 +883,7 @@ export function Hero() {
           </span>
         </div>
         <div style={{ animation: "fadeSlideUp 0.8s ease-out both", animationDelay: "0.9s" }}>
-          <ChatBox active={chatActive} onActiveChange={setChatActive} />
+          <ChatBox active={chatActive} onActiveChange={setChatActive} onSubmit={handleHeroSubmit} />
         </div>
       </div>
 
