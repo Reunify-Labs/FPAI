@@ -27,6 +27,11 @@ export interface BlockChatMessage {
   createdAt: string
 }
 
+/* Content nodes for interleaved block rendering (text + media inline) */
+export type ContentNode =
+  | { type: "markdown"; content: string }
+  | { type: "media"; item: MediaItem }
+
 export interface Block {
   id: string
   title: string
@@ -35,9 +40,20 @@ export interface Block {
   threadId: string // blocks in same vertical thread share this
   status: BlockStatus
   summary?: string // 1–2 line recap shown in card header
-  content: string // Markdown/HTML content for the block
+  content: string // Markdown/HTML content for the block (legacy)
+  /** Interleaved content nodes; when present, used instead of content+media stack */
+  contentNodes?: ContentNode[]
   media?: MediaItem[]
   messages: BlockChatMessage[] // local chat history for this block only
+
+  /* ── Enhanced fields for the full block lifecycle ── */
+  originQuestion?: string // the user's original question that created this block
+  highlightContext?: string // text the user highlighted to trigger this sub-block
+  /** When created from highlight: the block where the highlight was */
+  sourceBlockId?: string
+  thinking?: string // AI's reasoning/thinking process (shown in collapsible)
+  model?: string // model used (default "Polaris Union")
+  isEditable?: boolean // true while user can still edit before confirming
 }
 
 export interface Session {

@@ -5,7 +5,9 @@ import { useChat } from "@/context/ChatContext"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
-import { COLORS, FONTS, ROW_HEIGHT } from "@/lib/constants"
+import { FONTS, ROW_HEIGHT } from "@/lib/constants"
+import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { LengthBadge } from "@/components/blocks/SessionView"
 
 /* ═══════════════════════════════════════════════════════════
  *  ChatInput — memoized input component with typewriter,
@@ -14,7 +16,14 @@ import { COLORS, FONTS, ROW_HEIGHT } from "@/lib/constants"
  * ═══════════════════════════════════════════════════════════ */
 
 const ChatInput = memo(function ChatInput() {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const { state, setInputValue, setInputFeatures, addConversation, sendMessage } = useChat()
+  const bg = isDark ? "#0A0A0A" : COLORS.modalBg
+  const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
+  const borderFocused = isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.28)"
+  const borderHover = isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.24)"
+  const bgHover = isDark ? "#0E0E0E" : COLORS.sidebarBg
   const { inputValue, inputFeatures, activeView, isSending } = state
 
   const [inputFocused, setInputFocused] = useState(false)
@@ -69,13 +78,15 @@ const ChatInput = memo(function ChatInput() {
     sendMessage,
   ])
 
+  const effectiveBorder = inputFocused ? borderFocused : border
+
   return (
     <div
       style={{
         width: "720px",
         maxWidth: "85vw",
-        background: "rgba(255, 255, 255, 0.04)",
-        border: `1px solid ${COLORS.borderMedium}`,
+        background: inputFocused ? bgHover : bg,
+        border: `1px solid ${effectiveBorder}`,
         borderRadius: "24px",
         boxSizing: "border-box",
         display: "flex",
@@ -85,13 +96,15 @@ const ChatInput = memo(function ChatInput() {
         transition: "border-color 0.3s, background 0.3s",
       }}
       onMouseEnter={(e) => {
-        e.currentTarget.style.borderColor = "rgba(255,255,255,0.2)"
-        e.currentTarget.style.background = "rgba(255, 255, 255, 0.06)"
+        if (!inputFocused) {
+          e.currentTarget.style.borderColor = borderHover
+          e.currentTarget.style.background = bgHover
+        }
       }}
       onMouseLeave={(e) => {
         if (!inputFocused) {
-          e.currentTarget.style.borderColor = COLORS.borderMedium
-          e.currentTarget.style.background = "rgba(255, 255, 255, 0.04)"
+          e.currentTarget.style.borderColor = border
+          e.currentTarget.style.background = bg
         }
       }}
     >
@@ -186,7 +199,11 @@ const ChatInput = memo(function ChatInput() {
 
       {/* Row 2: Action buttons */}
       <div
-        onMouseDown={(e) => e.preventDefault()}
+        onMouseDown={(e) => {
+          const t = e.target as HTMLElement
+          if (t.closest?.("select") || t.closest?.("button")) return
+          e.preventDefault()
+        }}
         style={{
           display: "flex",
           alignItems: "center",
@@ -238,8 +255,10 @@ const ChatInput = memo(function ChatInput() {
           </button>
         </div>
 
-        {/* Right: Mic + Send */}
+        {/* Right: Length + Mic + Send */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          {/* Length preset — left of mic, same popup style as model selector */}
+          <LengthBadge value={inputFeatures.lengthPreset ?? "medium"} onChange={(v) => setInputFeatures({ lengthPreset: v })} />
           {/* Mic */}
           <button
             onClick={mic.toggle}
@@ -274,7 +293,7 @@ const ChatInput = memo(function ChatInput() {
               width: "32px",
               height: "32px",
               borderRadius: "50%",
-              background: "rgba(255, 255, 255, 0.7)",
+              background: isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)",
               border: "none",
               outline: "none",
               padding: 0,
@@ -284,16 +303,20 @@ const ChatInput = memo(function ChatInput() {
               cursor: hasInput && !isSending ? "pointer" : "default",
               opacity: hasInput && !isSending ? 1 : 0.25,
               boxShadow: lit
-                ? "0px 0px 0px 4px rgba(255, 255, 255, 0.5), inset 0px 0px 2px 4px #FFFFFF"
+                ? isDark
+                  ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
+                  : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
                 : hasInput
-                ? "0px 0px 0px 4px rgba(255, 255, 255, 0.25), inset 0px 0px 2px 3px rgba(255, 255, 255, 0.8)"
+                ? isDark
+                  ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
+                  : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
                 : "none",
               transition: "opacity 0.2s, box-shadow 0.2s",
             }}
             aria-label={isSending ? "Sending message" : "Send message"}
           >
             <img
-              src={lit ? "/assets/send_white.svg" : "/assets/send_black.svg"}
+              src={isDark ? (lit ? "/assets/send_white.svg" : "/assets/send_black.svg") : (lit ? "/assets/send_black.svg" : "/assets/send_white.svg")}
               alt=""
               width={12}
               height={16}

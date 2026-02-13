@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback, memo } from "react"
 import Image from "next/image"
 import Link from "next/link"
 import { useChat } from "@/context/ChatContext"
+import { useTheme, useThemeColors, useLogoFilter, useIsDark, type ThemePreference } from "@/context/ThemeContext"
 import {
   PlusCircleIcon,
   BlocksIcon,
@@ -17,7 +18,6 @@ import {
   EditIcon,
 } from "./Icons"
 import {
-  COLORS,
   FONTS,
   SIDEBAR_WIDTH_EXPANDED,
   SIDEBAR_WIDTH_COLLAPSED,
@@ -32,6 +32,7 @@ import {
 /* Polygon indicator — blinks when active, static on hover, hidden otherwise */
 function PolygonIndicator({ active, hovered }: { active: boolean; hovered: boolean }) {
   const show = active || hovered
+  const logoFilter = useLogoFilter()
   if (!show) return null
   return (
     <img
@@ -42,7 +43,7 @@ function PolygonIndicator({ active, hovered }: { active: boolean; hovered: boole
       style={{
         marginLeft: "auto",
         flexShrink: 0,
-        filter: "brightness(0) invert(1)",
+        ...logoFilter,
         opacity: active && !hovered ? undefined : 0.5,
         animation: active && !hovered ? "polygonBlink 1.5s ease-in-out infinite" : "none",
       }}
@@ -66,6 +67,7 @@ const MenuItem = memo(function MenuItem({
   /** Show polygon indicator when active (blink) or hovered (static) */
   indicator?: boolean
 }) {
+  const COLORS = useThemeColors()
   const [hovered, setHovered] = useState(false)
 
   return (
@@ -133,6 +135,7 @@ const RecentItem = memo(function RecentItem({
   onRename: (id: string, title: string) => void
   onDelete: (id: string) => void
 }) {
+  const COLORS = useThemeColors()
   const [hovered, setHovered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
@@ -235,9 +238,160 @@ const RecentItem = memo(function RecentItem({
 })
 
 /* ═══════════════════════════════════════════════════════════
+ *  ThemeToggle — 3-way segmented pill: Dark / System / Light.
+ *  Active segment has a sliding highlight pill.
+ * ═══════════════════════════════════════════════════════════ */
+const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNode }[] = [
+  {
+    key: "dark",
+    label: "Dark",
+    icon: (
+      /* Moon icon */
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+      </svg>
+    ),
+  },
+  {
+    key: "system",
+    label: "System",
+    icon: (
+      /* Monitor icon */
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+        <line x1="8" y1="21" x2="16" y2="21" />
+        <line x1="12" y1="17" x2="12" y2="21" />
+      </svg>
+    ),
+  },
+  {
+    key: "light",
+    label: "Light",
+    icon: (
+      /* Sun icon */
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="5" />
+        <line x1="12" y1="1" x2="12" y2="3" />
+        <line x1="12" y1="21" x2="12" y2="23" />
+        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+        <line x1="1" y1="12" x2="3" y2="12" />
+        <line x1="21" y1="12" x2="23" y2="12" />
+        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+      </svg>
+    ),
+  },
+]
+
+function ThemeToggle({ expanded }: { expanded: boolean }) {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
+  const { preference, setPreference } = useTheme()
+  const activeIdx = THEME_OPTIONS.findIndex((o) => o.key === preference)
+
+  /* Pill dimensions — each segment is equal width inside the track */
+  const SEGMENT_W = expanded ? 64 : 28
+  const TRACK_H = 32
+  const PILL_PAD = 3
+
+  const trackBg = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"
+  const pillBg = isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)"
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "center",
+        alignItems: "center",
+        width: "100%",
+        padding: expanded ? "0 12px" : "0",
+        boxSizing: "border-box",
+      }}
+    >
+      <div
+        style={{
+          position: "relative",
+          display: "inline-flex",
+          background: trackBg,
+          borderRadius: "10px",
+          padding: `${PILL_PAD}px`,
+          gap: "0px",
+          border: `1px solid ${COLORS.border}`,
+        }}
+        role="radiogroup"
+        aria-label="Theme"
+      >
+        {/* Sliding highlight pill */}
+        <div
+          style={{
+            position: "absolute",
+            top: `${PILL_PAD}px`,
+            left: `${PILL_PAD + activeIdx * SEGMENT_W}px`,
+            width: `${SEGMENT_W}px`,
+            height: `${TRACK_H - PILL_PAD * 2}px`,
+            borderRadius: "7px",
+            background: pillBg,
+            transition: `left 0.25s ${EASE_OUT}`,
+            pointerEvents: "none",
+          }}
+        />
+
+        {THEME_OPTIONS.map((opt) => {
+          const isActive = preference === opt.key
+          return (
+            <button
+              key={opt.key}
+              role="radio"
+              aria-checked={isActive}
+              aria-label={opt.label}
+              onClick={() => setPreference(opt.key)}
+              style={{
+                position: "relative",
+                zIndex: 1,
+                width: `${SEGMENT_W}px`,
+                height: `${TRACK_H - PILL_PAD * 2}px`,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                background: "transparent",
+                border: "none",
+                borderRadius: "7px",
+                color: isActive ? COLORS.textPrimary : COLORS.textTertiary,
+                cursor: "pointer",
+                transition: "color 0.2s",
+                padding: 0,
+              }}
+            >
+              <span style={{ display: "flex", flexShrink: 0 }}>{opt.icon}</span>
+              {expanded && (
+                <span
+                  style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "11px",
+                    fontWeight: isActive ? 500 : 400,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {opt.label}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════
  *  Sidebar — reads all state from ChatContext.
  * ═══════════════════════════════════════════════════════════ */
 export const Sidebar = memo(function Sidebar() {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
+  const logoFilter = useLogoFilter()
   const {
     state,
     toggleSidebar,
@@ -281,13 +435,13 @@ export const Sidebar = memo(function Sidebar() {
       >
         {expanded ? (
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <Image src="/assets/logo.svg" alt="First Principle" width={28} height={28} style={{ filter: "brightness(0) invert(1)", opacity: 0.9 }} draggable={false} priority />
+            <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="First Principle" width={28} height={28} style={isDark ? logoFilter : {}} draggable={false} priority />
             <span style={{ fontFamily: FONTS.sans, fontSize: "17px", fontWeight: 600, color: COLORS.textPrimary, whiteSpace: "nowrap" }}>
               First Principle
             </span>
           </div>
         ) : (
-          <Image src="/assets/logo.svg" alt="FP" width={24} height={24} style={{ filter: "brightness(0) invert(1)", opacity: 0.9 }} draggable={false} priority />
+          <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={24} height={24} style={isDark ? logoFilter : {}} draggable={false} priority />
         )}
 
         <button
@@ -319,11 +473,17 @@ export const Sidebar = memo(function Sidebar() {
           </p>
           <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px" }}>
             {conversations.map((c) => {
-              /* Demo block session routes to block-session-demo; others to chat-{id} */
+              /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → block-{id} */
               const isDemo = c.id === "demo-clawdbot"
               const isBlock = c.kind === "block"
               const blockSessionId = c.backendSessionId || c.id
-              const viewKey = isDemo ? "block-session-demo" : isBlock ? `block-${blockSessionId}` : `chat-${c.id}`
+              const viewKey = isDemo
+                ? "block-session-demo"
+                : isBlock && c.id.startsWith("demo-")
+                ? `block-demo-${c.id}`
+                : isBlock
+                ? `block-${blockSessionId}`
+                : `chat-${c.id}`
               return (
                 <RecentItem
                   key={c.id}
@@ -340,15 +500,28 @@ export const Sidebar = memo(function Sidebar() {
         </div>
       )}
 
-      {/* Return Home */}
+      {/* Theme toggle (only shown when expanded) + Return Home */}
       <div
         style={{
           flexShrink: 0,
-          padding: expanded ? "14px 12px" : "14px 0",
           display: "flex",
-          justifyContent: expanded ? "flex-start" : "center",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: "10px",
           borderTop: `1px solid ${COLORS.border}`,
           marginTop: "auto",
+          padding: "14px 0 0",
+          width: "100%",
+        }}
+      >
+        {expanded && <ThemeToggle expanded={expanded} />}
+      </div>
+      <div
+        style={{
+          flexShrink: 0,
+          padding: expanded ? "8px 12px 14px" : "8px 0 14px",
+          display: "flex",
+          justifyContent: expanded ? "flex-start" : "center",
         }}
       >
         <Link

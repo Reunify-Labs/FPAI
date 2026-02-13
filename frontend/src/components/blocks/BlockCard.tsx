@@ -2,10 +2,8 @@
 
 import React, { useState, useCallback, useRef, useEffect, useMemo } from "react"
 import type { Block } from "@/types/block"
-import { MediaPlaceholder } from "./MediaPlaceholder"
 import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
-import { Markdownish } from "@/components/ui/RichText"
-import { extractMediaFromText, mergeMediaItems } from "@/lib/mediaFromText"
+import { BlockContentRenderer } from "./BlockContentRenderer"
 
 /* ═══════════════════════════════════════════════════════════
  *  BlockCard — renders a single Block in the tree.
@@ -152,14 +150,6 @@ export const BlockCard = React.memo(function BlockCard({
   }, [threadInfo.nextId, onSelect])
 
   const statusStyle = STATUS_COLORS[block.status] ?? STATUS_COLORS.draft
-  const extractedBlock = useMemo(
-    () => extractMediaFromText(block.content, { idPrefix: `${block.id}-card` }),
-    [block.content, block.id],
-  )
-  const mergedBlockMedia = useMemo(
-    () => mergeMediaItems(block.media ?? [], extractedBlock.media),
-    [block.media, extractedBlock.media],
-  )
 
   return (
     <article
@@ -284,7 +274,7 @@ export const BlockCard = React.memo(function BlockCard({
         )}
       </div>
 
-      {/* ════════════ Content ════════════ */}
+      {/* ════════════ Content (interleaved text + media) ════════════ */}
       <div
         style={{
           padding: "14px 16px",
@@ -293,20 +283,8 @@ export const BlockCard = React.memo(function BlockCard({
           overflowY: "auto",
         }}
       >
-        {extractedBlock.text.trim().length > 0 && (
-          <Markdownish content={extractedBlock.text} variant="card" />
-        )}
+        <BlockContentRenderer block={block} variant="card" />
       </div>
-
-      {/* ════════════ Media ════════════ */}
-      {mergedBlockMedia.length > 0 && (
-        <div style={{ padding: "0 16px 12px", display: "flex", flexDirection: "column", gap: "6px" }}>
-          {mergedBlockMedia.map((item) => (
-            <MediaPlaceholder key={item.id} item={item} />
-          ))}
-        </div>
-      )}
-
       {/* ════════════ Action bar ════════════ */}
       <div
         onClick={(e) => e.stopPropagation()}
@@ -326,14 +304,16 @@ export const BlockCard = React.memo(function BlockCard({
           }}
           active={subBlockFormOpen}
         />
-        <ActionButton
-          label="+ Thread"
-          title="Add next step in this thread"
-          onClick={(e) => {
-            e.stopPropagation()
-            handleAddToThread()
-          }}
-        />
+        {block.depth === 0 && (
+          <ActionButton
+            label="+ Thread"
+            title="Add next step in this thread (main blocks only)"
+            onClick={(e) => {
+              e.stopPropagation()
+              handleAddToThread()
+            }}
+          />
+        )}
       </div>
 
       {/* ════════════ Sub-block creation form (inline) ════════════ */}

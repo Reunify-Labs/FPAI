@@ -3,19 +3,35 @@
 import React, { useState, useCallback, useRef, useEffect } from "react"
 import { useChat } from "@/context/ChatContext"
 import type { Conversation } from "@/types/chat"
-import { COLORS, FONTS } from "@/lib/constants"
+import type { Block, Session } from "@/types/block"
+import { FONTS } from "@/lib/constants"
+import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
+import { Markdownish } from "@/components/ui/RichText"
+import { BlockContentRenderer } from "./BlockContentRenderer"
 import { startBackendSession } from "@/lib/api"
 import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
-import { BlockChatInputBar } from "./SessionView"
+import { BlockChatInputBar, ThinkingDropdown } from "./SessionView"
 
-type DemoStep = "idle" | "generatingBlock"
+/* pre-block state machine per main.md:
+   idle → (optional clarification) → mandatory background/context → generate main block (temp) → confirmation/edit → learning
+ */
+type PreBlockStep =
+  | "idle"
+  | "clarification"
+  | "background_context"
+  | "generating_block"
+  | "confirm_gate"
+  | "awaiting_edit_reply"
 
-/* Pre-block transcript message — simple chat bubble data */
-interface TranscriptMsg {
-  id: string
-  role: "user" | "assistant" | "system"
-  text: string
-}
+/* Timeline items: Response = conversational (clarification, background, confirm); Block = knowledge artifact */
+type TimelineItem =
+  | { id: string; type: "user"; text: string }
+  | { id: string; type: "response"; subtype: "clarification" | "background" | "confirm"; text: string; thinking?: string }
+  | { id: string; type: "block"; block: Block }
+  | { id: string; type: "edit_instruction"; text: string }
+
+/* Vague inputs that trigger clarification */
+const VAGUE_PATTERNS = /^(ss|help|idk|idfk|what|huh|nothing|test|asdf|\.\.\.|\.)$/i
 
 /* ── ID helper ── */
 let _gidCounter = 0
@@ -27,7 +43,43 @@ function gid(prefix: string): string {
  *  Sub-block content template.
  *  Used by SessionView when creating sub blocks.
  * ═══════════════════════════════════════════════════════════ */
-export function buildSubBlockContent(concept: string, parentTitle: string, depth: number): string {
+export function buildSubBlockContent(concept: string, parentTitle: string, depth: number, length: "short" | "medium" | "long" = "medium"): string {
+  if (length === "short") {
+    return [
+      `## ${concept}`,
+      "",
+      `Brief first-principles explanation of **"${concept}"** in the context of *${parentTitle}*.`,
+      "",
+      `**Key points:** 1) What it is 2) Why it matters 3) How it connects back.`,
+      "",
+      `*Sub block at depth ${depth}.*`,
+    ].join("\n")
+  }
+  if (length === "long") {
+    return [
+      `## ${concept}`,
+      "",
+      `This is a deeper exploration of **"${concept}"** in the context of *${parentTitle}*.`,
+      "",
+      `### Section 1: What it is`,
+      `A first-principles explanation of ${concept} — what it fundamentally means, stripped of jargon and assumptions.`,
+      "",
+      `### Section 2: Why it matters`,
+      `Understanding ${concept} is critical because it connects directly to how the larger system works. Without it, the higher-level behavior cannot be fully understood.`,
+      "",
+      `### Section 3: How it connects back`,
+      `${concept} feeds into the bigger picture of *${parentTitle}*. Here we trace the relationship and show how this piece fits into the whole.`,
+      "",
+      `### Section 4: Example / Diagram`,
+      `| Aspect | Detail |`,
+      `|--------|--------|`,
+      `| Applied | Practical application in context |`,
+      `| Diagram | *(Placeholder for diagram or table)* |`,
+      "",
+      `---`,
+      `*Sub block at depth ${depth}. Use the local chat to ask questions, or create another Sub Block to go even deeper.*`,
+    ].join("\n")
+  }
   return [
     `## ${concept}`,
     "",
@@ -47,118 +99,402 @@ export function buildSubBlockContent(concept: string, parentTitle: string, depth
   ].join("\n")
 }
 
-export function GuidedSessionView() {
+/* Block composition templates — short/med/long produce different structures */
+type LengthPreset = "short" | "medium" | "long";
+
+function buildMainBlockContent(
+  topic: string,
+  background: string,
+  context: string,
+  objective: string,
+  constraints: string,
+  editInstruction: string | null,
+  lengthPresetOverride?: LengthPreset,
+): string {
+  const preset: LengthPreset =
+    lengthPresetOverride ??
+    (constraints.toLowerCase().includes("short")
+      ? "short"
+      : constraints.toLowerCase().includes("long")
+      ? "long"
+      : "medium");
+
+  const templates: Record<LengthPreset, string[]> = {
+    short: [
+      `## ${topic}`,
+      "",
+      `### Overview`,
+      `A concise first-principles breakdown of **${topic}** for your context (${background}).`,
+      "",
+      `### Core idea`,
+      `The essential mechanism: what makes ${topic} work, stripped to fundamentals.`,
+      "",
+      `### Next steps`,
+      `Use highlight → Dive deeper for specifics, or add a main block to continue.`,
+    ],
+    medium: [
+      `## ${topic}`,
+      "",
+      `A first-principles explanation tailored to your context.`,
+      "",
+      `### Your context`,
+      `- **Background**: ${background}`,
+      `- **Why learning**: ${context}`,
+      `- **Objective**: ${objective}`,
+      `- **Constraints**: ${constraints}`,
+      "",
+      `### Overview`,
+      `This block breaks down **${topic}** from first principles, building on your stated background and goals.`,
+      "",
+      `### Key concepts`,
+      `1. **Foundation** — The core building blocks that make ${topic} work.`,
+      `2. **Mechanisms** — How the pieces interact and produce the observable behavior.`,
+      `3. **Connections** — How this ties to the broader picture.`,
+      "",
+      `---`,
+      `*Use the input below to ask follow-up questions, create sub-blocks by highlighting text, or add another main block to continue the thread.*`,
+    ],
+    long: [
+      `## ${topic}`,
+      "",
+      `A comprehensive first-principles exploration.`,
+      "",
+      `### Your context`,
+      `- **Background**: ${background}`,
+      `- **Why learning**: ${context}`,
+      `- **Objective**: ${objective}`,
+      `- **Constraints**: ${constraints}`,
+      "",
+      `### Introduction`,
+      `This block provides a structured, in-depth treatment of **${topic}** from first principles.`,
+      "",
+      `### Section 1 — Foundation`,
+      `The fundamental building blocks and assumptions.`,
+      "",
+      `### Section 2 — Mechanisms`,
+      `How the pieces interact, step by step.`,
+      "",
+      `### Section 3 — Connections`,
+      `How this ties to the broader picture and your goals.`,
+      "",
+      `### Section 4 — Summary`,
+      `Key takeaways and where to go next.`,
+      "",
+      `---`,
+      `*Highlight any section to dive deeper, or add a main block to continue the thread.*`,
+    ],
+  };
+
+  const base = templates[preset].join("\n");
+  if (editInstruction) {
+    return base + `\n\n---\n*Revised based on your edit: "${editInstruction}"*\n`;
+  }
+  return base;
+}
+
+function buildMainBlockFromInputs(
+  topic: string,
+  background: string,
+  context: string,
+  objective: string,
+  constraints: string,
+  editInstruction: string | null,
+  lengthPresetOverride?: LengthPreset,
+): Block {
+  const content = buildMainBlockContent(topic, background, context, objective, constraints, editInstruction, lengthPresetOverride)
+  return {
+    id: gid("block"),
+    title: topic.length > 78 ? `${topic.slice(0, 75)}…` : topic,
+    depth: 0,
+    parentId: null,
+    threadId: "thread-main",
+    status: "draft",
+    originQuestion: topic,
+    thinking: `Building a first-principles explanation of "${topic}" based on your background (${background}), context (${context}), and goals (${objective}).`,
+    model: "Polaris Union",
+    isEditable: true,
+    summary: `First-principles breakdown of ${topic}.`,
+    content,
+    media: [],
+    messages: [],
+  }
+}
+
+interface GuidedSessionViewProps {
+  /** Pre-filled prompt from landing page (via ?q= query param) */
+  initialPrompt?: string | null
+  /** Called once the initialPrompt has been consumed */
+  onPromptConsumed?: () => void
+  /** Called when user confirms block — creates session and navigates */
+  onSessionComplete?: (session: Session) => void
+}
+
+export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionComplete }: GuidedSessionViewProps) {
+  const COLORS = useThemeColors()
+  const logoFilter = useLogoFilter()
   const { dispatch } = useChat()
-  const [step, setStep] = useState<DemoStep>("idle")
-  const [transcript, setTranscript] = useState<TranscriptMsg[]>([])
+  const [step, setStep] = useState<PreBlockStep>("idle")
+  const [timeline, setTimeline] = useState<TimelineItem[]>([])
   const [inputValue, setInputValue] = useState("")
-  const [backendError, setBackendError] = useState<string | null>(null)
+
+  /* Collected user inputs for template injection */
+  const [userTopic, setUserTopic] = useState("")
+  const [userBackground, setUserBackground] = useState("")
+  const [userContext, setUserContext] = useState("")
+  const [userObjective, setUserObjective] = useState("")
+  const [userConstraints, setUserConstraints] = useState("")
+  const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
+  const [tempBlock, setTempBlock] = useState<Block | null>(null)
+  const [userEditInstruction, setUserEditInstruction] = useState<string | null>(null)
+  const [backendSessionId, setBackendSessionId] = useState<string | null>(null)
+  const [apiError, setApiError] = useState<string | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  const autoSubmittedRef = useRef(false)
 
-  /* Auto-scroll transcript to bottom when messages change */
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
-  }, [transcript.length])
+  }, [timeline.length])
 
-  const submitQuestion = useCallback(async (rawText: string) => {
-    const text = rawText.trim()
-    if (!text || step === "generatingBlock") return
+  const addUserMsg = useCallback((text: string): TimelineItem => {
+    const item: TimelineItem = { id: gid("u"), type: "user", text }
+    setTimeline((p) => [...p, item])
+    return item
+  }, [])
 
-    setBackendError(null)
-    setInputValue("")
+  const addResponse = useCallback((
+    subtype: "clarification" | "background" | "confirm",
+    text: string,
+    thinking?: string,
+  ) => {
+    const item: TimelineItem = { id: gid("r"), type: "response", subtype, text, thinking }
+    setTimeline((p) => [...p, item])
+  }, [])
 
-    setStep("generatingBlock")
-    setTranscript((prev) => [
-      ...prev,
-      { id: gid("t"), role: "user", text },
-      { id: gid("t"), role: "system", text: "Generating your Main Block..." },
-    ])
 
-    try {
-      const run = await startBackendSession({
-        question: text,
-      })
-      const now = new Date().toISOString()
+  const handleSubmit = useCallback(
+    (textOverride?: string) => {
+      const text = (textOverride ?? inputValue).trim()
+      if (!text) return
+
+      setInputValue("")
+
+      if (step === "idle") {
+        addUserMsg(text)
+        setUserTopic(text)
+        if (VAGUE_PATTERNS.test(text) || text.length < 3) {
+          addResponse(
+            "clarification",
+            "What exactly do you want to learn? Could you give me a bit more detail — for example, a topic, a question, or a concept you'd like to explore?",
+            "User input seems vague. I'll ask for clarification to narrow down the topic before gathering context.",
+          )
+          setStep("clarification")
+          return
+        }
+        addResponse(
+          "background",
+          "Before I create your first block, I need a bit of context:\n\n1. **Your background** — How familiar are you with this topic? (e.g. beginner, some experience, expert)\n2. **Why you're learning** — What's driving this? (project, exam, curiosity)\n3. **Objective** — What do you want to get out of it? (quick overview, deep dive, practical skills)\n4. **Constraints** — Any preferences? (short/medium/long, depth level, special focus)",
+          "Topic provided. Next: gather background, context, objective, and constraints before generating the first block.",
+        )
+        setStep("background_context")
+        return
+      }
+
+      if (step === "clarification") {
+        addUserMsg(text)
+        setUserTopic(text)
+        addResponse(
+          "background",
+          "Thanks! Before I create your first block:\n\n1. **Your background** — How familiar are you with this topic?\n2. **Why you're learning** — What's driving this?\n3. **Objective** — What do you want to get out of it?\n4. **Constraints** — Any preferences? (short/medium/long, depth level)",
+          "Clarification received. Proceeding to gather context for the first block.",
+        )
+        setStep("background_context")
+        return
+      }
+
+      if (step === "background_context") {
+        addUserMsg(text)
+        const lines = text.split(/\n/).map((s) => s.trim()).filter(Boolean)
+        const bg = lines.length >= 4 ? lines[0] || "" : text
+        const ctx = lines.length >= 4 ? lines[1] || "" : text
+        const obj = lines.length >= 4 ? lines[2] || "" : text
+        const cstr = lines.length >= 4 ? lines[3] || "" : "medium length"
+        setUserBackground(bg)
+        setUserContext(ctx)
+        setUserObjective(obj)
+        setUserConstraints(cstr)
+        setStep("generating_block")
+        setApiError(null)
+
+        const learnerContext = `Background: ${bg}\nWhy learning: ${ctx}\nObjective: ${obj}\nConstraints: ${cstr}`
+
+        void (async () => {
+          try {
+            const run = await startBackendSession({
+              question: userTopic,
+              learnerContext,
+            })
+            const content = run.blockContent?.trim() || buildMainBlockContent(userTopic, bg, ctx, obj, cstr, null, lengthPreset)
+            const block: Block = {
+              id: run.blockId || gid("block"),
+              title: userTopic.length > 78 ? `${userTopic.slice(0, 75)}…` : userTopic,
+              depth: 0,
+              parentId: null,
+              threadId: "thread-main",
+              status: "draft",
+              originQuestion: userTopic,
+              thinking: `Building a first-principles explanation of "${userTopic}" based on your context.`,
+              model: "Polaris Union",
+              isEditable: true,
+              summary: `First-principles breakdown of ${userTopic}.`,
+              content,
+              media: [],
+              messages: [],
+            }
+            setBackendSessionId(run.sessionId)
+            setTempBlock(block)
+            setTimeline((p) => [...p, { id: block.id, type: "block", block }])
+            addResponse(
+              "confirm",
+              "Here's your first Main Block. **Confirm** to lock it and start learning, or **request edits** with specific instructions.",
+              "Block generated. Presenting for user confirmation before proceeding to learning mode.",
+            )
+            setStep("confirm_gate")
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Request failed"
+            setApiError(msg)
+            const block = buildMainBlockFromInputs(userTopic, bg, ctx, obj, cstr, null, lengthPreset)
+            setTempBlock(block)
+            setTimeline((p) => [...p, { id: block.id, type: "block", block }])
+            addResponse(
+              "confirm",
+              "Here's your first Main Block (offline preview). **Confirm** to lock it, or **request edits**.",
+              "Offline mode: block generated from template. Awaiting user confirmation.",
+            )
+            setStep("confirm_gate")
+          }
+        })()
+        return
+      }
+
+      if (step === "confirm_gate") {
+        addUserMsg(text)
+        setUserEditInstruction(text)
+        setStep("awaiting_edit_reply")
+        setTimeline((p) => [...p, { id: gid("e"), type: "edit_instruction", text }])
+        const topic = userTopic || "Your topic"
+        const bg = userBackground || "general curiosity"
+        const ctx = userContext || "exploration"
+        const obj = userObjective || "understand the fundamentals"
+        const cstr = userConstraints || "medium length"
+        /* Regenerate block with edit applied */
+        setTimeout(() => {
+          const block = buildMainBlockFromInputs(topic, bg, ctx, obj, cstr, text, lengthPreset)
+          setTempBlock(block)
+          setTimeline((p) => {
+            const without = p.filter((x) => x.type !== "block")
+            return [...without, { id: block.id, type: "block", block }]
+          })
+          addResponse(
+            "confirm",
+            "I've updated the block based on your edits. **Confirm** to proceed, or request more changes.",
+            "Edit applied. Presenting revised block for confirmation.",
+          )
+          setStep("confirm_gate")
+        }, 600)
+        return
+      }
+    },
+    [step, inputValue, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, addUserMsg, addResponse],
+  )
+
+  const handleConfirm = useCallback(() => {
+    if (!tempBlock || step !== "confirm_gate") return
+    const title = (userTopic || tempBlock.title).slice(0, 78)
+    const now = new Date().toISOString()
+    if (backendSessionId) {
       const conv: Conversation = {
-        id: run.sessionId,
+        id: backendSessionId,
         kind: "block",
-        backendSessionId: run.sessionId,
-        title: text.length > 78 ? `${text.slice(0, 78).trimEnd()}...` : text,
+        backendSessionId,
+        title: title.length > 78 ? `${title.slice(0, 75)}…` : title,
         createdAt: now,
         updatedAt: now,
         messages: [],
       }
-
-      dispatch({
-        type: "UPSERT_CONVERSATION",
-        conversation: conv,
-        makeActiveView: `block-${run.sessionId}`,
-      })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown error"
-      setBackendError(message)
-      setStep("idle")
-      setInputValue(text)
-      setTranscript((prev) => [
-        ...prev,
-        {
-          id: gid("t"),
-          role: "assistant",
-          text: `I couldn't create the session from backend: ${message}\n\nPlease try again.`,
-        },
-      ])
+      dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, makeActiveView: `block-${backendSessionId}` })
+    } else {
+      const session: Session = {
+        id: `demo-${gid("s")}`,
+        question: userTopic || tempBlock.title,
+        createdAt: now,
+        blocks: [{ ...tempBlock, status: "confirmed" as const, isEditable: false }],
+        activeBlockId: tempBlock.id,
+      }
+      const conv: Conversation = {
+        id: session.id,
+        kind: "block",
+        title: title.length > 78 ? `${title.slice(0, 75)}…` : title,
+        createdAt: session.createdAt,
+        updatedAt: session.createdAt,
+        messages: [],
+      }
+      dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, makeActiveView: `block-demo-${session.id}` })
+      onSessionComplete?.(session)
     }
-  }, [step, dispatch])
+  }, [tempBlock, step, userTopic, backendSessionId, dispatch, onSessionComplete])
 
+  const handleSend = useCallback(() => {
+    if (step === "confirm_gate") {
+      /* User can type edits; submit goes to edit flow */
+      void handleSubmit()
+      return
+    }
+    void handleSubmit()
+  }, [handleSubmit, step])
+
+  /* Landing-page handoff: ?q= or session storage bootstrap */
   useEffect(() => {
     const bootQuestion = consumeLandingBootstrapQuestion()
     if (!bootQuestion) return
-    // Landing-page handoff intentionally starts a run on mount.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void submitQuestion(bootQuestion)
-  }, [submitQuestion])
+    void handleSubmit(bootQuestion)
+  }, [handleSubmit])
 
-  const handleSend = useCallback(() => {
-    void submitQuestion(inputValue)
-  }, [submitQuestion, inputValue])
+  /* Auto-submit when arriving from landing page with ?q= */
+  useEffect(() => {
+    if (initialPrompt && !autoSubmittedRef.current) {
+      autoSubmittedRef.current = true
+      setInputValue(initialPrompt)
+      handleSubmit(initialPrompt)
+      onPromptConsumed?.()
+    }
+  }, [initialPrompt, onPromptConsumed])
 
-  /* ════════════ Pre-block guided chat UI ════════════ */
-  const isInputDisabled = step === "generatingBlock"
+  const isInputDisabled = step === "generating_block" || step === "awaiting_edit_reply"
+  const showConfirmBar = step === "confirm_gate" && tempBlock
+  const isDark = useIsDark()
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: COLORS.bg }}>
-      {/* Scrollable transcript area */}
+    <div style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", background: COLORS.bg }}>
       <div
         ref={scrollRef}
         style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}
       >
-        {/* ── Empty / idle state ── */}
-        {transcript.length === 0 && (
+        {timeline.length === 0 && (
           <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", padding: "40px" }}>
-            <img
-              src="/assets/logo.svg"
-              alt=""
-              width={44}
-              height={44}
-              style={{ filter: "brightness(0) invert(1)", opacity: 0.15 }}
-              draggable={false}
-            />
+            <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={44} height={44} style={{ ...(isDark ? logoFilter : {}), opacity: 0.15 }} draggable={false} />
             <p style={{ fontFamily: FONTS.sans, fontSize: "18px", fontWeight: 400, color: COLORS.textDimmed }}>
               What do you want to explore?
             </p>
           </div>
         )}
 
-        {/* ── Transcript messages ── */}
-        {transcript.length > 0 && (
-          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "32px 40px 20px", display: "flex", flexDirection: "column", gap: "20px" }}>
-            {transcript.map((msg) => (
-              <TranscriptBubble key={msg.id} msg={msg} />
+        {timeline.length > 0 && (
+          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "32px 40px 120px 40px", display: "flex", flexDirection: "column", gap: "20px" }}>
+            {timeline.map((item) => (
+              <TimelineItemRenderer key={item.id} item={item} />
             ))}
-
-            {/* Generating spinner */}
-            {step === "generatingBlock" && (
+            {step === "generating_block" && (
               <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "8px 0" }}>
                 <Spinner />
                 <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, fontStyle: "italic" }}>
@@ -170,99 +506,127 @@ export function GuidedSessionView() {
         )}
       </div>
 
-      {/* ── Bottom input (matches home page ChatInput via shared component) ── */}
-      {backendError && (
-        <div style={{ padding: "0 40px 4px", display: "flex", justifyContent: "center" }}>
+      {apiError && (
+        <div style={{ padding: "0 40px 8px", display: "flex", justifyContent: "center" }}>
           <p style={{ maxWidth: "720px", width: "100%", margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-            Backend error: {backendError}
+            API unavailable ({apiError}). Showing offline preview.
           </p>
         </div>
       )}
-      <BlockChatInputBar
-        value={inputValue}
-        onChange={setInputValue}
-        onSend={handleSend}
-        disabled={isInputDisabled}
-        placeholder={
-          step === "idle"
-            ? "Type your topic, e.g. \"How does Clawdbot work?\""
-            : "Generating…"
-        }
-      />
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: "6px", pointerEvents: "none", zIndex: 10 }}>
+        <div style={{ pointerEvents: "auto" }}>
+          <BlockChatInputBar
+            value={inputValue}
+            onChange={setInputValue}
+            onSend={handleSend}
+            disabled={isInputDisabled}
+            lengthPreset={lengthPreset}
+            onLengthChange={setLengthPreset}
+            placeholder={
+              step === "idle" || step === "clarification"
+                ? 'Type your topic, e.g. "How does Clawdbot work?"'
+                : step === "background_context"
+                ? "Answer the 4 questions (background, why, objective, constraints)"
+                : step === "confirm_gate"
+                ? "Confirm or request edits?"
+                : step === "awaiting_edit_reply"
+                ? "Updating block…"
+                : "Generating…"
+            }
+            showConfirmButton={!!showConfirmBar}
+            onConfirm={handleConfirm}
+          />
+        </div>
+      </div>
     </div>
   )
 }
 
-/* ═══════════════════════════════════════════════════════════
- *  Transcript bubble — matches existing chat message styling.
- *  Supports user / assistant / system roles.
- * ═══════════════════════════════════════════════════════════ */
-function TranscriptBubble({ msg }: { msg: TranscriptMsg }) {
-  if (msg.role === "system") {
+function TimelineItemRenderer({ item }: { item: TimelineItem }) {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
+  const logoFilter = useLogoFilter()
+
+  if (item.type === "user") {
     return (
-      <div style={{ textAlign: "center", padding: "8px 0" }}>
-        <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, fontStyle: "italic" }}>
-          {msg.text}
-        </span>
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+        <div style={{ maxWidth: "80%", background: "rgba(255,255,255,0.08)", borderRadius: "18px 18px 4px 18px", padding: "10px 16px" }}>
+          <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word", textAlign: "right" }}>
+            <TranscriptMarkdown text={item.text} />
+          </p>
+        </div>
       </div>
     )
   }
 
-  const isUser = msg.role === "user"
-
-  return (
-    <div style={{ display: "flex", gap: "12px" }}>
-      {/* Avatar — matches MessageBubble in the existing chat */}
-      <div
-        style={{
-          width: "32px",
-          height: "32px",
-          borderRadius: "50%",
-          background: isUser ? "rgba(255,255,255,0.08)" : COLORS.accentDim,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-          marginTop: "2px",
-        }}
-      >
-        {isUser ? (
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
-            <circle cx="12" cy="7" r="4" />
-          </svg>
-        ) : (
-          <img
-            src="/assets/logo.svg"
-            alt=""
-            width={16}
-            height={16}
-            style={{ filter: "brightness(0) invert(1)", opacity: 0.7 }}
-          />
-        )}
-      </div>
-
-      {/* Content — render simple markdown (bold, line breaks, numbered lists) */}
-      <div style={{ flex: 1, minWidth: 0 }}>
+  if (item.type === "response") {
+    return (
+      <div style={{ display: "flex", gap: "12px" }}>
         <div
           style={{
-            fontFamily: FONTS.sans,
-            fontSize: "15px",
-            color: COLORS.textPrimary,
-            lineHeight: 1.65,
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
+            width: "32px",
+            height: "32px",
+            borderRadius: "50%",
+            background: COLORS.accentDim,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            marginTop: "2px",
           }}
         >
-          <TranscriptMarkdown text={msg.text} />
+          <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={16} height={16} style={{ ...(isDark ? logoFilter : {}), opacity: 0.7 }} />
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {item.thinking && <ThinkingDropdown thinking={item.thinking} model="Polaris Union" />}
+          <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+            <TranscriptMarkdown text={item.text} />
+          </p>
         </div>
       </div>
-    </div>
-  )
+    )
+  }
+
+  if (item.type === "edit_instruction") {
+    return (
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "8px" }}>
+        <div style={{ maxWidth: "80%", background: "rgba(255,255,255,0.08)", borderRadius: "18px 18px 4px 18px", padding: "10px 16px" }}>
+          <p style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, margin: 0 }}>
+            Edit: &ldquo;{item.text}&rdquo;
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  if (item.type === "block") {
+    const block = item.block
+    return (
+      <div style={{ marginTop: "8px", padding: "16px", borderRadius: "12px", background: "rgba(255,255,255,0.03)", border: `1px solid ${COLORS.border}` }}>
+        <div style={{ marginBottom: "12px" }}>
+          {block.thinking && <ThinkingDropdown thinking={block.thinking} model={block.model} />}
+          <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
+            Main Block (draft)
+          </span>
+          <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "10px 0 8px", lineHeight: 1.35 }}>
+            {block.title}
+          </h2>
+          {block.summary && (
+            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: 0, lineHeight: 1.55 }}>
+              {block.summary}
+            </p>
+          )}
+        </div>
+        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", lineHeight: 1.75 }}>
+          <BlockContentRenderer block={block} variant="view" />
+        </div>
+      </div>
+    )
+  }
+
+  return null
 }
 
-/* Simple inline markdown renderer for transcript messages.
-   Handles: **bold**, line breaks, numbered lists (1. 2. 3.) */
 function TranscriptMarkdown({ text }: { text: string }) {
   const lines = text.split("\n")
   return (
@@ -281,6 +645,7 @@ function TranscriptMarkdown({ text }: { text: string }) {
 }
 
 function TranscriptInline({ text }: { text: string }) {
+  const COLORS = useThemeColors()
   return (
     <>
       {text.split(/(\*\*[^*]+\*\*)/).map((part, i) => {
@@ -297,15 +662,19 @@ function TranscriptInline({ text }: { text: string }) {
   )
 }
 
-/* ── Spinner ── */
 function Spinner() {
+  const COLORS = useThemeColors()
   return (
     <div
       style={{
         width: "16px",
         height: "16px",
-        border: `2px solid ${COLORS.border}`,
+        borderWidth: "2px",
+        borderStyle: "solid",
         borderTopColor: COLORS.accent,
+        borderRightColor: COLORS.border,
+        borderBottomColor: COLORS.border,
+        borderLeftColor: COLORS.border,
         borderRadius: "50%",
         animation: "guidedSpin 0.8s linear infinite",
       }}

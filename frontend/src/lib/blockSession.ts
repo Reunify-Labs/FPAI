@@ -114,6 +114,7 @@ function flattenBackendBlocks(
     const content = toText(node.content).trim()
     const media = extractMedia(node)
 
+    const meta = toRecord(node.metadata)
     blocks.push({
       id,
       title: deriveTitle(node, depth, index),
@@ -125,6 +126,8 @@ function flattenBackendBlocks(
       content: content || "No content returned from backend.",
       media,
       messages: [],
+      ...(toText(meta.highlight_context) && { highlightContext: toText(meta.highlight_context) }),
+      ...(parentId && { sourceBlockId: parentId }),
     })
 
     flattenBackendBlocks(node.subblocks || [], depth + 1, id, blocks)

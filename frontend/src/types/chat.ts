@@ -43,6 +43,7 @@ export type SidebarView = "new" | "blocks" | "feedback" | string // string for "
 /** Chat-level feature toggles per input */
 export interface InputFeatures {
   webSearch: boolean
+  lengthPreset?: "short" | "medium" | "long"
 }
 
 /* ——— Reducer action types ——— */

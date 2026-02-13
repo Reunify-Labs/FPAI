@@ -1,16 +1,20 @@
 "use client"
 
 import React, { useState, useCallback, useMemo, useRef, useEffect } from "react"
-import type { Session, Block, BlockChatMessage } from "@/types/block"
+import { useReactToPrint } from "react-to-print"
+import type { Session, Block } from "@/types/block"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import { BlockMap } from "./BlockMap"
 import { buildSubBlockContent } from "./GuidedSessionView"
-import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
-import { continueBackendSession, fetchBackendSession } from "@/lib/api"
+import { FONTS, EASE_OUT } from "@/lib/constants"
+import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { continueBackendSession, fetchBackendSession, startBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
-import { InlineRich, Markdownish } from "@/components/ui/RichText"
-import { extractMediaFromText, mergeMediaItems } from "@/lib/mediaFromText"
+import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNavigation"
+import { Markdownish } from "@/components/ui/RichText"
+import { BlockContentRenderer } from "./BlockContentRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
+import { useTypewriter } from "@/hooks/useTypewriter"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -48,17 +52,15 @@ function nextId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${(++_idCounter).toString(36)}`
 }
 
-/* ── Status badge colors (consistent with existing design) ── */
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  draft: { bg: "rgba(255,255,255,0.06)", text: COLORS.textTertiary },
-  confirmed: { bg: "rgba(76,175,80,0.12)", text: "#81C784" },
-  learning: { bg: "rgba(196,117,0,0.12)", text: "#E0A030" },
-  completed: { bg: "rgba(100,181,246,0.12)", text: "#90CAF9" },
-}
-
 interface SessionViewProps {
   initialSession: Session
   backendSessionId?: string
+  /** Conversation ID in sidebar for rename sync */
+  conversationId?: string
+  /** Callback to sync rename to sidebar recents */
+  onRenameToSidebar?: (id: string, title: string) => void
+  /** Callback to delete session from sidebar (navigates away) */
+  onDeleteToSidebar?: (id: string) => void
 }
 
 function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
@@ -72,19 +74,32 @@ function mergeMessagesFromPrevious(previous: Session, incoming: Session): Sessio
   }
 }
 
-export function SessionView({ initialSession, backendSessionId }: SessionViewProps) {
+export function SessionView({ initialSession, backendSessionId, conversationId, onRenameToSidebar, onDeleteToSidebar }: SessionViewProps) {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [session, setSession] = useState<Session>(initialSession)
   const [backendId, setBackendId] = useState<string | undefined>(backendSessionId)
   const [mapOpen, setMapOpen] = useState(false)
-  const [subBlockFormOpen, setSubBlockFormOpen] = useState(false)
-  const [subBlockInput, setSubBlockInput] = useState("")
   const [chatInput, setChatInput] = useState("")
+  const [inputModel, setInputModel] = useState<"polaris" | "gpt" | "grok">("polaris")
+  const [inputLength, setInputLength] = useState<"short" | "medium" | "long">("medium")
   const [isMutating, setIsMutating] = useState(false)
   const [isSendingMessage, setIsSendingMessage] = useState(false)
   const [backendError, setBackendError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
-  const subBlockInputRef = useRef<HTMLInputElement>(null)
+  const programmaticScrollRef = useRef(false)
+  const shouldScrollToBlockRef = useRef(false)
+  const printContentRef = useRef<HTMLDivElement>(null)
+  const handlePrint = useReactToPrint({
+    contentRef: printContentRef,
+    documentTitle: session.question,
+  })
+
+  /* ── Highlight-to-create-subblock popup state (GPT-style: input + send) ── */
+  const [selectionPopup, setSelectionPopup] = useState<{ text: string; rect: DOMRect } | null>(null)
+  const [diveDeeperInput, setDiveDeeperInput] = useState("")
+  const diveDeeperInputRef = useRef<HTMLInputElement>(null)
 
   /* ════════════ Derived data ════════════ */
 
@@ -93,53 +108,37 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
     [session.blocks, session.activeBlockId],
   )
 
-  /* Breadcrumb chain: [root, ..., parent, current] with IDs for click navigation */
-  const breadcrumbs = useMemo(() => {
-    if (!activeBlock) return []
-    const chain: { id: string; title: string }[] = [{ id: activeBlock.id, title: activeBlock.title }]
-    let current: Block | undefined = activeBlock
-    while (current?.parentId) {
-      const parent = session.blocks.find((b) => b.id === current!.parentId)
-      if (parent) {
-        chain.unshift({ id: parent.id, title: parent.title })
-        current = parent
-      } else break
-    }
-    return chain
-  }, [activeBlock, session.blocks])
-
-  /* Thread navigation info */
-  const threadNav = useMemo(() => {
-    if (!activeBlock) return { hasPrev: false, hasNext: false, idx: 0, total: 0 }
-    const siblings = session.blocks.filter(
-      (b) => b.threadId === activeBlock.threadId && b.depth === activeBlock.depth,
-    )
-    const idx = siblings.findIndex((b) => b.id === activeBlock.id)
-    return {
-      hasPrev: idx > 0,
-      hasNext: idx < siblings.length - 1,
-      prevId: idx > 0 ? siblings[idx - 1].id : null,
-      nextId: idx < siblings.length - 1 ? siblings[idx + 1].id : null,
-      idx,
-      total: siblings.length,
-    }
-  }, [activeBlock, session.blocks])
-
   const hasParent = !!activeBlock?.parentId
-  const hasChild = !!activeBlock && session.blocks.some((b) => b.parentId === activeBlock.id)
-  const totalBlocks = session.blocks.length
-  const maxDepth = session.blocks.reduce((max, b) => Math.max(max, b.depth), 0)
   const isBackendMode = !!backendId
 
-  /* ════════════ Thread siblings (all blocks in the same thread at the same depth) ════════════
-   *  Instead of viewing one block at a time in a thread, all thread siblings
-   *  are rendered in a single scrollable view. */
-  const threadBlocks = useMemo(() => {
+  /* Sibling blocks: main = same threadId; subblocks = same parentId + depth */
+  const siblingBlocks = useMemo(() => {
     if (!activeBlock) return []
-    return session.blocks.filter(
-      (b) => b.threadId === activeBlock.threadId && b.depth === activeBlock.depth,
-    )
+    return getSiblings(session.blocks, activeBlock)
   }, [activeBlock, session.blocks])
+
+  /* At subblocks (depth > 0): show ONLY the active block. Navigate via Parent/Child or Map.
+     At main blocks (depth 0): show full thread (all sibling blocks). */
+  const displayedBlocks = useMemo(() => {
+    if (!activeBlock) return []
+    if (activeBlock.depth > 0) return [activeBlock]
+    return siblingBlocks
+  }, [activeBlock, siblingBlocks])
+
+  const breadcrumbPath = useMemo(
+    () => buildBreadcrumbPath(session.blocks, session.activeBlockId),
+    [session.blocks, session.activeBlockId],
+  )
+
+  const mainThreadSiblings = useMemo(
+    () => (activeBlock?.depth === 0 ? getSiblings(session.blocks, activeBlock) : []),
+    [activeBlock, session.blocks],
+  )
+  const mainThreadIdx = activeBlock?.depth === 0
+    ? mainThreadSiblings.findIndex((b) => b.id === activeBlock.id)
+    : -1
+  const hasMainThreadPrev = mainThreadIdx > 0
+  const hasMainThreadNext = mainThreadIdx >= 0 && mainThreadIdx < mainThreadSiblings.length - 1
 
   /* ════════════ Auto-scroll on block change ════════════ */
 
@@ -151,37 +150,94 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
     setBackendId(backendSessionId)
   }, [backendSessionId])
 
-  /* Scroll to the active block within the thread scroll container.
-     We calculate the offset relative to the scrollRef container so
-     ▲ Prev / ▼ Next buttons reliably scroll to the top of each block. */
+  /* Scroll to the active block only when navigating via click (button/map), not from scroll detection */
   useEffect(() => {
+    if (!shouldScrollToBlockRef.current) return
+    shouldScrollToBlockRef.current = false
     const container = scrollRef.current
     const el = document.getElementById(`thread-block-${session.activeBlockId}`)
     if (container && el) {
+      programmaticScrollRef.current = true
       const containerRect = container.getBoundingClientRect()
       const elRect = el.getBoundingClientRect()
       const offset = elRect.top - containerRect.top + container.scrollTop
       container.scrollTo({ top: offset - 12, behavior: "smooth" })
+      setTimeout(() => { programmaticScrollRef.current = false }, 800)
     } else if (container) {
       container.scrollTo({ top: 0, behavior: "smooth" })
     }
   }, [session.activeBlockId])
 
+  /* Scroll-based active block: when user scrolls, update activeBlockId to the block in view */
+  useEffect(() => {
+    const container = scrollRef.current
+    if (!container || (activeBlock?.depth ?? 0) > 0 || displayedBlocks.length <= 1) return
+
+    let rafId: number
+    const checkScroll = () => {
+      if (programmaticScrollRef.current) return
+
+      const viewportTop = container.scrollTop
+      const viewportCenter = viewportTop + container.clientHeight / 2
+
+      let bestId: string | null = null
+      let bestDist = Infinity
+
+      for (const block of displayedBlocks) {
+        const el = document.getElementById(`thread-block-${block.id}`)
+        if (!el) continue
+        const rect = el.getBoundingClientRect()
+        const containerRect = container.getBoundingClientRect()
+        const blockTop = rect.top - containerRect.top + container.scrollTop
+        const titleRef = blockTop + Math.min(80, el.offsetHeight * 0.25)
+        const dist = Math.abs(titleRef - viewportCenter)
+        if (dist < bestDist) {
+          bestDist = dist
+          bestId = block.id
+        }
+      }
+
+      if (bestId && bestId !== session.activeBlockId) {
+        setSession((prev) => ({ ...prev, activeBlockId: bestId }))
+      }
+    }
+
+    const onScroll = () => {
+      rafId = requestAnimationFrame(checkScroll)
+    }
+
+    container.addEventListener("scroll", onScroll, { passive: true })
+    return () => {
+      container.removeEventListener("scroll", onScroll)
+      cancelAnimationFrame(rafId)
+    }
+  }, [displayedBlocks, activeBlock?.depth, session.activeBlockId])
+
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [activeBlock?.messages.length])
 
-  useEffect(() => {
-    if (subBlockFormOpen) subBlockInputRef.current?.focus()
-  }, [subBlockFormOpen])
 
   const refreshFromBackend = useCallback(
-    async (sessionId: string, preferredActiveBlockId?: string) => {
+    async (
+      sessionId: string,
+      preferredActiveBlockId?: string,
+      blockPatch?: { blockId?: string; patch: Partial<Pick<Block, "highlightContext" | "sourceBlockId">> },
+    ) => {
       const backendSession = await fetchBackendSession(sessionId)
 
       setSession((previous) => {
         const mapped = toUiSession(backendSession, { questionFallback: previous.question })
-        const merged = mergeMessagesFromPrevious(previous, mapped)
+        let merged = mergeMessagesFromPrevious(previous, mapped)
+
+        if (blockPatch?.blockId && blockPatch.patch) {
+          merged = {
+            ...merged,
+            blocks: merged.blocks.map((b) =>
+              b.id === blockPatch.blockId ? { ...b, ...blockPatch.patch } : b,
+            ),
+          }
+        }
 
         const preferred = preferredActiveBlockId && merged.blocks.some((b) => b.id === preferredActiveBlockId)
           ? preferredActiveBlockId
@@ -202,295 +258,290 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
   /* ════════════ Navigation ════════════ */
 
   const navigate = useCallback((id: string) => {
+    shouldScrollToBlockRef.current = true
     setSession((prev) => ({ ...prev, activeBlockId: id }))
-    setSubBlockFormOpen(false)
-    setSubBlockInput("")
   }, [])
-
-  const navigateToRoot = useCallback(() => {
-    const root = session.blocks.find((b) => b.depth === 0)
-    if (root) navigate(root.id)
-  }, [session.blocks, navigate])
 
   const navigateToParent = useCallback(() => {
     if (activeBlock?.parentId) navigate(activeBlock.parentId)
   }, [activeBlock, navigate])
 
-  const navigateToFirstChild = useCallback(() => {
-    if (!activeBlock) return
-    const child = session.blocks.find((b) => b.parentId === activeBlock.id)
-    if (child) navigate(child.id)
-  }, [activeBlock, session.blocks, navigate])
-
-  const navigateThread = useCallback(
-    (dir: "prev" | "next") => {
-      const id = dir === "prev" ? threadNav.prevId : threadNav.nextId
-      if (id) navigate(id)
-    },
-    [threadNav, navigate],
-  )
-
   /* ════════════ Create Sub Block (depth+1 child) ════════════ */
 
-  const handleCreateSubBlock = useCallback(async () => {
-    if (!subBlockInput.trim() || !activeBlock || isMutating) return
-    const desc = subBlockInput.trim()
+  /* ════════════ Confirm / Edit block ════════════ */
 
-    if (isBackendMode && backendId) {
-      setIsMutating(true)
-      setBackendError(null)
-      try {
-        const run = await continueBackendSession({
-          sessionId: backendId,
-          question: desc,
-          parentBlockId: activeBlock.id,
-        })
+  const handleConfirmBlock = useCallback((blockId: string) => {
+    setSession((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) =>
+        b.id === blockId ? { ...b, status: "confirmed" as const, isEditable: false } : b,
+      ),
+    }))
+  }, [])
 
-        if (run.sessionId !== backendId) {
-          setBackendId(run.sessionId)
-        }
+  const handleEditBlock = useCallback((blockId: string) => {
+    /* For now, just keep editable — future: open inline editor */
+    setSession((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) =>
+        b.id === blockId ? { ...b, status: "draft" as const, isEditable: true } : b,
+      ),
+    }))
+  }, [])
 
-        await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
-        setSubBlockInput("")
-        setSubBlockFormOpen(false)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
-        setBackendError(message)
-      } finally {
-        setIsMutating(false)
-      }
-      return
-    }
+  /* ════════════ Highlight-to-create-subblock ════════════ */
 
-    setSession((prev) => {
-      const parent = prev.blocks.find((b) => b.id === prev.activeBlockId)
-      if (!parent) return prev
-      const newDepth = parent.depth + 1
-      /* Count existing children of this parent to determine the sub-block number.
-         Naming: "sublock 1", "sublock 2", "sublock 3"… per the diagram. */
-      const existingChildren = prev.blocks.filter((b) => b.parentId === parent.id)
-      const childNum = existingChildren.length + 1
-      const depthLabel = newDepth === 1 ? "sublock" : "sub-sublock"
-      const newBlock: Block = {
-        id: nextId("block"),
-        title: `${depthLabel} ${childNum}`,
-        depth: newDepth,
-        parentId: parent.id,
-        threadId: `thread-${nextId("t")}`,
-        status: "learning",
-        summary: `Focused exploration of "${desc}" from "${parent.title}".`,
-        content: buildSubBlockContent(desc, parent.title, newDepth),
-        media: [],
-        messages: [],
-      }
-      return { ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: newBlock.id }
+  const handleTextSelection = useCallback(() => {
+    const sel = window.getSelection()
+    if (!sel || sel.rangeCount === 0) return
+    const text = sel.toString().trim()
+    if (!text || text.length < 3) return
+    const range = sel.getRangeAt(0)
+    const rect = range.getBoundingClientRect()
+    const scrollEl = scrollRef.current
+    const scrollRect = scrollEl?.getBoundingClientRect()
+    if (!scrollRect || !scrollEl) return
+    setSelectionPopup({
+      text,
+      rect: new DOMRect(
+        rect.left - scrollRect.left + scrollEl.scrollLeft,
+        rect.top - scrollRect.top + scrollEl.scrollTop - 36,
+        rect.width,
+        rect.height,
+      ),
     })
-    setSubBlockInput("")
-    setSubBlockFormOpen(false)
-  }, [subBlockInput, activeBlock, isMutating, isBackendMode, backendId, refreshFromBackend])
+  }, [])
 
-  /* ════════════ Add Block to Thread (same depth, same thread) ════════════ */
-
-  const handleAddToThread = useCallback(async () => {
-    if (!activeBlock || isMutating) return
-
-    if (isBackendMode && backendId) {
-      setIsMutating(true)
-      setBackendError(null)
-      try {
-        const run = await continueBackendSession({
-          sessionId: backendId,
-          question: `Continue this thread after "${activeBlock.title}". Keep it at the same conceptual depth and move to the next logical step.`,
-          parentBlockId: activeBlock.parentId || undefined,
-        })
-
-        if (run.sessionId !== backendId) {
-          setBackendId(run.sessionId)
-        }
-
-        await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
-        setBackendError(message)
-      } finally {
-        setIsMutating(false)
-      }
-      return
+  /* Focus dive-deeper input when popup appears */
+  useEffect(() => {
+    if (selectionPopup) {
+      setDiveDeeperInput("")
+      setTimeout(() => diveDeeperInputRef.current?.focus(), 50)
     }
+  }, [selectionPopup])
 
-    setSession((prev) => {
-      const current = prev.blocks.find((b) => b.id === prev.activeBlockId)
-      if (!current) return prev
-      const threadSiblings = prev.blocks.filter(
-        (b) => b.threadId === current.threadId && b.depth === current.depth,
-      )
-      /* Append new thread block after the last sibling in this thread.
-         Naming uses dot notation from the FIRST block in the thread:
-         e.g. first block is "sublock 3", thread siblings become
-         "sublock 3.1", "sublock 3.2", etc. — matching the diagram. */
-      const firstInThread = threadSiblings[0]
-      const baseTitle = firstInThread?.title ?? current.title
-      const threadIdx = threadSiblings.length // .1 = second block, .2 = third, etc.
-      const newTitle = `${baseTitle}.${threadIdx}`
-      const newBlock: Block = {
-        id: nextId("block"),
-        title: newTitle,
-        depth: current.depth,
-        parentId: current.parentId,
-        threadId: current.threadId,
-        status: "learning",
-        summary: `Thread continuation .${threadIdx} — same depth, building on "${current.title}".`,
-        content: `## ${newTitle}\n\nThis block continues the thread after **${current.title}**.\n\nPlaceholder content demonstrating:\n\n- Thread step ${threadIdx} at depth ${current.depth}\n- Same thread (vertical progression)\n\n### Coming next\nA natural follow-up topic building on the previous block.`,
-        media: [],
-        messages: [],
+  const handleDiveDeeperSend = useCallback(async () => {
+    if (!selectionPopup || !activeBlock) return
+    const highlightedText = selectionPopup.text
+    const userInput = diveDeeperInput.trim()
+    const originQuestion = userInput || `Explain "${highlightedText}" in more detail`
+    setSelectionPopup(null)
+    setDiveDeeperInput("")
+    window.getSelection()?.removeAllRanges()
+
+    const parent = session.blocks.find((b) => b.id === session.activeBlockId)
+    if (!parent) return
+
+    setIsMutating(true)
+    setBackendError(null)
+    try {
+      let sessionId = backendId
+      let parentBlockIdForApi = activeBlock.id
+
+      if (!sessionId) {
+        const startRun = await startBackendSession({
+          question: parent.title || parent.originQuestion || `Exploring "${highlightedText}"`,
+        })
+        sessionId = startRun.sessionId
+        parentBlockIdForApi = startRun.blockId ?? activeBlock.id
+        setBackendId(sessionId)
       }
-      const lastIdx = prev.blocks.reduce(
-        (max, b, i) => (b.threadId === current.threadId && b.depth === current.depth ? i : max),
-        -1,
-      )
-      const newBlocks = [...prev.blocks]
-      newBlocks.splice(lastIdx + 1, 0, newBlock)
-      return { ...prev, blocks: newBlocks, activeBlockId: newBlock.id }
-    })
-  }, [activeBlock, isMutating, isBackendMode, backendId, refreshFromBackend])
 
-  /* ════════════ Local Chat (per block) ════════════
+      const run = await continueBackendSession({
+        sessionId,
+        question: originQuestion,
+        parentBlockId: parentBlockIdForApi,
+        highlightContext: highlightedText,
+      })
+      if (run.sessionId !== backendId) setBackendId(run.sessionId)
+
+      if (backendId) {
+        await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id, {
+          blockId: run.blockId,
+          patch: { highlightContext: highlightedText, sourceBlockId: activeBlock.id },
+        })
+      } else {
+        const newDepth = parent.depth + 1
+        const newBlock: Block = {
+          id: run.blockId ?? nextId("block"),
+          title: parent.title.length > 40 ? `${parent.title.slice(0, 37)}…` : parent.title,
+          depth: newDepth,
+          parentId: parent.id,
+          threadId: `thread-${nextId("t")}`,
+          status: "learning",
+          originQuestion,
+          highlightContext: highlightedText,
+          sourceBlockId: activeBlock.id,
+          thinking: `Exploring "${highlightedText}" in depth.`,
+          model: "Polaris Union",
+          isEditable: true,
+          summary: `Focused exploration of "${highlightedText}" from "${parent.title}".`,
+          content: run.blockContent?.trim() || buildSubBlockContent(originQuestion, parent.title, newDepth, inputLength),
+          media: [],
+          messages: [],
+        }
+        setSession((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: newBlock.id }))
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error"
+      setBackendError(message)
+    } finally {
+      setIsMutating(false)
+    }
+    return
+  }, [selectionPopup, activeBlock, diveDeeperInput, session.blocks, session.activeBlockId, backendId, refreshFromBackend, inputLength])
+
+  /* Dismiss popup when clicking elsewhere */
+  useEffect(() => {
+    const dismiss = (e: MouseEvent) => {
+      const target = e.target as Node
+      if (selectionPopup && !document.querySelector("[data-dive-deeper-popup]")?.contains(target)) {
+        setSelectionPopup(null)
+        setDiveDeeperInput("")
+      }
+    }
+    document.addEventListener("mousedown", dismiss)
+    return () => document.removeEventListener("mousedown", dismiss)
+  }, [selectionPopup])
+
+  /* ════════════ Send message → Creates a new THREAD BLOCK ════════════
    *
-   *  Fake AI replies are context-aware for demo purposes:
-   *  - If the user asks about going deeper / explaining something,
-   *    the AI suggests using "Create Sub Block".
-   *  - If the user asks about next steps / continuing,
-   *    the AI suggests "Add Block to Thread".
-   *  - Otherwise, a generic acknowledgment referencing the block title.
+   *  In the FP-AI model, there are no "AI chat replies" inside a block.
+   *  The AI's response IS the block content itself.
    *
-   *  The last user question is stored so the sub-block form can
-   *  be pre-filled with it (natural demo moment).
+   *  When the user types a question in the block input:
+   *  → A new thread block is created (same depth, same thread)
+   *  → The user's question becomes the new block's `originQuestion`
+   *  → The new block gets auto-generated placeholder content
+   *  → The new block becomes the active block
+   *
+   *  For sub-block creation, use the highlight popup or "+ Sub Block" button instead.
    * ════════════════════════════════════════════════════════════ */
-
-  const [lastUserQuestion, setLastUserQuestion] = useState("")
 
   const handleSendMessage = useCallback(async () => {
     if (!chatInput.trim() || !activeBlock || isSendingMessage) return
     const text = chatInput.trim()
-    const targetBlockId = activeBlock.id
-    const placeholderId = nextId("msg")
-
     setChatInput("")
-    setLastUserQuestion(text)
     setBackendError(null)
     setIsSendingMessage(true)
 
-    setSession((prev) => {
-      const userMsg: BlockChatMessage = {
-        id: nextId("msg"),
-        role: "user",
-        text,
-        createdAt: new Date().toISOString(),
-      }
-      const placeholder: BlockChatMessage = {
-        id: placeholderId,
-        role: "assistant",
-        text: "Thinking...",
-        createdAt: new Date().toISOString(),
-      }
-      return {
-        ...prev,
-        blocks: prev.blocks.map((b) =>
-          b.id === targetBlockId ? { ...b, messages: [...b.messages, userMsg, placeholder] } : b,
-        ),
-      }
-    })
-
+    /* ── Backend mode: create via API ── */
     if (isBackendMode && backendId) {
       try {
+        /* Main block (depth 0): parentBlockId undefined → new thread block. Subblock: parentBlockId = activeBlock.id → child subblock. */
+        const parentBlockId = activeBlock.depth === 0 ? undefined : activeBlock.id
         const run = await continueBackendSession({
           sessionId: backendId,
           question: text,
-          parentBlockId: targetBlockId,
+          parentBlockId,
         })
-
-        if (run.sessionId !== backendId) {
-          setBackendId(run.sessionId)
-        }
-
-        setSession((prev) => ({
-          ...prev,
-          blocks: prev.blocks.map((b) =>
-            b.id === targetBlockId
-              ? {
-                  ...b,
-                  messages: b.messages.map((m) =>
-                    m.id === placeholderId
-                      ? { ...m, text: run.blockContent?.trim() || "Generated a new sub-block from backend." }
-                      : m,
-                  ),
-                }
-              : b,
-          ),
-        }))
-
-        await refreshFromBackend(run.sessionId, run.blockId ?? targetBlockId)
+        if (run.sessionId !== backendId) setBackendId(run.sessionId)
+        await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
         setBackendError(message)
-        setSession((prev) => ({
-          ...prev,
-          blocks: prev.blocks.map((b) =>
-            b.id === targetBlockId
-              ? {
-                  ...b,
-                  messages: b.messages.map((m) =>
-                    m.id === placeholderId ? { ...m, text: `Backend error: ${message}` } : m,
-                  ),
-                }
-              : b,
-          ),
-        }))
       } finally {
         setIsSendingMessage(false)
       }
       return
     }
 
+    /* ── Frontend-only mode: thread block at main (depth 0) only; subblocks → child subblock ── */
     setSession((prev) => {
-      const block = prev.blocks.find((b) => b.id === targetBlockId)
-      const lowerText = text.toLowerCase()
-      const isDeeper = /\b(deeper|explain|detail|break down|go into|more about|focus on|claw|mechanism|subsystem|component)\b/.test(lowerText)
-      const isNext = /\b(next|continue|move on|what('s| is) after|proceed|step)\b/.test(lowerText)
+      const current = prev.blocks.find((b) => b.id === prev.activeBlockId)
+      if (!current) return prev
 
-      let replyText: string
-      if (isDeeper) {
-        const mention = text.replace(/^(can you |please |could you |i want to |let's |let me )/i, "").replace(/\?$/, "").trim()
-        replyText = `Great question. Let's create a dedicated sub block for **"${mention}"** so we can break it down properly.\n\nClick the **"+ Sub Block"** button below — I've pre-filled the topic for you.`
-      } else if (isNext) {
-        replyText = `Ready to move forward! Click **"+ Thread"** to create the next logical step in this thread. It will continue where "${block?.title}" left off.`
-      } else {
-        replyText = `That's an interesting angle on "${block?.title ?? "this topic"}". You can keep asking questions here, or use **"+ Sub Block"** to dive deeper into any specific concept, or **"+ Thread"** to continue to the next step.`
+      if (current.depth > 0) {
+        /* Subblock: create child only (no thread continuation in subblocks) */
+        const newDepth = current.depth + 1
+        const existingChildren = prev.blocks.filter((b) => b.parentId === current.id)
+        const childNum = existingChildren.length + 1
+        const depthLabel = newDepth === 1 ? "sublock" : "sub-sublock"
+
+        const newBlock: Block = {
+          id: nextId("block"),
+          title: `${depthLabel} ${childNum}`,
+          depth: newDepth,
+          parentId: current.id,
+          threadId: `thread-${nextId("t")}`,
+          status: "learning",
+          originQuestion: text,
+          thinking: `Building on "${current.title}" — exploring "${text}" at depth ${newDepth}.`,
+        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
+        isEditable: true,
+        summary: `Focused exploration of "${text}" from "${current.title}".`,
+        content: buildSubBlockContent(text, current.title, newDepth, inputLength),
+          media: [],
+          messages: [],
+        }
+        return { ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: newBlock.id }
       }
 
-      return {
-        ...prev,
-        blocks: prev.blocks.map((b) =>
-          b.id === targetBlockId
-            ? {
-                ...b,
-                messages: b.messages.map((m) => (m.id === placeholderId ? { ...m, text: replyText } : m)),
-              }
-            : b,
-        ),
+      /* Main block: create thread block */
+      const threadSiblings = prev.blocks.filter(
+        (b) => b.threadId === current.threadId && b.depth === 0,
+      )
+      const firstInThread = threadSiblings[0]
+      const baseTitle = firstInThread?.title ?? current.title
+      const threadIdx = threadSiblings.length
+
+      const questionTitle = text.length > 60 ? text.slice(0, 57) + "…" : text
+      const blockTitle = threadIdx === 0
+        ? questionTitle
+        : `${baseTitle.replace(/\.\d+$/, "")}.${threadIdx}`
+
+      const thinkingText = `The user asked: "${text}". Building on the knowledge from "${current.title}", I'll generate a structured response that addresses this question from first principles.`
+      const contentText = buildSubBlockContent(text, current.title, 0, inputLength)
+
+      const newBlock: Block = {
+        id: nextId("block"),
+        title: blockTitle,
+        depth: 0,
+        parentId: null,
+        threadId: current.threadId,
+        status: "learning",
+        originQuestion: text,
+        thinking: thinkingText,
+        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
+        isEditable: true,
+        summary: `Responding to: "${text.length > 80 ? text.slice(0, 77) + "…" : text}"`,
+        content: contentText,
+        media: [],
+        messages: [],
       }
+
+      const lastIdx = prev.blocks.reduce(
+        (max, b, i) => (b.threadId === current.threadId && b.depth === 0 ? i : max),
+        -1,
+      )
+      const newBlocks = [...prev.blocks]
+      newBlocks.splice(lastIdx + 1, 0, newBlock)
+      return { ...prev, blocks: newBlocks, activeBlockId: newBlock.id }
     })
 
     setIsSendingMessage(false)
-  }, [chatInput, activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend])
-
-  const statusStyle = STATUS_COLORS[activeBlock?.status ?? "draft"]
+  }, [chatInput, activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, inputLength])
 
   if (!activeBlock) return null
 
   /* ════════════ RENDER ════════════ */
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: COLORS.bg, overflow: "hidden" }}>
+    <div style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", background: COLORS.bg, overflow: "hidden" }}>
+      {/* ── Hidden printable content (main block only) for PDF ── */}
+      {activeBlock?.depth === 0 && (
+        <div
+          ref={printContentRef}
+          style={{ position: "absolute", left: -9999, top: 0, width: 1, height: 1, overflow: "hidden" }}
+          aria-hidden
+        >
+          <div style={{ padding: "40px", maxWidth: "720px", fontFamily: FONTS.sans }}>
+            <h1 style={{ fontSize: "24px", fontWeight: 600, marginBottom: "16px" }}>{session.question}</h1>
+            <h2 style={{ fontSize: "20px", fontWeight: 600, marginBottom: "12px" }}>{activeBlock.title}</h2>
+            <BlockContentRenderer block={activeBlock} childBlocks={getChildren(session.blocks, activeBlock)} />
+          </div>
+        </div>
+      )}
+
       {/* ── Block Map overlay ── */}
       {mapOpen && (
         <BlockMap
@@ -501,73 +552,157 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
       )}
 
       {/* ══════════ Header ══════════ */}
-      <header style={{ padding: "16px 28px 12px", borderBottom: `1px solid ${COLORS.border}`, flexShrink: 0 }}>
-        {/* Row 1: question + stats + map button */}
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "6px" }}>
-          <div style={{ width: "24px", height: "24px", borderRadius: "6px", background: COLORS.accentDim, border: `1px solid rgba(196,117,0,0.2)`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={COLORS.accent} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
-          </div>
-          <h1 style={{ fontFamily: FONTS.sans, fontSize: "18px", fontWeight: 600, color: COLORS.textPrimary, margin: 0, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {session.question}
-          </h1>
-          <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, flexShrink: 0 }}>
-            {totalBlocks} block{totalBlocks !== 1 ? "s" : ""} · D0–{maxDepth}
-          </span>
-          {isBackendMode && (
-            <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, flexShrink: 0 }}>
-              {isMutating || isSendingMessage ? "syncing..." : "backend"}
-            </span>
-          )}
-          <MapButton onClick={() => setMapOpen(true)} />
-        </div>
+      <TopBar
+        title={session.question}
+        session={session}
+        isMainBlockActive={activeBlock?.depth === 0}
+        onPrintPdf={activeBlock?.depth === 0 ? handlePrint : undefined}
+        onRename={(t) => {
+          setSession((prev) => ({ ...prev, question: t }))
+          if (conversationId && onRenameToSidebar) onRenameToSidebar(conversationId, t)
+        }}
+        onDelete={() => { if (conversationId && onDeleteToSidebar) onDeleteToSidebar(conversationId) }}
+        onOpenMap={() => setMapOpen(true)}
+        isSyncing={isBackendMode && (isMutating || isSendingMessage)}
+        COLORS={COLORS}
+      />
 
-        {/* Row 2: clickable breadcrumbs */}
-        <div style={{ paddingLeft: "34px", marginBottom: "8px" }}>
-          <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, margin: 0 }}>
-            {breadcrumbs.map((crumb, i) => (
-              <span key={crumb.id}>
-                {i > 0 && <span style={{ margin: "0 5px", opacity: 0.4 }}>→</span>}
-                <span
-                  onClick={() => navigate(crumb.id)}
-                  style={{
-                    color: i === breadcrumbs.length - 1 ? COLORS.textSecondary : COLORS.textTertiary,
-                    cursor: i < breadcrumbs.length - 1 ? "pointer" : "default",
-                    transition: "color 0.12s",
-                  }}
-                  onMouseEnter={(e) => { if (i < breadcrumbs.length - 1) e.currentTarget.style.color = COLORS.textPrimary }}
-                  onMouseLeave={(e) => { if (i < breadcrumbs.length - 1) e.currentTarget.style.color = COLORS.textTertiary }}
-                >
-                  {crumb.title}
-                </span>
+      {/* ══════════ Breadcrumb + Nav ══════════ */}
+      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: "12px", padding: "8px 20px", borderBottom: `1px solid ${COLORS.border}`, background: "rgba(255,255,255,0.02)" }}>
+        <nav style={{ display: "flex", alignItems: "center", gap: "6px", flex: 1, minWidth: 0 }} aria-label="Breadcrumb">
+          {breadcrumbPath.map((crumb, i) => (
+            <span key={crumb.id} style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              {i > 0 && <span style={{ color: COLORS.textTertiary, fontSize: "12px" }}>›</span>}
+              <button
+                onClick={() => navigate(crumb.id)}
+                style={{
+                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: i === breadcrumbPath.length - 1 ? 600 : 400,
+                  color: i === breadcrumbPath.length - 1 ? COLORS.textPrimary : COLORS.textSecondary,
+                  background: "none", border: "none", cursor: "pointer",
+                  padding: "2px 4px", borderRadius: "4px",
+                  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: i === breadcrumbPath.length - 1 ? "280px" : "140px",
+                }}
+                onMouseEnter={(e) => { if (i < breadcrumbPath.length - 1) e.currentTarget.style.background = COLORS.hover }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent" }}
+              >
+                {crumb.depth === 0 ? "Main" : `D${crumb.depth}`}: {crumb.title.length > 35 ? crumb.title.slice(0, 32) + "…" : crumb.title}
+              </button>
+            </span>
+          ))}
+        </nav>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+          {/* Thread nav: only for MAIN blocks (depth 0). Subblocks: use Map or Parent/Child only. */}
+          {activeBlock.depth === 0 && mainThreadSiblings.length > 1 && (
+            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+              <button
+                onClick={() => hasMainThreadPrev && navigate(mainThreadSiblings[mainThreadIdx - 1].id)}
+                disabled={!hasMainThreadPrev}
+                title="Previous block"
+                style={{
+                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
+                  color: COLORS.textSecondary, background: COLORS.hover,
+                  border: `1px solid ${COLORS.border}`, borderRadius: "6px",
+                  padding: "4px 8px", cursor: hasMainThreadPrev ? "pointer" : "default",
+                  opacity: hasMainThreadPrev ? 1 : 0.4,
+                }}
+              >
+                ◀
+              </button>
+              <span style={{ fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 500, color: COLORS.textSecondary, minWidth: "32px", textAlign: "center" }}>
+                {mainThreadIdx + 1}/{mainThreadSiblings.length}
               </span>
-            ))}
-          </p>
-        </div>
-
-        {/* Row 3: thread navigation (▲ Prev / ▼ Next — vertical arrows for threads) */}
-        <div style={{ display: "flex", alignItems: "center", gap: "4px", paddingLeft: "34px" }}>
-          <NavBtn label="▲ Prev" onClick={() => navigateThread("prev")} disabled={!threadNav.hasPrev} />
-          <NavBtn label="▼ Next" onClick={() => navigateThread("next")} disabled={!threadNav.hasNext} />
-          {threadNav.total > 1 && (
-            <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginLeft: "6px" }}>
-              {threadNav.idx + 1}/{threadNav.total} in thread
-            </span>
+              <button
+                onClick={() => hasMainThreadNext && navigate(mainThreadSiblings[mainThreadIdx + 1].id)}
+                disabled={!hasMainThreadNext}
+                title="Next block"
+                style={{
+                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
+                  color: COLORS.textSecondary, background: COLORS.hover,
+                  border: `1px solid ${COLORS.border}`, borderRadius: "6px",
+                  padding: "4px 8px", cursor: hasMainThreadNext ? "pointer" : "default",
+                  opacity: hasMainThreadNext ? 1 : 0.4,
+                }}
+              >
+                ▶
+              </button>
+            </div>
           )}
         </div>
-      </header>
+      </div>
 
       {/* ══════════ Content area with Parent (left) / Child (right) edge buttons ══════════ */}
-      <div style={{ flex: 1, display: "flex", overflow: "hidden", position: "relative" }}>
+      <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden", position: "relative" }}>
         {/* LEFT edge — Parent */}
         <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }}>
           <EdgeNavBtn label="←" sublabel="Parent" onClick={navigateToParent} disabled={!hasParent} />
         </div>
 
         {/* Scrollable body — renders ALL thread siblings in a scrollable view */}
-        <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
-          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "28px 40px 20px", flex: 1 }}>
+        <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
+          {/* ── Highlight-to-create-subblock popup ── */}
+          {selectionPopup && (
+            <div
+              data-dive-deeper-popup
+              onMouseDown={(e) => e.stopPropagation()}
+              style={{
+                position: "absolute",
+                left: `${selectionPopup.rect.left}px`,
+                top: `${selectionPopup.rect.top}px`,
+                zIndex: 50,
+                transform: "translateY(-100%)",
+                marginTop: "-8px",
+                width: "320px",
+                maxWidth: "90vw",
+                background: COLORS.modalBg,
+                border: `1px solid ${COLORS.borderLight}`,
+                borderRadius: "12px",
+                padding: "12px 14px",
+                boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
+              }}
+            >
+              <p style={{ fontFamily: FONTS.sans, fontSize: "11px", color: COLORS.textTertiary, margin: "0 0 8px", lineHeight: 1.4 }}>
+                &ldquo;{selectionPopup.text.length > 50 ? selectionPopup.text.slice(0, 47) + "…" : selectionPopup.text}&rdquo;
+              </p>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <input
+                  ref={diveDeeperInputRef}
+                  type="text"
+                  value={diveDeeperInput}
+                  onChange={(e) => setDiveDeeperInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleDiveDeeperSend() } }}
+                  placeholder="Ask about this... (optional)"
+                  aria-label="Dive deeper question"
+                  style={{
+                    flex: 1,
+                    background: COLORS.bg,
+                    border: `1px solid ${COLORS.border}`,
+                    borderRadius: "8px",
+                    padding: "8px 12px",
+                    fontFamily: FONTS.sans,
+                    fontSize: "14px",
+                    color: COLORS.textPrimary,
+                    outline: "none",
+                  }}
+                />
+                <button
+                  onClick={() => handleDiveDeeperSend()}
+                  disabled={isMutating}
+                  style={{
+                    fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600,
+                    color: "#000", background: COLORS.accent,
+                    border: "none", borderRadius: "8px",
+                    padding: "8px 16px", cursor: isMutating ? "default" : "pointer",
+                    whiteSpace: "nowrap",
+                    opacity: isMutating ? 0.6 : 1,
+                  }}
+                >
+                  {isMutating ? "…" : "Dive deeper"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "28px 40px 120px 40px", flex: 1 }}>
           {backendError && (
             <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
               <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
@@ -576,96 +711,90 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
             </div>
           )}
 
-          {/* ── Render each thread block sequentially (scrollable thread) ── */}
-          {threadBlocks.map((block, idx) => {
+          {/* ── Main blocks: scrollable thread. Subblocks: single block only. ── */}
+          {displayedBlocks.map((block, idx) => {
             const isActive = block.id === activeBlock.id
-            const blockStatus = STATUS_COLORS[block.status ?? "draft"]
-            const isLast = idx === threadBlocks.length - 1
-            const displayMsgs = isActive ? block.messages : block.messages.slice(-2)
-            const extractedBlock = extractMediaFromText(block.content, { idPrefix: `${block.id}-content` })
-            const mergedBlockMedia = mergeMediaItems(block.media ?? [], extractedBlock.media)
+            const isLast = idx === displayedBlocks.length - 1
+            const isSingleBlockView = activeBlock.depth > 0
 
             return (
               <div
                 key={block.id}
                 id={`thread-block-${block.id}`}
-                onClick={() => { if (!isActive) navigate(block.id) }}
+                onClick={() => { if (!isSingleBlockView && !isActive) navigate(block.id) }}
                 style={{
                   marginBottom: isLast ? 0 : "8px",
                   paddingBottom: isLast ? 0 : "24px",
                   borderBottom: isLast ? "none" : `1px dashed ${COLORS.border}`,
-                  cursor: isActive ? "default" : "pointer",
-                  opacity: isActive ? 1 : 0.65,
+                  cursor: isSingleBlockView ? "default" : (isActive ? "default" : "pointer"),
+                  opacity: isSingleBlockView ? 1 : (isActive ? 1 : 0.65),
                   transition: "opacity 0.2s",
                 }}
-                onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.opacity = "0.85" }}
-                onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.opacity = "0.65" }}
+                onMouseEnter={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.85" }}
+                onMouseLeave={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.65" }}
               >
-                {/* ── Chat messages ON TOP (like OpenAI) ── */}
-                {displayMsgs.length > 0 && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
-                    {displayMsgs.map((msg) => {
-                      const isUser = msg.role === "user"
-                      const extracted = msg.role === "assistant"
-                        ? extractMediaFromText(msg.text, { idPrefix: msg.id })
-                        : { text: msg.text, media: [] }
-
-                      if (isUser) {
-                        /* ── User message: right-aligned bubble ── */
-                        return (
-                          <div key={msg.id} style={{ display: "flex", justifyContent: "flex-end" }}>
-                            <div style={{
-                              maxWidth: "80%",
-                              background: "rgba(255,255,255,0.08)",
-                              borderRadius: "18px 18px 4px 18px",
-                              padding: "10px 16px",
-                            }}>
-                              <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
-                                <InlineRich text={extracted.text} variant="chat" />
-                              </p>
-                            </div>
-                          </div>
-                        )
-                      }
-
-                      /* ── Assistant message: left-aligned with avatar ── */
-                      return (
-                        <div key={msg.id} style={{ display: "flex", gap: "10px", alignItems: "flex-start" }}>
-                          <div style={{ width: "28px", height: "28px", borderRadius: "50%", background: COLORS.accentDim, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: "2px" }}>
-                            <span style={{ fontFamily: FONTS.mono, fontSize: "9px", fontWeight: 700, color: COLORS.accent }}>AI</span>
-                          </div>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            {extracted.text.trim().length > 0 && (
-                              <Markdownish content={extracted.text} variant="chat" />
-                            )}
-                            {extracted.media.length > 0 && (
-                              <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
-                                {extracted.media.map((item) => (
-                                  <MediaPlaceholder key={item.id} item={item} />
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )
-                    })}
+                {/* ── 0. From source (when created from highlight) ── */}
+                {block.highlightContext && block.sourceBlockId && (
+                  <div style={{ marginBottom: "12px" }}>
+                    <button
+                      onClick={() => navigate(block.sourceBlockId!)}
+                      style={{
+                        fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.accent,
+                        background: "none", border: "none", cursor: "pointer",
+                        padding: "4px 0", textDecoration: "underline",
+                      }}
+                      title="Jump to source block"
+                    >
+                      From: &ldquo;{block.highlightContext.length > 60 ? block.highlightContext.slice(0, 57) + "…" : block.highlightContext}&rdquo;
+                    </button>
                   </div>
                 )}
 
-                {/* ── Block header (below chat, like AI's structured response) ── */}
+                {/* ── 1. Originating user input (right-aligned bubble): highlight + question ── */}
+                {(block.originQuestion || block.highlightContext) && (
+                  <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "16px" }}>
+                    <div style={{
+                      maxWidth: "80%",
+                      background: COLORS.hover,
+                      borderRadius: "18px 18px 4px 18px",
+                      padding: "10px 16px",
+                      border: `1px solid ${COLORS.border}`,
+                    }}>
+                      {block.highlightContext && (
+                        <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, margin: 0, lineHeight: 1.4, fontStyle: "italic" }}>
+                          Highlighted: &ldquo;{block.highlightContext.length > 80 ? block.highlightContext.slice(0, 80) + "…" : block.highlightContext}&rdquo;
+                        </p>
+                      )}
+                      {block.originQuestion && (
+                        <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: block.highlightContext ? "6px 0 0" : 0, lineHeight: 1.6 }}>
+                          {block.originQuestion}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* ── 2. Thinking/reasoning collapsible (like ChatGPT) ── */}
+                {block.thinking && (
+                  <ThinkingDropdown thinking={block.thinking} model={block.model} />
+                )}
+
+                {/* ── 3. Block header with badges ── */}
                 <div style={{ marginBottom: "16px" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
-                    {threadBlocks.length > 1 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
+                    {!isSingleBlockView && displayedBlocks.length > 1 && (
                       <span style={{ fontFamily: FONTS.mono, fontSize: "10px", fontWeight: 600, color: isActive ? COLORS.accent : COLORS.textTertiary, background: isActive ? COLORS.accentDim : "rgba(255,255,255,0.04)", padding: "2px 8px", borderRadius: "4px" }}>
-                        {idx + 1}/{threadBlocks.length}
+                        {idx + 1}/{displayedBlocks.length}
                       </span>
                     )}
                     <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
-                      Depth {block.depth}
+                      D{block.depth}
                     </span>
-                    <span style={{ fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 500, color: blockStatus.text, background: blockStatus.bg, padding: "3px 10px", borderRadius: "5px", textTransform: "capitalize" }}>
-                      {block.status}
-                    </span>
+                    {block.model && (
+                      <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginLeft: "auto" }}>
+                        {block.model}
+                      </span>
+                    )}
                   </div>
                   <h2 style={{ fontFamily: FONTS.sans, fontSize: isActive ? "22px" : "18px", fontWeight: 600, color: COLORS.textPrimary, margin: 0, lineHeight: 1.35 }}>
                     {block.title}
@@ -677,163 +806,438 @@ export function SessionView({ initialSession, backendSessionId }: SessionViewPro
                   )}
                 </div>
 
-                {/* Block content */}
-                <div style={{ marginBottom: "16px" }}>
-                  {extractedBlock.text.trim().length > 0 && (
-                    <Markdownish content={extractedBlock.text} variant="view" />
-                  )}
+                {/* ── 4. Block content (interleaved text + media, with highlight-to-create-subblock + inline child links) ── */}
+                <div
+                  style={{ marginBottom: "16px" }}
+                  onMouseUp={() => {
+                    if (!isActive) return
+                    handleTextSelection()
+                  }}
+                >
+                  <BlockContentRenderer
+                    block={block}
+                    variant="view"
+                    childBlocks={getChildren(session.blocks, block)}
+                    onNavigateToChild={navigate}
+                  />
                 </div>
 
-                {/* Media */}
-                {mergedBlockMedia.length > 0 && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "16px" }}>
-                    {mergedBlockMedia.map((item) => (
-                      <MediaPlaceholder key={item.id} item={item} />
-                    ))}
+                {/* ── 6. Confirm/Edit bar for draft/editable blocks ── */}
+                {isActive && block.isEditable && (
+                  <div style={{ display: "flex", gap: "10px", alignItems: "center", padding: "12px 16px", borderRadius: "10px", background: "rgba(196,117,0,0.06)", border: `1px solid rgba(196,117,0,0.15)`, marginBottom: "16px" }}>
+                    <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary, flex: 1 }}>
+                      Does this block look good? Confirm to lock or edit the content.
+                    </span>
+                    <button
+                      onClick={() => handleConfirmBlock(block.id)}
+                      style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600, color: "#000", background: "#81C784", border: "none", borderRadius: "8px", padding: "7px 16px", cursor: "pointer", transition: "all 0.15s" }}
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      onClick={() => handleEditBlock(block.id)}
+                      style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", border: `1px solid ${COLORS.border}`, borderRadius: "8px", padding: "7px 16px", cursor: "pointer", transition: "all 0.15s" }}
+                    >
+                      Edit
+                    </button>
                   </div>
                 )}
+
+                {/* Messages array is no longer used for in-block chat.
+                   User questions → create new thread/sub blocks.
+                   The AI response IS the block content itself. */}
               </div>
             )
           })}
-
-          {/* ── Action bar (below all thread blocks) ── */}
-          <div style={{ display: "flex", gap: "8px", marginBottom: "24px", paddingTop: "12px", borderTop: `1px solid ${COLORS.border}` }}>
-            <ActionBtn
-              label="+ Sub Block"
-              title="Create a deeper sub-block (depth+1)"
-              active={subBlockFormOpen}
-              disabled={isMutating || isSendingMessage}
-              onClick={() => {
-                setSubBlockFormOpen((p) => {
-                  if (!p && lastUserQuestion) {
-                    setSubBlockInput(lastUserQuestion)
-                  }
-                  return !p
-                })
-              }}
-            />
-            <ActionBtn
-              label="+ Thread"
-              title="Add next step in this thread"
-              disabled={isMutating || isSendingMessage}
-              onClick={() => { void handleAddToThread() }}
-            />
-          </div>
-
-          {/* ── Inline sub-block creation form ── */}
-          {subBlockFormOpen && (
-            <div style={{ padding: "14px 16px", borderRadius: "12px", background: "rgba(196,117,0,0.04)", border: `1px solid rgba(196,117,0,0.15)`, marginBottom: "24px" }}>
-              <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.accent, margin: "0 0 8px", fontWeight: 500 }}>
-                What do you want to explore deeper?
-              </p>
-              <div style={{ display: "flex", gap: "8px" }}>
-                <input
-                  ref={subBlockInputRef}
-                  type="text"
-                  placeholder='e.g. "Explain torque in the claw"'
-                  value={subBlockInput}
-                  onChange={(e) => setSubBlockInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void handleCreateSubBlock()
-                    if (e.key === "Escape") { setSubBlockFormOpen(false); setSubBlockInput("") }
-                  }}
-                  disabled={isMutating}
-                  style={{ flex: 1, background: "rgba(255,255,255,0.04)", border: `1px solid rgba(196,117,0,0.2)`, borderRadius: "8px", padding: "8px 12px", color: COLORS.textPrimary, fontSize: "13px", fontFamily: FONTS.sans, outline: "none", transition: "border-color 0.15s" }}
-                  onFocus={(e) => (e.currentTarget.style.borderColor = COLORS.accent)}
-                  onBlur={(e) => (e.currentTarget.style.borderColor = "rgba(196,117,0,0.2)")}
-                />
-                <button
-                  onClick={() => { void handleCreateSubBlock() }}
-                  disabled={!subBlockInput.trim() || isMutating}
-                  style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600, color: subBlockInput.trim() && !isMutating ? "#000" : COLORS.textTertiary, background: subBlockInput.trim() && !isMutating ? COLORS.accent : "rgba(255,255,255,0.04)", border: "none", borderRadius: "8px", padding: "8px 16px", cursor: subBlockInput.trim() && !isMutating ? "pointer" : "default", transition: "all 0.15s", flexShrink: 0 }}
-                >
-                  {isMutating ? "Creating..." : "Create"}
-                </button>
-              </div>
-            </div>
-          )}
 
           <div ref={chatEndRef} />
           </div>
         </div>
 
-        {/* RIGHT edge — Child */}
-        <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <EdgeNavBtn label="→" sublabel="Child" onClick={navigateToFirstChild} disabled={!hasChild} />
-        </div>
+        {/* RIGHT edge — reserved for future use (children are now inline in block content) */}
+        <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }} />
       </div>
 
-      {/* ══════════ Bottom chat input (matches home page ChatInput exactly) ══════════ */}
-      <BlockChatInputBar
-        value={chatInput}
-        onChange={setChatInput}
-        onSend={() => { void handleSendMessage() }}
-        disabled={isSendingMessage || isMutating}
-        placeholder="Ask about this block…"
-      />
+      {/* ══════════ Chat input — anchored at bottom ══════════ */}
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: "6px", pointerEvents: "none", zIndex: 10 }}>
+        <div style={{ pointerEvents: "auto" }}>
+          <BlockChatInputBar
+            value={chatInput}
+            onChange={setChatInput}
+            onSend={() => { void handleSendMessage() }}
+            disabled={isSendingMessage || isMutating}
+            placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Dive deeper… (type + Enter)"}
+            model={inputModel}
+            onModelChange={setInputModel}
+            lengthPreset={inputLength}
+            onLengthChange={setInputLength}
+          />
+        </div>
+      </div>
     </div>
   )
 }
 
 /* ═══════════════════════════════════════════════════════════
- *  Reusable sub-components
+ *  TopBar — gradient header with block name, map & share
  * ═══════════════════════════════════════════════════════════ */
 
-function NavBtn({ label, onClick, disabled }: { label: string; onClick: () => void; disabled: boolean }) {
-  const [h, setH] = useState(false)
+const SHARE_SOCIAL: { id: string; label: string }[] = [
+  { id: "copy", label: "Copy link" },
+  { id: "imessage", label: "iMessage" },
+  { id: "email", label: "Email" },
+  { id: "twitter", label: "X / Twitter" },
+  { id: "whatsapp", label: "WhatsApp" },
+  { id: "linkedin", label: "LinkedIn" },
+  { id: "reddit", label: "Reddit" },
+]
+const SHARE_PDF = { id: "pdf", label: "Download as PDF" }
+
+function ShareChannelIcon({ id, copied, COLORS }: { id: string; copied: boolean; COLORS: import("@/context/ThemeContext").ThemeColors }) {
+  const color = copied ? "#81C784" : COLORS.iconDefault
+  const size = 16
+  const svgProps = { width: size, height: size, style: { flexShrink: 0 } as const }
+  if (id === "copy") {
+    return (
+      <svg {...svgProps} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+      </svg>
+    )
+  }
+  if (id === "pdf") {
+    return (
+      <svg {...svgProps} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+        <path d="M16 13H8" />
+        <path d="M16 17H8" />
+        <path d="M10 9H8" />
+      </svg>
+    )
+  }
+  if (id === "email") {
+    return (
+      <svg {...svgProps} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="4" width="20" height="16" rx="2" />
+        <path d="m22 6-10 7L2 6" />
+      </svg>
+    )
+  }
+  if (id === "imessage") {
+    return (
+      <svg {...svgProps} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+      </svg>
+    )
+  }
+  if (id === "twitter") {
+    return (
+      <svg {...svgProps} viewBox="0 0 24 24" fill={color}>
+        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+      </svg>
+    )
+  }
+  if (id === "whatsapp") {
+    return (
+      <svg {...svgProps} viewBox="0 0 24 24" fill={color}>
+        <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.13-.15.297-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
+      </svg>
+    )
+  }
+  if (id === "linkedin") {
+    return (
+      <svg {...svgProps} viewBox="0 0 24 24" fill={color}>
+        <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z" />
+      </svg>
+    )
+  }
+  if (id === "reddit") {
+    return (
+      <svg {...svgProps} viewBox="0 0 24 24" fill={color}>
+        <path d="M12 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0zm5.01 4.744c.688 0 1.25.561 1.25 1.249a1.25 1.25 0 0 1-2.498.056l-2.597-.547-.8 3.747c1.824.07 3.48.632 4.674 1.488.308-.309.73-.491 1.207-.491.968 0 1.754.786 1.754 1.754 0 .716-.435 1.333-1.01 1.614a3.111 3.111 0 0 1 .042.52c0 2.694-3.13 4.87-7.004 4.87-3.874 0-7.004-2.176-7.004-4.87 0-.183.015-.366.043-.534A1.748 1.748 0 0 1 4.028 12c0-.968.786-1.754 1.754-1.754.463 0 .898.196 1.207.49 1.207-.883 2.878-1.43 4.744-1.487l.885-4.182a.342.342 0 0 1 .14-.197.35.35 0 0 1 .238-.042l2.906.617a1.214 1.214 0 0 1 1.108-.701zM9.25 12C8.561 12 8 12.562 8 13.25c0 .687.561 1.248 1.25 1.248.687 0 1.248-.561 1.248-1.249 0-.688-.561-1.249-1.249-1.249zm5.5 0c-.687 0-1.248.561-1.248 1.25 0 .687.561 1.248 1.249 1.248.688 0 1.249-.561 1.249-1.249 0-.687-.562-1.249-1.25-1.249zm-5.466 3.99a.327.327 0 0 0-.231.094.33.33 0 0 0 0 .463c.842.842 2.484.842 3.326 0a.33.33 0 0 0 0-.463.33.33 0 0 0-.464 0c-.55.55-1.68.55-2.23 0a.33.33 0 0 0-.462-.094z" />
+      </svg>
+    )
+  }
+  return null
+}
+
+interface TopBarProps {
+  title: string
+  session?: Session
+  isMainBlockActive?: boolean
+  onPrintPdf?: () => void
+  onRename: (t: string) => void
+  onDelete: () => void
+  onOpenMap: () => void
+  isSyncing: boolean
+  COLORS: import("@/context/ThemeContext").ThemeColors
+}
+
+function TopBar({ title, session, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS }: TopBarProps) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editValue, setEditValue] = useState(title)
+  const [copied, setCopied] = useState(false)
+  const editRef = useRef<HTMLInputElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const shareRef = useRef<HTMLDivElement>(null)
+
+  /* Close menus on outside click */
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
+      if (shareOpen && shareRef.current && !shareRef.current.contains(e.target as Node)) setShareOpen(false)
+    }
+    document.addEventListener("mousedown", handler)
+    return () => document.removeEventListener("mousedown", handler)
+  }, [menuOpen, shareOpen])
+
+  useEffect(() => {
+    if (editing) { editRef.current?.focus(); editRef.current?.select() }
+  }, [editing])
+
+  const confirmRename = () => {
+    if (editValue.trim() && editValue.trim() !== title) onRename(editValue.trim())
+    setEditing(false)
+    setMenuOpen(false)
+  }
+
+  const getShareUrl = () => {
+    if (session) {
+      const json = JSON.stringify(session)
+      const payload = btoa(unescape(encodeURIComponent(json)))
+      return `${typeof window !== "undefined" ? window.location.origin : ""}/app?session=${encodeURIComponent(payload)}`
+    }
+    return typeof window !== "undefined" ? window.location.href : ""
+  }
+
+  const handleShare = (id: string) => {
+    if (id === "copy") {
+      void navigator.clipboard.writeText(getShareUrl())
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+      return
+    }
+    if (id === "pdf") {
+      onPrintPdf?.()
+      setShareOpen(false)
+      return
+    }
+    const url = encodeURIComponent(getShareUrl())
+    const text = encodeURIComponent(`Check out "${title}" on First Principle AI`)
+    const links: Record<string, string> = {
+      email: `mailto:?subject=${text}&body=${url}`,
+      imessage: `sms:?body=${text}%20${url}`,
+      twitter: `https://twitter.com/intent/tweet?text=${text}&url=${url}`,
+      whatsapp: `https://wa.me/?text=${text}%20${url}`,
+      linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${url}`,
+      reddit: `https://www.reddit.com/submit?url=${url}&title=${text}`,
+    }
+    const link = links[id]
+    if (link) window.open(link, "_blank")
+    setShareOpen(false)
+  }
+
   return (
-    <button
-      onClick={onClick} disabled={disabled}
-      onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)}
+    <header
       style={{
-        fontFamily: FONTS.sans, fontSize: "11px",
-        color: disabled ? COLORS.textTertiary : h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: disabled ? "transparent" : h ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.03)",
-        border: `1px solid ${disabled ? "transparent" : COLORS.border}`,
-        borderRadius: "6px", padding: "4px 10px",
-        cursor: disabled ? "default" : "pointer",
-        opacity: disabled ? 0.35 : 1,
-        transition: `all 0.15s ${EASE_OUT}`, outline: "none",
+        position: "relative",
+        height: "76px",
+        flexShrink: 0,
+        background: "linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 50%, transparent 100%)",
+        display: "flex",
+        alignItems: "center",
+        padding: "0 20px",
+        zIndex: 20,
       }}
-    >{label}</button>
+    >
+      {/* Left: Block name with dropdown */}
+      <div ref={menuRef} style={{ position: "relative", display: "flex", alignItems: "center", gap: "6px", flex: 1, minWidth: 0 }}>
+        {editing ? (
+          <input
+            ref={editRef}
+            value={editValue}
+            onChange={(e) => setEditValue(e.target.value)}
+            onBlur={confirmRename}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") confirmRename()
+              if (e.key === "Escape") { setEditing(false); setMenuOpen(false) }
+            }}
+            style={{
+              fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600,
+              color: COLORS.textPrimary,
+              background: COLORS.hover, border: `1px solid ${COLORS.borderLight}`,
+              borderRadius: "6px", padding: "6px 12px", outline: "none",
+              maxWidth: "320px", width: "100%",
+            }}
+          />
+        ) : (
+          <button
+            onClick={() => setMenuOpen((p) => !p)}
+            style={{
+              display: "flex", alignItems: "center", gap: "6px",
+              background: "none", border: "none", cursor: "pointer",
+              padding: "4px 8px", borderRadius: "6px",
+              maxWidth: "400px",
+              transition: "background 0.15s",
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+            onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+          >
+            <span style={{
+              fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600,
+              color: COLORS.textPrimary,
+              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+            }}>
+              {title}
+            </span>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={COLORS.textTertiary} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+        )}
+
+        {/* Dropdown menu */}
+        {menuOpen && !editing && (
+          <div style={{
+            position: "absolute", top: "calc(100% + 4px)", left: 0,
+            background: COLORS.modalBg, border: `1px solid ${COLORS.borderLight}`,
+            borderRadius: "10px", padding: "4px", minWidth: "160px",
+            boxShadow: "0 8px 32px rgba(0,0,0,0.4)", zIndex: 50,
+          }}>
+            {[
+              { label: "Rename", action: () => { setEditing(true); setEditValue(title) } },
+              { label: "Delete", action: onDelete, danger: true },
+            ].map((item) => (
+              <button
+                key={item.label}
+                onClick={item.action}
+                style={{
+                  display: "block", width: "100%", textAlign: "left",
+                  fontFamily: FONTS.sans, fontSize: "13px",
+                  color: "danger" in item && item.danger ? COLORS.danger : COLORS.textSecondary,
+                  background: "transparent", border: "none", borderRadius: "6px",
+                  padding: "8px 12px", cursor: "pointer", transition: "background 0.1s", outline: "none",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Syncing indicator */}
+      {isSyncing && (
+        <span style={{ fontFamily: FONTS.mono, fontSize: "12px", color: COLORS.textTertiary, marginRight: "12px" }}>
+          syncing…
+        </span>
+      )}
+
+      {/* Right: Map + Share */}
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+        <MapButton onClick={onOpenMap} />
+
+        {/* Share button */}
+        <div ref={shareRef} style={{ position: "relative" }}>
+          <ShareButton onClick={() => setShareOpen((p) => !p)} COLORS={COLORS} />
+
+          {/* Share popup */}
+          {shareOpen && (
+            <div style={{
+              position: "absolute", top: "calc(100% + 8px)", right: 0,
+              background: COLORS.modalBg, border: `1px solid ${COLORS.borderLight}`,
+              borderRadius: "14px", padding: "8px", minWidth: "220px",
+              boxShadow: "0 12px 48px rgba(0,0,0,0.5)", zIndex: 50,
+            }}>
+              <p style={{ fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 600, color: COLORS.textTertiary, margin: "4px 8px 8px", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                Share & Export
+              </p>
+              {SHARE_SOCIAL.map((ch) => {
+                const label = ch.id === "copy" && copied ? "Copied!" : ch.label
+                return (
+                  <button
+                    key={ch.id}
+                    onClick={() => handleShare(ch.id)}
+                    style={{
+                      display: "flex", alignItems: "center", gap: "10px", width: "100%",
+                      fontFamily: FONTS.sans, fontSize: "13px",
+                      color: ch.id === "copy" && copied ? "#81C784" : COLORS.textSecondary,
+                      background: "transparent", border: "none", borderRadius: "8px",
+                      padding: "8px 10px", cursor: "pointer", transition: "background 0.1s", outline: "none",
+                      textAlign: "left",
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                  >
+                    <ShareChannelIcon id={ch.id} copied={ch.id === "copy" && copied} COLORS={COLORS} />
+                    {label}
+                  </button>
+                )
+              })}
+              {isMainBlockActive && (
+                <>
+                  <div style={{ height: 1, background: COLORS.border, margin: "6px 0" }} />
+                  <button
+                    onClick={() => handleShare(SHARE_PDF.id)}
+                    style={{
+                      display: "flex", alignItems: "center", gap: "10px", width: "100%",
+                      fontFamily: FONTS.sans, fontSize: "13px",
+                      color: COLORS.textSecondary,
+                      background: "transparent", border: "none", borderRadius: "8px",
+                      padding: "8px 10px", cursor: "pointer", transition: "background 0.1s", outline: "none",
+                      textAlign: "left",
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                  >
+                    <ShareChannelIcon id={SHARE_PDF.id} copied={false} COLORS={COLORS} />
+                    {SHARE_PDF.label}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
   )
 }
 
-function ActionBtn({
-  label,
-  title,
-  active,
-  disabled,
-  onClick,
-}: {
-  label: string
-  title: string
-  active?: boolean
-  disabled?: boolean
-  onClick: () => void
-}) {
+function ShareButton({ onClick, COLORS }: { onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors }) {
   const [h, setH] = useState(false)
   return (
     <button
       onClick={onClick}
-      title={title}
-      disabled={disabled}
-      onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)}
+      onMouseEnter={() => setH(true)}
+      onMouseLeave={() => setH(false)}
+      title="Share & Export"
       style={{
-        fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
-        color: disabled ? COLORS.textTertiary : active ? COLORS.accent : h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: disabled ? "rgba(255,255,255,0.02)" : active ? COLORS.accentDim : h ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.02)",
-        border: `1px solid ${disabled ? COLORS.border : active ? "rgba(196,117,0,0.25)" : h ? COLORS.borderLight : COLORS.border}`,
-        borderRadius: "8px", padding: "7px 14px",
-        cursor: disabled ? "default" : "pointer", transition: `all 0.15s ${EASE_OUT}`, outline: "none",
-        opacity: disabled ? 0.55 : 1,
+        ...TOP_BAR_BTN_STYLE,
+        color: h ? COLORS.textPrimary : COLORS.textSecondary,
+        background: h ? COLORS.active : COLORS.hover,
+        border: `1px solid ${h ? COLORS.borderLight : COLORS.border}`,
       }}
-    >{label}</button>
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="18" cy="5" r="3" />
+        <circle cx="6" cy="12" r="3" />
+        <circle cx="18" cy="19" r="3" />
+        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+      </svg>
+      Share
+    </button>
   )
 }
 
-/* ── Edge navigation button (Parent left / Child right) ── */
+/* ── Edge navigation button (Parent) ── */
 function EdgeNavBtn({ label, sublabel, onClick, disabled }: { label: string; sublabel: string; onClick: () => void; disabled: boolean }) {
+  const COLORS = useThemeColors()
   const [h, setH] = useState(false)
   return (
     <button
@@ -856,25 +1260,45 @@ function EdgeNavBtn({ label, sublabel, onClick, disabled }: { label: string; sub
   )
 }
 
+/* Shared top-bar button style for Map and Share */
+const TOP_BAR_BTN_STYLE = {
+  display: "flex" as const,
+  alignItems: "center" as const,
+  gap: "8px",
+  fontFamily: FONTS.sans,
+  fontSize: "13px",
+  fontWeight: 600,
+  borderRadius: "8px",
+  padding: "8px 16px",
+  cursor: "pointer" as const,
+  transition: "all 0.15s",
+  outline: "none" as const,
+  flexShrink: 0,
+  textTransform: "uppercase" as const,
+  letterSpacing: "0.03em",
+}
+
 function MapButton({ onClick }: { onClick: () => void }) {
+  const COLORS = useThemeColors()
   const [h, setH] = useState(false)
   return (
     <button
       onClick={onClick}
-      onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)}
+      onMouseEnter={() => setH(true)}
+      onMouseLeave={() => setH(false)}
       title="Open Block Map"
       style={{
-        display: "flex", alignItems: "center", gap: "5px",
-        fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 500,
+        ...TOP_BAR_BTN_STYLE,
         color: h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: h ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.03)",
+        background: h ? COLORS.active : COLORS.hover,
         border: `1px solid ${h ? COLORS.borderLight : COLORS.border}`,
-        borderRadius: "7px", padding: "5px 10px",
-        cursor: "pointer", transition: `all 0.15s ${EASE_OUT}`, outline: "none", flexShrink: 0,
       }}
     >
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /><rect x="3" y="14" width="7" height="7" />
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="3" width="7" height="7" />
+        <rect x="14" y="3" width="7" height="7" />
+        <rect x="14" y="14" width="7" height="7" />
+        <rect x="3" y="14" width="7" height="7" />
       </svg>
       Map
     </button>
@@ -892,15 +1316,35 @@ function MapButton({ onClick }: { onClick: () => void }) {
 
 const INPUT_ROW = 30 // matches ROW_HEIGHT from constants
 
+const MODEL_OPTIONS = [
+  { id: "polaris" as const, label: "Polaris Union" },
+  { id: "gpt" as const, label: "GPT-5.2 (web)" },
+  { id: "grok" as const, label: "Grok 4.1 Fast" },
+]
+const LENGTH_OPTIONS = [
+  { id: "short" as const, label: "Short" },
+  { id: "medium" as const, label: "Medium" },
+  { id: "long" as const, label: "Long" },
+]
+
 interface BlockChatInputBarProps {
   value: string
   onChange: (v: string) => void
   onSend: () => void
   disabled?: boolean
   placeholder?: string
+  model?: "polaris" | "gpt" | "grok"
+  onModelChange?: (v: "polaris" | "gpt" | "grok") => void
+  lengthPreset?: "short" | "medium" | "long"
+  onLengthChange?: (v: "short" | "medium" | "long") => void
+  /** When true, show a green Confirm button (e.g. for block confirmation gate) */
+  showConfirmButton?: boolean
+  onConfirm?: () => void
 }
 
-export function BlockChatInputBar({ value, onChange, onSend, disabled, placeholder }: BlockChatInputBarProps) {
+export function BlockChatInputBar({ value, onChange, onSend, disabled, placeholder, model, onModelChange, lengthPreset, onLengthChange, showConfirmButton, onConfirm }: BlockChatInputBarProps) {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [focused, setFocused] = useState(false)
   const [sendHover, setSendHover] = useState(false)
   const [attachHover, setAttachHover] = useState(false)
@@ -909,6 +1353,9 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const [webSearch, setWebSearch] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  /* Typewriter placeholder — pauses when input has value or is focused */
+  const typedText = useTypewriter(!!value || focused)
 
   /* Speech recognition — append transcript to current value */
   const onTranscript = useCallback(
@@ -920,30 +1367,47 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const hasInput = value.length > 0
   const lit = hasInput && sendHover
 
+  const bg = isDark ? "#0A0A0A" : COLORS.modalBg
+  const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
+  const borderFocused = isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.28)"
+  const borderHover = isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.24)"
+  const bgHover = isDark ? "#0E0E0E" : COLORS.sidebarBg
+
+  const effectiveBorder = focused ? borderFocused : border
+
   return (
-    <div style={{ flexShrink: 0, padding: "12px 40px 20px", display: "flex", justifyContent: "center" }}>
-      <div
-        style={{
-          width: "720px",
-          maxWidth: "85vw",
-          background: "rgba(255,255,255,0.04)",
-          border: `1px solid ${COLORS.borderMedium}`,
-          borderRadius: "24px",
-          boxSizing: "border-box",
-          display: "flex",
-          flexDirection: "column",
-          padding: "18px 24px",
-          gap: "12px",
-          transition: "border-color 0.3s, background 0.3s",
-          opacity: disabled ? 0.5 : 1,
-        }}
-        onMouseEnter={(e) => { e.currentTarget.style.borderColor = "rgba(255,255,255,0.2)"; e.currentTarget.style.background = "rgba(255,255,255,0.06)" }}
-        onMouseLeave={(e) => { if (!focused) { e.currentTarget.style.borderColor = COLORS.borderMedium; e.currentTarget.style.background = "rgba(255,255,255,0.04)" } }}
-      >
+    <div
+      style={{
+        width: "720px",
+        maxWidth: "85vw",
+        background: focused ? bgHover : bg,
+        border: `1px solid ${effectiveBorder}`,
+        borderRadius: "24px",
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        padding: "18px 24px",
+        gap: "12px",
+        transition: "border-color 0.3s, background 0.3s",
+        opacity: disabled ? 0.5 : 1,
+      }}
+      onMouseEnter={(e) => {
+        if (!focused) {
+          e.currentTarget.style.borderColor = borderHover
+          e.currentTarget.style.background = bgHover
+        }
+      }}
+      onMouseLeave={(e) => {
+        if (!focused) {
+          e.currentTarget.style.borderColor = border
+          e.currentTarget.style.background = bg
+        }
+      }}
+    >
         {/* Hidden file input */}
         <input ref={fileRef} type="file" multiple style={{ display: "none" }} onChange={(e) => { if (e.target.files?.length) console.log("Attached:", Array.from(e.target.files).map((f) => f.name)); e.target.value = "" }} />
 
-        {/* Row 1: text input */}
+        {/* Row 1: text input + typewriter placeholder */}
         <div style={{ position: "relative", height: `${INPUT_ROW}px`, minHeight: `${INPUT_ROW}px` }}>
           <input
             ref={inputRef}
@@ -954,7 +1418,6 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             disabled={disabled}
-            placeholder={placeholder}
             style={{
               width: "100%",
               background: "transparent",
@@ -968,17 +1431,54 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
               height: `${INPUT_ROW}px`,
               padding: 0,
               margin: 0,
+              position: "relative",
+              zIndex: 1,
             }}
           />
+          {/* Typewriter placeholder overlay */}
+          {!value && !focused && typedText && (
+            <span
+              style={{
+                position: "absolute",
+                left: 0, top: 0,
+                height: `${INPUT_ROW}px`,
+                lineHeight: `${INPUT_ROW}px`,
+                fontFamily: FONTS.sans,
+                fontSize: "16px",
+                fontWeight: 400,
+                color: COLORS.textDimmed,
+                pointerEvents: "none",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+              }}
+            >
+              {typedText}
+              <span
+                style={{
+                  display: "inline-block",
+                  width: "2px",
+                  height: "18px",
+                  background: COLORS.textDimmed,
+                  verticalAlign: "middle",
+                  marginLeft: "1px",
+                  animation: "cursorBlink 0.8s step-end infinite",
+                }}
+              />
+            </span>
+          )}
         </div>
 
-        {/* Row 2: action buttons */}
+        {/* Row 2: action buttons — left/right flex:1 centers model selector */}
         <div
-          onMouseDown={(e) => e.preventDefault()}
-          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: `${INPUT_ROW}px`, flexShrink: 0 }}
+          onMouseDown={(e) => {
+            const t = e.target as HTMLElement
+            if (t.closest?.("select") || t.closest?.("button")) return
+            e.preventDefault()
+          }}
+          style={{ display: "flex", alignItems: "center", height: `${INPUT_ROW}px`, flexShrink: 0 }}
         >
           {/* Left: Attach + Web search */}
-          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
             {/* Attach */}
             <button
               onClick={() => fileRef.current?.click()}
@@ -998,21 +1498,30 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
               onMouseLeave={() => setGlobeHover(false)}
               style={{
                 width: "30px", height: "30px", borderRadius: "25px",
-                background: webSearch ? "rgba(255,255,255,0.7)" : "transparent",
-                border: webSearch ? "1px solid #FFFFFF" : "1px solid transparent",
+                background: webSearch ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)") : "transparent",
+                border: webSearch ? `1px solid ${COLORS.textPrimary}` : "1px solid transparent",
                 padding: 0, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
                 transition: "background 0.2s, border 0.2s",
               }}
               aria-label="Toggle web search"
             >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={webSearch ? "#000" : globeHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={webSearch ? (isDark ? "#000" : "#FFF") : globeHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
                 <circle cx="12" cy="12" r="10" /><line x1="2" y1="12" x2="22" y2="12" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
               </svg>
             </button>
           </div>
 
-          {/* Right: Mic + Send */}
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          {/* Center: Model selector — flex-shrink so it stays centered */}
+          <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <ModelBadge />
+          </div>
+
+          {/* Right: [Length] + Mic + [Confirm] + Send */}
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-end" }}>
+            {/* Length preset — left of mic, same popup style as model selector */}
+            {onLengthChange && (
+              <LengthBadge value={lengthPreset ?? "medium"} onChange={onLengthChange} />
+            )}
             {/* Mic — wired to useSpeechRecognition */}
             <button
               onClick={mic.toggle}
@@ -1029,6 +1538,26 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
                 <rect x="9" y="1" width="6" height="12" rx="3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" />
               </svg>
             </button>
+            {/* Confirm — shown when in block confirmation gate */}
+            {showConfirmButton && onConfirm && (
+              <button
+                onClick={onConfirm}
+                style={{
+                  fontFamily: FONTS.sans,
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  color: "#000",
+                  background: "#81C784",
+                  border: "none",
+                  borderRadius: "8px",
+                  padding: "7px 16px",
+                  cursor: "pointer",
+                  transition: "all 0.15s",
+                }}
+              >
+                Confirm
+              </button>
+            )}
             {/* Send */}
             <button
               onClick={onSend}
@@ -1037,26 +1566,212 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
               disabled={!hasInput || disabled}
               style={{
                 width: "32px", height: "32px", borderRadius: "50%",
-                background: "rgba(255,255,255,0.7)",
+                background: isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)",
                 border: "none", outline: "none", padding: 0,
                 display: "flex", alignItems: "center", justifyContent: "center",
                 cursor: hasInput && !disabled ? "pointer" : "default",
                 opacity: hasInput && !disabled ? 1 : 0.25,
                 boxShadow: lit
-                  ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
+                  ? isDark
+                    ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
+                    : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
                   : hasInput
-                  ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
+                  ? isDark
+                    ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
+                    : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
                   : "none",
                 transition: "opacity 0.2s, box-shadow 0.2s",
                 flexShrink: 0,
               }}
               aria-label="Send message"
             >
-              <img src={lit ? "/assets/send_white.svg" : "/assets/send_black.svg"} alt="" width={12} height={16} style={{ display: "block", transition: "opacity 0.2s" }} />
+              <img src={isDark ? (lit ? "/assets/send_white.svg" : "/assets/send_black.svg") : "/assets/send_white.svg"} alt="" width={12} height={16} style={{ display: "block", transition: "opacity 0.2s" }} />
             </button>
           </div>
         </div>
       </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════
+ *  ThinkingDropdown — Collapsible AI reasoning section
+ *  Shows the model's thinking/reasoning process like ChatGPT.
+ * ═══════════════════════════════════════════════════════════ */
+
+export function ThinkingDropdown({ thinking, model }: { thinking: string; model?: string }) {
+  const COLORS = useThemeColors()
+  const [open, setOpen] = useState(false)
+
+  return (
+    <div style={{ marginBottom: "14px" }}>
+      <button
+        onClick={() => setOpen((p) => !p)}
+        style={{
+          display: "flex", alignItems: "center", gap: "8px",
+          background: "none", border: "none", cursor: "pointer",
+          padding: "6px 0", outline: "none",
+        }}
+      >
+        {/* Chevron */}
+        <svg
+          width="12" height="12" viewBox="0 0 24 24" fill="none"
+          stroke={COLORS.textTertiary} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
+          style={{ transition: "transform 0.2s", transform: open ? "rotate(90deg)" : "rotate(0deg)" }}
+        >
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
+        <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, fontWeight: 500 }}>
+          {open ? "Hide thinking" : "Show thinking"}
+        </span>
+        {model && (
+          <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, opacity: 0.6 }}>
+            · {model}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div style={{
+          marginTop: "4px",
+          padding: "12px 16px",
+          borderRadius: "10px",
+          background: "rgba(255,255,255,0.02)",
+          borderLeft: `2px solid ${COLORS.border}`,
+        }}>
+          <p style={{
+            fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted,
+            margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap",
+            fontStyle: "italic",
+          }}>
+            {thinking}
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════
+ *  ModelBadge — Clickable model selector in the input bar
+ * ═══════════════════════════════════════════════════════════ */
+
+const MODELS = ["Polaris Union", "GPT-5.2", "Claude Sonnet 4.5", "Gemini 3 Pro", "Grok 4.1 Fast"]
+
+export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "long"; onChange: (v: "short" | "medium" | "long") => void }) {
+  const COLORS = useThemeColors()
+  const [open, setOpen] = useState(false)
+  const [hover, setHover] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener("mousedown", handler)
+    return () => document.removeEventListener("mousedown", handler)
+  }, [open])
+  const label = LENGTH_OPTIONS.find((o) => o.id === value)?.label ?? "Medium"
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <button
+        onClick={() => setOpen((p) => !p)}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        style={{
+          fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 500,
+          color: hover ? COLORS.textPrimary : COLORS.textSecondary,
+          background: hover ? "rgba(255,255,255,0.06)" : "transparent",
+          border: `1px solid ${hover ? COLORS.borderLight : "transparent"}`,
+          borderRadius: "6px", padding: "4px 10px",
+          cursor: "pointer", transition: "all 0.15s", outline: "none",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {label} ▾
+      </button>
+      {open && (
+        <div style={{
+          position: "absolute", bottom: "calc(100% + 6px)", left: "50%", transform: "translateX(-50%)",
+          background: COLORS.bg, border: `1px solid ${COLORS.borderLight}`,
+          borderRadius: "10px", padding: "4px", minWidth: "100px",
+          boxShadow: "0 8px 32px rgba(0,0,0,0.5)", zIndex: 50,
+        }}>
+          {LENGTH_OPTIONS.map((o) => (
+            <button
+              key={o.id}
+              onClick={() => { onChange(o.id); setOpen(false) }}
+              style={{
+                display: "block", width: "100%", textAlign: "left",
+                fontFamily: FONTS.mono, fontSize: "12px",
+                color: o.id === value ? COLORS.accent : COLORS.textSecondary,
+                background: o.id === value ? COLORS.accentDim : "transparent",
+                border: "none", borderRadius: "6px", padding: "7px 12px",
+                cursor: "pointer", transition: "background 0.1s", outline: "none",
+              }}
+              onMouseEnter={(e) => { if (o.id !== value) e.currentTarget.style.background = "rgba(255,255,255,0.04)" }}
+              onMouseLeave={(e) => { if (o.id !== value) e.currentTarget.style.background = "transparent" }}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ModelBadge() {
+  const COLORS = useThemeColors()
+  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState(MODELS[0])
+  const [hover, setHover] = useState(false)
+
+  return (
+    <div style={{ position: "relative" }}>
+      <button
+        onClick={() => setOpen((p) => !p)}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        style={{
+          fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 500,
+          color: hover ? COLORS.textPrimary : COLORS.textSecondary,
+          background: hover ? "rgba(255,255,255,0.06)" : "transparent",
+          border: `1px solid ${hover ? COLORS.borderLight : "transparent"}`,
+          borderRadius: "6px", padding: "4px 10px",
+          cursor: "pointer", transition: "all 0.15s", outline: "none",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {selected} ▾
+      </button>
+
+      {open && (
+        <div style={{
+          position: "absolute", bottom: "calc(100% + 6px)", left: "50%", transform: "translateX(-50%)",
+          background: COLORS.bg, border: `1px solid ${COLORS.borderLight}`,
+          borderRadius: "10px", padding: "4px", minWidth: "160px",
+          boxShadow: "0 8px 32px rgba(0,0,0,0.5)", zIndex: 50,
+        }}>
+          {MODELS.map((m) => (
+            <button
+              key={m}
+              onClick={() => { setSelected(m); setOpen(false) }}
+              style={{
+                display: "block", width: "100%", textAlign: "left",
+                fontFamily: FONTS.mono, fontSize: "12px",
+                color: m === selected ? COLORS.accent : COLORS.textSecondary,
+                background: m === selected ? COLORS.accentDim : "transparent",
+                border: "none", borderRadius: "6px", padding: "7px 12px",
+                cursor: "pointer", transition: "background 0.1s", outline: "none",
+              }}
+              onMouseEnter={(e) => { if (m !== selected) e.currentTarget.style.background = "rgba(255,255,255,0.04)" }}
+              onMouseLeave={(e) => { if (m !== selected) e.currentTarget.style.background = "transparent" }}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

@@ -1,6 +1,7 @@
 "use client"
 
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react"
+import { useSearchParams, useRouter } from "next/navigation"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
@@ -9,14 +10,15 @@ import MessageList from "@/components/app/MessageList"
 import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { CLAWDBOT_SESSION } from "@/data/clawdbot-session"
-import { COLORS, FONTS } from "@/lib/constants"
+import { FONTS } from "@/lib/constants"
+import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
 import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import type { Session } from "@/types/block"
 
 /* ——— Lazy-loaded modals — only pulled in when opened ——— */
-const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal"))
-const SearchModal = lazy(() => import("@/components/app/SearchModal"))
+const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
+const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 
 /* ——— Utility: relative time display ——— */
 function formatTimeAgo(updatedAt: string): string {
@@ -36,6 +38,7 @@ const DEMO_SESSION_ID = "demo-clawdbot"
 /* ═══════════ View components ═══════════ */
 
 function BlocksView() {
+  const COLORS = useThemeColors()
   const { state, setActiveView, deleteConversation, renameConversation } = useChat()
   const { conversations } = state
 
@@ -75,7 +78,11 @@ function BlocksView() {
                     : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`
                 }
                 isBlockSession={isDemo || isBlockSession}
-                onSelect={() => setActiveView(isDemo ? "block-session-demo" : isBlockSession ? `block-${blockSessionId}` : `chat-${c.id}`)}
+                onSelect={() =>
+                  setActiveView(
+                    isDemo ? "block-session-demo" : isBlockSession && c.id.startsWith("demo-") ? `block-demo-${c.id}` : isBlockSession ? `block-${blockSessionId}` : `chat-${c.id}`,
+                  )
+                }
                 onRename={(title) => renameConversation(c.id, title)}
                 onDelete={() => deleteConversation(c.id)}
               />
@@ -106,6 +113,7 @@ function BlockRow({
   onRename: (title: string) => void
   onDelete: () => void
 }) {
+  const COLORS = useThemeColors()
   const [hovered, setHovered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
@@ -225,6 +233,7 @@ function BlockRow({
 }
 
 function FeedbackView() {
+  const COLORS = useThemeColors()
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", padding: "40px" }}>
       <div style={{ textAlign: "center", maxWidth: "400px" }}>
@@ -257,6 +266,7 @@ function FeedbackView() {
 }
 
 function ChatSessionView({ chatId }: { chatId: string }) {
+  const COLORS = useThemeColors()
   const { state } = useChat()
   const conversation = useMemo(
     () => state.conversations.find((c) => c.id === chatId),
@@ -264,7 +274,7 @@ function ChatSessionView({ chatId }: { chatId: string }) {
   )
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%" }}>
       <MessageList messages={conversation?.messages ?? []} />
 
       {/* Empty state when no messages yet */}
@@ -276,16 +286,19 @@ function ChatSessionView({ chatId }: { chatId: string }) {
         </div>
       )}
 
-      {/* Bottom input */}
-      <div style={{ flexShrink: 0, padding: "20px 40px 24px", display: "flex", justifyContent: "center" }}>
-        <ChatInput />
+      {/* Input — anchored at bottom */}
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: "6px", pointerEvents: "none", zIndex: 10 }}>
+        <div style={{ pointerEvents: "auto" }}>
+          <ChatInput />
+        </div>
       </div>
     </div>
   )
 }
 
 function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
-  const { state } = useChat()
+  const COLORS = useThemeColors()
+  const { state, renameConversation, deleteConversation } = useChat()
   const conversation = useMemo(
     () => state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId),
     [state.conversations, sessionId],
@@ -344,14 +357,48 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
     )
   }
 
-  return <SessionView initialSession={session} backendSessionId={sessionId} />
+  const conversationId = conversation?.id ?? sessionId
+  return (
+    <SessionView
+      initialSession={session}
+      backendSessionId={sessionId}
+      conversationId={conversationId}
+      onRenameToSidebar={renameConversation}
+      onDeleteToSidebar={deleteConversation}
+    />
+  )
 }
 
 /* ═══════════ Content router ═══════════ */
 
 function AppContent() {
-  const { state } = useChat()
+  const COLORS = useThemeColors()
+  const { state, renameConversation, deleteConversation, upsertConversation, setActiveView } = useChat()
   const { activeView, guideOpen, searchOpen } = state
+  const searchParams = useSearchParams()
+  const router = useRouter()
+
+  /* ── Capture ?q= from URL (e.g. landing page send) ── */
+  const [initialPrompt, setInitialPrompt] = useState<string | null>(null)
+  const consumedRef = useRef(false)
+
+  /* ── Restore session from ?session=base64 (share link) ── */
+  const [sharedSession, setSharedSession] = useState<Session | null>(null)
+
+  useEffect(() => {
+    if (consumedRef.current) return
+    const q = searchParams.get("q")
+    if (q) {
+      consumedRef.current = true
+      setInitialPrompt(q)
+      router.replace("/app", { scroll: false })
+    }
+  }, [searchParams, router])
+
+  /* Called by GuidedSessionView once it consumes the prompt */
+  const clearInitialPrompt = useCallback(() => {
+    setInitialPrompt(null)
+  }, [])
 
   /* Reset key: every time the user clicks "New Block" while already
      on the "new" view, we increment the key to force a full remount
@@ -359,6 +406,31 @@ function AppContent() {
   const resetKeyRef = useRef(0)
   const prevViewRef = useRef(activeView)
   const [resetKey, setResetKey] = useState(0)
+
+  /* Demo sessions created by GuidedSessionView (frontend-only flow) */
+  const [demoSessions, setDemoSessions] = useState<Record<string, Session>>({})
+
+  /* Restore session from ?session=base64 (share link) — add to demoSessions so SessionView can render */
+  useEffect(() => {
+    const sessionParam = searchParams.get("session")
+    if (!sessionParam || sharedSession) return
+    try {
+      const base64 = decodeURIComponent(sessionParam)
+      const decoded = JSON.parse(decodeURIComponent(escape(atob(base64)))) as Session
+      if (decoded?.blocks && Array.isArray(decoded.blocks)) {
+        setSharedSession(decoded)
+        setDemoSessions((prev) => ({ ...prev, [decoded.id]: decoded }))
+        upsertConversation(
+          { id: decoded.id, kind: "block", title: decoded.question, createdAt: decoded.createdAt, updatedAt: new Date().toISOString(), messages: [] },
+          `block-demo-${decoded.id}`,
+        )
+        setActiveView(`block-demo-${decoded.id}`)
+        router.replace("/app", { scroll: false })
+      }
+    } catch {
+      /* Ignore invalid session param */
+    }
+  }, [searchParams, router, sharedSession, upsertConversation, setActiveView])
 
   useEffect(() => {
     if (activeView === "new") {
@@ -369,16 +441,25 @@ function AppContent() {
     prevViewRef.current = activeView
   }, [activeView])
 
+  const handleSessionComplete = useCallback((session: Session) => {
+    setDemoSessions((prev) => ({ ...prev, [session.id]: session }))
+  }, [])
+
   const content = useMemo(() => {
-    if (activeView === "new") return <GuidedSessionView key={resetKey} />
+    if (activeView === "new") return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} onSessionComplete={handleSessionComplete} />
     if (activeView === "blocks") return <BlocksView />
     if (activeView === "feedback") return <FeedbackView />
     /* Block session view — loads the Clawdbot demo session */
-    if (activeView === "block-session-demo") return <SessionView initialSession={CLAWDBOT_SESSION} />
+    if (activeView === "block-session-demo") return <SessionView initialSession={CLAWDBOT_SESSION} conversationId="demo-clawdbot" onRenameToSidebar={renameConversation} onDeleteToSidebar={deleteConversation} />
+    if (activeView.startsWith("block-demo-")) {
+      const demoId = activeView.replace("block-demo-", "")
+      const demoSession = demoSessions[demoId]
+      if (demoSession) return <SessionView initialSession={demoSession} conversationId={demoSession.id} onRenameToSidebar={renameConversation} onDeleteToSidebar={deleteConversation} />
+    }
     if (activeView.startsWith("block-")) return <BackendBlockSessionView sessionId={activeView.replace("block-", "")} />
     if (activeView.startsWith("chat-")) return <ChatSessionView chatId={activeView.replace("chat-", "")} />
-    return <GuidedSessionView key={resetKey} />
-  }, [activeView, resetKey])
+    return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} />
+  }, [activeView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions])
 
   return (
     <div
@@ -401,10 +482,10 @@ function AppContent() {
         }
       `}</style>
 
-      {/* Lazy-loaded modals */}
+      {/* Lazy-loaded modals — pass COLORS so they use theme (Portal ensures correct centering) */}
       <Suspense fallback={null}>
-        {guideOpen && <GoldenGuideModal />}
-        {searchOpen && <SearchModal />}
+        {guideOpen && <GoldenGuideModal COLORS={COLORS} />}
+        {searchOpen && <SearchModal COLORS={COLORS} />}
       </Suspense>
 
       <Sidebar />
@@ -432,8 +513,12 @@ function AppContent() {
  */
 export default function AppPage() {
   return (
-    <ChatProvider>
-      <AppContent />
-    </ChatProvider>
+    <ThemeProvider>
+      <ChatProvider>
+        <Suspense fallback={null}>
+          <AppContent />
+        </Suspense>
+      </ChatProvider>
+    </ThemeProvider>
   )
 }

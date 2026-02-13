@@ -1,12 +1,14 @@
 "use client"
 
 import { memo, useRef, useEffect, useState, useMemo } from "react"
+import { createPortal } from "react-dom"
 import { useChat } from "@/context/ChatContext"
 import { useEscapeKey } from "@/hooks/useEscapeKey"
 import { SearchIcon } from "./Icons"
-import { COLORS, FONTS } from "@/lib/constants"
+import { FONTS } from "@/lib/constants"
+import type { ThemeColors } from "@/context/ThemeContext"
 
-const SearchModal = memo(function SearchModal() {
+const SearchModal = memo(function SearchModal({ COLORS }: { COLORS: ThemeColors }) {
   const { state, closeSearch, setActiveView } = useChat()
   const { conversations } = state
 
@@ -34,7 +36,10 @@ const SearchModal = memo(function SearchModal() {
     closeSearch()
   }
 
-  return (
+  const isDark = COLORS.textPrimary === "#FFFFFF"
+  const backdropBg = isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.4)"
+
+  const content = (
     <>
       {/* Backdrop */}
       <div
@@ -43,11 +48,11 @@ const SearchModal = memo(function SearchModal() {
         style={{
           position: "fixed",
           inset: 0,
-          background: "rgba(0,0,0,0.5)",
+          background: backdropBg,
           zIndex: 200,
         }}
       />
-      {/* Dialog */}
+      {/* Dialog — centered via fixed + transform */}
       <div
         role="dialog"
         aria-modal="true"
@@ -59,14 +64,17 @@ const SearchModal = memo(function SearchModal() {
           transform: "translate(-50%, -50%)",
           width: "480px",
           maxWidth: "90vw",
-          background: "#111111",
+          background: COLORS.modalBg,
           border: `1px solid ${COLORS.borderLight}`,
           borderRadius: "12px",
           padding: "20px",
           zIndex: 201,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "stretch",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "16px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "16px", color: COLORS.textPrimary }}>
           <SearchIcon size={18} />
           <input
             ref={inputRef}
@@ -87,7 +95,7 @@ const SearchModal = memo(function SearchModal() {
         </div>
         <div
           style={{
-            borderTop: `1px solid rgba(255,255,255,0.08)`,
+            borderTop: `1px solid ${COLORS.border}`,
             paddingTop: "12px",
             display: "flex",
             flexDirection: "column",
@@ -129,6 +137,9 @@ const SearchModal = memo(function SearchModal() {
       </div>
     </>
   )
+
+  if (typeof document === "undefined") return null
+  return createPortal(content, document.body)
 })
 
 export default SearchModal

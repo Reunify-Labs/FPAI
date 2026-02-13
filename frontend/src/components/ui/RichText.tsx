@@ -2,7 +2,8 @@
 
 import React, { useMemo } from "react"
 import katex from "katex"
-import { COLORS, FONTS } from "@/lib/constants"
+import { FONTS } from "@/lib/constants"
+import { useThemeColors, type ThemeColors } from "@/context/ThemeContext"
 
 type Variant = "view" | "card" | "chat"
 
@@ -16,34 +17,36 @@ type VariantStyle = {
   math: { margin: string }
 }
 
-const VARIANT_STYLES: Record<Variant, VariantStyle> = {
-  view: {
-    h2: { fontSize: "20px", margin: "28px 0 10px", color: COLORS.textPrimary },
-    h3: { fontSize: "16px", margin: "22px 0 8px", color: COLORS.textPrimary },
-    p: { fontSize: "15px", margin: "8px 0", color: COLORS.textPrimary, lineHeight: 1.75 },
-    bullet: { fontSize: "15px", color: COLORS.textPrimary, lineHeight: "24px" },
-    table: { fontSize: "14px" },
-    code: { fontSize: "13px" },
-    math: { margin: "14px 0" },
-  },
-  card: {
-    h2: { fontSize: "13px", margin: "12px 0 4px", color: COLORS.textPrimary },
-    h3: { fontSize: "12px", margin: "10px 0 3px", color: COLORS.textSecondary },
-    p: { fontSize: "12px", margin: "4px 0", color: COLORS.textMuted, lineHeight: 1.65 },
-    bullet: { fontSize: "12px", color: COLORS.textMuted, lineHeight: "18px" },
-    table: { fontSize: "11px" },
-    code: { fontSize: "11px" },
-    math: { margin: "8px 0" },
-  },
-  chat: {
-    h2: { fontSize: "16px", margin: "16px 0 6px", color: COLORS.textPrimary },
-    h3: { fontSize: "14px", margin: "12px 0 4px", color: COLORS.textSecondary },
-    p: { fontSize: "15px", margin: "6px 0", color: COLORS.textPrimary, lineHeight: 1.65 },
-    bullet: { fontSize: "15px", color: COLORS.textPrimary, lineHeight: "24px" },
-    table: { fontSize: "13px" },
-    code: { fontSize: "13px" },
-    math: { margin: "10px 0" },
-  },
+function getVariantStyles(C: ThemeColors): Record<Variant, VariantStyle> {
+  return {
+    view: {
+      h2: { fontSize: "20px", margin: "28px 0 10px", color: C.textPrimary },
+      h3: { fontSize: "16px", margin: "22px 0 8px", color: C.textPrimary },
+      p: { fontSize: "15px", margin: "8px 0", color: C.textPrimary, lineHeight: 1.75 },
+      bullet: { fontSize: "15px", color: C.textPrimary, lineHeight: "24px" },
+      table: { fontSize: "14px" },
+      code: { fontSize: "13px" },
+      math: { margin: "14px 0" },
+    },
+    card: {
+      h2: { fontSize: "13px", margin: "12px 0 4px", color: C.textPrimary },
+      h3: { fontSize: "12px", margin: "10px 0 3px", color: C.textSecondary },
+      p: { fontSize: "12px", margin: "4px 0", color: C.textMuted, lineHeight: 1.65 },
+      bullet: { fontSize: "12px", color: C.textMuted, lineHeight: "18px" },
+      table: { fontSize: "11px" },
+      code: { fontSize: "11px" },
+      math: { margin: "8px 0" },
+    },
+    chat: {
+      h2: { fontSize: "16px", margin: "16px 0 6px", color: C.textPrimary },
+      h3: { fontSize: "14px", margin: "12px 0 4px", color: C.textSecondary },
+      p: { fontSize: "15px", margin: "6px 0", color: C.textPrimary, lineHeight: 1.65 },
+      bullet: { fontSize: "15px", color: C.textPrimary, lineHeight: "24px" },
+      table: { fontSize: "13px" },
+      code: { fontSize: "13px" },
+      math: { margin: "10px 0" },
+    },
+  }
 }
 
 function renderKatex(tex: string, displayMode: boolean): string | null {
@@ -62,7 +65,7 @@ function renderKatex(tex: string, displayMode: boolean): string | null {
   }
 }
 
-function KatexMath({ tex, displayMode }: { tex: string; displayMode: boolean }) {
+function KatexMath({ tex, displayMode, fallbackColor }: { tex: string; displayMode: boolean; fallbackColor: string }) {
   const html = useMemo(() => renderKatex(tex, displayMode), [tex, displayMode])
   if (!html) {
     return (
@@ -70,10 +73,10 @@ function KatexMath({ tex, displayMode }: { tex: string; displayMode: boolean }) 
         style={{
           fontFamily: "monospace",
           fontSize: "12px",
-          background: "rgba(255,255,255,0.06)",
+          background: "rgba(128,128,128,0.12)",
           padding: "1px 5px",
           borderRadius: "3px",
-          color: COLORS.textSecondary,
+          color: fallbackColor,
         }}
       >
         {tex}
@@ -88,9 +91,9 @@ function findNextIndex(haystack: string, from: number, needle: string): number {
   return idx >= 0 ? idx : Number.POSITIVE_INFINITY
 }
 
-function renderInline(text: string, variant: Variant, allowBold = true): React.ReactNode[] {
+function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: Record<Variant, VariantStyle>, allowBold = true): React.ReactNode[] {
   const nodes: React.ReactNode[] = []
-  const codeFontSize = VARIANT_STYLES[variant].code.fontSize
+  const codeFontSize = VS[variant].code.fontSize
 
   let cursor = 0
   let key = 0
@@ -127,7 +130,7 @@ function renderInline(text: string, variant: Variant, allowBold = true): React.R
           style={{
             fontFamily: "monospace",
             fontSize: codeFontSize,
-            background: "rgba(255,255,255,0.06)",
+            background: "rgba(128,128,128,0.12)",
             padding: "1px 5px",
             borderRadius: "3px",
             color: COLORS.textSecondary,
@@ -150,7 +153,7 @@ function renderInline(text: string, variant: Variant, allowBold = true): React.R
       const inner = text.slice(cursor + 2, end)
       nodes.push(
         <strong key={`b-${key++}`} style={{ fontWeight: 600, color: COLORS.textPrimary }}>
-          {renderInline(inner, variant, false)}
+          {renderInline(inner, variant, COLORS, VS, false)}
         </strong>,
       )
       cursor = end + 2
@@ -165,7 +168,7 @@ function renderInline(text: string, variant: Variant, allowBold = true): React.R
         break
       }
       const expr = text.slice(cursor + 2, end)
-      nodes.push(<span key={`m-${key++}`}><KatexMath tex={expr} displayMode={false} /></span>)
+      nodes.push(<span key={`m-${key++}`}><KatexMath tex={expr} displayMode={false} fallbackColor={COLORS.textSecondary} /></span>)
       cursor = end + 2
       continue
     }
@@ -190,7 +193,7 @@ function renderInline(text: string, variant: Variant, allowBold = true): React.R
         continue
       }
 
-      nodes.push(<span key={`m-${key++}`}><KatexMath tex={expr} displayMode={isDouble} /></span>)
+      nodes.push(<span key={`m-${key++}`}><KatexMath tex={expr} displayMode={isDouble} fallbackColor={COLORS.textSecondary} /></span>)
       cursor = end + close.length
       continue
     }
@@ -204,7 +207,9 @@ function renderInline(text: string, variant: Variant, allowBold = true): React.R
 }
 
 export function InlineRich({ text, variant = "view" }: { text: string; variant?: Variant }) {
-  return <>{renderInline(text, variant)}</>
+  const COLORS = useThemeColors()
+  const VS = useMemo(() => getVariantStyles(COLORS), [COLORS])
+  return <>{renderInline(text, variant, COLORS, VS)}</>
 }
 
 function isTableLine(line: string): boolean {
@@ -236,6 +241,8 @@ function extractSingleLineBlockMath(trimmed: string): { kind: "dollars" | "brack
 }
 
 export function Markdownish({ content, variant = "view" }: { content: string; variant?: Variant }) {
+  const COLORS = useThemeColors()
+  const VARIANT_STYLES = useMemo(() => getVariantStyles(COLORS), [COLORS])
   const styles = VARIANT_STYLES[variant]
   const lines = content.split("\n")
   const elements: React.ReactNode[] = []
@@ -312,7 +319,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     if (singleLineMath) {
       elements.push(
           <div key={`math-${i}`} style={{ overflowX: "auto", margin: styles.math.margin }}>
-          <KatexMath tex={singleLineMath.expr} displayMode={true} />
+          <KatexMath tex={singleLineMath.expr} displayMode={true} fallbackColor={COLORS.textSecondary} />
         </div>,
       )
       continue
@@ -339,7 +346,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
           i = endIndex
           elements.push(
             <div key={`math-${i}`} style={{ overflowX: "auto", margin: styles.math.margin }}>
-              <KatexMath tex={collected.join("\n")} displayMode={true} />
+              <KatexMath tex={collected.join("\n")} displayMode={true} fallbackColor={COLORS.textSecondary} />
             </div>,
           )
           continue

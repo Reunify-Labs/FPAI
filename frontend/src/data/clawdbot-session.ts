@@ -34,6 +34,9 @@ export const CLAWDBOT_SESSION: Session = {
       parentId: null,
       threadId: "thread-main",
       status: "confirmed",
+      originQuestion: "How does Clawdbot work?",
+      thinking: "The user wants to understand how a Clawdbot robot works. I'll break this into first-principles: mechanical (claw + drive), computational (brain), and electrical (power). The user seems to have a general STEM background based on the question phrasing. I'll provide a high-level overview with 4 key subsystems, each explained from fundamental components upward.",
+      model: "Polaris Union",
       summary:
         "A structured breakdown of the Clawdbot robot: mechanical claw, drive system, brain, and power.",
       content: `## Overview
@@ -85,6 +88,9 @@ A rechargeable battery pack powers all electronics and motors. Voltage regulator
       parentId: null,
       threadId: "thread-main",
       status: "learning",
+      originQuestion: "Now I understand the hardware. How does the robot actually pick and place objects?",
+      thinking: "The user has confirmed the main block about hardware and wants to move to the programming side. This is a natural thread continuation — same depth, building on the hardware knowledge. I'll structure this around the pick-and-place routine as a finite state machine with 3 phases.",
+      model: "Polaris Union",
       summary:
         "How the control loop orchestrates sensors and actuators to autonomously pick and place objects.",
       content: `## Pick-and-Place Routine
@@ -109,20 +115,7 @@ Each phase is a state in a finite state machine, making the code modular and eas
           label: "Finite state machine diagram for pick-and-place",
         },
       ],
-      messages: [
-        {
-          id: "msg-1",
-          role: "user",
-          text: "Can this handle objects of different weights?",
-          createdAt: "2026-02-08T10:15:00Z",
-        },
-        {
-          id: "msg-2",
-          role: "assistant",
-          text: "Yes — the grip-verification step (Phase 2) uses motor current sensing. If the claw doesn't stall within the expected encoder range, the robot re-attempts with more torque or flags the object as too large. You could also add a force-sensitive resistor in the fingertip for finer control.",
-          createdAt: "2026-02-08T10:15:30Z",
-        },
-      ],
+      messages: [],
     },
 
     /* ───────── depth 1 — Sub Block: Claw ───────── */
@@ -133,6 +126,11 @@ Each phase is a state in a finite state machine, making the code modular and eas
       parentId: "main-block",
       threadId: "thread-claw",
       status: "confirmed",
+      originQuestion: "How does the mechanical claw work?",
+      highlightContext: "a set of opposing fingers driven by a single motor through a four-bar linkage",
+      sourceBlockId: "main-block",
+      thinking: "The user highlighted the four-bar linkage description in the main block. They want to understand the claw mechanism in detail. I'll break down: linkage geometry, key parameters (grip range, force, speed), and the friction/slip considerations.",
+      model: "Polaris Union",
       summary:
         "How rotational motor motion becomes the opening and closing of the claw fingers.",
       content: `## From Rotation to Grip
@@ -171,6 +169,9 @@ Rubber pads on the finger tips increase friction coefficient from ~0.3 (bare met
       parentId: "main-block",
       threadId: "thread-drive",
       status: "learning",
+      originQuestion: "How does the drive system work?",
+      highlightContext: "Two DC motors power the left and right wheels independently (differential drive)",
+      sourceBlockId: "main-block",
       summary:
         "Differential drive: two independently controlled motors for locomotion and turning.",
       content: `## Differential Drive
@@ -212,6 +213,12 @@ Optical quadrature encoders on each motor shaft provide ~360 ticks/revolution, e
       parentId: "sub-claw",
       threadId: "thread-torque",
       status: "draft",
+      isEditable: true,
+      originQuestion: "How do gear ratios affect grip strength?",
+      highlightContext: "proportional to motor torque × mechanical advantage of the linkage",
+      sourceBlockId: "sub-claw",
+      thinking: "The user highlighted the torque × mechanical advantage statement. This is a quantitative question — I'll use first-principles physics: torque, gear ratios, moment arms, and force calculations with concrete numbers to show the trade-off between speed and grip force.",
+      model: "Polaris Union",
       summary:
         "Why gear ratios matter: trading speed for grip strength in the claw mechanism.",
       content: `## Torque × Gear Ratio = Grip Strength

@@ -1,10 +1,12 @@
 "use client"
 
 import { memo } from "react"
+import { createPortal } from "react-dom"
 import { useChat } from "@/context/ChatContext"
 import { useEscapeKey } from "@/hooks/useEscapeKey"
 import { CloseIcon } from "./Icons"
-import { COLORS, FONTS } from "@/lib/constants"
+import { FONTS } from "@/lib/constants"
+import type { ThemeColors } from "@/context/ThemeContext"
 
 /* ——— Guide step data (static, never re-creates) ——— */
 const STEPS = [
@@ -35,9 +37,9 @@ const STEPS = [
   },
 ]
 
-function StepIcon({ step }: { step: (typeof STEPS)[number] }) {
+function StepIcon({ step, accent }: { step: (typeof STEPS)[number]; accent: string }) {
   return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={COLORS.accent} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={accent} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
       {step.iconCircle && (
         <circle cx={step.iconCircleCx ?? 12} cy={step.iconCircleCy ?? 12} r={step.iconCircleR ?? 10} />
       )}
@@ -47,11 +49,14 @@ function StepIcon({ step }: { step: (typeof STEPS)[number] }) {
   )
 }
 
-const GoldenGuideModal = memo(function GoldenGuideModal() {
+const GoldenGuideModal = memo(function GoldenGuideModal({ COLORS }: { COLORS: ThemeColors }) {
   const { closeGuide } = useChat()
   useEscapeKey(closeGuide)
 
-  return (
+  const isDark = COLORS.textPrimary === "#FFFFFF"
+  const backdropBg = isDark ? "rgba(0,0,0,0.6)" : "rgba(0,0,0,0.4)"
+
+  const content = (
     <>
       {/* Backdrop */}
       <div
@@ -60,7 +65,7 @@ const GoldenGuideModal = memo(function GoldenGuideModal() {
         style={{
           position: "fixed",
           inset: 0,
-          background: "rgba(0,0,0,0.6)",
+          background: backdropBg,
           zIndex: 200,
           backdropFilter: "blur(4px)",
         }}
@@ -145,7 +150,7 @@ const GoldenGuideModal = memo(function GoldenGuideModal() {
                 gap: "16px",
                 padding: "16px",
                 borderRadius: "12px",
-                background: "rgba(255,255,255,0.03)",
+                background: COLORS.hover,
                 border: `1px solid ${COLORS.border}`,
               }}
             >
@@ -154,14 +159,14 @@ const GoldenGuideModal = memo(function GoldenGuideModal() {
                   width: "40px",
                   height: "40px",
                   borderRadius: "10px",
-                  background: "rgba(196,117,0,0.08)",
+                  background: COLORS.accentDim,
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   flexShrink: 0,
                 }}
               >
-                <StepIcon step={step} />
+                <StepIcon step={step} accent={COLORS.accent} />
               </div>
               <div style={{ flex: 1 }}>
                 <p style={{ fontFamily: FONTS.sans, fontSize: "15px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 4px" }}>
@@ -177,6 +182,9 @@ const GoldenGuideModal = memo(function GoldenGuideModal() {
       </div>
     </>
   )
+
+  if (typeof document === "undefined") return null
+  return createPortal(content, document.body)
 })
 
 export default GoldenGuideModal

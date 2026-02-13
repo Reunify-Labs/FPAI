@@ -37,7 +37,7 @@ const initialState: ChatState = {
   guideOpen: false,
   searchOpen: false,
   inputValue: "",
-  inputFeatures: { webSearch: false },
+  inputFeatures: { webSearch: false, lengthPreset: "medium" as const },
   isSending: false,
 }
 
@@ -82,7 +82,11 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case "DELETE_CONVERSATION": {
       const filtered = state.conversations.filter((c) => c.id !== action.id)
-      const wasActive = state.activeView === `chat-${action.id}` || state.activeView === `block-${action.id}`
+      const wasActive =
+        state.activeView === `chat-${action.id}` ||
+        state.activeView === `block-${action.id}` ||
+        (state.activeView === "block-session-demo" && action.id === "demo-clawdbot") ||
+        (state.activeView.startsWith("block-demo-") && action.id === state.activeView.replace("block-demo-", ""))
       return {
         ...state,
         conversations: filtered,
@@ -162,6 +166,7 @@ interface ChatContextValue {
   openSearch: () => void
   closeSearch: () => void
   addConversation: (title: string) => Conversation
+  upsertConversation: (conversation: Conversation, makeActiveView?: SidebarView) => void
   deleteConversation: (id: string) => void
   renameConversation: (id: string, title: string) => void
   sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => Promise<void>
@@ -205,6 +210,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "ADD_CONVERSATION", conversation: conv })
       return conv
     },
+    [],
+  )
+
+  const upsertConversation = useCallback(
+    (conversation: Conversation, makeActiveView?: SidebarView) =>
+      dispatch({ type: "UPSERT_CONVERSATION", conversation, makeActiveView }),
     [],
   )
 
@@ -305,6 +316,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         openSearch,
         closeSearch,
         addConversation,
+        upsertConversation,
         deleteConversation,
         renameConversation,
         sendMessage,

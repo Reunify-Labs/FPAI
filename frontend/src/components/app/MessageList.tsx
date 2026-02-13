@@ -2,7 +2,8 @@
 
 import { memo, useRef, useEffect } from "react"
 import type { Message } from "@/types/chat"
-import { COLORS, FONTS } from "@/lib/constants"
+import { FONTS } from "@/lib/constants"
+import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { UserIcon } from "./Icons"
 import { InlineRich, Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "@/components/blocks/MediaPlaceholder"
@@ -17,6 +18,8 @@ import { extractMediaFromText } from "@/lib/mediaFromText"
  * ═══════════════════════════════════════════════════════════ */
 const MessageBubble = memo(
   function MessageBubble({ message }: { message: Message }) {
+    const COLORS = useThemeColors()
+    const isDark = useIsDark()
     const isUser = message.role === "user"
     const isStreaming = message.streamStatus === "streaming"
     const shouldExtractMedia = message.role === "assistant" && !!message.content && !isStreaming
@@ -53,11 +56,11 @@ const MessageBubble = memo(
             <UserIcon size={16} />
           ) : (
             <img
-              src="/assets/logo.svg"
+              src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"}
               alt=""
               width={16}
               height={16}
-              style={{ filter: "brightness(0) invert(1)", opacity: 0.7 }}
+              style={isDark ? { filter: "brightness(0) invert(1)", opacity: 0.7 } : { opacity: 0.7 }}
             />
           )}
         </div>
@@ -165,7 +168,7 @@ const MessageList = memo(function MessageList({ messages }: { messages: Message[
       style={{
         flex: 1,
         overflowY: "auto",
-        padding: "40px 40px 20px",
+        padding: "40px 40px 120px",
         display: "flex",
         flexDirection: "column",
         gap: "24px",

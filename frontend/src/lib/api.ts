@@ -99,6 +99,7 @@ interface ContinueBackendSessionInput {
   sessionId: string
   question: string
   parentBlockId?: string
+  highlightContext?: string
   signal?: AbortSignal
 }
 
@@ -252,6 +253,7 @@ export async function continueBackendSession({
   sessionId,
   question,
   parentBlockId,
+  highlightContext,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = {
@@ -259,6 +261,7 @@ export async function continueBackendSession({
     question,
   }
   if (parentBlockId) payload.parent_block_id = parentBlockId
+  if (highlightContext) payload.highlight_context = highlightContext
 
   const result = await requestJobResult("/continue", payload, signal)
   if (!result.session_id) {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
+import { LengthBadge } from "@/components/blocks/SessionView"
 import { UniverseBackground } from "./UniverseBackground"
 import { NoiseTexture } from "./NoiseTexture"
 import { stashLandingBootstrapQuestion } from "@/lib/landingBootstrap"
@@ -90,15 +91,68 @@ const PLACEHOLDERS = [
   "What makes reusable rockets economically viable?",
 ]
 
-function ChatBox({
-  active,
-  onActiveChange,
-  onSubmit,
-}: {
-  active: boolean
-  onActiveChange: (v: boolean) => void
-  onSubmit: (text: string) => void
-}) {
+const HERO_MODELS = ["Polaris Union", "GPT-4o", "Claude Opus", "Gemini Pro"]
+
+function HeroModelBadge() {
+  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState(HERO_MODELS[0])
+  const [hover, setHover] = useState(false)
+
+  return (
+    <div style={{ position: "relative" }}>
+      <button
+        onClick={() => setOpen((p) => !p)}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        onMouseDown={(e) => e.preventDefault()}
+        style={{
+          fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
+          fontSize: "11px", fontWeight: 500,
+          color: hover ? "#FFFFFF" : "rgba(255,255,255,0.6)",
+          background: hover ? "rgba(255,255,255,0.06)" : "transparent",
+          border: `1px solid ${hover ? "rgba(255,255,255,0.1)" : "transparent"}`,
+          borderRadius: "6px", padding: "4px 10px",
+          cursor: "pointer", transition: "all 0.15s", outline: "none",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {selected} ▾
+      </button>
+
+      {open && (
+        <div style={{
+          position: "absolute", bottom: "calc(100% + 6px)", left: "50%", transform: "translateX(-50%)",
+          background: "rgba(0,0,0,0.9)", border: "1px solid rgba(255,255,255,0.1)",
+          borderRadius: "10px", padding: "4px", minWidth: "160px",
+          boxShadow: "0 8px 32px rgba(0,0,0,0.5)", zIndex: 50,
+        }}>
+          {HERO_MODELS.map((m) => (
+            <button
+              key={m}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { setSelected(m); setOpen(false) }}
+              style={{
+                display: "block", width: "100%", textAlign: "left",
+                fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
+                fontSize: "12px",
+                color: m === selected ? "#C47500" : "rgba(255,255,255,0.6)",
+                background: m === selected ? "rgba(196,117,0,0.12)" : "transparent",
+                border: "none", borderRadius: "6px", padding: "7px 12px",
+                cursor: "pointer", transition: "background 0.1s", outline: "none",
+              }}
+              onMouseEnter={(e) => { if (m !== selected) e.currentTarget.style.background = "rgba(255,255,255,0.04)" }}
+              onMouseLeave={(e) => { if (m !== selected) e.currentTarget.style.background = "transparent" }}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActiveChange: (v: boolean) => void; onSubmit: (text: string) => void }) {
   const [inputValue, setInputValue] = useState("")
   const [typedText, setTypedText] = useState("")
   const [attachHover, setAttachHover] = useState(false)
@@ -108,6 +162,7 @@ function ChatBox({
   const recognitionRef = useRef<ReturnType<typeof Object> | null>(null)
   const [inputFocused, setInputFocused] = useState(false)
   const [webSearchOn, setWebSearchOn] = useState(false)
+  const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
   const [sendHover, setSendHover] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -220,13 +275,15 @@ function ChatBox({
     /* eslint-enable @typescript-eslint/no-explicit-any */
   }
 
-  const iconColor = "rgba(255,255,255,0.5)"
-  const iconColorActive = "#FFFFFF"
-  const handleSubmit = useCallback(() => {
+  /* ——— Send → call parent onSubmit (stash + navigate to /app) ——— */
+  const handleSend = useCallback(() => {
     const text = inputValue.trim()
     if (!text) return
     onSubmit(text)
   }, [inputValue, onSubmit])
+
+  const iconColor = "rgba(255,255,255,0.5)"
+  const iconColorActive = "#FFFFFF"
 
   return (
     <div
@@ -272,7 +329,7 @@ function ChatBox({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault()
-              handleSubmit()
+              handleSend()
             }
           }}
           onFocus={() => {
@@ -345,7 +402,11 @@ function ChatBox({
       {/* onMouseDown preventDefault keeps focus on the textarea so onBlur doesn't fire
           when the user clicks any of these buttons while the chatbox is lifted */}
       <div
-        onMouseDown={(e) => e.preventDefault()}
+        onMouseDown={(e) => {
+          const t = e.target as HTMLElement
+          if (t.closest?.("select") || t.closest?.("button")) return
+          e.preventDefault()
+        }}
         style={{
           display: "flex",
           alignItems: "center",
@@ -396,8 +457,13 @@ function ChatBox({
           </button>
         </div>
 
+        {/* Center: Model selector */}
+        <HeroModelBadge />
+
         {/* Right icons */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          {/* Length preset — left of mic, same popup style as model selector */}
+          <LengthBadge value={lengthPreset} onChange={setLengthPreset} />
           {/* Microphone — hover white, active = red glow when recording */}
           <button
             onClick={handleMicClick}
@@ -437,7 +503,7 @@ function ChatBox({
             const lit = hasInput && sendHover
             return (
               <button
-                onClick={handleSubmit}
+                onClick={handleSend}
                 onMouseEnter={() => setSendHover(true)}
                 onMouseLeave={() => setSendHover(false)}
                 disabled={!hasInput}
