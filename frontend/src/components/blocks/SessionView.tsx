@@ -20,6 +20,7 @@ import type { AttachedFile } from "@/types/file"
 import { BlockContentRenderer } from "./BlockContentRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
+import { useAutoResize } from "@/hooks/useAutoResize"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -1590,7 +1591,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const [webSearch, setWebSearch] = useState(false)
   const [attachments, setAttachments] = useState<AttachedFile[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const { textareaRef, handleChange: handleInputChange, inputHeight } = useAutoResize(onChange, value)
 
   /* Typewriter placeholder — pauses when input has value or is focused */
   const typedText = useTypewriter(!!value || focused)
@@ -1691,27 +1692,31 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
         )}
 
         {/* Row 1: text input + typewriter placeholder */}
-        <div style={{ position: "relative", height: `${INPUT_ROW}px`, minHeight: `${INPUT_ROW}px` }}>
-          <input
-            ref={inputRef}
-            type="text"
+        <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${INPUT_ROW}px` }}>
+          <textarea
+            ref={textareaRef}
             value={value}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={handleInputChange}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend() } }}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             disabled={disabled}
+            rows={1}
+            aria-label="Message input"
             style={{
               width: "100%",
               background: "transparent",
               border: "none",
               outline: "none",
+              resize: "none",
               fontFamily: FONTS.sans,
               fontSize: "16px",
               fontWeight: 400,
               color: COLORS.textPrimary,
               lineHeight: `${INPUT_ROW}px`,
-              height: `${INPUT_ROW}px`,
+              height: `${inputHeight}px`,
+              maxHeight: `${INPUT_ROW * 2}px`,
+              overflowY: "hidden",
               padding: 0,
               margin: 0,
               position: "relative",
@@ -1752,12 +1757,9 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
         </div>
 
         {/* Row 2: action buttons — left/right flex:1 centers model selector */}
+        {/* onMouseDown preventDefault keeps focus on textarea when tapping icons */}
         <div
-          onMouseDown={(e) => {
-            const t = e.target as HTMLElement
-            if (t.closest?.("select") || t.closest?.("button")) return
-            e.preventDefault()
-          }}
+          onMouseDown={(e) => e.preventDefault()}
           style={{ display: "flex", alignItems: "center", height: `${INPUT_ROW}px`, flexShrink: 0 }}
         >
           {/* Left: Attach + Web search */}

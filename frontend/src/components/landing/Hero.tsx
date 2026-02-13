@@ -428,13 +428,9 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
 
       {/* Row 2: buttons — same row height as text lines */}
       {/* onMouseDown preventDefault keeps focus on the textarea so onBlur doesn't fire
-          when the user clicks any of these buttons while the chatbox is lifted */}
+          when the user taps web search, attach, mic, length, or send while lifted */}
       <div
-        onMouseDown={(e) => {
-          const t = e.target as HTMLElement
-          if (t.closest?.("select") || t.closest?.("button")) return
-          e.preventDefault()
-        }}
+        onMouseDown={(e) => e.preventDefault()}
         style={{
           display: "flex",
           alignItems: "center",

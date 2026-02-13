@@ -42,7 +42,7 @@ const ChatInput = memo(function ChatInput() {
   const typedText = useTypewriter(!!inputValue || inputFocused)
 
   /* Auto-resize textarea */
-  const { textareaRef, handleChange } = useAutoResize(setInputValue)
+  const { textareaRef, handleChange, inputHeight } = useAutoResize(setInputValue, inputValue)
 
   /* Speech recognition */
   const onTranscript = useCallback(
@@ -153,7 +153,7 @@ const ChatInput = memo(function ChatInput() {
       )}
 
       {/* Row 1: Input area + typewriter placeholder */}
-      <div style={{ position: "relative", height: `${ROW_HEIGHT}px`, minHeight: `${ROW_HEIGHT}px` }}>
+      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px` }}>
         <textarea
           ref={textareaRef}
           value={inputValue}
@@ -181,7 +181,7 @@ const ChatInput = memo(function ChatInput() {
             lineHeight: `${ROW_HEIGHT}px`,
             padding: 0,
             margin: 0,
-            height: `${ROW_HEIGHT}px`,
+            height: `${inputHeight}px`,
             maxHeight: `${ROW_HEIGHT * 2}px`,
             overflowY: "hidden",
             position: "relative",
@@ -225,13 +225,9 @@ const ChatInput = memo(function ChatInput() {
         )}
       </div>
 
-      {/* Row 2: Action buttons */}
+      {/* Row 2: Action buttons — preventDefault keeps focus on textarea when tapping icons */}
       <div
-        onMouseDown={(e) => {
-          const t = e.target as HTMLElement
-          if (t.closest?.("select") || t.closest?.("button")) return
-          e.preventDefault()
-        }}
+        onMouseDown={(e) => e.preventDefault()}
         style={{
           display: "flex",
           alignItems: "center",

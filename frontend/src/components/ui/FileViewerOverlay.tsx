@@ -14,8 +14,9 @@ import type { ThemeColors } from "@/context/ThemeContext"
  *  XLSX loaded dynamically to avoid Next.js client-side errors.
  * ═══════════════════════════════════════════════════════════ */
 
+/* PDF rendered via iframe; these decoded as UTF-8 text */
 const TEXT_VIEWABLE_EXT = new Set([
-  ...SUPPORTED_EXTENSIONS.documents,
+  "doc", "docx", "txt", "rtf", "md", "tex",
   "csv", "tsv", "xlsx", "xls",
   ...SUPPORTED_EXTENSIONS.code,
 ])
@@ -102,6 +103,7 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
       void parseExcelToCsv(base64).then(setTextContent)
       return
     }
+    if (ext === "pdf") return /* PDF rendered via iframe, not text */
     if (!TEXT_VIEWABLE_EXT.has(ext)) return
     setTextContent(base64ToUtf8(base64))
   }, [open, file])
@@ -112,6 +114,11 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
   const isImage = file.dataUrl && (file.type?.startsWith("image/") || isImageFile({ name: fileName }))
   const typeLabel = getFileTypeLabel(fileName)
   const ext = fileName.split(".").pop()?.toLowerCase() ?? ""
+  const isPdf = ext === "pdf"
+  const pdfBase64 = file.base64 ?? (file.dataUrl?.includes(",") ? file.dataUrl.split(",")[1] : null)
+  const pdfDataUrl = isPdf && pdfBase64
+    ? (file.dataUrl?.startsWith("data:application/pdf") ? file.dataUrl : `data:application/pdf;base64,${pdfBase64}`)
+    : null
   const isCsv = ["csv", "tsv"].includes(ext) || ["xlsx", "xls"].includes(ext)
   const isJson = ext === "json"
   const isCode = (SUPPORTED_EXTENSIONS.code as readonly string[]).includes(ext)
@@ -130,10 +137,13 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
     }
   }, [isJson, textContent])
 
+  const isDocView = isPdf || ["doc", "docx", "txt", "rtf", "md", "tex"].includes(ext)
+  const docContentHeight = isDocView ? "calc(94vh - 90px)" : "70vh"
+
   const renderTextContent = () => {
     if (csvRows && csvRows.length > 0) {
       return (
-        <div style={{ overflow: "auto", maxHeight: "70vh", width: "100%" }}>
+        <div style={{ overflow: "auto", maxHeight: docContentHeight, width: "100%" }}>
           <table style={{ borderCollapse: "collapse", fontFamily: FONTS.mono, fontSize: "13px", width: "100%" }}>
             <tbody>
               {csvRows.map((row, ri) => (
@@ -164,14 +174,14 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
           style={{
             margin: 0,
             fontFamily: FONTS.mono,
-            fontSize: "13px",
-            lineHeight: 1.4,
+            fontSize: isDocView ? "15px" : "13px",
+            lineHeight: 1.5,
             color: COLORS.textPrimary,
             whiteSpace: "pre-wrap",
             wordBreak: "break-word",
             textAlign: "left",
             width: "100%",
-            maxHeight: "70vh",
+            maxHeight: docContentHeight,
             overflow: "auto",
           }}
         >
@@ -185,14 +195,14 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
           style={{
             margin: 0,
             fontFamily: FONTS.mono,
-            fontSize: "13px",
+            fontSize: isDocView ? "15px" : "13px",
             lineHeight: 1.5,
             color: COLORS.textPrimary,
             whiteSpace: "pre-wrap",
             wordBreak: "break-word",
             textAlign: "left",
             width: "100%",
-            maxHeight: "70vh",
+            maxHeight: docContentHeight,
             overflow: "auto",
           }}
         >
@@ -225,9 +235,11 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
       <div
         style={{
           position: "relative",
-          maxWidth: "90vw",
-          minWidth: "min(600px, 90vw)",
-          maxHeight: "90vh",
+          width: isDocView ? "96vw" : "90vw",
+          maxWidth: isDocView ? "1400px" : "90vw",
+          minWidth: isDocView ? "min(900px, 96vw)" : "min(600px, 90vw)",
+          height: isDocView ? "94vh" : "90vh",
+          maxHeight: "94vh",
           background: COLORS.modalBg,
           border: `1px solid ${COLORS.borderLight}`,
           borderRadius: "16px",
@@ -289,12 +301,12 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
           </button>
         </div>
 
-        {/* Content */}
+        {/* Content — doc view: minimal padding, max space for main content */}
         <div
           style={{
             flex: 1,
-            overflow: "auto",
-            padding: "24px",
+            overflow: "hidden",
+            padding: isDocView ? "12px" : "24px",
             display: "flex",
             alignItems: hasTextView ? "flex-start" : "center",
             justifyContent: hasTextView ? "flex-start" : "center",
@@ -308,6 +320,20 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
               src={file.dataUrl}
               alt={file.name}
               style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }}
+            />
+          ) : isPdf && pdfDataUrl ? (
+            <iframe
+              src={pdfDataUrl}
+              title={file.name}
+              style={{
+                flex: 1,
+                width: "100%",
+                minWidth: 0,
+                height: "100%",
+                minHeight: "400px",
+                border: "none",
+                borderRadius: "8px",
+              }}
             />
           ) : hasTextView ? (
             renderTextContent()
