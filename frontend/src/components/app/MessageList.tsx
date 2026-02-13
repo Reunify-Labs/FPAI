@@ -8,6 +8,7 @@ import { UserIcon } from "./Icons"
 import { InlineRich, Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "@/components/blocks/MediaPlaceholder"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
+import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 
 /* ═══════════════════════════════════════════════════════════
@@ -67,61 +68,72 @@ const MessageBubble = memo(
         </div>
 
         {/* Content — attachments on top (image 2 style), then text */}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {/* Attachments first (file box on top of input/message) */}
-          {message.attachments && message.attachments.length > 0 && (
-            <div style={{ display: "flex", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
-              {message.attachments.map((a, i) => (
-                <FileAttachmentCard
-                  key={i}
-                  file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }}
-                  COLORS={COLORS}
-                  removable={false}
-                />
-              ))}
-            </div>
-          )}
-
-          <div style={{ wordBreak: "break-word" }}>
-            {message.role === "assistant" && !isStreaming ? (
-              <Markdownish content={displayText} variant="chat" />
-            ) : (
-              <p
-                style={{
-                  fontFamily: FONTS.sans,
-                  fontSize: "15px",
-                  color: COLORS.textPrimary,
-                  margin: 0,
-                  lineHeight: 1.65,
-                  whiteSpace: "pre-wrap",
-                }}
-              >
-                <InlineRich text={displayText} variant="chat" />
-                {/* Streaming cursor */}
-                {isStreaming && (
-                  <span
-                    style={{
-                      display: "inline-block",
-                      width: "2px",
-                      height: "16px",
-                      background: COLORS.accent,
-                      marginLeft: "2px",
-                      verticalAlign: "text-bottom",
-                      animation: "cursorBlink 0.8s step-end infinite",
-                    }}
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
+          <div>
+            {/* Attachments first (file box on top of input/message) */}
+            {message.attachments && message.attachments.length > 0 && (
+              <div style={{ display: "flex", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
+                {message.attachments.map((a, i) => (
+                  <FileAttachmentCard
+                    key={i}
+                    file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }}
+                    COLORS={COLORS}
+                    removable={false}
                   />
-                )}
-              </p>
+                ))}
+              </div>
+            )}
+
+            <div style={{ wordBreak: "break-word" }}>
+              {message.role === "assistant" && !isStreaming ? (
+                <Markdownish content={displayText} variant="chat" />
+              ) : (
+                <p
+                  style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "15px",
+                    color: COLORS.textPrimary,
+                    margin: 0,
+                    lineHeight: 1.65,
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  <InlineRich text={displayText} variant="chat" />
+                  {/* Streaming cursor */}
+                  {isStreaming && (
+                    <span
+                      style={{
+                        display: "inline-block",
+                        width: "2px",
+                        height: "16px",
+                        background: COLORS.accent,
+                        marginLeft: "2px",
+                        verticalAlign: "text-bottom",
+                        animation: "cursorBlink 0.8s step-end infinite",
+                      }}
+                    />
+                  )}
+                </p>
+              )}
+            </div>
+
+            {/* Embedded media extracted from URLs in assistant content */}
+            {message.role === "assistant" && media.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
+                {media.map((item) => (
+                  <MediaPlaceholder key={item.id} item={item} />
+                ))}
+              </div>
             )}
           </div>
 
-          {/* Embedded media extracted from URLs in assistant content */}
-          {message.role === "assistant" && media.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
-              {media.map((item) => (
-                <MediaPlaceholder key={item.id} item={item} />
-              ))}
-            </div>
+          {/* Copy + thumbs up/down — beneath the message content */}
+          {!isStreaming && displayText && (
+            <MessageActionsBar
+              textToCopy={message.content ?? displayText}
+              showThumbs={!isUser}
+              align={isUser ? "right" : "left"}
+            />
           )}
         </div>
       </div>

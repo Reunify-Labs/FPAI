@@ -14,6 +14,7 @@ import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 import { attachedToMessageFormat } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { BlockChatInputBar, ThinkingDropdown } from "./SessionView"
+import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 
 /* pre-block state machine per main.md:
    idle → (optional clarification) → mandatory background/context → generate main block (temp) → confirmation/edit → learning
@@ -29,6 +30,7 @@ type PreBlockStep =
 /* Timeline items: Response = conversational (clarification, background, confirm); Block = knowledge artifact */
 type TimelineItem =
   | { id: string; type: "user"; text: string; attachments?: { name: string; url: string; type: string }[] }
+  | { id: string; type: "thinking"; label?: string }
   | { id: string; type: "response"; subtype: "clarification" | "background" | "confirm"; text: string; thinking?: string }
   | { id: string; type: "block"; block: Block }
   | { id: string; type: "edit_instruction"; text: string }
@@ -275,6 +277,22 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
     setTimeline((p) => [...p, item])
   }, [])
 
+  /** Add thinking spinner, then after delay replace with the actual response (smooth transition) */
+  const addThinkingThenResponse = useCallback((
+    subtype: "clarification" | "background" | "confirm",
+    text: string,
+    thinking?: string,
+    label = "Gathering context…",
+    delayMs = 1500,
+  ) => {
+    setTimeline((p) => [...p, { id: gid("t"), type: "thinking", label }])
+    const responseItem: TimelineItem = { id: gid("r"), type: "response", subtype, text, thinking }
+    const t = setTimeout(() => {
+      setTimeline((p) => [...p.filter((x) => x.type !== "thinking"), responseItem])
+    }, delayMs)
+    return () => clearTimeout(t)
+  }, [])
+
 
   const handleSubmit = useCallback(
     (textOverride?: string, files?: { name: string; url: string; type: string }[], filesFromSend?: { name: string; type: string; content: string }[]) => {
@@ -288,18 +306,20 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         setUserTopic(text || "Attached files")
         if (filesFromSend?.length) setStashedFiles(filesFromSend)
         if (!filesFromSend?.length && (VAGUE_PATTERNS.test(text) || text.length < 3)) {
-          addResponse(
+          addThinkingThenResponse(
             "clarification",
             "What exactly do you want to learn? Could you give me a bit more detail — for example, a topic, a question, or a concept you'd like to explore?",
             "User input seems vague. I'll ask for clarification to narrow down the topic before gathering context.",
+            "Thinking…",
           )
           setStep("clarification")
           return
         }
-        addResponse(
+        addThinkingThenResponse(
           "background",
           "Before I create your first block, I need a bit of context:\n\n1. **Your background** — How familiar are you with this topic? (e.g. beginner, some experience, expert)\n2. **Why you're learning** — What's driving this? (project, exam, curiosity)\n3. **Objective** — What do you want to get out of it? (quick overview, deep dive, practical skills)\n4. **Constraints** — Any preferences? (short/medium/long, depth level, special focus)",
           "Topic provided. Next: gather background, context, objective, and constraints before generating the first block.",
+          "Gathering context…",
         )
         setStep("background_context")
         return
@@ -309,10 +329,11 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         addUserMsg(text, files)
         setUserTopic(text)
         if (filesFromSend?.length) setStashedFiles(filesFromSend)
-        addResponse(
+        addThinkingThenResponse(
           "background",
           "Thanks! Before I create your first block:\n\n1. **Your background** — How familiar are you with this topic?\n2. **Why you're learning** — What's driving this?\n3. **Objective** — What do you want to get out of it?\n4. **Constraints** — Any preferences? (short/medium/long, depth level)",
           "Clarification received. Proceeding to gather context for the first block.",
+          "Gathering context…",
         )
         setStep("background_context")
         return
@@ -429,7 +450,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         return
       }
     },
-    [step, inputValue, stashedFiles, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, addUserMsg, addResponse],
+    [step, inputValue, stashedFiles, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, addUserMsg, addResponse, addThinkingThenResponse],
   )
 
   const handleConfirm = useCallback(() => {
@@ -515,7 +536,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
   const isDark = useIsDark()
 
   return (
-    <div style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", background: COLORS.bg }}>
+    <div style={{ position: "relative", display: "flex", flexDirection: "column", flex: 1, minHeight: 0, background: COLORS.bg }}>
       <div
         ref={scrollRef}
         style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}
@@ -587,9 +608,37 @@ function TimelineItemRenderer({ item }: { item: TimelineItem }) {
   const isDark = useIsDark()
   const logoFilter = useLogoFilter()
 
+  if (item.type === "thinking") {
+    return (
+      <div style={{ display: "flex", gap: "12px" }}>
+        <div
+          style={{
+            width: "32px",
+            height: "32px",
+            borderRadius: "50%",
+            background: COLORS.accentDim,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            marginTop: "2px",
+          }}
+        >
+          <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={16} height={16} style={{ ...(isDark ? logoFilter : {}), opacity: 0.7 }} />
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "8px 0" }}>
+          <Spinner />
+          <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, fontStyle: "italic" }}>
+            {item.label ?? "Thinking…"}
+          </span>
+        </div>
+      </div>
+    )
+  }
+
   if (item.type === "user") {
     return (
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
         <div style={{ maxWidth: "80%", background: "rgba(255,255,255,0.08)", borderRadius: "18px 18px 4px 18px", padding: "10px 16px", display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
           {/* File attachments on top (image 2 style) */}
           {item.attachments && item.attachments.length > 0 && (
@@ -604,10 +653,11 @@ function TimelineItemRenderer({ item }: { item: TimelineItem }) {
               ))}
             </div>
           )}
-          <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word", textAlign: "right", width: "100%" }}>
-            <TranscriptMarkdown text={item.text} />
-          </p>
+          <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "right", width: "100%" }}>
+            <Markdownish content={item.text} variant="chat" />
+          </div>
         </div>
+        <MessageActionsBar textToCopy={item.text} showThumbs={false} align="right" />
       </div>
     )
   }
@@ -630,11 +680,14 @@ function TimelineItemRenderer({ item }: { item: TimelineItem }) {
         >
           <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={16} height={16} style={{ ...(isDark ? logoFilter : {}), opacity: 0.7 }} />
         </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {item.thinking && <ThinkingDropdown thinking={item.thinking} model="Polaris Union" />}
-          <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-            <TranscriptMarkdown text={item.text} />
-          </p>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
+          <div>
+            {item.thinking && <ThinkingDropdown thinking={item.thinking} model="Polaris Union" />}
+            <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
+              <Markdownish content={item.text} variant="chat" />
+            </div>
+          </div>
+          <MessageActionsBar textToCopy={item.text} showThumbs align="left" />
         </div>
       </div>
     )
@@ -655,64 +708,34 @@ function TimelineItemRenderer({ item }: { item: TimelineItem }) {
   if (item.type === "block") {
     const block = item.block
     return (
-      <div style={{ marginTop: "8px", padding: "16px", borderRadius: "12px", background: "rgba(255,255,255,0.03)", border: `1px solid ${COLORS.border}` }}>
-        <div style={{ marginBottom: "12px" }}>
-          {block.thinking && <ThinkingDropdown thinking={block.thinking} model={block.model} />}
-          <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
-            Main Block (draft)
-          </span>
-          <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "10px 0 8px", lineHeight: 1.35 }}>
-            {block.title}
-          </h2>
-          {block.summary && (
-            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: 0, lineHeight: 1.55 }}>
-              {block.summary}
-            </p>
-          )}
+      <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "4px" }}>
+        <div style={{ padding: "16px", borderRadius: "12px", background: "rgba(255,255,255,0.03)", border: `1px solid ${COLORS.border}` }}>
+          <div style={{ marginBottom: "12px" }}>
+            {block.thinking && <ThinkingDropdown thinking={block.thinking} model={block.model} />}
+            <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
+              Main Block (draft)
+            </span>
+            <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "10px 0 8px", lineHeight: 1.35 }}>
+              {block.title}
+            </h2>
+            {block.summary && (
+              <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: 0, lineHeight: 1.55 }}>
+                {block.summary}
+              </p>
+            )}
+          </div>
+          <div style={{ fontFamily: FONTS.sans, fontSize: "15px", lineHeight: 1.75 }}>
+            <BlockContentRenderer block={block} variant="view" />
+          </div>
         </div>
-        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", lineHeight: 1.75 }}>
-          <BlockContentRenderer block={block} variant="view" />
-        </div>
+        {block.content && (
+          <MessageActionsBar textToCopy={block.content} showThumbs align="left" />
+        )}
       </div>
     )
   }
 
   return null
-}
-
-function TranscriptMarkdown({ text }: { text: string }) {
-  const lines = text.split("\n")
-  return (
-    <>
-      {lines.map((line, i) => {
-        if (line.trim() === "") return <br key={i} />
-        return (
-          <React.Fragment key={i}>
-            {i > 0 && lines[i - 1].trim() !== "" && <br />}
-            <TranscriptInline text={line} />
-          </React.Fragment>
-        )
-      })}
-    </>
-  )
-}
-
-function TranscriptInline({ text }: { text: string }) {
-  const COLORS = useThemeColors()
-  return (
-    <>
-      {text.split(/(\*\*[^*]+\*\*)/).map((part, i) => {
-        if (part.startsWith("**") && part.endsWith("**")) {
-          return (
-            <strong key={i} style={{ fontWeight: 600, color: COLORS.textPrimary }}>
-              {part.slice(2, -2)}
-            </strong>
-          )
-        }
-        return <span key={i}>{part}</span>
-      })}
-    </>
-  )
 }
 
 function Spinner() {

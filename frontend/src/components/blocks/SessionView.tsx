@@ -13,6 +13,7 @@ import { toUiSession } from "@/lib/blockSession"
 import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNavigation"
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
+import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
 import { filesToAttached } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
@@ -882,7 +883,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
             <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginBottom: "32px" }}>
               {session.preBlockConversation.map((msg, i) =>
                 msg.role === "user" ? (
-                  <div key={i} style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
                     <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 4px 18px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
                       {msg.attachments && msg.attachments.length > 0 && (
                         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
@@ -891,20 +892,22 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                           ))}
                         </div>
                       )}
-                      <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word", textAlign: "right", width: "100%" }}>
-                        {msg.text}
-                      </p>
+                      <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "right", width: "100%" }}>
+                        <Markdownish content={msg.text} variant="chat" />
+                      </div>
                     </div>
+                    <MessageActionsBar textToCopy={msg.text} showThumbs={false} align="right" />
                   </div>
                 ) : (
                   <div key={i} style={{ display: "flex", gap: "12px" }}>
                     <div style={{ width: "32px", height: "32px", borderRadius: "50%", background: COLORS.accentDim, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: "2px" }}>
                       <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={16} height={16} style={{ opacity: 0.7 }} />
                     </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-                        <Markdownish content={msg.text} variant="view" />
-                      </p>
+                    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
+                      <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
+                        <Markdownish content={msg.text} variant="chat" />
+                      </div>
+                      <MessageActionsBar textToCopy={msg.text} showThumbs align="left" />
                     </div>
                   </div>
                 ),
@@ -955,7 +958,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
                 {/* ── 1. Originating user input (right-aligned bubble): file on top, then highlight + question (image 2 style) ── */}
                 {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "8px" }}>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "4px" }}>
                     <div style={{
                       maxWidth: "80%",
                       background: COLORS.hover,
@@ -988,6 +991,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                         </p>
                       )}
                     </div>
+                    <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="right" />
                   </div>
                 )}
 
@@ -1037,6 +1041,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     childBlocks={getChildren(session.blocks, block)}
                     onNavigateToChild={navigate}
                   />
+                  {block.content && (
+                    <MessageActionsBar textToCopy={block.content} showThumbs align="left" />
+                  )}
                 </div>
 
                 {/* ── 6. Confirm/Edit bar for draft/editable blocks ── */}
@@ -1620,11 +1627,11 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
     setAttachments([])
   }, [value, attachments, onSend, onChange])
 
-  const bg = isDark ? "#0A0A0A" : COLORS.modalBg
+  const bg = isDark ? "#0A0A0A" : "#F8F8F8"
   const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
-  const borderFocused = isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.28)"
-  const borderHover = isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.24)"
-  const bgHover = isDark ? "#0E0E0E" : COLORS.sidebarBg
+  const borderFocused = isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.3)"
+  const borderHover = isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.25)"
+  const bgHover = isDark ? "#0E0E0E" : "#F0F0F0"
 
   const effectiveBorder = focused ? borderFocused : border
 
@@ -1643,6 +1650,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
         gap: "12px",
         transition: "border-color 0.3s, background 0.3s",
         opacity: disabled ? 0.5 : 1,
+        boxShadow: isDark ? "none" : "0 2px 12px rgba(0,0,0,0.08)",
       }}
       onMouseEnter={(e) => {
         if (!focused) {

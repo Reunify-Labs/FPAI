@@ -510,13 +510,16 @@ function AppContent() {
       <main
         style={{
           flex: 1,
+          minHeight: 0,
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
           background: COLORS.bg,
         }}
       >
-        <ErrorBoundary>{content}</ErrorBoundary>
+        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+          <ErrorBoundary>{content}</ErrorBoundary>
+        </div>
       </main>
     </div>
   )
