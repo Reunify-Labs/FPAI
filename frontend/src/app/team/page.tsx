@@ -351,7 +351,7 @@ export default function Team() {
         style={{
           width: "100%",
           maxWidth: "1200px",
-          padding: "100px 40px 160px",
+          padding: "100px 40px 60px",
           margin: "0 auto",
         }}
       >
@@ -384,6 +384,82 @@ export default function Team() {
             <PersonCard key={person.name} person={person} delay={i * 0.15} />
           ))}
         </div>
+      </section>
+
+      {/* ═══════════════ Reach out ═══════════════ */}
+      <section
+        style={{
+          width: "100%",
+          maxWidth: "720px",
+          padding: "80px 40px 120px",
+          margin: "0 auto",
+          textAlign: "center",
+        }}
+      >
+        <Section delay={0}>
+          <p
+            style={{
+              fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+              fontSize: "clamp(18px, 2.2vw, 22px)",
+              fontWeight: 400,
+              lineHeight: 1.7,
+              color: "rgba(255, 255, 255, 0.7)",
+              margin: "0 0 24px 0",
+            }}
+          >
+            If you have any questions, please reach out to us:
+          </p>
+        </Section>
+        <Section delay={0.1}>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText("wjustinliao@gmail.com")
+                const btn = document.getElementById("team-email-copy")
+                if (btn) {
+                  const orig = btn.textContent
+                  btn.textContent = "Copied!"
+                  setTimeout(() => { btn.textContent = orig }, 1500)
+                }
+              } catch {
+                /* fallback: open mailto if clipboard fails */
+                window.location.href = "mailto:wjustinliao@gmail.com"
+              }
+            }}
+            id="team-email-copy"
+            style={{
+              fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
+              fontSize: "clamp(16px, 2vw, 20px)",
+              fontWeight: 500,
+              letterSpacing: "0.05em",
+              color: "rgba(255, 255, 255, 0.85)",
+              background: "none",
+              border: "1px solid transparent",
+              padding: "12px 24px",
+              borderRadius: "4px",
+              cursor: "pointer",
+              display: "inline-block",
+              transition: "color 0.3s ease, border-color 0.3s ease, background 0.3s ease, box-shadow 0.3s ease",
+            }}
+            onMouseEnter={(e) => {
+              const el = e.currentTarget
+              el.style.color = "#FFFFFF"
+              el.style.borderColor = "rgba(196, 117, 0, 0.4)"
+              el.style.background = "rgba(196, 117, 0, 0.08)"
+              el.style.boxShadow = "0 0 24px rgba(196, 117, 0, 0.12)"
+            }}
+            onMouseLeave={(e) => {
+              const el = e.currentTarget
+              el.style.color = "rgba(255, 255, 255, 0.85)"
+              el.style.borderColor = "transparent"
+              el.style.background = "transparent"
+              el.style.boxShadow = "none"
+            }}
+          >
+            wjustinliao@gmail.com
+          </button>
+        </Section>
       </section>
 
       <IcebergBottom />

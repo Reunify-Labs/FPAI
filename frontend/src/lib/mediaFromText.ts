@@ -1,7 +1,10 @@
 import type { MediaItem, MediaType } from "@/types/block"
 
 const URL_RE = /\bhttps?:\/\/[^\s<>()]+/gi
+/* Single-line: ![alt](url) */
 const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/gi
+/* Multi-line: ![alt] followed by optional whitespace/newline then (url) */
+const MARKDOWN_IMAGE_MULTILINE_RE = /!\[([^\]]*)\]\s*\(\s*(https?:\/\/[^\s)]+)\s*\)/gi
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg)$/i
 const VIDEO_EXT_RE = /\.(mp4|webm|ogg|mov|m4v)$/i
 
@@ -75,11 +78,35 @@ export function extractMediaFromText(
 
   const media: MediaItem[] = []
   const seen = new Set<string>()
+
+  /* Phase 1: Extract markdown images from full content (handles multi-line) */
+  const fullContent = String(content || "")
+  for (const match of fullContent.matchAll(MARKDOWN_IMAGE_MULTILINE_RE)) {
+    if (media.length >= maxItems) break
+    const alt = normalizeLabel(match[1] || "")
+    const rawUrl = stripTrailingPunctuation(match[2] || "")
+    if (!rawUrl) continue
+    const classified = classifyMarkdownImage(rawUrl)
+    if (!classified) continue
+    if (seen.has(classified.source)) continue
+    const type: MediaType =
+      classified.type === "video" ? classified.type : "image"
+    const label = alt || (type === "image" ? "Image" : "Video")
+    media.push({
+      id: `${idPrefix}-media-${media.length + 1}`,
+      type,
+      source: classified.source,
+      label,
+    })
+    seen.add(classified.source)
+  }
+
+  /* Phase 2: Strip all markdown image syntax from text (never show raw to user) */
+  let text = fullContent.replace(MARKDOWN_IMAGE_MULTILINE_RE, "").replace(/\n{3,}/g, "\n\n").trim()
+
   const keptLines: string[] = []
-
   let lastHeading = ""
-
-  const lines = String(content || "").split("\n")
+  const lines = text.split("\n")
   for (const rawLine of lines) {
     const line = rawLine || ""
     const trimmed = line.trim()
@@ -88,38 +115,11 @@ export function extractMediaFromText(
     if (headingMatch) lastHeading = headingMatch[1].trim()
 
     let extractedAny = false
-
+    /* Markdown images already extracted in Phase 1; skip lines that are only markdown image */
     const markdownImageMatches = Array.from(line.matchAll(MARKDOWN_IMAGE_RE))
     for (const match of markdownImageMatches) {
-      if (media.length >= maxItems) break
-
-      const alt = normalizeLabel(match[1] || "")
-      const rawUrl = stripTrailingPunctuation(match[2] || "")
-      if (!rawUrl) continue
-
-      const classified = classifyMarkdownImage(rawUrl)
-      if (!classified) continue
-
-      if (seen.has(classified.source)) {
-        extractedAny = true
-        continue
-      }
-
-      const type: MediaType =
-        classified.type === "video" && /animation/i.test(`${lastHeading} ${alt}`)
-          ? "animation"
-          : classified.type
-      const label = alt || normalizeLabel(lastHeading) || (type === "image" ? "Image" : "Video")
-
-      media.push({
-        id: `${idPrefix}-media-${media.length + 1}`,
-        type,
-        source: classified.source,
-        label,
-      })
-
-      seen.add(classified.source)
       extractedAny = true
+      break
     }
 
     const matches = Array.from(line.matchAll(URL_RE))
@@ -177,7 +177,7 @@ export function extractMediaFromText(
     }
   }
 
-  const text = keptLines.join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  text = keptLines.join("\n").replace(/\n{3,}/g, "\n\n").trim()
   return { text, media }
 }
 

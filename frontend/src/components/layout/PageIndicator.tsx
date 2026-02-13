@@ -10,10 +10,12 @@ const pageLabels: Record<string, string> = {
 
 export function PageIndicator() {
   const pathname = usePathname()
-  const label = pageLabels[pathname]
+  /* Normalize: strip trailing slash so /about/ matches /about */
+  const normPath = (pathname || "/").replace(/\/+$/, "") || "/"
+  const label = pageLabels[normPath]
 
   /* Hidden on /app and any route without a label */
-  if (!label) return null
+  if (!label || normPath.startsWith("/app")) return null
 
   return (
     <div

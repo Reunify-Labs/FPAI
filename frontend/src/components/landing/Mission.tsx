@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
 
 const MISSION_TEXT =
@@ -274,6 +275,45 @@ export function Mission() {
           </span>
         ))}
       </p>
+
+      {/* LEARN MORE — understated, matches section tone */}
+      <Link
+        href="/about"
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          marginTop: "96px",
+          padding: "14px 32px",
+          fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
+          fontSize: "12px",
+          fontWeight: 500,
+          letterSpacing: "0.2em",
+          textTransform: "uppercase",
+          color: "rgba(255, 255, 255, 0.7)",
+          background: "transparent",
+          border: "1px solid rgba(255, 255, 255, 0.15)",
+          borderRadius: "2px",
+          textDecoration: "none",
+          transition: "color 0.25s ease, border-color 0.25s ease, background 0.25s ease, box-shadow 0.25s ease",
+        }}
+        onMouseEnter={(e) => {
+          const el = e.currentTarget
+          el.style.color = "#FFFFFF"
+          el.style.borderColor = "rgba(196, 117, 0, 0.5)"
+          el.style.background = "rgba(196, 117, 0, 0.06)"
+          el.style.boxShadow = "0 0 20px rgba(196, 117, 0, 0.15)"
+        }}
+        onMouseLeave={(e) => {
+          const el = e.currentTarget
+          el.style.color = "rgba(255, 255, 255, 0.7)"
+          el.style.borderColor = "rgba(255, 255, 255, 0.15)"
+          el.style.background = "transparent"
+          el.style.boxShadow = "none"
+        }}
+      >
+        Learn more
+      </Link>
 
       {/* Separation line */}
       <div

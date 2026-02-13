@@ -74,6 +74,128 @@ function mergeMessagesFromPrevious(previous: Session, incoming: Session): Sessio
   }
 }
 
+/** Breadcrumb item that reveals full text on hover via right-to-end scroll animation */
+function BreadcrumbHoverReveal({
+  label,
+  title,
+  isActive,
+  maxWidth,
+  COLORS,
+  onNavigate,
+}: {
+  label: string
+  title: string
+  isActive: boolean
+  maxWidth: number
+  COLORS: import("@/context/ThemeContext").ThemeColors
+  onNavigate: () => void
+}) {
+  const [hovered, setHovered] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const innerRef = useRef<HTMLSpanElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [scrollAmount, setScrollAmount] = useState(0)
+
+  useEffect(() => {
+    if (!hovered) {
+      setScrollAmount(0)
+      return
+    }
+    if (!innerRef.current || !containerRef.current) return
+    const measure = () => {
+      if (!innerRef.current || !containerRef.current) return
+      const innerW = innerRef.current.scrollWidth
+      const containerW = containerRef.current.clientWidth
+      const overflow = innerW - containerW
+      setScrollAmount(overflow > 0 ? -overflow : 0)
+    }
+    measure()
+    requestAnimationFrame(measure) // re-measure after layout
+  }, [hovered, label, title])
+
+  const fullText = `${label}: ${title}`
+
+  const handleClick = () => {
+    void navigator.clipboard.writeText(fullText).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    })
+    onNavigate()
+  }
+
+  return (
+    <span style={{ position: "relative", display: "inline-block" }}>
+      <button
+        onClick={handleClick}
+        title={copied ? "Copied!" : "Click to copy & go"}
+        onMouseEnter={(e) => {
+          setHovered(true)
+          e.currentTarget.style.background = COLORS.hover
+        }}
+        onMouseLeave={(e) => {
+          setHovered(false)
+          e.currentTarget.style.background = "transparent"
+        }}
+        style={{
+          fontFamily: FONTS.sans, fontSize: "12px", fontWeight: isActive ? 600 : 400,
+          color: isActive ? COLORS.textPrimary : COLORS.textSecondary,
+          background: "none", border: "none", cursor: "pointer",
+          padding: "2px 4px", borderRadius: "4px",
+          overflow: "hidden",
+          maxWidth: `${maxWidth}px`,
+        }}
+      >
+        <div
+          ref={containerRef}
+          style={{
+            overflow: "hidden",
+            maxWidth: `${maxWidth}px`,
+          }}
+        >
+          <span
+            ref={innerRef}
+            style={{
+              display: "inline-block",
+              whiteSpace: "nowrap",
+              transform: `translateX(${scrollAmount}px)`,
+              transition: "transform 1.2s ease-out",
+            }}
+          >
+            {fullText}
+          </span>
+        </div>
+      </button>
+      {/* "Copied!" tooltip above button — theme-styled, no overlap */}
+      <span
+        aria-hidden
+        style={{
+          position: "absolute",
+          bottom: "100%",
+          left: "50%",
+          transform: "translateX(-50%)",
+          marginBottom: "6px",
+          padding: "4px 10px",
+          background: COLORS.modalBg,
+          color: COLORS.accent,
+          border: `1px solid ${COLORS.borderLight}`,
+          borderRadius: "6px",
+          fontFamily: FONTS.sans,
+          fontSize: "11px",
+          fontWeight: 600,
+          whiteSpace: "nowrap",
+          boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
+          opacity: copied ? 1 : 0,
+          pointerEvents: "none",
+          transition: "opacity 0.25s ease-out",
+          zIndex: 100,
+        }}
+      >
+        Copied!
+      </span>
+    </span>
+  )
+}
+
 export function SessionView({ initialSession, backendSessionId, conversationId, onRenameToSidebar, onDeleteToSidebar }: SessionViewProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -568,25 +690,19 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       />
 
       {/* ══════════ Breadcrumb + Nav ══════════ */}
-      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: "12px", padding: "8px 20px", borderBottom: `1px solid ${COLORS.border}`, background: "rgba(255,255,255,0.02)" }}>
+      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: "12px", padding: "4px 20px", borderBottom: `1px solid ${COLORS.border}`, background: "rgba(255,255,255,0.02)" }}>
         <nav style={{ display: "flex", alignItems: "center", gap: "6px", flex: 1, minWidth: 0 }} aria-label="Breadcrumb">
           {breadcrumbPath.map((crumb, i) => (
             <span key={crumb.id} style={{ display: "flex", alignItems: "center", gap: "6px" }}>
               {i > 0 && <span style={{ color: COLORS.textTertiary, fontSize: "12px" }}>›</span>}
-              <button
-                onClick={() => navigate(crumb.id)}
-                style={{
-                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: i === breadcrumbPath.length - 1 ? 600 : 400,
-                  color: i === breadcrumbPath.length - 1 ? COLORS.textPrimary : COLORS.textSecondary,
-                  background: "none", border: "none", cursor: "pointer",
-                  padding: "2px 4px", borderRadius: "4px",
-                  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: i === breadcrumbPath.length - 1 ? "280px" : "140px",
-                }}
-                onMouseEnter={(e) => { if (i < breadcrumbPath.length - 1) e.currentTarget.style.background = COLORS.hover }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent" }}
-              >
-                {crumb.depth === 0 ? "Main" : `D${crumb.depth}`}: {crumb.title.length > 35 ? crumb.title.slice(0, 32) + "…" : crumb.title}
-              </button>
+              <BreadcrumbHoverReveal
+                label={crumb.depth === 0 ? "Main" : `D${crumb.depth}`}
+                title={crumb.title}
+                isActive={i === breadcrumbPath.length - 1}
+                maxWidth={i === breadcrumbPath.length - 1 ? 280 : 140}
+                COLORS={COLORS}
+                onNavigate={() => navigate(crumb.id)}
+              />
             </span>
           ))}
         </nav>
@@ -733,23 +849,21 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
             const isActive = block.id === activeBlock.id
             const isLast = idx === displayedBlocks.length - 1
             const isSingleBlockView = activeBlock.depth > 0
+            const showDivider = !isLast && displayedBlocks.length > 1
 
             return (
-              <div
-                key={block.id}
-                id={`thread-block-${block.id}`}
-                onClick={() => { if (!isSingleBlockView && !isActive) navigate(block.id) }}
-                style={{
-                  marginBottom: isLast ? 0 : "8px",
-                  paddingBottom: isLast ? 0 : "24px",
-                  borderBottom: isLast ? "none" : `1px dashed ${COLORS.border}`,
-                  cursor: isSingleBlockView ? "default" : (isActive ? "default" : "pointer"),
-                  opacity: isSingleBlockView ? 1 : (isActive ? 1 : 0.65),
-                  transition: "opacity 0.2s",
-                }}
-                onMouseEnter={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.85" }}
-                onMouseLeave={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.65" }}
-              >
+              <React.Fragment key={block.id}>
+                <div
+                  id={`thread-block-${block.id}`}
+                  onClick={() => { if (!isSingleBlockView && !isActive) navigate(block.id) }}
+                  style={{
+                    cursor: isSingleBlockView ? "default" : (isActive ? "default" : "pointer"),
+                    opacity: isSingleBlockView ? 1 : (isActive ? 1 : 0.65),
+                    transition: "opacity 0.2s",
+                  }}
+                  onMouseEnter={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.85" }}
+                  onMouseLeave={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.65" }}
+                >
                 {/* ── 0. From source (when created from highlight) ── */}
                 {block.highlightContext && block.sourceBlockId && (
                   <div style={{ marginBottom: "12px" }}>
@@ -863,7 +977,18 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                 {/* Messages array is no longer used for in-block chat.
                    User questions → create new thread/sub blocks.
                    The AI response IS the block content itself. */}
-              </div>
+                </div>
+                {/* Divider between main blocks — like map page header/legend border */}
+                {showDivider && (
+                  <div
+                    style={{
+                      margin: "50px 0",
+                      borderBottom: `1px solid ${COLORS.border}`,
+                    }}
+                    aria-hidden
+                  />
+                )}
+              </React.Fragment>
             )
           })}
 
@@ -1062,7 +1187,7 @@ function TopBar({ title, session, isMainBlockActive, onPrintPdf, onRename, onDel
     <header
       style={{
         position: "relative",
-        height: "76px",
+        height: "60px",
         flexShrink: 0,
         background: "linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 50%, transparent 100%)",
         display: "flex",

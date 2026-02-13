@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation"
 import { LengthBadge } from "@/components/blocks/SessionView"
 import { UniverseBackground } from "./UniverseBackground"
 import { NoiseTexture } from "./NoiseTexture"
-import { stashLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -558,9 +557,9 @@ export function Hero() {
     const question = text.trim()
     if (!question) return
 
-    stashLandingBootstrapQuestion(question)
+    /* Pass via URL so app triggers new-block flow (question → context → block → confirm) */
     setChatActive(false)
-    router.push("/app")
+    router.push(`/app?q=${encodeURIComponent(question)}`)
   }, [router])
 
   /* ——— Mouse parallax — direct DOM refs for performance (no React re-renders) ——— */

@@ -3,6 +3,7 @@
 import React, { useMemo } from "react"
 import type { Block, ContentNode } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
+import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import { useThemeColors } from "@/context/ThemeContext"
@@ -115,6 +116,7 @@ interface BlockContentRendererProps {
 export function BlockContentRenderer({ block, variant = "view", style, childBlocks = [], onNavigateToChild }: BlockContentRendererProps) {
   const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
 
+  const blockHasMedia = (block.media?.length ?? 0) > 0
   return (
     <div style={style}>
       {nodes.map((node, i) => (
@@ -124,6 +126,7 @@ export function BlockContentRenderer({ block, variant = "view", style, childBloc
           variant={variant}
           childBlocks={childBlocks}
           onNavigateToChild={onNavigateToChild}
+          blockHasMedia={blockHasMedia}
         />
       ))}
     </div>
@@ -135,11 +138,13 @@ function ContentNodeView({
   variant,
   childBlocks,
   onNavigateToChild,
+  blockHasMedia,
 }: {
   node: ContentNode
   variant: Variant
   childBlocks: Block[]
   onNavigateToChild?: (blockId: string) => void
+  blockHasMedia?: boolean
 }) {
   const COLORS = useThemeColors()
   const segments = useMemo(
@@ -149,11 +154,21 @@ function ContentNodeView({
 
   if (node.type === "markdown") {
     const hasChildLinks = segments.some((s) => s.type === "child")
+    const { text: cleanText, media: extractedMedia } = extractMediaFromText(node.content, { maxItems: 12 })
+    /* Only render extracted media when block has no media — adapter shows block.media, avoid double */
+    const showExtractedMedia = !blockHasMedia && extractedMedia.length > 0
 
     if (!hasChildLinks || !onNavigateToChild) {
       return (
         <div style={{ marginBottom: "16px" }}>
-          <Markdownish content={node.content} variant={variant} />
+          <Markdownish content={cleanText} variant={variant} />
+          {showExtractedMedia && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
+              {extractedMedia.map((item) => (
+                <MediaPlaceholder key={item.id} item={item} />
+              ))}
+            </div>
+          )}
         </div>
       )
     }
@@ -163,7 +178,7 @@ function ContentNodeView({
         {segments.map((seg, i) =>
           seg.type === "text" ? (
             seg.content ? (
-              <Markdownish key={i} content={seg.content} variant={variant} />
+              <MarkdownContentWithMedia key={i} content={seg.content} variant={variant} blockHasMedia={blockHasMedia} />
             ) : null
           ) : (
             <ChildLinkSpan
@@ -181,6 +196,23 @@ function ContentNodeView({
     <div style={{ marginBottom: "16px" }}>
       <MediaPlaceholder item={node.item} />
     </div>
+  )
+}
+
+function MarkdownContentWithMedia({ content, variant, blockHasMedia }: { content: string; variant: Variant; blockHasMedia?: boolean }) {
+  const { text: cleanText, media } = extractMediaFromText(content, { maxItems: 12 })
+  const showExtractedMedia = !blockHasMedia && media.length > 0
+  return (
+    <>
+      <Markdownish content={cleanText} variant={variant} />
+      {showExtractedMedia && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
+          {media.map((item) => (
+            <MediaPlaceholder key={item.id} item={item} />
+          ))}
+        </div>
+      )}
+    </>
   )
 }
 
