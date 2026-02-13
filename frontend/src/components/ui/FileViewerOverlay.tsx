@@ -114,7 +114,7 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
   const ext = fileName.split(".").pop()?.toLowerCase() ?? ""
   const isCsv = ["csv", "tsv"].includes(ext) || ["xlsx", "xls"].includes(ext)
   const isJson = ext === "json"
-  const isCode = SUPPORTED_EXTENSIONS.code.includes(ext)
+  const isCode = (SUPPORTED_EXTENSIONS.code as readonly string[]).includes(ext)
 
   const csvRows = useMemo(() => {
     if (!isCsv || !textContent) return null

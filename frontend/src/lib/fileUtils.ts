@@ -84,7 +84,7 @@ export function getFileTypeLabel(filename: string): string {
 
 export function isSupportedFile(file: File): boolean {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? ""
-  return ALL_EXTENSIONS.includes(ext)
+  return (ALL_EXTENSIONS as readonly string[]).includes(ext)
 }
 
 /** Check file is under size limit (OpenAI: 20MB images, 512MB general) */
@@ -112,5 +112,5 @@ export function fileToBase64(file: File): Promise<string> {
 /** Check if file is an image (for preview) — accepts File or filename */
 export function isImageFile(file: File | { name: string }): boolean {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? ""
-  return SUPPORTED_EXTENSIONS.images.includes(ext)
+  return (SUPPORTED_EXTENSIONS.images as readonly string[]).includes(ext)
 }
