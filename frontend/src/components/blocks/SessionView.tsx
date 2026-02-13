@@ -3,6 +3,7 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect } from "react"
 import { useReactToPrint } from "react-to-print"
 import type { Session, Block } from "@/types/block"
+import type { UploadedTextAttachment } from "@/types/chat"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import { BlockMap } from "./BlockMap"
 import { buildSubBlockContent } from "./GuidedSessionView"
@@ -15,6 +16,7 @@ import { Markdownish } from "@/components/ui/RichText"
 import { BlockContentRenderer } from "./BlockContentRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
+import { parseTextAttachments, TEXT_FILE_INPUT_ACCEPT } from "@/lib/textAttachments"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -81,6 +83,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const [backendId, setBackendId] = useState<string | undefined>(backendSessionId)
   const [mapOpen, setMapOpen] = useState(false)
   const [chatInput, setChatInput] = useState("")
+  const [chatInputAttachments, setChatInputAttachments] = useState<UploadedTextAttachment[]>([])
   const [inputModel, setInputModel] = useState<"polaris" | "gpt" | "grok">("polaris")
   const [inputLength, setInputLength] = useState<"short" | "medium" | "long">("medium")
   const [isMutating, setIsMutating] = useState(false)
@@ -418,10 +421,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
    *  For sub-block creation, use the highlight popup or "+ Sub Block" button instead.
    * ════════════════════════════════════════════════════════════ */
 
-  const handleSendMessage = useCallback(async () => {
+  const handleSendMessage = useCallback(async (attachments?: UploadedTextAttachment[]) => {
     if (!chatInput.trim() || !activeBlock || isSendingMessage) return
     const text = chatInput.trim()
     setChatInput("")
+    setChatInputAttachments([])
     setBackendError(null)
     setIsSendingMessage(true)
 
@@ -434,6 +438,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           sessionId: backendId,
           question: text,
           parentBlockId,
+          attachments,
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
         await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
@@ -881,7 +886,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           <BlockChatInputBar
             value={chatInput}
             onChange={setChatInput}
-            onSend={() => { void handleSendMessage() }}
+            attachments={chatInputAttachments}
+            onAttachmentsChange={setChatInputAttachments}
+            onSend={(payload) => { void handleSendMessage(payload?.textAttachments) }}
             disabled={isSendingMessage || isMutating}
             placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Dive deeper… (type + Enter)"}
             model={inputModel}
@@ -1348,7 +1355,9 @@ const LENGTH_OPTIONS = [
 interface BlockChatInputBarProps {
   value: string
   onChange: (v: string) => void
-  onSend: () => void
+  onSend: (payload?: { textAttachments?: UploadedTextAttachment[] }) => void
+  attachments?: UploadedTextAttachment[]
+  onAttachmentsChange?: (attachments: UploadedTextAttachment[]) => void
   disabled?: boolean
   placeholder?: string
   model?: "polaris" | "gpt" | "grok"
@@ -1360,7 +1369,21 @@ interface BlockChatInputBarProps {
   onConfirm?: () => void
 }
 
-export function BlockChatInputBar({ value, onChange, onSend, disabled, placeholder, model, onModelChange, lengthPreset, onLengthChange, showConfirmButton, onConfirm }: BlockChatInputBarProps) {
+export function BlockChatInputBar({
+  value,
+  onChange,
+  onSend,
+  attachments,
+  onAttachmentsChange,
+  disabled,
+  placeholder,
+  model,
+  onModelChange,
+  lengthPreset,
+  onLengthChange,
+  showConfirmButton,
+  onConfirm,
+}: BlockChatInputBarProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [focused, setFocused] = useState(false)
@@ -1369,8 +1392,17 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
   const [webSearch, setWebSearch] = useState(false)
+  const [localAttachments, setLocalAttachments] = useState<UploadedTextAttachment[]>([])
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  const effectiveAttachments = attachments ?? localAttachments
+
+  const setEffectiveAttachments = useCallback((next: UploadedTextAttachment[]) => {
+    if (onAttachmentsChange) onAttachmentsChange(next)
+    else setLocalAttachments(next)
+  }, [onAttachmentsChange])
 
   /* Typewriter placeholder — pauses when input has value or is focused */
   const typedText = useTypewriter(!!value || focused)
@@ -1392,6 +1424,38 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const bgHover = isDark ? "#0E0E0E" : COLORS.sidebarBg
 
   const effectiveBorder = focused ? borderFocused : border
+
+  const handleFileChange = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = event.target.files
+    const files = fileList ? Array.from(fileList) : []
+    event.target.value = ""
+    if (!files.length) return
+
+    const { accepted, rejectedNames } = await parseTextAttachments(files)
+    if (accepted.length > 0) {
+      const merged = [...effectiveAttachments]
+      for (const item of accepted) {
+        const idx = merged.findIndex((entry) => entry.name === item.name && entry.type === item.type)
+        if (idx >= 0) merged[idx] = item
+        else merged.push(item)
+      }
+      setEffectiveAttachments(merged)
+    }
+
+    if (rejectedNames.length > 0) {
+      const preview = rejectedNames.slice(0, 3).join(", ")
+      const suffix = rejectedNames.length > 3 ? ` +${rejectedNames.length - 3} more` : ""
+      setAttachmentNotice(`Skipped unsupported files: ${preview}${suffix}`)
+    } else {
+      setAttachmentNotice(null)
+    }
+  }, [effectiveAttachments, setEffectiveAttachments])
+
+  const removeAttachment = useCallback((name: string, type: string) => {
+    setEffectiveAttachments(
+      effectiveAttachments.filter((attachment) => !(attachment.name === name && attachment.type === type)),
+    )
+  }, [effectiveAttachments, setEffectiveAttachments])
 
   return (
     <div
@@ -1423,7 +1487,14 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
       }}
     >
         {/* Hidden file input */}
-        <input ref={fileRef} type="file" multiple style={{ display: "none" }} onChange={(e) => { if (e.target.files?.length) console.log("Attached:", Array.from(e.target.files).map((f) => f.name)); e.target.value = "" }} />
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          accept={TEXT_FILE_INPUT_ACCEPT}
+          style={{ display: "none" }}
+          onChange={(e) => { void handleFileChange(e) }}
+        />
 
         {/* Row 1: text input + typewriter placeholder */}
         <div style={{ position: "relative", height: `${INPUT_ROW}px`, minHeight: `${INPUT_ROW}px` }}>
@@ -1432,7 +1503,12 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
             type="text"
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onSend() } }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault()
+                onSend({ textAttachments: effectiveAttachments.length ? effectiveAttachments : undefined })
+              }
+            }}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             disabled={disabled}
@@ -1485,6 +1561,40 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
             </span>
           )}
         </div>
+
+        {(effectiveAttachments.length > 0 || attachmentNotice) && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            {effectiveAttachments.length > 0 && (
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                {effectiveAttachments.map((attachment) => (
+                  <button
+                    key={`${attachment.name}:${attachment.type}`}
+                    type="button"
+                    onClick={() => removeAttachment(attachment.name, attachment.type)}
+                    style={{
+                      border: `1px solid ${COLORS.border}`,
+                      borderRadius: "8px",
+                      background: "transparent",
+                      color: COLORS.textSecondary,
+                      fontFamily: FONTS.sans,
+                      fontSize: "12px",
+                      padding: "4px 8px",
+                      cursor: "pointer",
+                    }}
+                    aria-label={`Remove ${attachment.name}`}
+                  >
+                    {attachment.name} ×
+                  </button>
+                ))}
+              </div>
+            )}
+            {attachmentNotice && (
+              <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+                {attachmentNotice}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Row 2: action buttons — left/right flex:1 centers model selector */}
         <div
@@ -1578,7 +1688,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
             )}
             {/* Send */}
             <button
-              onClick={onSend}
+              onClick={() => onSend({ textAttachments: effectiveAttachments.length ? effectiveAttachments : undefined })}
               onMouseEnter={() => setSendHover(true)}
               onMouseLeave={() => setSendHover(false)}
               disabled={!hasInput || disabled}

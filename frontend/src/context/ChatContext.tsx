@@ -14,6 +14,7 @@ import type {
   ChatAction,
   Conversation,
   Message,
+  UploadedTextAttachment,
   SidebarView,
   InputFeatures,
 } from "@/types/chat"
@@ -169,7 +170,12 @@ interface ChatContextValue {
   upsertConversation: (conversation: Conversation, makeActiveView?: SidebarView) => void
   deleteConversation: (id: string) => void
   renameConversation: (id: string, title: string) => void
-  sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => Promise<void>
+  sendMessage: (
+    conversationId: string,
+    content: string,
+    attachments?: Message["attachments"],
+    textAttachments?: UploadedTextAttachment[],
+  ) => Promise<void>
   setInputValue: (value: string) => void
   setInputFeatures: (features: Partial<InputFeatures>) => void
 }
@@ -230,7 +236,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const sendMessage = useCallback(
-    async (conversationId: string, content: string, attachments?: Message["attachments"]) => {
+    async (
+      conversationId: string,
+      content: string,
+      attachments?: Message["attachments"],
+      textAttachments?: UploadedTextAttachment[],
+    ) => {
       const trimmed = content.trim()
       if (!trimmed || sendingRef.current) return
 
@@ -260,6 +271,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const reply = await requestAssistantReply({
           question: trimmed,
           sessionId: existingConversation?.backendSessionId,
+          attachments: textAttachments,
         })
 
         if (reply.sessionId && reply.sessionId !== existingConversation?.backendSessionId) {

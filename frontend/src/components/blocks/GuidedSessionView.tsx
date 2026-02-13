@@ -2,7 +2,7 @@
 
 import React, { useState, useCallback, useRef, useEffect } from "react"
 import { useChat } from "@/context/ChatContext"
-import type { Conversation } from "@/types/chat"
+import type { Conversation, UploadedTextAttachment } from "@/types/chat"
 import type { Block, Session } from "@/types/block"
 import { FONTS } from "@/lib/constants"
 import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
@@ -236,6 +236,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
   const [step, setStep] = useState<PreBlockStep>("idle")
   const [timeline, setTimeline] = useState<TimelineItem[]>([])
   const [inputValue, setInputValue] = useState("")
+  const [inputAttachments, setInputAttachments] = useState<UploadedTextAttachment[]>([])
 
   /* Collected user inputs for template injection */
   const [userTopic, setUserTopic] = useState("")
@@ -273,7 +274,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
 
 
   const handleSubmit = useCallback(
-    (textOverride?: string) => {
+    (textOverride?: string, attachmentOverride?: UploadedTextAttachment[]) => {
       const text = (textOverride ?? inputValue).trim()
       if (!text) return
 
@@ -314,6 +315,10 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
 
       if (step === "background_context") {
         addUserMsg(text)
+        const attachmentsForRequest = (attachmentOverride ?? inputAttachments).length
+          ? (attachmentOverride ?? inputAttachments)
+          : undefined
+        setInputAttachments([])
         const lines = text.split(/\n/).map((s) => s.trim()).filter(Boolean)
         const bg = lines.length >= 4 ? lines[0] || "" : text
         const ctx = lines.length >= 4 ? lines[1] || "" : text
@@ -333,6 +338,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
             const run = await startBackendSession({
               question: userTopic,
               learnerContext,
+              attachments: attachmentsForRequest,
             })
             const content = run.blockContent?.trim() || buildMainBlockContent(userTopic, bg, ctx, obj, cstr, null, lengthPreset)
             const block: Block = {
@@ -405,7 +411,19 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         return
       }
     },
-    [step, inputValue, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, addUserMsg, addResponse],
+    [
+      step,
+      inputValue,
+      inputAttachments,
+      userTopic,
+      userBackground,
+      userContext,
+      userObjective,
+      userConstraints,
+      lengthPreset,
+      addUserMsg,
+      addResponse,
+    ],
   )
 
   const handleConfirm = useCallback(() => {
@@ -444,13 +462,13 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
     }
   }, [tempBlock, step, userTopic, backendSessionId, dispatch, onSessionComplete])
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback((payload?: { textAttachments?: UploadedTextAttachment[] }) => {
     if (step === "confirm_gate") {
       /* User can type edits; submit goes to edit flow */
-      void handleSubmit()
+      void handleSubmit(undefined, payload?.textAttachments)
       return
     }
-    void handleSubmit()
+    void handleSubmit(undefined, payload?.textAttachments)
   }, [handleSubmit, step])
 
   /* Landing-page handoff: ?q= or session storage bootstrap */
@@ -518,6 +536,8 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
           <BlockChatInputBar
             value={inputValue}
             onChange={setInputValue}
+            attachments={inputAttachments}
+            onAttachmentsChange={setInputAttachments}
             onSend={handleSend}
             disabled={isInputDisabled}
             lengthPreset={lengthPreset}

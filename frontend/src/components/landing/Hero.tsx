@@ -6,6 +6,7 @@ import { LengthBadge } from "@/components/blocks/SessionView"
 import { UniverseBackground } from "./UniverseBackground"
 import { NoiseTexture } from "./NoiseTexture"
 import { stashLandingBootstrapQuestion } from "@/lib/landingBootstrap"
+import { TEXT_FILE_INPUT_ACCEPT } from "@/lib/textAttachments"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -310,11 +311,9 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         ref={fileInputRef}
         type="file"
         multiple
+        accept={TEXT_FILE_INPUT_ACCEPT}
         style={{ display: "none" }}
         onChange={(e) => {
-          /* Placeholder — handle files here */
-          const files = e.target.files
-          if (files?.length) console.log("Attached:", Array.from(files).map((f) => f.name))
           e.target.value = ""
         }}
       />

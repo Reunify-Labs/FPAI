@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useState, useRef, useCallback } from "react"
+import { memo, useState, useRef, useCallback, type ChangeEvent } from "react"
 import { useChat } from "@/context/ChatContext"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
@@ -8,6 +8,8 @@ import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { FONTS, ROW_HEIGHT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { LengthBadge } from "@/components/blocks/SessionView"
+import type { MessageAttachment, UploadedTextAttachment } from "@/types/chat"
+import { parseTextAttachments, TEXT_FILE_INPUT_ACCEPT } from "@/lib/textAttachments"
 
 /* ═══════════════════════════════════════════════════════════
  *  ChatInput — memoized input component with typewriter,
@@ -31,6 +33,8 @@ const ChatInput = memo(function ChatInput() {
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
   const [sendHover, setSendHover] = useState(false)
+  const [pendingAttachments, setPendingAttachments] = useState<UploadedTextAttachment[]>([])
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   /* Typewriter — paused when focused or has input */
@@ -55,9 +59,49 @@ const ChatInput = memo(function ChatInput() {
     [],
   )
 
+  const handleFileInputChange = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
+    const fileList = event.target.files
+    const files = fileList ? Array.from(fileList) : []
+    event.target.value = ""
+    if (!files.length) return
+
+    const { accepted, rejectedNames } = await parseTextAttachments(files)
+    if (accepted.length > 0) {
+      setPendingAttachments((prev) => {
+        const byKey = new Map(prev.map((item) => [`${item.name}:${item.type}`, item]))
+        for (const item of accepted) {
+          byKey.set(`${item.name}:${item.type}`, item)
+        }
+        return Array.from(byKey.values())
+      })
+    }
+
+    if (rejectedNames.length > 0) {
+      const preview = rejectedNames.slice(0, 3).join(", ")
+      const suffix = rejectedNames.length > 3 ? ` +${rejectedNames.length - 3} more` : ""
+      setAttachmentNotice(`Skipped unsupported files: ${preview}${suffix}`)
+    } else {
+      setAttachmentNotice(null)
+    }
+  }, [])
+
+  const removePendingAttachment = useCallback((name: string, type: string) => {
+    setPendingAttachments((prev) => prev.filter((item) => !(item.name === name && item.type === type)))
+  }, [])
+
   const handleSend = useCallback(async () => {
     const content = inputValue.trim()
     if (!content || isSending) return
+
+    const textAttachments = pendingAttachments.length > 0 ? pendingAttachments : undefined
+    const messageAttachments: MessageAttachment[] | undefined =
+      pendingAttachments.length > 0
+        ? pendingAttachments.map((attachment) => ({
+            name: attachment.name,
+            type: attachment.type,
+            url: "",
+          }))
+        : undefined
 
     let conversationId: string
     if (activeView.startsWith("chat-")) {
@@ -67,10 +111,13 @@ const ChatInput = memo(function ChatInput() {
     }
 
     setInputValue("")
-    await sendMessage(conversationId, content)
+    setPendingAttachments([])
+    setAttachmentNotice(null)
+    await sendMessage(conversationId, content, messageAttachments, textAttachments)
   }, [
     inputValue,
     isSending,
+    pendingAttachments,
     activeView,
     addConversation,
     getConversationTitle,
@@ -113,14 +160,10 @@ const ChatInput = memo(function ChatInput() {
         ref={fileInputRef}
         type="file"
         multiple
+        accept={TEXT_FILE_INPUT_ACCEPT}
         style={{ display: "none" }}
         onChange={(e) => {
-          const files = e.target.files
-          if (files?.length) {
-            /* TODO: handle file upload to backend */
-            console.log("Attached:", Array.from(files).map((f) => f.name))
-          }
-          e.target.value = ""
+          void handleFileInputChange(e)
         }}
       />
 
@@ -196,6 +239,40 @@ const ChatInput = memo(function ChatInput() {
           </span>
         )}
       </div>
+
+      {(pendingAttachments.length > 0 || attachmentNotice) && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          {pendingAttachments.length > 0 && (
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+              {pendingAttachments.map((attachment) => (
+                <button
+                  key={`${attachment.name}:${attachment.type}`}
+                  type="button"
+                  onClick={() => removePendingAttachment(attachment.name, attachment.type)}
+                  style={{
+                    border: `1px solid ${COLORS.border}`,
+                    borderRadius: "8px",
+                    background: "transparent",
+                    color: COLORS.textSecondary,
+                    fontFamily: FONTS.sans,
+                    fontSize: "12px",
+                    padding: "4px 8px",
+                    cursor: "pointer",
+                  }}
+                  aria-label={`Remove ${attachment.name}`}
+                >
+                  {attachment.name} ×
+                </button>
+              ))}
+            </div>
+          )}
+          {attachmentNotice && (
+            <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+              {attachmentNotice}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Row 2: Action buttons */}
       <div

@@ -9,6 +9,18 @@ export type MessageRole = "user" | "assistant" | "system"
 /** Status of a streaming message */
 export type StreamStatus = "idle" | "streaming" | "complete" | "error"
 
+export interface MessageAttachment {
+  name: string
+  url: string
+  type: string
+}
+
+export interface UploadedTextAttachment {
+  name: string
+  type: string
+  content: string
+}
+
 /** A single chat message */
 export interface Message {
   id: string
@@ -19,7 +31,7 @@ export interface Message {
   /** For assistant messages: streaming state */
   streamStatus?: StreamStatus
   /** Attached files (name + url) */
-  attachments?: { name: string; url: string; type: string }[]
+  attachments?: MessageAttachment[]
 }
 
 /** A conversation (block) — contains an ordered list of messages */

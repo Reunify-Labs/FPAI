@@ -1,3 +1,5 @@
+import type { UploadedTextAttachment } from "@/types/chat"
+
 const DEFAULT_API_BASE = "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
 const POLL_TIMEOUT_MS = 15 * 60 * 1000
 
@@ -86,12 +88,14 @@ export interface AssistantReply {
 interface RequestAssistantReplyInput {
   question: string
   sessionId?: string
+  attachments?: UploadedTextAttachment[]
   signal?: AbortSignal
 }
 
 interface StartBackendSessionInput {
   question: string
   learnerContext?: string
+  attachments?: UploadedTextAttachment[]
   signal?: AbortSignal
 }
 
@@ -100,6 +104,7 @@ interface ContinueBackendSessionInput {
   question: string
   parentBlockId?: string
   highlightContext?: string
+  attachments?: UploadedTextAttachment[]
   signal?: AbortSignal
 }
 
@@ -217,11 +222,21 @@ async function requestJobResult(
 export async function requestAssistantReply({
   question,
   sessionId,
+  attachments,
   signal,
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
+  const payload: Record<string, unknown> = sessionId ? { session_id: sessionId, question } : { question }
+  if (attachments?.length) {
+    payload.attachments = attachments.map((attachment) => ({
+      name: attachment.name,
+      type: attachment.type,
+      content: attachment.content,
+    }))
+  }
+
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
-    sessionId ? { session_id: sessionId, question } : { question },
+    payload,
     signal,
   )
   return toAssistantReply(result, sessionId)
@@ -230,11 +245,19 @@ export async function requestAssistantReply({
 export async function startBackendSession({
   question,
   learnerContext,
+  attachments,
   signal,
 }: StartBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = { question }
   if (learnerContext?.trim()) {
     payload.user_profile = { other_context: learnerContext.trim() }
+  }
+  if (attachments?.length) {
+    payload.attachments = attachments.map((attachment) => ({
+      name: attachment.name,
+      type: attachment.type,
+      content: attachment.content,
+    }))
   }
 
   const result = await requestJobResult("/chat", payload, signal)
@@ -254,6 +277,7 @@ export async function continueBackendSession({
   question,
   parentBlockId,
   highlightContext,
+  attachments,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = {
@@ -262,6 +286,13 @@ export async function continueBackendSession({
   }
   if (parentBlockId) payload.parent_block_id = parentBlockId
   if (highlightContext) payload.highlight_context = highlightContext
+  if (attachments?.length) {
+    payload.attachments = attachments.map((attachment) => ({
+      name: attachment.name,
+      type: attachment.type,
+      content: attachment.content,
+    }))
+  }
 
   const result = await requestJobResult("/continue", payload, signal)
   if (!result.session_id) {
