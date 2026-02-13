@@ -36,6 +36,84 @@ from tutor_prompts import (
 _lambda_client = None
 _jobs_table = None
 
+_TEXT_ATTACHMENT_EXTENSIONS = {
+    "txt",
+    "md",
+    "markdown",
+    "rst",
+    "json",
+    "jsonl",
+    "yaml",
+    "yml",
+    "toml",
+    "ini",
+    "cfg",
+    "conf",
+    "env",
+    "csv",
+    "tsv",
+    "xml",
+    "html",
+    "htm",
+    "css",
+    "scss",
+    "sass",
+    "less",
+    "js",
+    "jsx",
+    "mjs",
+    "cjs",
+    "ts",
+    "tsx",
+    "py",
+    "python",
+    "c",
+    "cc",
+    "cpp",
+    "cxx",
+    "h",
+    "hpp",
+    "java",
+    "kt",
+    "kts",
+    "go",
+    "rs",
+    "php",
+    "rb",
+    "swift",
+    "scala",
+    "r",
+    "sql",
+    "sh",
+    "bash",
+    "zsh",
+    "ps1",
+    "bat",
+    "lua",
+    "pl",
+    "ipynb",
+    "log",
+}
+
+_TEXT_ATTACHMENT_MIME_TYPES = {
+    "application/json",
+    "application/ld+json",
+    "application/xml",
+    "application/javascript",
+    "application/x-javascript",
+    "application/sql",
+    "application/x-sh",
+    "application/x-httpd-php",
+    "application/x-yaml",
+    "application/yaml",
+    "application/toml",
+    "application/csv",
+}
+
+_MAX_ATTACHMENTS_PER_REQUEST = 8
+_MAX_ATTACHMENT_CHARS = 12000
+_MAX_TOTAL_ATTACHMENT_CHARS = 50000
+
 def get_lambda_client():
     global _lambda_client
     if _lambda_client is None:
@@ -53,6 +131,76 @@ def get_jobs_table():
             except Exception as e:
                 print(f"Warning: Failed to initialize DynamoDB table: {e}")
     return _jobs_table
+
+
+def _is_text_attachment(name, mime):
+    normalized_name = str(name or "").strip().lower()
+    normalized_mime = str(mime or "").strip().lower()
+
+    if "." in normalized_name:
+        extension = normalized_name.rsplit(".", 1)[-1]
+        if extension in _TEXT_ATTACHMENT_EXTENSIONS:
+            return True
+
+    if normalized_mime.startswith("text/"):
+        return True
+
+    return normalized_mime in _TEXT_ATTACHMENT_MIME_TYPES
+
+
+def _normalize_text_attachments(raw_attachments):
+    if not isinstance(raw_attachments, list):
+        return []
+
+    normalized = []
+    total_chars = 0
+    for item in raw_attachments[:_MAX_ATTACHMENTS_PER_REQUEST]:
+        if not isinstance(item, dict):
+            continue
+
+        name = str(item.get("name") or "").strip()
+        mime = str(item.get("type") or "").strip()
+        content = item.get("content")
+
+        if not name or not isinstance(content, str):
+            continue
+        if not _is_text_attachment(name, mime):
+            continue
+
+        cleaned = content.strip("\ufeff")
+        if not cleaned.strip():
+            continue
+
+        remaining = _MAX_TOTAL_ATTACHMENT_CHARS - total_chars
+        if remaining <= 0:
+            break
+
+        trimmed = cleaned[:min(_MAX_ATTACHMENT_CHARS, remaining)]
+        normalized.append({
+            "name": name,
+            "type": mime or "text/plain",
+            "content": trimmed,
+        })
+        total_chars += len(trimmed)
+
+    return normalized
+
+
+def _merge_question_with_attachments(question, attachments):
+    if not attachments:
+        return question
+
+    chunks = []
+    for attachment in attachments:
+        chunks.append(
+            f"[Attachment: {attachment['name']}]\n{attachment['content']}"
+        )
+
+    return (
+        f"{question}\n\n"
+        "The user attached text files. Use them as additional context:\n\n"
+        + "\n\n".join(chunks)
+    )
 
 
 def create_response(status_code, body, cors=True):
@@ -115,6 +263,7 @@ def handle_chat(event):
     question = body.get("question")
     if not question:
         return create_response(400, {"error": "Missing 'question' field"})
+    attachments = _normalize_text_attachments(body.get("attachments"))
     
     system_prompt = body.get("system_prompt")
     model = body.get("model") or os.getenv(
@@ -151,6 +300,8 @@ def handle_chat(event):
     if topic_name:
         calibration_prompt = get_topic_calibration_prompt(topic_name)
         question = f"{calibration_prompt}\n\nUser's initial question: {question}"
+
+    question_with_attachments = _merge_question_with_attachments(question, attachments)
     
     # Create session with user profile
     session = session_store.create(
@@ -163,7 +314,7 @@ def handle_chat(event):
     # Start async job
     job_id = create_async_job(
         session_id=session.id,
-        user_message=question,
+        user_message=question_with_attachments,
         model=model,
         action="chat",
         files=files
@@ -226,6 +377,7 @@ def handle_continue(event):
     question = body.get("question")
     if not question:
         return create_response(400, {"error": "Missing 'question' field"})
+    attachments = _normalize_text_attachments(body.get("attachments"))
     
     model = body.get("model") or os.getenv(
         "OPENAI_MODEL", "gpt-5.2"
@@ -256,6 +408,8 @@ def handle_continue(event):
     if topic_name:
         calibration_prompt = get_topic_calibration_prompt(topic_name)
         question = f"{calibration_prompt}\n\nUser's question: {question}"
+
+    question_with_attachments = _merge_question_with_attachments(question, attachments)
     
     files = body.get("files")  # Optional: [{name, type, content: base64}]
     highlight_context = body.get("highlight_context")  # Text user highlighted for subblock
@@ -263,7 +417,7 @@ def handle_continue(event):
     # Start async job
     job_id = create_async_job(
         session_id=session.id,
-        user_message=question,
+        user_message=question_with_attachments,
         model=model,
         action="continue",
         parent_block_id=parent_block_id,
@@ -497,15 +651,13 @@ def process_async_job(event):
     # Enhance user_message with file content when files are attached
     if files and isinstance(files, list):
         parts = [user_message]
-        text_extensions = {"txt", "md", "csv", "py", "js", "html", "css", "java", "c", "cpp", "cs", "sh", "php", "rb", "ts", "tex", "rtf"}
         for f in files:
             if not isinstance(f, dict):
                 continue
             name = f.get("name") or "file"
             ftype = (f.get("type") or "").lower()
             content_b64 = f.get("content")
-            ext = name.split(".")[-1].lower() if "." in name else ""
-            if content_b64 and ext in text_extensions:
+            if content_b64 and _is_text_attachment(name, ftype):
                 try:
                     decoded = base64.b64decode(content_b64).decode("utf-8", errors="replace")
                     parts.append(f"\n\n[Attached file: {name}]\n{decoded[:15000]}{'...' if len(decoded) > 15000 else ''}")

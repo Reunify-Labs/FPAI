@@ -218,6 +218,55 @@ def test_create_response_no_cors():
     
     assert response["statusCode"] == 200
     assert "Access-Control-Allow-Origin" not in response["headers"]
+
+
+def test_normalize_text_attachments_filters_non_text():
+    """Only text-like attachments should be accepted."""
+    raw = [
+        {"name": "notes.md", "type": "text/markdown", "content": "# heading"},
+        {"name": "script.python", "type": "", "content": "print('hello')"},
+        {"name": "image.png", "type": "image/png", "content": "binary"},
+        {"name": "empty.txt", "type": "text/plain", "content": "   "},
+    ]
+
+    normalized = lambda_handler._normalize_text_attachments(raw)
+
+    assert len(normalized) == 2
+    assert normalized[0]["name"] == "notes.md"
+    assert normalized[1]["name"] == "script.python"
+    assert all(item["name"] != "image.png" for item in normalized)
+
+
+def test_chat_attachments_added_to_async_job_message():
+    """Accepted text attachments should be merged into async user_message."""
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps({
+            "question": "Summarize these notes.",
+            "attachments": [
+                {"name": "notes.md", "type": "text/markdown", "content": "Key point A"},
+                {"name": "photo.png", "type": "image/png", "content": "not text"},
+            ],
+        }),
+    }
+
+    with patch("lambda_handler.session_store"), patch("lambda_handler.create_async_job") as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        lambda_handler.session_store.create.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    merged_message = mock_create_async_job.call_args.kwargs["user_message"]
+    assert "Summarize these notes." in merged_message
+    assert "[Attachment: notes.md]" in merged_message
+    assert "Key point A" in merged_message
+    assert "photo.png" not in merged_message
+
+
 def test_chat_async_success():
     """Test successful async chat start."""
     event = {
