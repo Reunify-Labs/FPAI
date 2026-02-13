@@ -305,18 +305,18 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       text,
       rect: new DOMRect(
         rect.left - scrollRect.left + scrollEl.scrollLeft,
-        rect.top - scrollRect.top + scrollEl.scrollTop - 36,
+        rect.top - scrollRect.top + scrollEl.scrollTop,
         rect.width,
         rect.height,
       ),
     })
   }, [])
 
-  /* Focus dive-deeper input when popup appears */
+  /* Focus dive-deeper input when popup appears — delay to keep selection visible briefly */
   useEffect(() => {
     if (selectionPopup) {
       setDiveDeeperInput("")
-      setTimeout(() => diveDeeperInputRef.current?.focus(), 50)
+      setTimeout(() => diveDeeperInputRef.current?.focus(), 400)
     }
   }, [selectionPopup])
 
@@ -639,6 +639,23 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
         {/* Scrollable body — renders ALL thread siblings in a scrollable view */}
         <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
+          {/* ── Highlight overlay (keeps selection visible after focus moves to popup) ── */}
+          {selectionPopup && (
+            <div
+              aria-hidden
+              style={{
+                position: "absolute",
+                left: `${selectionPopup.rect.left}px`,
+                top: `${selectionPopup.rect.top}px`,
+                width: `${Math.max(selectionPopup.rect.width, 2)}px`,
+                height: `${Math.max(selectionPopup.rect.height, 2)}px`,
+                background: "rgba(196,117,0,0.25)",
+                borderRadius: "2px",
+                pointerEvents: "none",
+                zIndex: 1,
+              }}
+            />
+          )}
           {/* ── Highlight-to-create-subblock popup ── */}
           {selectionPopup && (
             <div
@@ -648,7 +665,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                 position: "absolute",
                 left: `${selectionPopup.rect.left}px`,
                 top: `${selectionPopup.rect.top}px`,
-                zIndex: 50,
+                zIndex: 5,
                 transform: "translateY(-100%)",
                 marginTop: "-8px",
                 width: "320px",
@@ -1025,18 +1042,19 @@ function TopBar({ title, session, isMainBlockActive, onPrintPdf, onRename, onDel
       setShareOpen(false)
       return
     }
-    const url = encodeURIComponent(getShareUrl())
+    const shareUrl = getShareUrl()
+    const url = encodeURIComponent(shareUrl)
     const text = encodeURIComponent(`Check out "${title}" on First Principle AI`)
     const links: Record<string, string> = {
       email: `mailto:?subject=${text}&body=${url}`,
       imessage: `sms:?body=${text}%20${url}`,
-      twitter: `https://twitter.com/intent/tweet?text=${text}&url=${url}`,
+      twitter: `https://twitter.com/intent/tweet?url=${url}&text=${text}`,
       whatsapp: `https://wa.me/?text=${text}%20${url}`,
       linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${url}`,
-      reddit: `https://www.reddit.com/submit?url=${url}&title=${text}`,
+      reddit: `https://www.reddit.com/submit?url=${url}`,
     }
     const link = links[id]
-    if (link) window.open(link, "_blank")
+    if (link) window.open(link, "_blank", "noopener,noreferrer")
     setShareOpen(false)
   }
 

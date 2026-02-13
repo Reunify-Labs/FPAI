@@ -13,12 +13,50 @@ type ContentSegment =
   | { type: "text"; content: string }
   | { type: "child"; child: Block; displayText?: string }
 
-function findHighlightIndex(content: string, ctx: string): number {
+/** Strip markdown for matching — user selects from rendered plain text */
+function stripMarkdownForMatch(content: string): { plain: string; plainToContent: number[] } {
+  const plainToContent: number[] = []
+  let plain = ""
+  let i = 0
+  while (i < content.length) {
+    const m1 = content.slice(i).match(/^\*\*([^*]+)\*\*/)
+    const m2 = content.slice(i).match(/^\*([^*]+)\*/)
+    const m3 = content.slice(i).match(/^_([^_]+)_/)
+    if (m1) {
+      for (let j = 0; j < m1[1].length; j++) plainToContent.push(i + 2 + j)
+      plain += m1[1]
+      i += m1[0].length
+    } else if (m2) {
+      for (let j = 0; j < m2[1].length; j++) plainToContent.push(i + 1 + j)
+      plain += m2[1]
+      i += m2[0].length
+    } else if (m3) {
+      for (let j = 0; j < m3[1].length; j++) plainToContent.push(i + 1 + j)
+      plain += m3[1]
+      i += m3[0].length
+    } else {
+      plain += content[i]
+      plainToContent.push(i)
+      i++
+    }
+  }
+  return { plain, plainToContent }
+}
+
+function findHighlightInContent(content: string, ctx: string): { start: number; end: number } | null {
   const exact = content.indexOf(ctx)
-  if (exact >= 0) return exact
+  if (exact >= 0) return { start: exact, end: exact + ctx.length }
   const lower = content.toLowerCase()
   const ctxLower = ctx.toLowerCase()
-  return lower.indexOf(ctxLower)
+  const idx = lower.indexOf(ctxLower)
+  if (idx >= 0) return { start: idx, end: idx + ctx.length }
+  const { plain, plainToContent } = stripMarkdownForMatch(content)
+  const plainIdx = plain.toLowerCase().indexOf(ctxLower)
+  if (plainIdx < 0) return null
+  const start = plainToContent[plainIdx]
+  const endIdx = plainIdx + ctx.length - 1
+  const end = endIdx < plainToContent.length ? plainToContent[endIdx] + 1 : content.length
+  return { start, end }
 }
 
 /** Find non-overlapping child highlight spans in content, sorted by position. Longer matches win. */
@@ -29,12 +67,14 @@ function splitContentByChildLinks(content: string, children: Block[]): ContentSe
   const matches: { start: number; end: number; child: Block }[] = []
   for (const child of withCtx) {
     const ctx = child.highlightContext!
-    let idx = findHighlightIndex(content, ctx)
-    while (idx >= 0) {
-      const end = idx + ctx.length
-      matches.push({ start: idx, end, child })
-      idx = findHighlightIndex(content.slice(end), ctx)
-      if (idx >= 0) idx = end + idx
+    let pos = 0
+    while (pos < content.length) {
+      const found = findHighlightInContent(content.slice(pos), ctx)
+      if (!found) break
+      const start = pos + found.start
+      const end = pos + found.end
+      matches.push({ start, end, child })
+      pos = end
     }
   }
   if (matches.length === 0) return [{ type: "text", content }]
@@ -154,14 +194,16 @@ function ChildLinkSpan({ text, onClick, COLORS }: { text: string; onClick: () =>
         fontSize: "inherit",
         fontWeight: 600,
         color: COLORS.accent,
-        background: COLORS.accentDim,
+        background: "rgba(196,117,0,0.25)",
         border: "none",
-        borderRadius: "4px",
-        padding: "2px 6px",
+        borderRadius: "3px",
+        padding: "1px 4px",
         cursor: "pointer",
         display: "inline",
         margin: 0,
         lineHeight: "inherit",
+        textDecoration: "underline",
+        textUnderlineOffset: "2px",
       }}
       title="Dive deeper →"
     >
