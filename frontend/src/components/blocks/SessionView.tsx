@@ -12,6 +12,10 @@ import { continueBackendSession, fetchBackendSession, startBackendSession } from
 import { toUiSession } from "@/lib/blockSession"
 import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNavigation"
 import { Markdownish } from "@/components/ui/RichText"
+import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
+import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
+import { filesToAttached } from "@/lib/attachFiles"
+import type { AttachedFile } from "@/types/file"
 import { BlockContentRenderer } from "./BlockContentRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
@@ -219,7 +223,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   })
 
   /* ── Highlight-to-create-subblock popup state (GPT-style: input + send) ── */
-  const [selectionPopup, setSelectionPopup] = useState<{ text: string; rect: DOMRect } | null>(null)
+  const [selectionPopup, setSelectionPopup] = useState<{ text: string; rects: DOMRect[] } | null>(null)
   const [diveDeeperInput, setDiveDeeperInput] = useState("")
   const diveDeeperInputRef = useRef<HTMLInputElement>(null)
 
@@ -419,19 +423,33 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const text = sel.toString().trim()
     if (!text || text.length < 3) return
     const range = sel.getRangeAt(0)
-    const rect = range.getBoundingClientRect()
+    const clientRects = range.getClientRects()
     const scrollEl = scrollRef.current
     const scrollRect = scrollEl?.getBoundingClientRect()
     if (!scrollRect || !scrollEl) return
-    setSelectionPopup({
-      text,
-      rect: new DOMRect(
+    /* Use getClientRects() for accurate multi-line partial selection (one rect per line) */
+    const rects: DOMRect[] = []
+    for (let i = 0; i < clientRects.length; i++) {
+      const r = clientRects[i]
+      if (r.width > 0 || r.height > 0) {
+        rects.push(new DOMRect(
+          r.left - scrollRect.left + scrollEl.scrollLeft,
+          r.top - scrollRect.top + scrollEl.scrollTop,
+          r.width,
+          r.height,
+        ))
+      }
+    }
+    if (rects.length === 0) {
+      const rect = range.getBoundingClientRect()
+      rects.push(new DOMRect(
         rect.left - scrollRect.left + scrollEl.scrollLeft,
         rect.top - scrollRect.top + scrollEl.scrollTop,
         rect.width,
         rect.height,
-      ),
-    })
+      ))
+    }
+    setSelectionPopup({ text, rects })
   }, [])
 
   /* Focus dive-deeper input when popup appears — delay to keep selection visible briefly */
@@ -540,9 +558,10 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
    *  For sub-block creation, use the highlight popup or "+ Sub Block" button instead.
    * ════════════════════════════════════════════════════════════ */
 
-  const handleSendMessage = useCallback(async () => {
-    if (!chatInput.trim() || !activeBlock || isSendingMessage) return
-    const text = chatInput.trim()
+  const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = []) => {
+    const trimmed = text.trim()
+    if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return
+    const messageText = trimmed || "See attached files."
     setChatInput("")
     setBackendError(null)
     setIsSendingMessage(true)
@@ -554,8 +573,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         const parentBlockId = activeBlock.depth === 0 ? undefined : activeBlock.id
         const run = await continueBackendSession({
           sessionId: backendId,
-          question: text,
+          question: messageText,
           parentBlockId,
+          files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
         await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
@@ -587,12 +607,13 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           parentId: current.id,
           threadId: `thread-${nextId("t")}`,
           status: "learning",
-          originQuestion: text,
-          thinking: `Building on "${current.title}" — exploring "${text}" at depth ${newDepth}.`,
+        originQuestion: messageText,
+        originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
+        thinking: `Building on "${current.title}" — exploring "${messageText}" at depth ${newDepth}.`,
         model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
         isEditable: true,
-        summary: `Focused exploration of "${text}" from "${current.title}".`,
-        content: buildSubBlockContent(text, current.title, newDepth, inputLength),
+        summary: `Focused exploration of "${messageText}" from "${current.title}".`,
+        content: buildSubBlockContent(messageText, current.title, newDepth, inputLength),
           media: [],
           messages: [],
         }
@@ -607,13 +628,13 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       const baseTitle = firstInThread?.title ?? current.title
       const threadIdx = threadSiblings.length
 
-      const questionTitle = text.length > 60 ? text.slice(0, 57) + "…" : text
+      const questionTitle = messageText.length > 60 ? messageText.slice(0, 57) + "…" : messageText
       const blockTitle = threadIdx === 0
         ? questionTitle
         : `${baseTitle.replace(/\.\d+$/, "")}.${threadIdx}`
 
-      const thinkingText = `The user asked: "${text}". Building on the knowledge from "${current.title}", I'll generate a structured response that addresses this question from first principles.`
-      const contentText = buildSubBlockContent(text, current.title, 0, inputLength)
+      const thinkingText = `The user asked: "${messageText}". Building on the knowledge from "${current.title}", I'll generate a structured response that addresses this question from first principles.`
+      const contentText = buildSubBlockContent(messageText, current.title, 0, inputLength)
 
       const newBlock: Block = {
         id: nextId("block"),
@@ -622,11 +643,12 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         parentId: null,
         threadId: current.threadId,
         status: "learning",
-        originQuestion: text,
+        originQuestion: messageText,
+        originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
         thinking: thinkingText,
         model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
         isEditable: true,
-        summary: `Responding to: "${text.length > 80 ? text.slice(0, 77) + "…" : text}"`,
+        summary: `Responding to: "${messageText.length > 80 ? messageText.slice(0, 77) + "…" : messageText}"`,
         content: contentText,
         media: [],
         messages: [],
@@ -755,32 +777,33 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
         {/* Scrollable body — renders ALL thread siblings in a scrollable view */}
         <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
-          {/* ── Highlight overlay (keeps selection visible after focus moves to popup) ── */}
-          {selectionPopup && (
+          {/* ── Highlight overlay (one rect per line for accurate partial-line selection) ── */}
+          {selectionPopup && selectionPopup.rects.map((rect, i) => (
             <div
+              key={i}
               aria-hidden
               style={{
                 position: "absolute",
-                left: `${selectionPopup.rect.left}px`,
-                top: `${selectionPopup.rect.top}px`,
-                width: `${Math.max(selectionPopup.rect.width, 2)}px`,
-                height: `${Math.max(selectionPopup.rect.height, 2)}px`,
+                left: `${rect.left}px`,
+                top: `${rect.top}px`,
+                width: `${Math.max(rect.width, 2)}px`,
+                height: `${Math.max(rect.height, 2)}px`,
                 background: "rgba(196,117,0,0.25)",
                 borderRadius: "2px",
                 pointerEvents: "none",
                 zIndex: 1,
               }}
             />
-          )}
+          ))}
           {/* ── Highlight-to-create-subblock popup ── */}
-          {selectionPopup && (
+          {selectionPopup && selectionPopup.rects[0] && (
             <div
               data-dive-deeper-popup
               onMouseDown={(e) => e.stopPropagation()}
               style={{
                 position: "absolute",
-                left: `${selectionPopup.rect.left}px`,
-                top: `${selectionPopup.rect.top}px`,
+                left: `${selectionPopup.rects[0].left}px`,
+                top: `${selectionPopup.rects[0].top}px`,
                 zIndex: 5,
                 transform: "translateY(-100%)",
                 marginTop: "-8px",
@@ -826,10 +849,20 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     border: "none", borderRadius: "8px",
                     padding: "8px 16px", cursor: isMutating ? "default" : "pointer",
                     whiteSpace: "nowrap",
-                    opacity: isMutating ? 0.6 : 1,
+                    opacity: 1,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "6px",
                   }}
                 >
-                  {isMutating ? "…" : "Dive deeper"}
+                  {isMutating ? (
+                    <>
+                      <span style={{ width: "12px", height: "12px", border: "2px solid rgba(0,0,0,0.3)", borderTopColor: "#000", borderRadius: "50%", animation: "spin 0.8s linear infinite" }} />
+                      Creating subblock…
+                    </>
+                  ) : (
+                    "Dive deeper"
+                  )}
                 </button>
               </div>
             </div>
@@ -841,6 +874,41 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
               <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
                 Backend error: {backendError}
               </p>
+            </div>
+          )}
+
+          {/* ── Pre-block conversation (from GuidedSessionView before confirm) ── */}
+          {session.preBlockConversation && session.preBlockConversation.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginBottom: "32px" }}>
+              {session.preBlockConversation.map((msg, i) =>
+                msg.role === "user" ? (
+                  <div key={i} style={{ display: "flex", justifyContent: "flex-end" }}>
+                    <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 4px 18px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
+                          {msg.attachments.map((a, j) => (
+                            <FileAttachmentCard key={j} file={{ id: `pre-${i}-${j}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }} COLORS={COLORS} removable={false} />
+                          ))}
+                        </div>
+                      )}
+                      <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word", textAlign: "right", width: "100%" }}>
+                        {msg.text}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div key={i} style={{ display: "flex", gap: "12px" }}>
+                    <div style={{ width: "32px", height: "32px", borderRadius: "50%", background: COLORS.accentDim, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: "2px" }}>
+                      <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={16} height={16} style={{ opacity: 0.7 }} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                        <Markdownish content={msg.text} variant="view" />
+                      </p>
+                    </div>
+                  </div>
+                ),
+              )}
             </div>
           )}
 
@@ -864,15 +932,19 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                   onMouseEnter={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.85" }}
                   onMouseLeave={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.65" }}
                 >
-                {/* ── 0. From source (when created from highlight) ── */}
+                {/* ── 0. From source (when created from highlight) — matches ChildLinkSpan ── */}
                 {block.highlightContext && block.sourceBlockId && (
                   <div style={{ marginBottom: "12px" }}>
                     <button
                       onClick={() => navigate(block.sourceBlockId!)}
                       style={{
-                        fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.accent,
-                        background: "none", border: "none", cursor: "pointer",
-                        padding: "4px 0", textDecoration: "underline",
+                        fontFamily: FONTS.sans, fontSize: "inherit", fontWeight: 600,
+                        color: COLORS.accent,
+                        background: "rgba(196,117,0,0.25)",
+                        border: "none", borderRadius: "3px",
+                        padding: "2px 6px", cursor: "pointer",
+                        textDecoration: "underline",
+                        textUnderlineOffset: "2px",
                       }}
                       title="Jump to source block"
                     >
@@ -881,23 +953,37 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                   </div>
                 )}
 
-                {/* ── 1. Originating user input (right-aligned bubble): highlight + question ── */}
-                {(block.originQuestion || block.highlightContext) && (
-                  <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "16px" }}>
+                {/* ── 1. Originating user input (right-aligned bubble): file on top, then highlight + question (image 2 style) ── */}
+                {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "8px" }}>
                     <div style={{
                       maxWidth: "80%",
                       background: COLORS.hover,
                       borderRadius: "18px 18px 4px 18px",
                       padding: "10px 16px",
                       border: `1px solid ${COLORS.border}`,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "10px",
+                      alignItems: "flex-end",
                     }}>
+                      {/* File attachments on top */}
+                      {block.originAttachments && block.originAttachments.length > 0 && (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
+                          {block.originAttachments.map((f) => (
+                            <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
+                          ))}
+                        </div>
+                      )}
                       {block.highlightContext && (
-                        <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, margin: 0, lineHeight: 1.4, fontStyle: "italic" }}>
-                          Highlighted: &ldquo;{block.highlightContext.length > 80 ? block.highlightContext.slice(0, 80) + "…" : block.highlightContext}&rdquo;
+                        <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.accent, margin: 0, lineHeight: 1.4, width: "100%" }}>
+                          <span style={{ fontWeight: 600, background: "rgba(196,117,0,0.25)", padding: "1px 4px", borderRadius: "3px" }}>
+                            Highlighted: &ldquo;{block.highlightContext.length > 80 ? block.highlightContext.slice(0, 80) + "…" : block.highlightContext}&rdquo;
+                          </span>
                         </p>
                       )}
                       {block.originQuestion && (
-                        <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: block.highlightContext ? "6px 0 0" : 0, lineHeight: 1.6 }}>
+                        <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%" }}>
                           {block.originQuestion}
                         </p>
                       )}
@@ -1006,7 +1092,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           <BlockChatInputBar
             value={chatInput}
             onChange={setChatInput}
-            onSend={() => { void handleSendMessage() }}
+            onSend={(text, files) => { void handleSendMessage(text, files) }}
             disabled={isSendingMessage || isMutating}
             placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Dive deeper… (type + Enter)"}
             model={inputModel}
@@ -1473,7 +1559,8 @@ const LENGTH_OPTIONS = [
 interface BlockChatInputBarProps {
   value: string
   onChange: (v: string) => void
-  onSend: () => void
+  /** Called with text and attachments when user sends */
+  onSend: (text: string, files: AttachedFile[]) => void
   disabled?: boolean
   placeholder?: string
   model?: "polaris" | "gpt" | "grok"
@@ -1494,6 +1581,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
   const [webSearch, setWebSearch] = useState(false)
+  const [attachments, setAttachments] = useState<AttachedFile[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -1507,8 +1595,30 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   )
   const mic = useSpeechRecognition(onTranscript)
 
-  const hasInput = value.length > 0
+  const hasInput = value.length > 0 || attachments.length > 0
   const lit = hasInput && sendHover
+
+  const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files?.length) return
+    const supported = Array.from(files).filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
+    if (supported.length === 0) return
+    const attached = await filesToAttached(supported)
+    setAttachments((prev) => [...prev, ...attached])
+    e.target.value = ""
+  }, [])
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id))
+  }, [])
+
+  const doSend = useCallback(() => {
+    const text = value.trim()
+    if (!text && attachments.length === 0) return
+    onSend(text || " ", attachments)
+    onChange("")
+    setAttachments([])
+  }, [value, attachments, onSend, onChange])
 
   const bg = isDark ? "#0A0A0A" : COLORS.modalBg
   const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
@@ -1548,7 +1658,29 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
       }}
     >
         {/* Hidden file input */}
-        <input ref={fileRef} type="file" multiple style={{ display: "none" }} onChange={(e) => { if (e.target.files?.length) console.log("Attached:", Array.from(e.target.files).map((f) => f.name)); e.target.value = "" }} />
+        <input ref={fileRef} type="file" multiple accept={FILE_INPUT_ACCEPT} style={{ display: "none" }} onChange={handleFileChange} />
+
+        {/* Attachments row — top-left, horizontal scroll when overflow (like image 1) */}
+        {attachments.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "row",
+              gap: "8px",
+              overflowX: "auto",
+              overflowY: "hidden",
+              maxWidth: "100%",
+              paddingBottom: "4px",
+              marginBottom: "4px",
+            }}
+          >
+            {attachments.map((f) => (
+              <div key={f.id} style={{ flexShrink: 0 }}>
+                <FileAttachmentCard file={f} COLORS={COLORS} onRemove={() => removeAttachment(f.id)} removable />
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Row 1: text input + typewriter placeholder */}
         <div style={{ position: "relative", height: `${INPUT_ROW}px`, minHeight: `${INPUT_ROW}px` }}>
@@ -1557,7 +1689,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
             type="text"
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onSend() } }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend() } }}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             disabled={disabled}
@@ -1703,7 +1835,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
             )}
             {/* Send */}
             <button
-              onClick={onSend}
+              onClick={doSend}
               onMouseEnter={() => setSendHover(true)}
               onMouseLeave={() => setSendHover(false)}
               disabled={!hasInput || disabled}
@@ -1728,7 +1860,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
               }}
               aria-label="Send message"
             >
-              <img src={isDark ? (lit ? "/assets/send_white.svg" : "/assets/send_black.svg") : "/assets/send_white.svg"} alt="" width={12} height={16} style={{ display: "block", transition: "opacity 0.2s" }} />
+              <img src={isDark ? (lit ? "/assets/send_white.svg" : "/assets/send_black.svg") : (lit ? "/assets/send_black.svg" : "/assets/send_white.svg")} alt="" width={12} height={16} style={{ display: "block", transition: "opacity 0.2s" }} />
             </button>
           </div>
         </div>

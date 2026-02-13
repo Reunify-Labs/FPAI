@@ -52,11 +52,26 @@ function findHighlightInContent(content: string, ctx: string): { start: number; 
   const idx = lower.indexOf(ctxLower)
   if (idx >= 0) return { start: idx, end: idx + ctx.length }
   const { plain, plainToContent } = stripMarkdownForMatch(content)
-  const plainIdx = plain.toLowerCase().indexOf(ctxLower)
+  const plainLower = plain.toLowerCase()
+  let plainIdx = plainLower.indexOf(ctxLower)
+  if (plainIdx < 0) {
+    /* Try flexible whitespace: "about X" matches "about  \n  X" */
+    const escaped = ctx.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")
+    const re = new RegExp(escaped, "i")
+    const m = plain.match(re)
+    if (m && m.index != null) {
+      plainIdx = m.index
+      const matchEnd = plainIdx + m[0].length
+      const start = plainToContent[plainIdx] ?? 0
+      const endIdx = Math.min(matchEnd - 1, plainToContent.length - 1)
+      const end = endIdx >= 0 ? (plainToContent[endIdx] ?? 0) + 1 : content.length
+      return { start, end }
+    }
+  }
   if (plainIdx < 0) return null
-  const start = plainToContent[plainIdx]
-  const endIdx = plainIdx + ctx.length - 1
-  const end = endIdx < plainToContent.length ? plainToContent[endIdx] + 1 : content.length
+  const start = plainToContent[plainIdx] ?? 0
+  const endIdx = Math.min(plainIdx + ctx.length - 1, plainToContent.length - 1)
+  const end = endIdx >= 0 ? (plainToContent[endIdx] ?? 0) + 1 : content.length
   return { start, end }
 }
 

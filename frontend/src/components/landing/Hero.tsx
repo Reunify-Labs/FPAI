@@ -5,6 +5,11 @@ import { useRouter } from "next/navigation"
 import { LengthBadge } from "@/components/blocks/SessionView"
 import { UniverseBackground } from "./UniverseBackground"
 import { NoiseTexture } from "./NoiseTexture"
+import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
+import { DARK_COLORS } from "@/context/ThemeContext"
+import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
+import { filesToAttached } from "@/lib/attachFiles"
+import type { AttachedFile } from "@/types/file"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -151,7 +156,7 @@ function HeroModelBadge() {
   )
 }
 
-function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActiveChange: (v: boolean) => void; onSubmit: (text: string) => void }) {
+function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActiveChange: (v: boolean) => void; onSubmit: (text: string, files?: AttachedFile[]) => void }) {
   const [inputValue, setInputValue] = useState("")
   const [typedText, setTypedText] = useState("")
   const [attachHover, setAttachHover] = useState(false)
@@ -163,6 +168,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
   const [webSearchOn, setWebSearchOn] = useState(false)
   const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
   const [sendHover, setSendHover] = useState(false)
+  const [attachments, setAttachments] = useState<AttachedFile[]>([])
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const idxRef = useRef(0)
@@ -277,9 +283,25 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
   /* ——— Send → call parent onSubmit (stash + navigate to /app) ——— */
   const handleSend = useCallback(() => {
     const text = inputValue.trim()
-    if (!text) return
-    onSubmit(text)
-  }, [inputValue, onSubmit])
+    if (!text && attachments.length === 0) return
+    const messageText = text || "See attached files."
+    onSubmit(messageText, attachments.length > 0 ? attachments : undefined)
+    setAttachments([])
+  }, [inputValue, attachments, onSubmit])
+
+  const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files?.length) return
+    const supported = Array.from(files).filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
+    if (supported.length === 0) return
+    const attached = await filesToAttached(supported)
+    setAttachments((prev) => [...prev, ...attached])
+    e.target.value = ""
+  }, [])
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id))
+  }, [])
 
   const iconColor = "rgba(255,255,255,0.5)"
   const iconColorActive = "#FFFFFF"
@@ -309,14 +331,21 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         ref={fileInputRef}
         type="file"
         multiple
+        accept={FILE_INPUT_ACCEPT}
         style={{ display: "none" }}
-        onChange={(e) => {
-          /* Placeholder — handle files here */
-          const files = e.target.files
-          if (files?.length) console.log("Attached:", Array.from(files).map((f) => f.name))
-          e.target.value = ""
-        }}
+        onChange={handleFileChange}
       />
+
+      {/* Attachments row — top-left, horizontal scroll when overflow */}
+      {attachments.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "row", gap: "8px", overflowX: "auto", overflowY: "hidden", maxWidth: "100%", paddingBottom: "4px", marginBottom: "4px" }}>
+          {attachments.map((f) => (
+            <div key={f.id} style={{ flexShrink: 0 }}>
+              <FileAttachmentCard file={f} COLORS={DARK_COLORS} onRemove={() => removeAttachment(f.id)} removable />
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Row 1: Input area — textarea + typewriter placeholder */}
       <div style={{ position: "relative", height: `${ROW_H}px`, minHeight: `${ROW_H}px` }}>
@@ -499,7 +528,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
           </button>
           {/* Send button — dimmed when empty, lights up when input has text */}
           {(() => {
-            const hasInput = inputValue.length > 0
+            const hasInput = inputValue.length > 0 || attachments.length > 0
             const lit = hasInput && sendHover
             return (
               <button
@@ -531,7 +560,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
               >
                 {/* Polygon arrow from assets — black default, white on hover */}
                 <img
-                  src={lit ? "/assets/send_white.svg.svg" : "/assets/send_black.svg"}
+                  src={lit ? "/assets/send_white.svg" : "/assets/send_black.svg"}
                   alt="Send"
                   width={14}
                   height={19}
@@ -553,13 +582,27 @@ export function Hero() {
   const router = useRouter()
   /* ——— Chat active state (hover OR typing OR textarea focused) ——— */
   const [chatActive, setChatActive] = useState(false)
-  const handleHeroSubmit = useCallback((text: string) => {
+  const handleHeroSubmit = useCallback((text: string, files?: AttachedFile[]) => {
     const question = text.trim()
-    if (!question) return
+    if (!question && !files?.length) return
+
+    const messageText = question || "See attached files."
+    setChatActive(false)
+
+    /* Stash files in sessionStorage for GuidedSessionView to pick up */
+    if (files?.length) {
+      try {
+        sessionStorage.setItem(
+          "fp-landing-attachments",
+          JSON.stringify(files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl, base64: f.base64 }))),
+        )
+      } catch {
+        /* Ignore quota errors */
+      }
+    }
 
     /* Pass via URL so app triggers new-block flow (question → context → block → confirm) */
-    setChatActive(false)
-    router.push(`/app?q=${encodeURIComponent(question)}`)
+    router.push(`/app?q=${encodeURIComponent(messageText)}`)
   }, [router])
 
   /* ——— Mouse parallax — direct DOM refs for performance (no React re-renders) ——— */

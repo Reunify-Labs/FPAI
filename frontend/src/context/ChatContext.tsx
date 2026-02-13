@@ -256,10 +256,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "ADD_MESSAGE", conversationId, message: userMessage })
       dispatch({ type: "ADD_MESSAGE", conversationId, message: assistantPlaceholder })
 
+      const filesForApi = attachments?.map((a) => {
+        const base64 = a.url?.startsWith("data:") ? a.url.split(",")[1] : ""
+        return { name: a.name, type: a.type, content: base64 }
+      }).filter((f) => f.content)
+
       try {
         const reply = await requestAssistantReply({
           question: trimmed,
           sessionId: existingConversation?.backendSessionId,
+          files: filesForApi?.length ? filesForApi : undefined,
         })
 
         if (reply.sessionId && reply.sessionId !== existingConversation?.backendSessionId) {

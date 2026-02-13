@@ -86,12 +86,16 @@ export interface AssistantReply {
 interface RequestAssistantReplyInput {
   question: string
   sessionId?: string
+  /** Base64-encoded file contents for AI context */
+  files?: { name: string; type: string; content: string }[]
   signal?: AbortSignal
 }
 
 interface StartBackendSessionInput {
   question: string
   learnerContext?: string
+  /** Base64-encoded file contents for AI context */
+  files?: { name: string; type: string; content: string }[]
   signal?: AbortSignal
 }
 
@@ -100,6 +104,8 @@ interface ContinueBackendSessionInput {
   question: string
   parentBlockId?: string
   highlightContext?: string
+  /** Base64-encoded file contents for AI context */
+  files?: { name: string; type: string; content: string }[]
   signal?: AbortSignal
 }
 
@@ -217,11 +223,14 @@ async function requestJobResult(
 export async function requestAssistantReply({
   question,
   sessionId,
+  files,
   signal,
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
+  const body: Record<string, unknown> = sessionId ? { session_id: sessionId, question } : { question }
+  if (files?.length) body.files = files
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
-    sessionId ? { session_id: sessionId, question } : { question },
+    body,
     signal,
   )
   return toAssistantReply(result, sessionId)
@@ -230,12 +239,14 @@ export async function requestAssistantReply({
 export async function startBackendSession({
   question,
   learnerContext,
+  files,
   signal,
 }: StartBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = { question }
   if (learnerContext?.trim()) {
     payload.user_profile = { other_context: learnerContext.trim() }
   }
+  if (files?.length) payload.files = files
 
   const result = await requestJobResult("/chat", payload, signal)
   if (!result.session_id) {
@@ -254,6 +265,7 @@ export async function continueBackendSession({
   question,
   parentBlockId,
   highlightContext,
+  files,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = {
@@ -262,6 +274,7 @@ export async function continueBackendSession({
   }
   if (parentBlockId) payload.parent_block_id = parentBlockId
   if (highlightContext) payload.highlight_context = highlightContext
+  if (files?.length) payload.files = files
 
   const result = await requestJobResult("/continue", payload, signal)
   if (!result.session_id) {

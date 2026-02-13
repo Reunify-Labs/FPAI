@@ -357,10 +357,23 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
     )
   }
 
+  /* Restore pre-block conversation from GuidedSessionView (stored on confirm) */
+  let sessionWithPreBlock = session
+  try {
+    const stashed = sessionStorage.getItem(`fp-preblock-${sessionId}`)
+    if (stashed) {
+      const preBlock = JSON.parse(stashed) as Session["preBlockConversation"]
+      sessionStorage.removeItem(`fp-preblock-${sessionId}`)
+      sessionWithPreBlock = { ...session, preBlockConversation: preBlock }
+    }
+  } catch {
+    /* Ignore */
+  }
+
   const conversationId = conversation?.id ?? sessionId
   return (
     <SessionView
-      initialSession={session}
+      initialSession={sessionWithPreBlock}
       backendSessionId={sessionId}
       conversationId={conversationId}
       onRenameToSidebar={renameConversation}
@@ -479,6 +492,9 @@ function AppContent() {
         @keyframes polygonBlink {
           0%, 100% { opacity: 1 }
           50% { opacity: 0.2 }
+        }
+        @keyframes spin {
+          to { transform: rotate(360deg) }
         }
       `}</style>
 

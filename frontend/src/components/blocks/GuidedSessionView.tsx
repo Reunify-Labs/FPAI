@@ -7,9 +7,12 @@ import type { Block, Session } from "@/types/block"
 import { FONTS } from "@/lib/constants"
 import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { Markdownish } from "@/components/ui/RichText"
+import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { BlockContentRenderer } from "./BlockContentRenderer"
 import { startBackendSession } from "@/lib/api"
 import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
+import { attachedToMessageFormat } from "@/lib/attachFiles"
+import type { AttachedFile } from "@/types/file"
 import { BlockChatInputBar, ThinkingDropdown } from "./SessionView"
 
 /* pre-block state machine per main.md:
@@ -25,7 +28,7 @@ type PreBlockStep =
 
 /* Timeline items: Response = conversational (clarification, background, confirm); Block = knowledge artifact */
 type TimelineItem =
-  | { id: string; type: "user"; text: string }
+  | { id: string; type: "user"; text: string; attachments?: { name: string; url: string; type: string }[] }
   | { id: string; type: "response"; subtype: "clarification" | "background" | "confirm"; text: string; thinking?: string }
   | { id: string; type: "block"; block: Block }
   | { id: string; type: "edit_instruction"; text: string }
@@ -248,6 +251,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
   const [userEditInstruction, setUserEditInstruction] = useState<string | null>(null)
   const [backendSessionId, setBackendSessionId] = useState<string | null>(null)
   const [apiError, setApiError] = useState<string | null>(null)
+  const [stashedFiles, setStashedFiles] = useState<{ name: string; type: string; content: string }[]>([])
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const autoSubmittedRef = useRef(false)
@@ -256,8 +260,8 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
   }, [timeline.length])
 
-  const addUserMsg = useCallback((text: string): TimelineItem => {
-    const item: TimelineItem = { id: gid("u"), type: "user", text }
+  const addUserMsg = useCallback((text: string, attachments?: { name: string; url: string; type: string }[]): TimelineItem => {
+    const item: TimelineItem = { id: gid("u"), type: "user", text, attachments }
     setTimeline((p) => [...p, item])
     return item
   }, [])
@@ -273,16 +277,17 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
 
 
   const handleSubmit = useCallback(
-    (textOverride?: string) => {
+    (textOverride?: string, files?: { name: string; url: string; type: string }[], filesFromSend?: { name: string; type: string; content: string }[]) => {
       const text = (textOverride ?? inputValue).trim()
-      if (!text) return
+      if (!text && !filesFromSend?.length) return
 
       setInputValue("")
 
       if (step === "idle") {
-        addUserMsg(text)
-        setUserTopic(text)
-        if (VAGUE_PATTERNS.test(text) || text.length < 3) {
+        addUserMsg(text || "See attached files.", files)
+        setUserTopic(text || "Attached files")
+        if (filesFromSend?.length) setStashedFiles(filesFromSend)
+        if (!filesFromSend?.length && (VAGUE_PATTERNS.test(text) || text.length < 3)) {
           addResponse(
             "clarification",
             "What exactly do you want to learn? Could you give me a bit more detail — for example, a topic, a question, or a concept you'd like to explore?",
@@ -301,8 +306,9 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
       }
 
       if (step === "clarification") {
-        addUserMsg(text)
+        addUserMsg(text, files)
         setUserTopic(text)
+        if (filesFromSend?.length) setStashedFiles(filesFromSend)
         addResponse(
           "background",
           "Thanks! Before I create your first block:\n\n1. **Your background** — How familiar are you with this topic?\n2. **Why you're learning** — What's driving this?\n3. **Objective** — What do you want to get out of it?\n4. **Constraints** — Any preferences? (short/medium/long, depth level)",
@@ -313,7 +319,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
       }
 
       if (step === "background_context") {
-        addUserMsg(text)
+        addUserMsg(text, files)
         const lines = text.split(/\n/).map((s) => s.trim()).filter(Boolean)
         const bg = lines.length >= 4 ? lines[0] || "" : text
         const ctx = lines.length >= 4 ? lines[1] || "" : text
@@ -328,11 +334,29 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
 
         const learnerContext = `Background: ${bg}\nWhy learning: ${ctx}\nObjective: ${obj}\nConstraints: ${cstr}`
 
+        /* Use files from current send, then stashed from idle/clarification, then landing page sessionStorage */
+        let filesForApi: { name: string; type: string; content: string }[] | undefined = filesFromSend?.length ? filesFromSend : undefined
+        if (!filesForApi?.length && stashedFiles.length > 0) filesForApi = stashedFiles
+        if (!filesForApi?.length) {
+          try {
+            const stashed = sessionStorage.getItem("fp-landing-attachments")
+            if (stashed) {
+              sessionStorage.removeItem("fp-landing-attachments")
+              const parsed = JSON.parse(stashed) as { name: string; type: string; base64?: string }[]
+              filesForApi = parsed.filter((f) => f.base64).map((f) => ({ name: f.name, type: f.type, content: f.base64! }))
+            }
+          } catch {
+            /* Ignore */
+          }
+        }
+        setStashedFiles([])
+
         void (async () => {
           try {
             const run = await startBackendSession({
               question: userTopic,
               learnerContext,
+              files: filesForApi,
             })
             const content = run.blockContent?.trim() || buildMainBlockContent(userTopic, bg, ctx, obj, cstr, null, lengthPreset)
             const block: Block = {
@@ -405,13 +429,23 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         return
       }
     },
-    [step, inputValue, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, addUserMsg, addResponse],
+    [step, inputValue, stashedFiles, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, addUserMsg, addResponse],
   )
 
   const handleConfirm = useCallback(() => {
     if (!tempBlock || step !== "confirm_gate") return
     const title = (userTopic || tempBlock.title).slice(0, 78)
     const now = new Date().toISOString()
+
+    /* Build pre-block conversation from timeline (user inputs + AI responses) */
+    const preBlockConversation: Session["preBlockConversation"] = timeline
+      .filter((t): t is TimelineItem & { type: "user" | "response" } => t.type === "user" || t.type === "response")
+      .map((t) =>
+        t.type === "user"
+          ? { role: "user" as const, text: t.text, attachments: t.attachments }
+          : { role: "assistant" as const, text: t.text }
+      )
+
     if (backendSessionId) {
       const conv: Conversation = {
         id: backendSessionId,
@@ -423,6 +457,8 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         messages: [],
       }
       dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, makeActiveView: `block-${backendSessionId}` })
+      /* Store preBlockConversation in sessionStorage for BackendBlockSessionView to pick up */
+      sessionStorage.setItem(`fp-preblock-${backendSessionId}`, JSON.stringify(preBlockConversation))
     } else {
       const session: Session = {
         id: `demo-${gid("s")}`,
@@ -430,6 +466,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         createdAt: now,
         blocks: [{ ...tempBlock, status: "confirmed" as const, isEditable: false }],
         activeBlockId: tempBlock.id,
+        preBlockConversation,
       }
       const conv: Conversation = {
         id: session.id,
@@ -442,15 +479,18 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
       dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, makeActiveView: `block-demo-${session.id}` })
       onSessionComplete?.(session)
     }
-  }, [tempBlock, step, userTopic, backendSessionId, dispatch, onSessionComplete])
+  }, [tempBlock, step, userTopic, backendSessionId, timeline, dispatch, onSessionComplete])
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback((text?: string, attachments?: AttachedFile[]) => {
+    const msgAttachments = attachments?.length ? attachedToMessageFormat(attachments) : undefined
+    const filesForApi = attachments?.length
+      ? attachments.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })).filter((f) => f.content)
+      : undefined
     if (step === "confirm_gate") {
-      /* User can type edits; submit goes to edit flow */
-      void handleSubmit()
+      void handleSubmit(text, msgAttachments, filesForApi)
       return
     }
-    void handleSubmit()
+    void handleSubmit(text, msgAttachments, filesForApi)
   }, [handleSubmit, step])
 
   /* Landing-page handoff: ?q= or session storage bootstrap */
@@ -550,8 +590,21 @@ function TimelineItemRenderer({ item }: { item: TimelineItem }) {
   if (item.type === "user") {
     return (
       <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-        <div style={{ maxWidth: "80%", background: "rgba(255,255,255,0.08)", borderRadius: "18px 18px 4px 18px", padding: "10px 16px" }}>
-          <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word", textAlign: "right" }}>
+        <div style={{ maxWidth: "80%", background: "rgba(255,255,255,0.08)", borderRadius: "18px 18px 4px 18px", padding: "10px 16px", display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
+          {/* File attachments on top (image 2 style) */}
+          {item.attachments && item.attachments.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end" }}>
+              {item.attachments.map((a, i) => (
+                <FileAttachmentCard
+                  key={i}
+                  file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }}
+                  COLORS={COLORS}
+                  removable={false}
+                />
+              ))}
+            </div>
+          )}
+          <p style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.65, whiteSpace: "pre-wrap", wordBreak: "break-word", textAlign: "right", width: "100%" }}>
             <TranscriptMarkdown text={item.text} />
           </p>
         </div>

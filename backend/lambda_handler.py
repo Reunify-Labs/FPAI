@@ -12,6 +12,7 @@ Endpoints:
 - GET/POST /images - Search for images
 """
 
+import base64
 import json
 import os
 import traceback
@@ -157,12 +158,15 @@ def handle_chat(event):
         user_profile=validated_profile or {},
     )
     
+    files = body.get("files")  # Optional: [{name, type, content: base64}]
+    
     # Start async job
     job_id = create_async_job(
         session_id=session.id,
         user_message=question,
         model=model,
-        action="chat"
+        action="chat",
+        files=files
     )
     
     return create_response(202, {
@@ -253,13 +257,18 @@ def handle_continue(event):
         calibration_prompt = get_topic_calibration_prompt(topic_name)
         question = f"{calibration_prompt}\n\nUser's question: {question}"
     
+    files = body.get("files")  # Optional: [{name, type, content: base64}]
+    highlight_context = body.get("highlight_context")  # Text user highlighted for subblock
+    
     # Start async job
     job_id = create_async_job(
         session_id=session.id,
         user_message=question,
         model=model,
         action="continue",
-        parent_block_id=parent_block_id
+        parent_block_id=parent_block_id,
+        files=files,
+        highlight_context=highlight_context
     )
     
     return create_response(202, {
@@ -413,7 +422,7 @@ def handle_health(event):
     })
 
 
-def create_async_job(session_id, user_message, model, action, parent_block_id=None):
+def create_async_job(session_id, user_message, model, action, parent_block_id=None, files=None, highlight_context=None):
     """Create a job record and trigger async processing."""
     job_id = str(uuid.uuid4())
     expiration = int(time.time()) + 3600  # 1 hour TTL
@@ -440,6 +449,10 @@ def create_async_job(session_id, user_message, model, action, parent_block_id=No
         "action": action,
         "parent_block_id": parent_block_id
     }
+    if files:
+        payload["files"] = files
+    if highlight_context:
+        payload["highlight_context"] = highlight_context
     
     try:
         get_lambda_client().invoke(
@@ -476,8 +489,31 @@ def process_async_job(event):
     model = event.get("model")
     parent_block_id = event.get("parent_block_id")
     action = event.get("action")
+    files = event.get("files")  # Optional: [{name, type, content: base64}]
+    highlight_context = event.get("highlight_context")  # Text user highlighted
     
     print(f"Processing job {job_id} for session {session_id}")
+    
+    # Enhance user_message with file content when files are attached
+    if files and isinstance(files, list):
+        parts = [user_message]
+        text_extensions = {"txt", "md", "csv", "py", "js", "html", "css", "java", "c", "cpp", "cs", "sh", "php", "rb", "ts", "tex", "rtf"}
+        for f in files:
+            if not isinstance(f, dict):
+                continue
+            name = f.get("name") or "file"
+            ftype = (f.get("type") or "").lower()
+            content_b64 = f.get("content")
+            ext = name.split(".")[-1].lower() if "." in name else ""
+            if content_b64 and ext in text_extensions:
+                try:
+                    decoded = base64.b64decode(content_b64).decode("utf-8", errors="replace")
+                    parts.append(f"\n\n[Attached file: {name}]\n{decoded[:15000]}{'...' if len(decoded) > 15000 else ''}")
+                except Exception:
+                    parts.append(f"\n\n[Attached file: {name} (could not decode)]")
+            else:
+                parts.append(f"\n\n[Attached file: {name}]")
+        user_message = "".join(parts)
     
     table = get_jobs_table()
 
@@ -595,6 +631,8 @@ def process_async_job(event):
         # Handle subblock attachment metadata after agent response
         if parent_block_id:
             block.metadata["parent_block_id"] = parent_block_id
+        if highlight_context:
+            block.metadata["highlight_context"] = highlight_context
 
         # Persist the new content as an append-only event.
         new_messages = session.messages[base_message_count:]

@@ -369,7 +369,7 @@ export default function About() {
 
         <Section delay={0.1}>
           <p style={leadStyle}>
-            Our vision is to build a foundational model with creative reasoning that thinks like a scientist. Not just answering questions, but forming hypotheses, testing ideas, and generating new directions that lead to real breakthroughs.
+            Our vision is to build a foundational model with creative reasoning that thinks like a scientist. Not just answering questions, but forming hypotheses, testing ideas, and creating new directions that lead to real breakthroughs.
           </p>
         </Section>
 

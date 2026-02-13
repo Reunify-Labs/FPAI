@@ -48,6 +48,8 @@ export interface Block {
 
   /* ── Enhanced fields for the full block lifecycle ── */
   originQuestion?: string // the user's original question that created this block
+  /** Attached files when block was created (for display) */
+  originAttachments?: { id: string; name: string; type: string; dataUrl?: string }[]
   highlightContext?: string // text the user highlighted to trigger this sub-block
   /** When created from highlight: the block where the highlight was */
   sourceBlockId?: string
@@ -56,10 +58,19 @@ export interface Block {
   isEditable?: boolean // true while user can still edit before confirming
 }
 
+/** Pre-block conversation (user inputs + AI responses before block creation) */
+export interface PreBlockMessage {
+  role: "user" | "assistant"
+  text: string
+  attachments?: { name: string; url: string; type: string }[]
+}
+
 export interface Session {
   id: string
   question: string // e.g. "How does Clawdbot work?"
   createdAt: string
   blocks: Block[] // forms a tree via parentId + depth + threadId
   activeBlockId: string // which block the user is currently focused on
+  /** Conversation before first block (shown above block after confirmation) */
+  preBlockConversation?: PreBlockMessage[]
 }

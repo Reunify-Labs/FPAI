@@ -8,6 +8,10 @@ import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { FONTS, ROW_HEIGHT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { LengthBadge } from "@/components/blocks/SessionView"
+import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
+import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
+import { filesToAttached, attachedToMessageFormat } from "@/lib/attachFiles"
+import type { AttachedFile } from "@/types/file"
 
 /* ═══════════════════════════════════════════════════════════
  *  ChatInput — memoized input component with typewriter,
@@ -31,6 +35,7 @@ const ChatInput = memo(function ChatInput() {
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
   const [sendHover, setSendHover] = useState(false)
+  const [attachments, setAttachments] = useState<AttachedFile[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   /* Typewriter — paused when focused or has input */
@@ -48,8 +53,22 @@ const ChatInput = memo(function ChatInput() {
 
   const handleAttachClick = useCallback(() => fileInputRef.current?.click(), [])
 
-  const hasInput = inputValue.length > 0
+  const hasInput = inputValue.length > 0 || attachments.length > 0
   const lit = hasInput && sendHover
+
+  const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files?.length) return
+    const supported = Array.from(files).filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
+    if (supported.length === 0) return
+    const attached = await filesToAttached(supported)
+    setAttachments((prev) => [...prev, ...attached])
+    e.target.value = ""
+  }, [])
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id))
+  }, [])
   const getConversationTitle = useCallback(
     (text: string) => (text.length > 44 ? `${text.slice(0, 44).trimEnd()}...` : text),
     [],
@@ -57,19 +76,23 @@ const ChatInput = memo(function ChatInput() {
 
   const handleSend = useCallback(async () => {
     const content = inputValue.trim()
-    if (!content || isSending) return
+    if ((!content && attachments.length === 0) || isSending) return
 
+    const messageText = content || "See attached files."
     let conversationId: string
     if (activeView.startsWith("chat-")) {
       conversationId = activeView.replace("chat-", "")
     } else {
-      conversationId = addConversation(getConversationTitle(content)).id
+      conversationId = addConversation(getConversationTitle(messageText)).id
     }
 
     setInputValue("")
-    await sendMessage(conversationId, content)
+    const msgAttachments = attachments.length > 0 ? attachedToMessageFormat(attachments) : undefined
+    setAttachments([])
+    await sendMessage(conversationId, messageText, msgAttachments)
   }, [
     inputValue,
+    attachments,
     isSending,
     activeView,
     addConversation,
@@ -113,16 +136,21 @@ const ChatInput = memo(function ChatInput() {
         ref={fileInputRef}
         type="file"
         multiple
+        accept={FILE_INPUT_ACCEPT}
         style={{ display: "none" }}
-        onChange={(e) => {
-          const files = e.target.files
-          if (files?.length) {
-            /* TODO: handle file upload to backend */
-            console.log("Attached:", Array.from(files).map((f) => f.name))
-          }
-          e.target.value = ""
-        }}
+        onChange={handleFileChange}
       />
+
+      {/* Attachments row — top-left, horizontal scroll when overflow */}
+      {attachments.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "row", gap: "8px", overflowX: "auto", overflowY: "hidden", maxWidth: "100%", paddingBottom: "4px" }}>
+          {attachments.map((f) => (
+            <div key={f.id} style={{ flexShrink: 0 }}>
+              <FileAttachmentCard file={f} COLORS={COLORS} onRemove={() => removeAttachment(f.id)} removable />
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Row 1: Input area + typewriter placeholder */}
       <div style={{ position: "relative", height: `${ROW_HEIGHT}px`, minHeight: `${ROW_HEIGHT}px` }}>

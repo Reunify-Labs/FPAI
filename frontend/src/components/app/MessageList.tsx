@@ -7,6 +7,7 @@ import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { UserIcon } from "./Icons"
 import { InlineRich, Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "@/components/blocks/MediaPlaceholder"
+import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 
 /* ═══════════════════════════════════════════════════════════
@@ -65,8 +66,22 @@ const MessageBubble = memo(
           )}
         </div>
 
-        {/* Content */}
+        {/* Content — attachments on top (image 2 style), then text */}
         <div style={{ flex: 1, minWidth: 0 }}>
+          {/* Attachments first (file box on top of input/message) */}
+          {message.attachments && message.attachments.length > 0 && (
+            <div style={{ display: "flex", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
+              {message.attachments.map((a, i) => (
+                <FileAttachmentCard
+                  key={i}
+                  file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }}
+                  COLORS={COLORS}
+                  removable={false}
+                />
+              ))}
+            </div>
+          )}
+
           <div style={{ wordBreak: "break-word" }}>
             {message.role === "assistant" && !isStreaming ? (
               <Markdownish content={displayText} variant="chat" />
@@ -108,36 +123,15 @@ const MessageBubble = memo(
               ))}
             </div>
           )}
-
-          {/* Attachments */}
-          {message.attachments && message.attachments.length > 0 && (
-            <div style={{ display: "flex", gap: "8px", marginTop: "8px", flexWrap: "wrap" }}>
-              {message.attachments.map((a, i) => (
-                <div
-                  key={i}
-                  style={{
-                    padding: "4px 10px",
-                    borderRadius: "6px",
-                    background: "rgba(255,255,255,0.05)",
-                    border: `1px solid ${COLORS.border}`,
-                    fontSize: "12px",
-                    fontFamily: FONTS.sans,
-                    color: COLORS.textSecondary,
-                  }}
-                >
-                  {a.name}
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       </div>
     )
   },
-  /* Custom comparison — only re-render when content or status changes */
+  /* Custom comparison — only re-render when content, status, or attachments change */
   (prev, next) =>
     prev.message.content === next.message.content &&
-    prev.message.streamStatus === next.message.streamStatus,
+    prev.message.streamStatus === next.message.streamStatus &&
+    (prev.message.attachments?.length ?? 0) === (next.message.attachments?.length ?? 0),
 )
 
 /* ═══════════════════════════════════════════════════════════
