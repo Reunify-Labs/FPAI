@@ -102,9 +102,12 @@ function ContentNodeView({
   onNavigateToChild?: (blockId: string) => void
 }) {
   const COLORS = useThemeColors()
+  const segments = useMemo(
+    () => (node.type === "markdown" ? splitContentByChildLinks(node.content, childBlocks) : []),
+    [node.type, "content" in node ? node.content : "", childBlocks],
+  )
 
   if (node.type === "markdown") {
-    const segments = useMemo(() => splitContentByChildLinks(node.content, childBlocks), [node.content, childBlocks])
     const hasChildLinks = segments.some((s) => s.type === "child")
 
     if (!hasChildLinks || !onNavigateToChild) {

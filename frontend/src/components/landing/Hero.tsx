@@ -410,13 +410,12 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         style={{
           display: "flex",
           alignItems: "center",
-          justifyContent: "space-between",
           height: `${ROW_H}px`,
           flexShrink: 0,
         }}
       >
         {/* Left icons */}
-        <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
           {/* Attach — hover white, click opens file picker */}
           <button
             onClick={handleAttachClick}
@@ -458,10 +457,12 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         </div>
 
         {/* Center: Model selector */}
-        <HeroModelBadge />
+        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <HeroModelBadge />
+        </div>
 
         {/* Right icons */}
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-end" }}>
           {/* Length preset — left of mic, same popup style as model selector */}
           <LengthBadge value={lengthPreset} onChange={setLengthPreset} />
           {/* Microphone — hover white, active = red glow when recording */}
