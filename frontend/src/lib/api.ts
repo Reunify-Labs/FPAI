@@ -120,6 +120,22 @@ export interface BackendRunResult {
   sessionId: string
   blockId?: string
   blockContent?: string
+  blockThinking?: string
+  blockModel?: string
+}
+
+function extractThinking(metadata?: BackendBlockNode["metadata"]): string | undefined {
+  if (!metadata) return undefined
+  if (typeof metadata.thinking === "string" && metadata.thinking.trim()) return metadata.thinking
+  if (typeof metadata.reasoning_summary === "string" && metadata.reasoning_summary.trim()) {
+    return metadata.reasoning_summary
+  }
+  return undefined
+}
+
+function extractModel(metadata?: BackendBlockNode["metadata"]): string | undefined {
+  if (typeof metadata?.model !== "string") return undefined
+  return metadata.model.trim() ? metadata.model : undefined
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -149,12 +165,7 @@ function toAssistantReply(result: BackendResult, fallbackSessionId?: string): As
 
   const sessionId = result.session_id || fallbackSessionId
   const content = result.block?.content?.trim() || "No response from assistant."
-  const metadata = result.block?.metadata
-  const thinking = typeof metadata?.thinking === "string" && metadata.thinking.trim()
-    ? metadata.thinking
-    : typeof metadata?.reasoning_summary === "string" && metadata.reasoning_summary.trim()
-    ? metadata.reasoning_summary
-    : undefined
+  const thinking = extractThinking(result.block?.metadata)
   return { sessionId, content, thinking }
 }
 
@@ -274,6 +285,8 @@ export async function startBackendSession({
     sessionId: result.session_id,
     blockId: result.block?.id,
     blockContent: result.block?.content,
+    blockThinking: extractThinking(result.block?.metadata),
+    blockModel: extractModel(result.block?.metadata),
   }
 }
 
@@ -304,6 +317,8 @@ export async function continueBackendSession({
     sessionId: result.session_id,
     blockId: result.block?.id,
     blockContent: result.block?.content,
+    blockThinking: extractThinking(result.block?.metadata),
+    blockModel: extractModel(result.block?.metadata),
   }
 }
 
