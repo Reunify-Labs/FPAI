@@ -25,6 +25,32 @@ def test_run_agent_with_session_does_not_persist_root_block_when_disabled():
     assert [m.get("role") for m in session.messages] == ["user", "assistant"]
 
 
+def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
+    """Reasoning summary should be stored for frontend thinking display."""
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session()
+
+    with patch("agent.openai_chat") as mock_chat:
+        mock_chat.return_value = {
+            "content": "hello",
+            "tool_calls": None,
+            "reasoning": "I checked two approaches and picked the simpler one.",
+        }
+        block = run_agent_with_session(
+            session=session,
+            user_message="hi",
+            model="test-model",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert block.content == "hello"
+    assert block.metadata.get("thinking") == "I checked two approaches and picked the simpler one."
+
+
 def test_process_async_job_drilldown_persists_event_with_parent_block_id():
     """Drill-down via parent_block_id should be recorded as an event with parent_block_id."""
     from lambda_handler import process_async_job

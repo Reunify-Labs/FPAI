@@ -295,7 +295,12 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
 
 
   const handleSubmit = useCallback(
-    (textOverride?: string, files?: { name: string; url: string; type: string }[], filesFromSend?: { name: string; type: string; content: string }[]) => {
+    (
+      textOverride?: string,
+      files?: { name: string; url: string; type: string }[],
+      filesFromSend?: { name: string; type: string; content: string }[],
+      webSearchEnabled = false,
+    ) => {
       const text = (textOverride ?? inputValue).trim()
       if (!text && !filesFromSend?.length) return
 
@@ -377,6 +382,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
             const run = await startBackendSession({
               question: userTopic,
               learnerContext,
+              webSearch: webSearchEnabled,
               files: filesForApi,
             })
             const content = run.blockContent?.trim() || buildMainBlockContent(userTopic, bg, ctx, obj, cstr, null, lengthPreset)
@@ -502,16 +508,16 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
     }
   }, [tempBlock, step, userTopic, backendSessionId, timeline, dispatch, onSessionComplete])
 
-  const handleSend = useCallback((text?: string, attachments?: AttachedFile[]) => {
+  const handleSend = useCallback((text?: string, attachments?: AttachedFile[], webSearchEnabled = false) => {
     const msgAttachments = attachments?.length ? attachedToMessageFormat(attachments) : undefined
     const filesForApi = attachments?.length
       ? attachments.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })).filter((f) => f.content)
       : undefined
     if (step === "confirm_gate") {
-      void handleSubmit(text, msgAttachments, filesForApi)
+      void handleSubmit(text, msgAttachments, filesForApi, webSearchEnabled)
       return
     }
-    void handleSubmit(text, msgAttachments, filesForApi)
+    void handleSubmit(text, msgAttachments, filesForApi, webSearchEnabled)
   }, [handleSubmit, step])
 
   /* Landing-page handoff: ?q= or session storage bootstrap */

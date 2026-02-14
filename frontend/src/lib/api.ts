@@ -32,6 +32,9 @@ export interface BackendBlockNode {
   subblocks?: BackendBlockNode[]
   metadata?: {
     user_message?: string
+    thinking?: string
+    reasoning_summary?: string
+    model?: string
     tool_results?: BackendToolResult[]
     [key: string]: unknown
   }
@@ -81,11 +84,13 @@ interface SessionResponse {
 export interface AssistantReply {
   sessionId?: string
   content: string
+  thinking?: string
 }
 
 interface RequestAssistantReplyInput {
   question: string
   sessionId?: string
+  webSearch?: boolean
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
   signal?: AbortSignal
@@ -94,6 +99,7 @@ interface RequestAssistantReplyInput {
 interface StartBackendSessionInput {
   question: string
   learnerContext?: string
+  webSearch?: boolean
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
   signal?: AbortSignal
@@ -104,6 +110,7 @@ interface ContinueBackendSessionInput {
   question: string
   parentBlockId?: string
   highlightContext?: string
+  webSearch?: boolean
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
   signal?: AbortSignal
@@ -142,7 +149,13 @@ function toAssistantReply(result: BackendResult, fallbackSessionId?: string): As
 
   const sessionId = result.session_id || fallbackSessionId
   const content = result.block?.content?.trim() || "No response from assistant."
-  return { sessionId, content }
+  const metadata = result.block?.metadata
+  const thinking = typeof metadata?.thinking === "string" && metadata.thinking.trim()
+    ? metadata.thinking
+    : typeof metadata?.reasoning_summary === "string" && metadata.reasoning_summary.trim()
+    ? metadata.reasoning_summary
+    : undefined
+  return { sessionId, content, thinking }
 }
 
 function wait(ms: number, signal?: AbortSignal): Promise<void> {
@@ -223,10 +236,12 @@ async function requestJobResult(
 export async function requestAssistantReply({
   question,
   sessionId,
+  webSearch,
   files,
   signal,
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
   const body: Record<string, unknown> = sessionId ? { session_id: sessionId, question } : { question }
+  if (webSearch) body.web_search = true
   if (files?.length) body.files = files
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
@@ -239,10 +254,12 @@ export async function requestAssistantReply({
 export async function startBackendSession({
   question,
   learnerContext,
+  webSearch,
   files,
   signal,
 }: StartBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = { question }
+  if (webSearch) payload.web_search = true
   if (learnerContext?.trim()) {
     payload.user_profile = { other_context: learnerContext.trim() }
   }
@@ -265,6 +282,7 @@ export async function continueBackendSession({
   question,
   parentBlockId,
   highlightContext,
+  webSearch,
   files,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
@@ -272,6 +290,7 @@ export async function continueBackendSession({
     session_id: sessionId,
     question,
   }
+  if (webSearch) payload.web_search = true
   if (parentBlockId) payload.parent_block_id = parentBlockId
   if (highlightContext) payload.highlight_context = highlightContext
   if (files?.length) payload.files = files

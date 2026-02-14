@@ -125,6 +125,36 @@ const MessageBubble = memo(
                 ))}
               </div>
             )}
+
+            {/* Model reasoning summary (when available from backend) */}
+            {message.role === "assistant" && message.thinking && !isStreaming && (
+              <details style={{ marginTop: "10px" }}>
+                <summary
+                  style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "12px",
+                    color: COLORS.textTertiary,
+                    cursor: "pointer",
+                    userSelect: "none",
+                  }}
+                >
+                  Show thinking
+                </summary>
+                <p
+                  style={{
+                    margin: "8px 0 0",
+                    fontFamily: FONTS.sans,
+                    fontSize: "13px",
+                    color: COLORS.textMuted,
+                    lineHeight: 1.6,
+                    whiteSpace: "pre-wrap",
+                    fontStyle: "italic",
+                  }}
+                >
+                  {message.thinking}
+                </p>
+              </details>
+            )}
           </div>
 
           {/* Copy + thumbs up/down — beneath the message content */}

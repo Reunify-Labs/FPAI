@@ -1,4 +1,12 @@
-from llm_client import _convert_messages_to_responses_input
+import sys
+import types
+from types import SimpleNamespace
+
+from llm_client import (
+    _convert_messages_to_responses_input,
+    _extract_reasoning_summary,
+    openai_chat,
+)
 
 
 def test_convert_messages_user_text_becomes_input_text_part():
@@ -63,3 +71,67 @@ def test_convert_messages_supports_legacy_image_url_parts():
             ],
         }
     ]
+
+
+def test_extract_reasoning_summary_from_responses_output():
+    response = SimpleNamespace(
+        output=[
+            SimpleNamespace(
+                type="reasoning",
+                summary=[
+                    SimpleNamespace(text="Step 1"),
+                    {"text": "Step 2"},
+                ],
+            )
+        ]
+    )
+
+    assert _extract_reasoning_summary(response) == "Step 1\n\nStep 2"
+
+
+def test_extract_reasoning_summary_returns_none_when_missing():
+    response = SimpleNamespace(output=[SimpleNamespace(type="message")])
+    assert _extract_reasoning_summary(response) is None
+
+
+def test_openai_chat_includes_web_search_tool_and_reasoning_payload(monkeypatch):
+    class FakeResponses:
+        def __init__(self):
+            self.payload = None
+
+        def create(self, **kwargs):
+            self.payload = kwargs
+            return SimpleNamespace(output_text="ok", output=[])
+
+    class FakeOpenAI:
+        instances = []
+
+        def __init__(self, **_kwargs):
+            self.responses = FakeResponses()
+            FakeOpenAI.instances.append(self)
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    result = openai_chat(
+        messages=[{"role": "user", "content": "latest news"}],
+        model="gpt-5.2",
+        api_key="test-key",
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "sample_tool",
+                    "description": "sample",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        ],
+        enable_web_search=True,
+        include_reasoning=True,
+    )
+
+    assert result["content"] == "ok"
+    payload = FakeOpenAI.instances[-1].responses.payload
+    assert payload["reasoning"] == {"summary": "detailed"}
+    assert any(tool.get("type") == "web_search_preview" for tool in payload["tools"])

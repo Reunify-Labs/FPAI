@@ -212,6 +212,42 @@ def _build_user_content_for_responses(user_message, files=None):
     return parts
 
 
+def _tools_for_request(web_search=False):
+    """
+    Build tool list for this run.
+
+    When web search is enabled, prefer OpenAI web search and avoid forcing the
+    legacy wiki image function tool.
+    """
+    if not web_search:
+        return TOOLS
+
+    filtered_tools = []
+    for tool in TOOLS:
+        fn = tool.get("function", {}) if isinstance(tool, dict) else {}
+        if fn.get("name") == "search_wiki_images":
+            continue
+        filtered_tools.append(tool)
+    return filtered_tools
+
+
+def _append_reasoning_summary(block, reasoning):
+    if not isinstance(reasoning, str):
+        return
+    cleaned = reasoning.strip()
+    if not cleaned:
+        return
+
+    previous = block.metadata.get("thinking")
+    if isinstance(previous, str) and previous.strip():
+        if cleaned in previous:
+            return
+        block.metadata["thinking"] = f"{previous}\n\n{cleaned}"
+        return
+
+    block.metadata["thinking"] = cleaned
+
+
 def execute_tool(name, arguments, session=None):
     """Execute a tool by name with the given arguments.
     
@@ -311,6 +347,7 @@ def run_agent(
     max_turns=5,
     verbose=True,
     files=None,
+    web_search=False,
 ):
     """
     Run the agent with tool calling support.
@@ -336,13 +373,25 @@ def run_agent(
         "If you use generate_math_animation, also include at least one static image via search_wiki_images. "
         "After tool use, integrate the outputs clearly into your response."
     )
-    
+
     messages = [
         {"role": "system", "content": system_message},
         {"role": "user", "content": _build_user_content_for_responses(user_message, files)},
     ]
+    if web_search:
+        messages.insert(
+            1,
+            {
+                "role": "system",
+                "content": (
+                    "Web search mode is enabled for this request. "
+                    "Use the built-in web_search_preview tool for timely factual lookups when needed."
+                ),
+            },
+        )
 
-    forced_tool_choice = _forced_tool_choice_for_user_message(user_message)
+    forced_tool_choice = None if web_search else _forced_tool_choice_for_user_message(user_message)
+    active_tools = _tools_for_request(web_search)
     
     for turn in range(max_turns):
         if verbose:
@@ -352,10 +401,12 @@ def run_agent(
             response = openai_chat(
                 messages,
                 model=model,
-                tools=TOOLS,
+                tools=active_tools,
                 tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
                 max_tokens=16192,
                 timeout=120,
+                enable_web_search=web_search,
+                include_reasoning=True,
             )
         except LLMError as e:
             if verbose:
@@ -421,6 +472,7 @@ def run_agent_with_session(
     persist_block=True,
     block_id=None,
     files=None,
+    web_search=False,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -459,6 +511,15 @@ def run_agent_with_session(
             messages.insert(1, {"role": "system", "content": extra_system_message})
         else:
             messages.insert(0, {"role": "system", "content": extra_system_message})
+    if web_search:
+        web_search_instruction = (
+            "Web search mode is enabled for this request. "
+            "Use the built-in web_search_preview tool for timely factual lookups when needed."
+        )
+        if messages and messages[0].get("role") == "system":
+            messages.insert(1, {"role": "system", "content": web_search_instruction})
+        else:
+            messages.insert(0, {"role": "system", "content": web_search_instruction})
 
     # Create a block for this response
     block_kwargs = {
@@ -473,7 +534,10 @@ def run_agent_with_session(
 
     response_block = Block(**block_kwargs)
 
-    forced_tool_choice = _forced_tool_choice_for_user_message(user_message, user_profile=session.user_profile)
+    forced_tool_choice = None if web_search else _forced_tool_choice_for_user_message(
+        user_message, user_profile=session.user_profile
+    )
+    active_tools = _tools_for_request(web_search)
     
     for turn in range(max_turns):
         if verbose:
@@ -483,10 +547,12 @@ def run_agent_with_session(
             response = openai_chat(
                 messages,
                 model=model,
-                tools=TOOLS,
+                tools=active_tools,
                 tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
                 max_tokens=16192,
                 timeout=120,
+                enable_web_search=web_search,
+                include_reasoning=True,
             )
         except LLMError as e:
             if verbose:
@@ -499,6 +565,8 @@ def run_agent_with_session(
         
         content = response.get("content")
         tool_calls = response.get("tool_calls")
+        reasoning = response.get("reasoning")
+        _append_reasoning_summary(response_block, reasoning)
         
         if verbose:
             if content:

@@ -14,6 +14,8 @@ export interface Message {
   id: string
   role: MessageRole
   content: string
+  /** Optional model reasoning summary */
+  thinking?: string
   /** ISO timestamp */
   createdAt: string
   /** For assistant messages: streaming state */
@@ -62,7 +64,7 @@ export type ChatAction =
   | { type: "RENAME_CONVERSATION"; id: string; title: string }
   | { type: "SET_CONVERSATION_SESSION_ID"; id: string; sessionId: string }
   | { type: "ADD_MESSAGE"; conversationId: string; message: Message }
-  | { type: "UPDATE_MESSAGE"; conversationId: string; messageId: string; content: string; streamStatus?: StreamStatus }
+  | { type: "UPDATE_MESSAGE"; conversationId: string; messageId: string; content: string; thinking?: string; streamStatus?: StreamStatus }
   | { type: "SET_IS_SENDING"; isSending: boolean }
   | { type: "SET_INPUT_VALUE"; value: string }
   | { type: "SET_INPUT_FEATURES"; features: Partial<InputFeatures> }

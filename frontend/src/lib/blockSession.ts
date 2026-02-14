@@ -126,6 +126,11 @@ function flattenBackendBlocks(
       content: content || "No content returned from backend.",
       media,
       messages: [],
+      ...(toText(meta.user_message) && { originQuestion: toText(meta.user_message) }),
+      ...((toText(meta.thinking) || toText(meta.reasoning_summary)) && {
+        thinking: toText(meta.thinking) || toText(meta.reasoning_summary),
+      }),
+      ...(toText(meta.model) && { model: toText(meta.model) }),
       ...(toText(meta.highlight_context) && { highlightContext: toText(meta.highlight_context) }),
       ...(parentId && { sourceBlockId: parentId }),
     })

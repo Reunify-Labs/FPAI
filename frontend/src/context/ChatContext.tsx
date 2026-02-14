@@ -131,7 +131,12 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
                 ...c,
                 messages: c.messages.map((m) =>
                   m.id === action.messageId
-                    ? { ...m, content: action.content, streamStatus: action.streamStatus ?? m.streamStatus }
+                    ? {
+                        ...m,
+                        content: action.content,
+                        streamStatus: action.streamStatus ?? m.streamStatus,
+                        thinking: action.thinking ?? m.thinking,
+                      }
                     : m,
                 ),
               }
@@ -265,6 +270,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const reply = await requestAssistantReply({
           question: trimmed,
           sessionId: existingConversation?.backendSessionId,
+          webSearch: state.inputFeatures.webSearch,
           files: filesForApi?.length ? filesForApi : undefined,
         })
 
@@ -281,6 +287,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           conversationId,
           messageId: assistantMessageId,
           content: reply.content,
+          thinking: reply.thinking,
           streamStatus: "complete",
         })
       } catch (error) {
@@ -297,7 +304,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "SET_IS_SENDING", isSending: false })
       }
     },
-    [state.conversations],
+    [state.conversations, state.inputFeatures.webSearch],
   )
 
   const setInputValue = useCallback(

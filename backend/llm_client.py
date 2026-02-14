@@ -334,6 +334,39 @@ def _extract_tool_calls(response: Any) -> List[Dict[str, Any]]:
     return calls
 
 
+def _extract_reasoning_summary(response: Any) -> str | None:
+    """
+    Extract model-provided reasoning summaries from Responses output items.
+    """
+    output_items = getattr(response, "output", None) or []
+    summaries: List[str] = []
+
+    for item in output_items:
+        if getattr(item, "type", "") != "reasoning":
+            continue
+
+        summary_items = getattr(item, "summary", None) or []
+        if isinstance(summary_items, dict):
+            summary_items = [summary_items]
+
+        for summary in summary_items:
+            text = None
+            if isinstance(summary, str):
+                text = summary
+            elif isinstance(summary, dict):
+                text = summary.get("text")
+            else:
+                text = getattr(summary, "text", None)
+
+            if isinstance(text, str) and text.strip():
+                summaries.append(text.strip())
+
+    if not summaries:
+        return None
+
+    return "\n\n".join(summaries)
+
+
 def openai_chat(
     messages,
     model="gpt-5.2",
@@ -344,6 +377,8 @@ def openai_chat(
     base_url=None,
     tools=None,
     tool_choice=None,
+    enable_web_search=False,
+    include_reasoning=True,
 ):
     """
     Send a request using the official OpenAI Responses API.
@@ -358,6 +393,8 @@ def openai_chat(
         base_url: API base URL (or use OPENAI_BASE_URL env var)
         tools: Optional list of tool definitions for function calling
         tool_choice: Optional tool choice strategy ("auto", "none", or specific tool)
+        enable_web_search: Include OpenAI's built-in web search tool
+        include_reasoning: Request reasoning summaries from the model output
     
     Returns:
         dict with 'content' (str or None) and 'tool_calls' (list or None),
@@ -382,8 +419,15 @@ def openai_chat(
         "temperature": temperature,
         "max_output_tokens": max_tokens,
     }
+    if include_reasoning:
+        request_payload["reasoning"] = {"summary": "detailed"}
 
-    converted_tools = _convert_tools_for_responses(tools)
+    converted_tools = _convert_tools_for_responses(tools) or []
+    if enable_web_search and not any(
+        isinstance(tool, dict) and tool.get("type") == "web_search_preview"
+        for tool in converted_tools
+    ):
+        converted_tools.append({"type": "web_search_preview"})
     if converted_tools:
         request_payload["tools"] = converted_tools
     if tool_choice:
@@ -416,6 +460,7 @@ def openai_chat(
     return {
         "content": _extract_response_content(response),
         "tool_calls": _extract_tool_calls(response) or None,
+        "reasoning": _extract_reasoning_summary(response),
     }
 
 

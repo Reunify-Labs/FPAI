@@ -560,7 +560,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
    *  For sub-block creation, use the highlight popup or "+ Sub Block" button instead.
    * ════════════════════════════════════════════════════════════ */
 
-  const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = []) => {
+  const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false) => {
     const trimmed = text.trim()
     if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return
     const messageText = trimmed || "See attached files."
@@ -577,6 +577,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           sessionId: backendId,
           question: messageText,
           parentBlockId,
+          webSearch: webSearchEnabled,
           files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
@@ -1100,7 +1101,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           <BlockChatInputBar
             value={chatInput}
             onChange={setChatInput}
-            onSend={(text, files) => { void handleSendMessage(text, files) }}
+            onSend={(text, files, webSearch) => { void handleSendMessage(text, files, webSearch) }}
             disabled={isSendingMessage || isMutating}
             placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Dive deeper… (type + Enter)"}
             model={inputModel}
@@ -1568,7 +1569,7 @@ interface BlockChatInputBarProps {
   value: string
   onChange: (v: string) => void
   /** Called with text and attachments when user sends */
-  onSend: (text: string, files: AttachedFile[]) => void
+  onSend: (text: string, files: AttachedFile[], webSearch?: boolean) => void
   disabled?: boolean
   placeholder?: string
   model?: "polaris" | "gpt" | "grok"
@@ -1623,10 +1624,10 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const doSend = useCallback(() => {
     const text = value.trim()
     if (!text && attachments.length === 0) return
-    onSend(text || " ", attachments)
+    onSend(text || " ", attachments, webSearch)
     onChange("")
     setAttachments([])
-  }, [value, attachments, onSend, onChange])
+  }, [value, attachments, onSend, onChange, webSearch])
 
   const bg = isDark ? "#0A0A0A" : "#F8F8F8"
   const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"

@@ -267,6 +267,28 @@ def test_chat_attachments_added_to_async_job_message():
     assert "photo.png" not in merged_message
 
 
+def test_chat_web_search_flag_forwarded_to_async_job():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps({
+            "question": "What happened today?",
+            "web_search": True,
+        }),
+    }
+
+    with patch("lambda_handler.session_store"), patch("lambda_handler.create_async_job") as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        lambda_handler.session_store.create.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    assert mock_create_async_job.call_args.kwargs["web_search"] is True
+
+
 def test_chat_async_success():
     """Test successful async chat start."""
     event = {

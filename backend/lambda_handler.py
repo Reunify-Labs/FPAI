@@ -354,13 +354,16 @@ def handle_chat(event):
     
     files = body.get("files")  # Optional: [{name, type, content: base64}]
     
+    web_search = bool(body.get("web_search"))
+
     # Start async job
     job_id = create_async_job(
         session_id=session.id,
         user_message=question_with_attachments,
         model=model,
         action="chat",
-        files=files
+        files=files,
+        web_search=web_search,
     )
     
     return create_response(202, {
@@ -457,6 +460,8 @@ def handle_continue(event):
     files = body.get("files")  # Optional: [{name, type, content: base64}]
     highlight_context = body.get("highlight_context")  # Text user highlighted for subblock
     
+    web_search = bool(body.get("web_search"))
+
     # Start async job
     job_id = create_async_job(
         session_id=session.id,
@@ -465,7 +470,8 @@ def handle_continue(event):
         action="continue",
         parent_block_id=parent_block_id,
         files=files,
-        highlight_context=highlight_context
+        highlight_context=highlight_context,
+        web_search=web_search,
     )
     
     return create_response(202, {
@@ -619,7 +625,16 @@ def handle_health(event):
     })
 
 
-def create_async_job(session_id, user_message, model, action, parent_block_id=None, files=None, highlight_context=None):
+def create_async_job(
+    session_id,
+    user_message,
+    model,
+    action,
+    parent_block_id=None,
+    files=None,
+    highlight_context=None,
+    web_search=False,
+):
     """Create a job record and trigger async processing."""
     job_id = str(uuid.uuid4())
     expiration = int(time.time()) + 3600  # 1 hour TTL
@@ -650,6 +665,7 @@ def create_async_job(session_id, user_message, model, action, parent_block_id=No
         payload["files"] = files
     if highlight_context:
         payload["highlight_context"] = highlight_context
+    payload["web_search"] = bool(web_search)
     
     try:
         get_lambda_client().invoke(
@@ -688,6 +704,7 @@ def process_async_job(event):
     action = event.get("action")
     files = event.get("files")  # Optional: [{name, type, content: base64}]
     highlight_context = event.get("highlight_context")  # Text user highlighted
+    web_search = bool(event.get("web_search"))
     
     print(f"Processing job {job_id} for session {session_id}")
     
@@ -826,6 +843,7 @@ def process_async_job(event):
             user_message=user_message,
             model=model,
             files=image_files,
+            web_search=web_search,
             verbose=True,
             extra_system_message=extra_system_message,
             block_id=job_id,
