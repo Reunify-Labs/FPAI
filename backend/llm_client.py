@@ -420,14 +420,14 @@ def openai_chat(
         "max_output_tokens": max_tokens,
     }
     if include_reasoning:
-        request_payload["reasoning"] = {"summary": "detailed"}
+        request_payload["reasoning"] = {"summary": "auto"}
 
     converted_tools = _convert_tools_for_responses(tools) or []
     if enable_web_search and not any(
-        isinstance(tool, dict) and tool.get("type") == "web_search_preview"
+        isinstance(tool, dict) and tool.get("type") in {"web_search", "web_search_preview"}
         for tool in converted_tools
     ):
-        converted_tools.append({"type": "web_search_preview"})
+        converted_tools.append({"type": "web_search"})
     if converted_tools:
         request_payload["tools"] = converted_tools
     if tool_choice:

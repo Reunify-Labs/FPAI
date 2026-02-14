@@ -133,5 +133,5 @@ def test_openai_chat_includes_web_search_tool_and_reasoning_payload(monkeypatch)
 
     assert result["content"] == "ok"
     payload = FakeOpenAI.instances[-1].responses.payload
-    assert payload["reasoning"] == {"summary": "detailed"}
-    assert any(tool.get("type") == "web_search_preview" for tool in payload["tools"])
+    assert payload["reasoning"] == {"summary": "auto"}
+    assert any(tool.get("type") == "web_search" for tool in payload["tools"])

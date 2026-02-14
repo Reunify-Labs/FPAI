@@ -385,7 +385,7 @@ def run_agent(
                 "role": "system",
                 "content": (
                     "Web search mode is enabled for this request. "
-                    "Use the built-in web_search_preview tool for timely factual lookups when needed."
+                    "Use the built-in web_search tool for timely factual lookups when needed."
                 ),
             },
         )
@@ -514,7 +514,7 @@ def run_agent_with_session(
     if web_search:
         web_search_instruction = (
             "Web search mode is enabled for this request. "
-            "Use the built-in web_search_preview tool for timely factual lookups when needed."
+            "Use the built-in web_search tool for timely factual lookups when needed."
         )
         if messages and messages[0].get("role") == "system":
             messages.insert(1, {"role": "system", "content": web_search_instruction})
