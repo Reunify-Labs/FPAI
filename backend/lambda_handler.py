@@ -110,6 +110,19 @@ _TEXT_ATTACHMENT_MIME_TYPES = {
     "application/csv",
 }
 
+_IMAGE_ATTACHMENT_EXTENSIONS = {
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "tif",
+    "tiff",
+    "heic",
+    "heif",
+}
+
 _MAX_ATTACHMENTS_PER_REQUEST = 8
 _MAX_ATTACHMENT_CHARS = 12000
 _MAX_TOTAL_ATTACHMENT_CHARS = 50000
@@ -146,6 +159,36 @@ def _is_text_attachment(name, mime):
         return True
 
     return normalized_mime in _TEXT_ATTACHMENT_MIME_TYPES
+
+
+def _is_image_attachment(name, mime):
+    normalized_name = str(name or "").strip().lower()
+    normalized_mime = str(mime or "").strip().lower()
+
+    if normalized_mime.startswith("image/"):
+        return True
+
+    if "." in normalized_name:
+        extension = normalized_name.rsplit(".", 1)[-1]
+        return extension in _IMAGE_ATTACHMENT_EXTENSIONS
+
+    return False
+
+
+def _infer_image_mime_type(name, mime):
+    normalized_mime = str(mime or "").strip().lower()
+    if normalized_mime.startswith("image/"):
+        return normalized_mime
+
+    normalized_name = str(name or "").strip().lower()
+    if "." in normalized_name:
+        extension = normalized_name.rsplit(".", 1)[-1]
+        if extension in _IMAGE_ATTACHMENT_EXTENSIONS:
+            if extension == "jpg":
+                extension = "jpeg"
+            return f"image/{extension}"
+
+    return "image/png"
 
 
 def _normalize_text_attachments(raw_attachments):
@@ -648,14 +691,15 @@ def process_async_job(event):
     
     print(f"Processing job {job_id} for session {session_id}")
     
-    # Enhance user_message with file content when files are attached
+    # Enhance user_message with text-file content and forward image files for multimodal input.
+    image_files = []
     if files and isinstance(files, list):
         parts = [user_message]
-        for f in files:
+        for f in files[:_MAX_ATTACHMENTS_PER_REQUEST]:
             if not isinstance(f, dict):
                 continue
             name = f.get("name") or "file"
-            ftype = (f.get("type") or "").lower()
+            ftype = str(f.get("type") or "").lower()
             content_b64 = f.get("content")
             if content_b64 and _is_text_attachment(name, ftype):
                 try:
@@ -663,6 +707,15 @@ def process_async_job(event):
                     parts.append(f"\n\n[Attached file: {name}]\n{decoded[:15000]}{'...' if len(decoded) > 15000 else ''}")
                 except Exception:
                     parts.append(f"\n\n[Attached file: {name} (could not decode)]")
+            elif content_b64 and _is_image_attachment(name, ftype):
+                image_files.append(
+                    {
+                        "name": str(name),
+                        "type": _infer_image_mime_type(name, ftype),
+                        "content": str(content_b64).strip(),
+                    }
+                )
+                parts.append(f"\n\n[Attached image: {name}]")
             else:
                 parts.append(f"\n\n[Attached file: {name}]")
         user_message = "".join(parts)
@@ -772,6 +825,7 @@ def process_async_job(event):
             session=session,
             user_message=user_message,
             model=model,
+            files=image_files,
             verbose=True,
             extra_system_message=extra_system_message,
             block_id=job_id,

@@ -101,6 +101,61 @@ def _normalize_content(content: Any) -> str:
     return str(content)
 
 
+def _normalize_user_content_for_responses(content: Any) -> List[Dict[str, Any]]:
+    """
+    Normalize user message content for Responses API multimodal input.
+    """
+    if isinstance(content, str):
+        return [{"type": "input_text", "text": content}]
+
+    if isinstance(content, list):
+        normalized_parts: List[Dict[str, Any]] = []
+        for part in content:
+            if isinstance(part, str):
+                normalized_parts.append({"type": "input_text", "text": part})
+                continue
+            if not isinstance(part, dict):
+                continue
+
+            part_type = str(part.get("type") or "").strip()
+
+            if part_type == "input_text":
+                text = part.get("text")
+                if isinstance(text, str):
+                    normalized_parts.append({"type": "input_text", "text": text})
+                continue
+
+            if part_type == "input_image":
+                image_url = part.get("image_url")
+                if isinstance(image_url, str) and image_url:
+                    normalized = {"type": "input_image", "image_url": image_url}
+                    if isinstance(part.get("detail"), str) and part.get("detail"):
+                        normalized["detail"] = part["detail"]
+                    normalized_parts.append(normalized)
+                continue
+
+            # Backward compatibility with chat-completions style image_url content parts.
+            if part_type == "image_url":
+                image_url_value = part.get("image_url")
+                if isinstance(image_url_value, dict):
+                    image_url_value = image_url_value.get("url")
+                if isinstance(image_url_value, str) and image_url_value:
+                    normalized_parts.append({"type": "input_image", "image_url": image_url_value})
+                continue
+
+            text = part.get("text")
+            if isinstance(text, str):
+                normalized_parts.append({"type": "input_text", "text": text})
+
+        if normalized_parts:
+            return normalized_parts
+
+    if content is None:
+        return [{"type": "input_text", "text": ""}]
+
+    return [{"type": "input_text", "text": str(content)}]
+
+
 def _normalize_openai_base_url(base_url: str | None) -> str:
     """
     Normalize OpenAI base URL so the SDK points at the API root.
@@ -159,7 +214,7 @@ def _convert_messages_to_responses_input(messages: List[Dict[str, Any]]) -> List
     for msg in messages:
         role = msg.get("role")
 
-        if role in {"system", "user", "assistant"}:
+        if role in {"system", "assistant"}:
             items.append(
                 {
                     "role": role,
@@ -193,6 +248,15 @@ def _convert_messages_to_responses_input(messages: List[Dict[str, Any]]) -> List
                         }
                     )
 
+            continue
+
+        if role == "user":
+            items.append(
+                {
+                    "role": "user",
+                    "content": _normalize_user_content_for_responses(msg.get("content")),
+                }
+            )
             continue
 
         if role == "tool":

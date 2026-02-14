@@ -1,4 +1,5 @@
 import json
+import base64
 import pytest
 from unittest.mock import patch, MagicMock
 from lambda_handler import handler
@@ -116,3 +117,70 @@ def test_process_async_job_logic():
             ExpressionAttributeNames={"#s": "status"},
             ExpressionAttributeValues={":s": "PROCESSING"}
         )
+
+
+def test_process_async_job_forwards_image_files_to_agent():
+    """Image files should be forwarded for multimodal input while text files are inlined."""
+    from lambda_handler import process_async_job
+
+    event = {
+        "job_id": "job-456",
+        "session_id": "sess-456",
+        "user_message": "Describe this screenshot",
+        "model": "test-model",
+        "files": [
+            {
+                "name": "notes.txt",
+                "type": "text/plain",
+                "content": base64.b64encode(b"important note").decode("ascii"),
+            },
+            {
+                "name": "chart.png",
+                "type": "image/png",
+                "content": base64.b64encode(b"fake-png").decode("ascii"),
+            },
+            {
+                "name": "archive.zip",
+                "type": "application/zip",
+                "content": base64.b64encode(b"zip-bytes").decode("ascii"),
+            },
+        ],
+    }
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_session_store, patch("lambda_handler.run_agent_with_session") as mock_run_agent:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-456",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+
+        mock_session = MagicMock()
+        mock_session.id = "sess-456"
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_session_store.items_table = None
+        mock_session_store.table = None
+
+        mock_block = MagicMock()
+        mock_block.to_dict.return_value = {"content": "response"}
+        mock_run_agent.return_value = mock_block
+
+        process_async_job(event)
+
+    call_kwargs = mock_run_agent.call_args.kwargs
+    assert "[Attached file: notes.txt]" in call_kwargs["user_message"]
+    assert "important note" in call_kwargs["user_message"]
+    assert "[Attached image: chart.png]" in call_kwargs["user_message"]
+    assert call_kwargs["files"] == [
+        {
+            "name": "chart.png",
+            "type": "image/png",
+            "content": base64.b64encode(b"fake-png").decode("ascii"),
+        }
+    ]

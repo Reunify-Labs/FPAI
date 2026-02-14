@@ -130,6 +130,7 @@ _ANIMATION_STRONG_SIGNAL_RE = re.compile(
     r"\b(animate|animation|video|show me (the )?steps|step[- ]by[- ]step|over time|evolution|transform|transition)\b",
     re.IGNORECASE,
 )
+_MAX_IMAGE_FILES_PER_TURN = 8
 
 
 def _learning_style_wants_visuals(user_profile):
@@ -173,6 +174,42 @@ def _forced_tool_choice_for_user_message(user_message: str, user_profile=None):
 
     # Default: include at least one static image in normal responses.
     return {"type": "function", "name": "search_wiki_images"}
+
+
+def _build_user_content_for_responses(user_message, files=None):
+    """
+    Build Responses API user content.
+
+    Keeps text as `input_text` and appends image attachments as `input_image` data URLs.
+    """
+    parts = [{"type": "input_text", "text": str(user_message or "")}]
+
+    if not isinstance(files, list):
+        return parts
+
+    images_added = 0
+    for item in files:
+        if images_added >= _MAX_IMAGE_FILES_PER_TURN:
+            break
+        if not isinstance(item, dict):
+            continue
+
+        mime_type = str(item.get("type") or "").strip().lower()
+        content_b64 = str(item.get("content") or "").strip()
+        if not content_b64:
+            continue
+        if not mime_type.startswith("image/"):
+            continue
+
+        parts.append(
+            {
+                "type": "input_image",
+                "image_url": f"data:{mime_type};base64,{content_b64}",
+            }
+        )
+        images_added += 1
+
+    return parts
 
 
 def execute_tool(name, arguments, session=None):
@@ -273,6 +310,7 @@ def run_agent(
     model=None,
     max_turns=5,
     verbose=True,
+    files=None,
 ):
     """
     Run the agent with tool calling support.
@@ -301,7 +339,7 @@ def run_agent(
     
     messages = [
         {"role": "system", "content": system_message},
-        {"role": "user", "content": user_message},
+        {"role": "user", "content": _build_user_content_for_responses(user_message, files)},
     ]
 
     forced_tool_choice = _forced_tool_choice_for_user_message(user_message)
@@ -382,6 +420,7 @@ def run_agent_with_session(
     extra_system_message=None,
     persist_block=True,
     block_id=None,
+    files=None,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -409,6 +448,11 @@ def run_agent_with_session(
     
     # Get messages from session context
     messages = session.get_context_messages()
+    if messages:
+        latest_message = messages[-1]
+        if latest_message.get("role") == "user":
+            latest_message["content"] = _build_user_content_for_responses(user_message, files)
+
     if extra_system_message and isinstance(extra_system_message, str) and extra_system_message.strip():
         # Keep the extra instruction system-level, but do not persist it in the session history.
         if messages and messages[0].get("role") == "system":
