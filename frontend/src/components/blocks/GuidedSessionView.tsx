@@ -31,7 +31,7 @@ type PreBlockStep =
 type TimelineItem =
   | { id: string; type: "user"; text: string; attachments?: { name: string; url: string; type: string }[] }
   | { id: string; type: "thinking"; label?: string }
-  | { id: string; type: "response"; subtype: "clarification" | "background" | "confirm"; text: string; thinking?: string }
+  | { id: string; type: "response"; subtype: "clarification" | "background" | "confirm"; text: string }
   | { id: string; type: "block"; block: Block }
   | { id: string; type: "edit_instruction"; text: string }
 
@@ -215,7 +215,6 @@ function buildMainBlockFromInputs(
     threadId: "thread-main",
     status: "draft",
     originQuestion: topic,
-    thinking: `Building a first-principles explanation of "${topic}" based on your background (${background}), context (${context}), and goals (${objective}).`,
     model: "Polaris Union",
     isEditable: true,
     summary: `First-principles breakdown of ${topic}.`,
@@ -271,9 +270,8 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
   const addResponse = useCallback((
     subtype: "clarification" | "background" | "confirm",
     text: string,
-    thinking?: string,
   ) => {
-    const item: TimelineItem = { id: gid("r"), type: "response", subtype, text, thinking }
+    const item: TimelineItem = { id: gid("r"), type: "response", subtype, text }
     setTimeline((p) => [...p, item])
   }, [])
 
@@ -281,12 +279,11 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
   const addThinkingThenResponse = useCallback((
     subtype: "clarification" | "background" | "confirm",
     text: string,
-    thinking?: string,
     label = "Gathering context…",
     delayMs = 1500,
   ) => {
     setTimeline((p) => [...p, { id: gid("t"), type: "thinking", label }])
-    const responseItem: TimelineItem = { id: gid("r"), type: "response", subtype, text, thinking }
+    const responseItem: TimelineItem = { id: gid("r"), type: "response", subtype, text }
     const t = setTimeout(() => {
       setTimeline((p) => [...p.filter((x) => x.type !== "thinking"), responseItem])
     }, delayMs)
@@ -314,7 +311,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
           addThinkingThenResponse(
             "clarification",
             "What exactly do you want to learn? Could you give me a bit more detail — for example, a topic, a question, or a concept you'd like to explore?",
-            "User input seems vague. I'll ask for clarification to narrow down the topic before gathering context.",
             "Thinking…",
           )
           setStep("clarification")
@@ -323,7 +319,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         addThinkingThenResponse(
           "background",
           "Before I create your first block, I need a bit of context:\n\n1. **Your background** — How familiar are you with this topic? (e.g. beginner, some experience, expert)\n2. **Why you're learning** — What's driving this? (project, exam, curiosity)\n3. **Objective** — What do you want to get out of it? (quick overview, deep dive, practical skills)\n4. **Constraints** — Any preferences? (short/medium/long, depth level, special focus)",
-          "Topic provided. Next: gather background, context, objective, and constraints before generating the first block.",
           "Gathering context…",
         )
         setStep("background_context")
@@ -337,7 +332,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         addThinkingThenResponse(
           "background",
           "Thanks! Before I create your first block:\n\n1. **Your background** — How familiar are you with this topic?\n2. **Why you're learning** — What's driving this?\n3. **Objective** — What do you want to get out of it?\n4. **Constraints** — Any preferences? (short/medium/long, depth level)",
-          "Clarification received. Proceeding to gather context for the first block.",
           "Gathering context…",
         )
         setStep("background_context")
@@ -408,7 +402,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
             addResponse(
               "confirm",
               "Here's your first Main Block. **Confirm** to lock it and start learning, or **request edits** with specific instructions.",
-              "Block generated. Presenting for user confirmation before proceeding to learning mode.",
             )
             setStep("confirm_gate")
           } catch (err) {
@@ -420,7 +413,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
             addResponse(
               "confirm",
               "Here's your first Main Block (offline preview). **Confirm** to lock it, or **request edits**.",
-              "Offline mode: block generated from template. Awaiting user confirmation.",
             )
             setStep("confirm_gate")
           }
@@ -449,7 +441,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
           addResponse(
             "confirm",
             "I've updated the block based on your edits. **Confirm** to proceed, or request more changes.",
-            "Edit applied. Presenting revised block for confirmation.",
           )
           setStep("confirm_gate")
         }, 600)
@@ -688,7 +679,6 @@ function TimelineItemRenderer({ item }: { item: TimelineItem }) {
         </div>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
           <div>
-            {item.thinking && <ThinkingDropdown thinking={item.thinking} model="Polaris Union" />}
             <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
               <Markdownish content={item.text} variant="chat" />
             </div>

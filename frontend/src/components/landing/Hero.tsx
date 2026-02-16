@@ -10,6 +10,7 @@ import { DARK_COLORS } from "@/context/ThemeContext"
 import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
 import { filesToAttached } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
+import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -162,8 +163,8 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
   const [attachHover, setAttachHover] = useState(false)
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
-  const [micActive, setMicActive] = useState(false)
-  const recognitionRef = useRef<ReturnType<typeof Object> | null>(null)
+  // micActive replaced by mic.active
+  // recognitionRef replaced by mic hook internals
   const [inputFocused, setInputFocused] = useState(false)
   const [webSearchOn, setWebSearchOn] = useState(false)
   const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
@@ -227,58 +228,43 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
   const ROW_H = 30
 
   /* Auto-resize textarea, max 2 visible lines then scroll */
-  const handleInput = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const val = e.target.value
-    setInputValue(val)
-    /* Activate when typing, deactivate when cleared */
-    onActiveChange(val.length > 0)
+  /* Microphone */
+  const onTranscript = useCallback((text: string) => {
+    setInputValue((prev) => prev + text)
+  }, [])
+  const mic = useSpeechRecognition(onTranscript)
+
+  /* Resize + update active state whenever input changes (typing or speech) */
+  useEffect(() => {
     const ta = textareaRef.current
     if (!ta) return
-    /* Reset to single line to measure real scrollHeight */
+
+    /* 1. Resize */
     ta.style.height = `${ROW_H}px`
     const maxH = ROW_H * 2
     const raw = ta.scrollHeight
-    /* Clamp: never shrink below ROW_H (1 line), never exceed ROW_H*2 (2 lines) */
     const needed = Math.max(ROW_H, Math.min(raw, maxH))
     ta.style.height = `${needed}px`
     ta.style.overflowY = raw > maxH ? "auto" : "hidden"
-    /* Also resize the wrapper so flex layout accommodates */
+
+    /* Resize wrapper too */
     const wrapper = ta.parentElement
     if (wrapper) wrapper.style.height = `${needed}px`
-  }, [onActiveChange])
+
+    /* 2. Update active state (only if focused or typing) */
+    /* If focused, state depends on content. If not focused, usually false (handled by onBlur). */
+    if (inputFocused) {
+      onActiveChange(inputValue.length > 0)
+    }
+  }, [inputValue, inputFocused, onActiveChange])
+
+  /* Auto-resize textarea, max 2 visible lines then scroll */
+  const handleInput = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInputValue(e.target.value)
+  }, [])
 
   /* File upload handler */
   const handleAttachClick = () => { fileInputRef.current?.click() }
-
-  /* Microphone — toggle: click to start, click again to stop */
-  const handleMicClick = () => {
-    /* eslint-disable @typescript-eslint/no-explicit-any */
-    /* If already recording, stop and reset */
-    if (micActive && recognitionRef.current) {
-      (recognitionRef.current as any).stop()
-      recognitionRef.current = null
-      setMicActive(false)
-      return
-    }
-
-    const W = window as any
-    const SR = W.SpeechRecognition || W.webkitSpeechRecognition
-    if (!SR) return
-    const recognition = new SR()
-    recognition.continuous = false
-    recognition.interimResults = false
-    recognition.lang = "en-US"
-    recognitionRef.current = recognition
-    setMicActive(true)
-    recognition.onresult = (e: any) => {
-      const transcript: string = e.results[0][0].transcript
-      setInputValue((prev) => prev + transcript)
-    }
-    recognition.onend = () => { setMicActive(false); recognitionRef.current = null }
-    recognition.onerror = () => { setMicActive(false); recognitionRef.current = null }
-    recognition.start()
-    /* eslint-enable @typescript-eslint/no-explicit-any */
-  }
 
   /* ——— Send → call parent onSubmit (stash + navigate to /app) ——— */
   const handleSend = useCallback(() => {
@@ -491,7 +477,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
           <LengthBadge value={lengthPreset} onChange={setLengthPreset} />
           {/* Microphone — hover white, active = red glow when recording */}
           <button
-            onClick={handleMicClick}
+            onClick={mic.toggle}
             onMouseEnter={() => setMicHover(true)}
             onMouseLeave={() => setMicHover(false)}
             style={{
@@ -500,7 +486,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
               padding: 0,
               cursor: "pointer",
               display: "flex",
-              filter: micActive ? "drop-shadow(0 0 6px #C47500)" : "none",
+              filter: mic.active ? "drop-shadow(0 0 6px #C47500)" : "none",
               transition: "filter 0.2s",
             }}
             aria-label="Voice input"
@@ -510,7 +496,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
               height="20"
               viewBox="0 0 24 24"
               fill="none"
-              stroke={micActive ? "#C47500" : micHover ? iconColorActive : iconColor}
+              stroke={mic.active ? "#C47500" : micHover ? iconColorActive : iconColor}
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -682,7 +668,7 @@ export function Hero() {
         - First gradient: The "Diamond/Horizon" eye shape. 
         - Second gradient: The "Core/Sun" perfect circle.
       */}
-      <div 
+      <div
         className="absolute inset-0 pointer-events-none z-0"
         style={{
           background: `
@@ -694,18 +680,18 @@ export function Hero() {
           width: "100%",
           height: "100%",
           animation: "horizonPulse 8s ease-in-out infinite",
-        }} 
+        }}
       />
-      
+
       {/* Dynamic Universe Noise Layer */}
       <UniverseBackground />
-      
+
       {/* Static Noise Texture Overlay */}
       <NoiseTexture />
 
       {/* Geometric Elements (Circle & Triangle) */}
       {/* Circle — subtle mouse parallax (ref-driven, no re-renders) */}
-      <div 
+      <div
         ref={circleRef}
         className="absolute pointer-events-none z-[1]"
         style={{
@@ -723,7 +709,7 @@ export function Hero() {
       />
 
       {/* Triangle — subtle mouse parallax (ref-driven, opposite direction) */}
-      <svg 
+      <svg
         ref={triangleRef}
         className="absolute pointer-events-none z-[1]"
         style={{
@@ -740,9 +726,9 @@ export function Hero() {
         xmlns="http://www.w3.org/2000/svg"
         preserveAspectRatio="xMidYMax meet"
       >
-        <path 
-          d="M656.5 0 L1313 1313 L0 1313 Z" 
-          stroke="#C47500" 
+        <path
+          d="M656.5 0 L1313 1313 L0 1313 Z"
+          stroke="#C47500"
           strokeWidth="8"
           fill="none"
         />
@@ -752,7 +738,7 @@ export function Hero() {
       <div className="relative w-[180px] h-[180px] flex items-center justify-center z-10">
 
         {/* Star Core — breathing animation */}
-        <div 
+        <div
           className="absolute w-full h-full rounded-full z-10"
           style={{
             background: "radial-gradient(50% 50% at 50% 50%, #C47500 0%, #E9C386 100%)",
@@ -862,7 +848,7 @@ export function Hero() {
         </div>
 
         {/* Internal Glow Ring — pulse animation */}
-        <div 
+        <div
           className="absolute w-[120px] h-[126px] rounded-full z-20"
           style={{
             border: "2px solid #C9C9C9",

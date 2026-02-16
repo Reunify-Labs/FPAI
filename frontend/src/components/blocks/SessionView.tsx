@@ -610,13 +610,12 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           parentId: current.id,
           threadId: `thread-${nextId("t")}`,
           status: "learning",
-        originQuestion: messageText,
-        originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
-        thinking: `Building on "${current.title}" — exploring "${messageText}" at depth ${newDepth}.`,
-        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
-        isEditable: true,
-        summary: `Focused exploration of "${messageText}" from "${current.title}".`,
-        content: buildSubBlockContent(messageText, current.title, newDepth, inputLength),
+          originQuestion: messageText,
+          originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
+          model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
+          isEditable: true,
+          summary: `Focused exploration of "${messageText}" from "${current.title}".`,
+          content: buildSubBlockContent(messageText, current.title, newDepth, inputLength),
           media: [],
           messages: [],
         }
@@ -636,7 +635,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         ? questionTitle
         : `${baseTitle.replace(/\.\d+$/, "")}.${threadIdx}`
 
-      const thinkingText = `The user asked: "${messageText}". Building on the knowledge from "${current.title}", I'll generate a structured response that addresses this question from first principles.`
       const contentText = buildSubBlockContent(messageText, current.title, 0, inputLength)
 
       const newBlock: Block = {
@@ -648,7 +646,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         status: "learning",
         originQuestion: messageText,
         originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
-        thinking: thinkingText,
         model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
         isEditable: true,
         summary: `Responding to: "${messageText.length > 80 ? messageText.slice(0, 77) + "…" : messageText}"`,
