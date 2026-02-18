@@ -2,7 +2,7 @@ name: Deploy FPAI Backend to AWS Lambda
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "feat/*"]
     paths:
       - "backend/**"
       - ".github/workflows/deploy-backend-aws.yml"
