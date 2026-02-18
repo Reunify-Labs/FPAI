@@ -24,6 +24,7 @@ import {
   EASE_OUT,
   DISCORD_URL,
 } from "@/lib/constants"
+import { fetchUserMemory, clearUserMemory } from "@/lib/api"
 
 /* ═══════════════════════════════════════════════════════════
  *  MenuItem — memoized sidebar row, prevents re-render of
@@ -284,6 +285,17 @@ const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNod
   },
 ]
 
+function formatMemoryValue(value: unknown): string {
+  if (value === null || value === undefined) return "-"
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
 function ThemeToggle({ expanded }: { expanded: boolean }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -396,6 +408,12 @@ export const Sidebar = memo(function Sidebar() {
   const { user, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+  const [memoryOpen, setMemoryOpen] = useState(false)
+  const [memoryLoading, setMemoryLoading] = useState(false)
+  const [memoryClearing, setMemoryClearing] = useState(false)
+  const [memoryError, setMemoryError] = useState<string | null>(null)
+  const [memoryData, setMemoryData] = useState<Record<string, unknown>>({})
+  const [memoryHasData, setMemoryHasData] = useState(false)
   const {
     state,
     toggleSidebar,
@@ -421,6 +439,7 @@ export const Sidebar = memo(function Sidebar() {
       if (!profileMenuRef.current) return
       if (!profileMenuRef.current.contains(e.target as Node)) {
         setProfileMenuOpen(false)
+        setMemoryOpen(false)
       }
     }
     document.addEventListener("mousedown", onMouseDown)
@@ -440,23 +459,59 @@ export const Sidebar = memo(function Sidebar() {
       openLoginModal("Sign in to open your profile menu.")
       return
     }
-    setProfileMenuOpen((v) => !v)
+    setProfileMenuOpen((v) => {
+      const next = !v
+      if (!next) setMemoryOpen(false)
+      return next
+    })
   }
 
   const handleSettings = () => {
     setProfileMenuOpen(false)
+    setMemoryOpen(false)
     setActiveView("settings")
   }
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
+    setMemoryOpen(false)
     router.push("/")
   }
 
   const handleLogout = async () => {
     setProfileMenuOpen(false)
+    setMemoryOpen(false)
     await signOutUser()
     router.push("/")
+  }
+
+  const handleOpenMemory = async () => {
+    setMemoryOpen(true)
+    setMemoryLoading(true)
+    setMemoryError(null)
+    try {
+      const result = await fetchUserMemory()
+      setMemoryData(result.memory)
+      setMemoryHasData(result.hasMemory)
+    } catch (err) {
+      setMemoryError(err instanceof Error ? err.message : "Failed to load memory")
+    } finally {
+      setMemoryLoading(false)
+    }
+  }
+
+  const handleClearMemory = async () => {
+    setMemoryClearing(true)
+    setMemoryError(null)
+    try {
+      await clearUserMemory()
+      setMemoryData({})
+      setMemoryHasData(false)
+    } catch (err) {
+      setMemoryError(err instanceof Error ? err.message : "Failed to clear memory")
+    } finally {
+      setMemoryClearing(false)
+    }
   }
 
   return (
@@ -719,63 +774,158 @@ export const Sidebar = memo(function Sidebar() {
                 zIndex: 40,
               }}
             >
-              <button
-                onClick={handleSettings}
-                style={{
-                  width: "100%",
-                  textAlign: "left",
-                  border: "none",
-                  background: "transparent",
-                  color: COLORS.textSecondary,
-                  fontFamily: FONTS.sans,
-                  fontSize: "13px",
-                  borderRadius: "7px",
-                  padding: "8px 10px",
-                  cursor: "pointer",
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-              >
-                Settings
-              </button>
-              <button
-                onClick={handleReturnHome}
-                style={{
-                  width: "100%",
-                  textAlign: "left",
-                  border: "none",
-                  background: "transparent",
-                  color: COLORS.textSecondary,
-                  fontFamily: FONTS.sans,
-                  fontSize: "13px",
-                  borderRadius: "7px",
-                  padding: "8px 10px",
-                  cursor: "pointer",
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-              >
-                Return Home
-              </button>
-              <button
-                onClick={() => { void handleLogout() }}
-                style={{
-                  width: "100%",
-                  textAlign: "left",
-                  border: "none",
-                  background: "transparent",
-                  color: COLORS.danger,
-                  fontFamily: FONTS.sans,
-                  fontSize: "13px",
-                  borderRadius: "7px",
-                  padding: "8px 10px",
-                  cursor: "pointer",
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
-                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-              >
-                Logout
-              </button>
+              {!memoryOpen ? (
+                <>
+                  <button
+                    onClick={() => { void handleOpenMemory() }}
+                    style={{
+                      width: "100%",
+                      textAlign: "left",
+                      border: "none",
+                      background: "transparent",
+                      color: COLORS.textSecondary,
+                      fontFamily: FONTS.sans,
+                      fontSize: "13px",
+                      borderRadius: "7px",
+                      padding: "8px 10px",
+                      cursor: "pointer",
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                  >
+                    Memory
+                  </button>
+                  <button
+                    onClick={handleSettings}
+                    style={{
+                      width: "100%",
+                      textAlign: "left",
+                      border: "none",
+                      background: "transparent",
+                      color: COLORS.textSecondary,
+                      fontFamily: FONTS.sans,
+                      fontSize: "13px",
+                      borderRadius: "7px",
+                      padding: "8px 10px",
+                      cursor: "pointer",
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                  >
+                    Settings
+                  </button>
+                  <button
+                    onClick={handleReturnHome}
+                    style={{
+                      width: "100%",
+                      textAlign: "left",
+                      border: "none",
+                      background: "transparent",
+                      color: COLORS.textSecondary,
+                      fontFamily: FONTS.sans,
+                      fontSize: "13px",
+                      borderRadius: "7px",
+                      padding: "8px 10px",
+                      cursor: "pointer",
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                  >
+                    Return Home
+                  </button>
+                  <button
+                    onClick={() => { void handleLogout() }}
+                    style={{
+                      width: "100%",
+                      textAlign: "left",
+                      border: "none",
+                      background: "transparent",
+                      color: COLORS.danger,
+                      fontFamily: FONTS.sans,
+                      fontSize: "13px",
+                      borderRadius: "7px",
+                      padding: "8px 10px",
+                      cursor: "pointer",
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                  >
+                    Logout
+                  </button>
+                </>
+              ) : (
+                <div style={{ padding: "6px 8px", minWidth: "260px", maxWidth: "320px" }}>
+                  <button
+                    onClick={() => setMemoryOpen(false)}
+                    style={{
+                      width: "100%",
+                      textAlign: "left",
+                      border: "none",
+                      background: "transparent",
+                      color: COLORS.textSecondary,
+                      fontFamily: FONTS.sans,
+                      fontSize: "12px",
+                      borderRadius: "7px",
+                      padding: "4px 2px 8px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    ← Back
+                  </button>
+                  <p style={{ margin: "0 0 8px", fontFamily: FONTS.sans, fontSize: "13px", fontWeight: 600, color: COLORS.textPrimary }}>
+                    Saved Memory
+                  </p>
+                  {memoryLoading ? (
+                    <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+                      Loading…
+                    </p>
+                  ) : memoryError ? (
+                    <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+                      {memoryError}
+                    </p>
+                  ) : !memoryHasData ? (
+                    <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+                      No saved memory yet.
+                    </p>
+                  ) : (
+                    <div style={{ maxHeight: "220px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "6px", marginBottom: "10px" }}>
+                      {Object.entries(memoryData).map(([key, value]) => (
+                        <div key={key} style={{ border: `1px solid ${COLORS.border}`, borderRadius: "6px", padding: "6px 8px", background: COLORS.hover }}>
+                          <p style={{ margin: "0 0 4px", fontFamily: FONTS.sans, fontSize: "11px", color: COLORS.textTertiary, textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                            {key.replace(/_/g, " ")}
+                          </p>
+                          <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textSecondary, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                            {formatMemoryValue(value)}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    onClick={() => { void handleClearMemory() }}
+                    disabled={memoryClearing || memoryLoading}
+                    style={{
+                      width: "100%",
+                      textAlign: "left",
+                      border: "none",
+                      background: "transparent",
+                      color: COLORS.danger,
+                      opacity: memoryClearing || memoryLoading ? 0.6 : 1,
+                      fontFamily: FONTS.sans,
+                      fontSize: "12px",
+                      borderRadius: "7px",
+                      padding: "8px 10px",
+                      cursor: memoryClearing || memoryLoading ? "not-allowed" : "pointer",
+                    }}
+                    onMouseEnter={(e) => {
+                      if (!memoryClearing && !memoryLoading) e.currentTarget.style.background = "rgba(255,107,107,0.08)"
+                    }}
+                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                  >
+                    {memoryClearing ? "Clearing…" : "Clear Memory"}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
