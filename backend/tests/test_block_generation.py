@@ -51,6 +51,30 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
     assert block.metadata.get("thinking") == "I checked two approaches and picked the simpler one."
 
 
+def test_run_agent_with_session_marks_clarification_responses():
+    """Clarification-style responses should be labeled for frontend flow control."""
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session()
+
+    with patch("agent.openai_chat") as mock_chat:
+        mock_chat.return_value = {
+            "content": "Could you clarify your current background with this topic?",
+            "tool_calls": None,
+        }
+        block = run_agent_with_session(
+            session=session,
+            user_message="Help",
+            model="test-model",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert block.metadata.get("response_kind") == "clarification"
+
+
 def test_process_async_job_drilldown_persists_event_with_parent_block_id():
     """Drill-down via parent_block_id should be recorded as an event with parent_block_id."""
     from lambda_handler import process_async_job

@@ -48,3 +48,8 @@ def test_forces_math_animation_when_user_explicitly_requests_animation_steps():
     assert isinstance(choice, dict)
     assert choice.get("type") == "function"
     assert choice.get("name") == "generate_math_animation"
+
+
+def test_vague_prompt_does_not_force_visual_tool():
+    choice = _forced_tool_choice_for_user_message("help", user_profile={})
+    assert choice == "none"

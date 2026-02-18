@@ -130,6 +130,10 @@ _ANIMATION_STRONG_SIGNAL_RE = re.compile(
     r"\b(animate|animation|video|show me (the )?steps|step[- ]by[- ]step|over time|evolution|transform|transition)\b",
     re.IGNORECASE,
 )
+_AMBIGUOUS_QUERY_RE = re.compile(
+    r"^(ss|help|idk|idfk|what|huh|nothing|test|asdf|hi|hello|hey|\.\.\.|\.)$",
+    re.IGNORECASE,
+)
 _MAX_IMAGE_FILES_PER_TURN = 8
 
 
@@ -156,6 +160,10 @@ def _forced_tool_choice_for_user_message(user_message: str, user_profile=None):
     if not text:
         return None
 
+    # Let the model ask clarifying questions first for vague prompts.
+    if len(text) < 12 or _AMBIGUOUS_QUERY_RE.match(text):
+        return "none"
+
     if _VISUAL_OPT_OUT_RE.search(text):
         return "none"
 
@@ -174,6 +182,38 @@ def _forced_tool_choice_for_user_message(user_message: str, user_profile=None):
 
     # Default: include at least one static image in normal responses.
     return {"type": "function", "name": "search_wiki_images"}
+
+
+def _looks_like_clarification(text: str) -> bool:
+    """Detect short clarification prompts so the frontend can branch UI flow."""
+    if not isinstance(text, str):
+        return False
+
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+
+    lowered = cleaned.lower()
+    if lowered.startswith("# "):
+        return False
+    if len(cleaned) > 500:
+        return False
+    if "?" not in cleaned:
+        return False
+
+    clarification_signals = (
+        "could you clarify",
+        "can you clarify",
+        "can you share",
+        "what exactly",
+        "which one",
+        "what's your",
+        "what is your",
+        "before i",
+        "to tailor",
+        "tell me more",
+    )
+    return any(signal in lowered for signal in clarification_signals)
 
 
 def _build_user_content_for_responses(user_message, files=None):
@@ -577,6 +617,9 @@ def run_agent_with_session(
         # If no tool calls, we're done
         if not tool_calls:
             response_block.content = content or ""
+            response_block.metadata["response_kind"] = (
+                "clarification" if _looks_like_clarification(content or "") else "answer"
+            )
             session.add_assistant_message(content)
             if persist_block:
                 session.add_block(response_block)

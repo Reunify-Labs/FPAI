@@ -7,6 +7,8 @@ deployed as an AWS Lambda function with API Gateway.
 Endpoints:
 - POST /chat - Start a new chat session (expects: {"question": "..."})
 - POST /continue - Continue an existing session (expects: {"session_id": "...", "question": "..."})
+- GET /memory - Read persisted user memory/profile
+- DELETE /memory - Clear persisted user memory/profile
 - GET /health - Health check
 - GET /tools - List available tools
 - GET/POST /images - Search for images
@@ -29,12 +31,11 @@ from datetime import datetime
 
 from agent import run_agent_with_session, execute_tool, TOOLS
 from llm_client import LLMError
-from models import session_store
+from models import session_store, user_store
 from tutor_prompts import (
     get_system_prompt_from_profile,
     get_topic_calibration_prompt,
     validate_profile,
-    DEFAULT_USER_PROFILE,
 )
 
 # Internal globals for lazy initialization
@@ -281,6 +282,68 @@ def _enforce_session_owner(session, user: AuthenticatedUser):
     return None
 
 
+def _load_saved_user_profile(user_id: str) -> Dict[str, Any]:
+    if not isinstance(user_id, str) or not user_id.strip():
+        return {}
+    if user_id.strip() == "auth-bypass-user":
+        return {}
+    try:
+        user = user_store.get(user_id.strip())
+    except Exception:
+        return {}
+    if not user:
+        return {}
+    profile = getattr(user, "profile", {})
+    return profile if isinstance(profile, dict) else {}
+
+
+def _persist_user_profile(user_id: str, profile: Dict[str, Any], email: str = "") -> None:
+    if not isinstance(user_id, str) or not user_id.strip():
+        return
+    if user_id.strip() == "auth-bypass-user":
+        return
+    if not isinstance(profile, dict) or not profile:
+        return
+
+    user_id = user_id.strip()
+    validated = validate_profile(profile)
+    try:
+        existing = user_store.get(user_id)
+        if existing:
+            merged = {**(existing.profile or {}), **validated}
+            existing.profile = validate_profile(merged)
+            if email and not getattr(existing, "email", ""):
+                existing.email = email
+            user_store.save(existing)
+            return
+        user_store.create(
+            user_id=user_id,
+            email=email or "",
+            profile=validated,
+        )
+    except Exception as e:
+        logger.warning("Failed to persist user profile for user_id=%s: %s", user_id, e)
+
+
+def _clear_saved_user_profile(user_id: str) -> bool:
+    if not isinstance(user_id, str) or not user_id.strip():
+        return False
+    if user_id.strip() == "auth-bypass-user":
+        return True
+
+    try:
+        existing = user_store.get(user_id.strip())
+        if not existing:
+            # Nothing persisted yet, treat as already cleared.
+            return True
+        existing.profile = {}
+        user_store.save(existing)
+        return True
+    except Exception as e:
+        logger.warning("Failed to clear user profile for user_id=%s: %s", user_id, e)
+        return False
+
+
 def _is_text_attachment(name, mime):
     normalized_name = str(name or "").strip().lower()
     normalized_mime = str(mime or "").strip().lower()
@@ -389,7 +452,7 @@ def create_response(status_code, body, cors=True):
     if cors:
         headers.update({
             "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
             "Access-Control-Allow-Headers": "Content-Type, Authorization",
         })
     return {
@@ -450,12 +513,20 @@ def handle_chat(event):
         "OPENAI_MODEL", "gpt-5.2"
     )
     
-    # Handle user profile for personalized tutoring
+    # Handle user profile for personalized tutoring.
+    # For new sessions, merge explicit request fields over persisted user-level profile.
     user_profile = body.get("user_profile", {})
+    saved_profile = _load_saved_user_profile(auth_user.user_id)
     topic_name = body.get("topic_name")
     
+    merged_profile = {}
+    if isinstance(saved_profile, dict):
+        merged_profile.update(saved_profile)
+    if isinstance(user_profile, dict):
+        merged_profile.update(user_profile)
+
     # Validate and merge with defaults
-    validated_profile = validate_profile(user_profile) if user_profile else None
+    validated_profile = validate_profile(merged_profile) if merged_profile else None
     
     # Generate the system prompt based on profile or use provided/default
     if system_prompt:
@@ -490,6 +561,10 @@ def handle_chat(event):
         owner_user_id=auth_user.user_id,
         title=question[:200] if question else "",
     )
+
+    # Keep user-level profile in sync for future sessions.
+    if validated_profile:
+        _persist_user_profile(auth_user.user_id, validated_profile, email=auth_user.email)
     
     files = body.get("files")  # Optional: [{name, type, content: base64}]
     
@@ -595,6 +670,7 @@ def handle_continue(event):
         session.updated_at = datetime.utcnow().isoformat()
         # Persist profile updates immediately (metadata-only write).
         session_store.save(session)
+        _persist_user_profile(auth_user.user_id, session.user_profile, email=auth_user.email)
     
     # If topic_name is provided, prepend calibration prompt for the new topic
     if topic_name:
@@ -750,6 +826,42 @@ def handle_session(event):
     return create_response(200, {
         "success": True,
         "session": session_dict,
+    })
+
+
+def handle_get_memory(event):
+    """
+    Read persisted user memory/profile.
+
+    GET /memory
+    """
+    auth_user = _get_authenticated_user(event)
+    memory = _load_saved_user_profile(auth_user.user_id)
+    return create_response(200, {
+        "success": True,
+        "user_id": auth_user.user_id,
+        "memory": memory if isinstance(memory, dict) else {},
+        "has_memory": bool(isinstance(memory, dict) and memory),
+    })
+
+
+def handle_clear_memory(event):
+    """
+    Clear persisted user memory/profile.
+
+    DELETE /memory
+    """
+    auth_user = _get_authenticated_user(event)
+    cleared = _clear_saved_user_profile(auth_user.user_id)
+    if not cleared:
+        return create_response(500, {
+            "success": False,
+            "error": "Failed to clear memory",
+        })
+    return create_response(200, {
+        "success": True,
+        "user_id": auth_user.user_id,
+        "cleared": True,
     })
 
 
@@ -1093,6 +1205,10 @@ def process_async_job(event):
 
         # Save session metadata (updated_at, user_profile, system_prompt).
         session_store.save(session)
+        owner_user_id = event.get("owner_user_id")
+        if not isinstance(owner_user_id, str) or not owner_user_id.strip():
+            owner_user_id = str(getattr(session, "user_id", "") or "").strip()
+        _persist_user_profile(owner_user_id, session.user_profile)
         
         # Prepare result
         result_data = {
@@ -1229,6 +1345,10 @@ def handler(event, context):
         return handle_list_sessions(event)
     elif path == "/session" and method == "GET":
         return handle_session(event)
+    elif path == "/memory" and method == "GET":
+        return handle_get_memory(event)
+    elif path == "/memory" and method == "DELETE":
+        return handle_clear_memory(event)
     elif path == "/images":
         return handle_search_images(event)
     elif path == "/tools" and method == "GET":

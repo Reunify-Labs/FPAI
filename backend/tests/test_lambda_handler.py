@@ -56,6 +56,52 @@ def test_tools_endpoint():
     assert len(body["tools"]) > 0
 
 
+def test_get_memory_endpoint_returns_saved_profile(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.user_store") as mock_user_store:
+        mock_verify.return_value = {"uid": "user-1", "email": "user@example.com"}
+        mock_user = MagicMock()
+        mock_user.profile = {"knowledge_level": "Advanced", "other_context": "Prefers concise"}
+        mock_user_store.get.return_value = mock_user
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["has_memory"] is True
+    assert body["memory"]["knowledge_level"] == "Advanced"
+
+
+def test_delete_memory_endpoint_clears_profile(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "DELETE",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._clear_saved_user_profile"
+    ) as mock_clear:
+        mock_verify.return_value = {"uid": "user-1", "email": "user@example.com"}
+        mock_clear.return_value = True
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["cleared"] is True
+    mock_clear.assert_called_once_with("user-1")
+
+
 def test_cors_preflight():
     """Test CORS preflight request."""
     event = {
@@ -334,6 +380,74 @@ def test_chat_web_search_flag_forwarded_to_async_job():
 
     assert response["statusCode"] == 202
     assert mock_create_async_job.call_args.kwargs["web_search"] is True
+
+
+def test_chat_merges_saved_user_profile_for_new_sessions():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps({"question": "Teach me Fourier transforms"}),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.user_store"
+    ) as mock_user_store, patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_verify.return_value = {"uid": "user-1", "email": "u@example.com"}
+        mock_user = MagicMock()
+        mock_user.profile = {
+            "knowledge_level": "Advanced",
+            "learning_goal": "Academic",
+            "other_context": "Prefer concise explanations",
+        }
+        mock_user_store.get.return_value = mock_user
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session_store.create.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    created_profile = mock_session_store.create.call_args.kwargs["user_profile"]
+    assert created_profile["knowledge_level"] == "Advanced"
+    assert created_profile["learning_goal"] == "Academic"
+    assert created_profile["other_context"] == "Prefer concise explanations"
+
+
+def test_continue_update_profile_persists_to_user_store():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "question": "continue",
+                "update_profile": {"other_context": "I prefer short answers"},
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.session_store"
+    ) as mock_session_store, patch("lambda_handler.create_async_job") as mock_create_async_job, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist:
+        mock_verify.return_value = {"uid": "user-1", "email": "u@example.com"}
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "user-1"
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    mock_persist.assert_called_once()
 
 
 def test_chat_async_success():

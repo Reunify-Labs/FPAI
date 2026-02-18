@@ -83,6 +83,15 @@ interface SessionResponse {
   error?: string
 }
 
+interface MemoryResponse {
+  success?: boolean
+  user_id?: string
+  memory?: Record<string, unknown>
+  has_memory?: boolean
+  cleared?: boolean
+  error?: string
+}
+
 export interface AssistantReply {
   sessionId?: string
   content: string
@@ -124,6 +133,7 @@ export interface BackendRunResult {
   blockContent?: string
   blockThinking?: string
   blockModel?: string
+  responseKind?: string
 }
 
 function extractThinking(metadata?: BackendBlockNode["metadata"]): string | undefined {
@@ -296,6 +306,10 @@ export async function startBackendSession({
     blockContent: result.block?.content,
     blockThinking: extractThinking(result.block?.metadata),
     blockModel: extractModel(result.block?.metadata),
+    responseKind:
+      typeof result.block?.metadata?.response_kind === "string"
+        ? result.block.metadata.response_kind
+        : undefined,
   }
 }
 
@@ -328,6 +342,10 @@ export async function continueBackendSession({
     blockContent: result.block?.content,
     blockThinking: extractThinking(result.block?.metadata),
     blockModel: extractModel(result.block?.metadata),
+    responseKind:
+      typeof result.block?.metadata?.response_kind === "string"
+        ? result.block.metadata.response_kind
+        : undefined,
   }
 }
 
@@ -391,4 +409,36 @@ export async function fetchBackendSession(sessionId: string, signal?: AbortSigna
   }
 
   return data.session
+}
+
+export interface UserMemory {
+  memory: Record<string, unknown>
+  hasMemory: boolean
+}
+
+export async function fetchUserMemory(signal?: AbortSignal): Promise<UserMemory> {
+  const data = await fetchJson<MemoryResponse>("/memory", {
+    method: "GET",
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to load memory")
+  }
+
+  return {
+    memory: data.memory ?? {},
+    hasMemory: Boolean(data.has_memory && data.memory && Object.keys(data.memory).length > 0),
+  }
+}
+
+export async function clearUserMemory(signal?: AbortSignal): Promise<void> {
+  const data = await fetchJson<MemoryResponse>("/memory", {
+    method: "DELETE",
+    signal,
+  })
+
+  if (data.success === false || data.cleared === false) {
+    throw new Error(data.error || "Failed to clear memory")
+  }
 }

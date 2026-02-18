@@ -200,7 +200,9 @@ def test_process_async_job_forwards_web_search_flag_to_agent():
 
     with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
         "lambda_handler.session_store"
-    ) as mock_session_store, patch("lambda_handler.run_agent_with_session") as mock_run_agent:
+    ) as mock_session_store, patch("lambda_handler.run_agent_with_session") as mock_run_agent, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist:
         mock_table = MagicMock()
         mock_table.get_item.return_value = {
             "Item": {
@@ -213,7 +215,7 @@ def test_process_async_job_forwards_web_search_flag_to_agent():
 
         mock_session = MagicMock()
         mock_session.id = "sess-456"
-        mock_session.user_profile = {}
+        mock_session.user_profile = {"other_context": "Prefers concise answers"}
         mock_session_store.get.return_value = mock_session
         mock_session_store.items_table = None
         mock_session_store.table = None
@@ -225,3 +227,4 @@ def test_process_async_job_forwards_web_search_flag_to_agent():
         process_async_job(event)
 
     assert mock_run_agent.call_args.kwargs["web_search"] is True
+    mock_persist.assert_called_once()

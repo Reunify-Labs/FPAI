@@ -9,7 +9,7 @@ import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { BlockContentRenderer } from "./BlockContentRenderer"
-import { startBackendSession } from "@/lib/api"
+import { continueBackendSession, startBackendSession } from "@/lib/api"
 import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 import { attachedToMessageFormat } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
@@ -17,27 +17,23 @@ import { BlockChatInputBar, ThinkingDropdown } from "./SessionView"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { useAuth } from "@/context/AuthContext"
 
-/* pre-block state machine per main.md:
-   idle → (optional clarification) → mandatory background/context → generate main block (temp) → confirmation/edit → learning
+/* pre-block state machine:
+   idle → (optional clarification) → generate main block (temp) → confirmation/edit → learning
  */
 type PreBlockStep =
   | "idle"
   | "clarification"
-  | "background_context"
   | "generating_block"
   | "confirm_gate"
   | "awaiting_edit_reply"
 
-/* Timeline items: Response = conversational (clarification, background, confirm); Block = knowledge artifact */
+/* Timeline items: Response = conversational (clarification/confirm); Block = knowledge artifact */
 type TimelineItem =
   | { id: string; type: "user"; text: string; attachments?: { name: string; url: string; type: string }[] }
   | { id: string; type: "thinking"; label?: string }
-  | { id: string; type: "response"; subtype: "clarification" | "background" | "confirm"; text: string }
+  | { id: string; type: "response"; subtype: "clarification" | "confirm"; text: string }
   | { id: string; type: "block"; block: Block }
   | { id: string; type: "edit_instruction"; text: string }
-
-/* Vague inputs that trigger clarification */
-const VAGUE_PATTERNS = /^(ss|help|idk|idfk|what|huh|nothing|test|asdf|\.\.\.|\.)$/i
 
 /* ── ID helper ── */
 let _gidCounter = 0
@@ -276,27 +272,124 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
   }, [])
 
   const addResponse = useCallback((
-    subtype: "clarification" | "background" | "confirm",
+    subtype: "clarification" | "confirm",
     text: string,
   ) => {
     const item: TimelineItem = { id: gid("r"), type: "response", subtype, text }
     setTimeline((p) => [...p, item])
   }, [])
 
-  /** Add thinking spinner, then after delay replace with the actual response (smooth transition) */
-  const addThinkingThenResponse = useCallback((
-    subtype: "clarification" | "background" | "confirm",
-    text: string,
-    label = "Gathering context…",
-    delayMs = 1500,
-  ) => {
-    setTimeline((p) => [...p, { id: gid("t"), type: "thinking", label }])
-    const responseItem: TimelineItem = { id: gid("r"), type: "response", subtype, text }
-    const t = setTimeout(() => {
-      setTimeline((p) => [...p.filter((x) => x.type !== "thinking"), responseItem])
-    }, delayMs)
-    return () => clearTimeout(t)
-  }, [])
+  const generateMainBlock = useCallback(
+    (
+      question: string,
+      background: string,
+      context: string,
+      objective: string,
+      constraints: string,
+      filesFromSend?: { name: string; type: string; content: string }[],
+      webSearchEnabled = false,
+      persistLearnerContext = false,
+      existingSessionId?: string,
+      topicForBlock?: string,
+    ) => {
+      setUserBackground(background)
+      setUserContext(context)
+      setUserObjective(objective)
+      setUserConstraints(constraints)
+      setStep("generating_block")
+      setApiError(null)
+
+      const learnerContext = persistLearnerContext
+        ? `Background: ${background}\nWhy learning: ${context}\nObjective: ${objective}\nConstraints: ${constraints}`
+        : undefined
+
+      /* Use files from current send, then stashed from idle/clarification, then landing page sessionStorage */
+      let filesForApi: { name: string; type: string; content: string }[] | undefined = filesFromSend?.length ? filesFromSend : undefined
+      if (!filesForApi?.length && stashedFiles.length > 0) filesForApi = stashedFiles
+      if (!filesForApi?.length) {
+        try {
+          const stashed = sessionStorage.getItem("fp-landing-attachments")
+          if (stashed) {
+            sessionStorage.removeItem("fp-landing-attachments")
+            const parsed = JSON.parse(stashed) as { name: string; type: string; base64?: string }[]
+            filesForApi = parsed.filter((f) => f.base64).map((f) => ({ name: f.name, type: f.type, content: f.base64! }))
+          }
+        } catch {
+          /* Ignore */
+        }
+      }
+      setStashedFiles([])
+
+      void (async () => {
+        try {
+          const run = existingSessionId
+            ? await continueBackendSession({
+                sessionId: existingSessionId,
+                question,
+                webSearch: webSearchEnabled,
+                files: filesForApi,
+              })
+            : await startBackendSession({
+                question,
+                learnerContext,
+                webSearch: webSearchEnabled,
+                files: filesForApi,
+              })
+
+          const responseText = run.blockContent?.trim() || ""
+          if (run.responseKind === "clarification") {
+            setBackendSessionId(run.sessionId)
+            addResponse(
+              "clarification",
+              responseText || "Could you clarify your request a bit more?",
+            )
+            setStep("clarification")
+            return
+          }
+
+          const blockTopic = (topicForBlock || userTopic || question).trim() || "Learning session"
+          const content = responseText || buildMainBlockContent(blockTopic, background, context, objective, constraints, null, lengthPreset)
+          const block: Block = {
+            id: run.blockId || gid("block"),
+            title: blockTopic.length > 78 ? `${blockTopic.slice(0, 75)}…` : blockTopic,
+            depth: 0,
+            parentId: null,
+            threadId: "thread-main",
+            status: "draft",
+            originQuestion: blockTopic,
+            ...(run.blockThinking ? { thinking: run.blockThinking } : {}),
+            model: run.blockModel || "Polaris Union",
+            isEditable: true,
+            summary: `First-principles breakdown of ${blockTopic}.`,
+            content,
+            media: [],
+            messages: [],
+          }
+          setBackendSessionId(run.sessionId)
+          setTempBlock(block)
+          setTimeline((p) => [...p, { id: block.id, type: "block", block }])
+          addResponse(
+            "confirm",
+            "Here's your first Main Block. **Confirm** to lock it and start learning, or **request edits** with specific instructions.",
+          )
+          setStep("confirm_gate")
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Request failed"
+          setApiError(msg)
+          const blockTopic = (topicForBlock || userTopic || question).trim() || "Learning session"
+          const block = buildMainBlockFromInputs(blockTopic, background, context, objective, constraints, null, lengthPreset)
+          setTempBlock(block)
+          setTimeline((p) => [...p, { id: block.id, type: "block", block }])
+          addResponse(
+            "confirm",
+            "Here's your first Main Block (offline preview). **Confirm** to lock it, or **request edits**.",
+          )
+          setStep("confirm_gate")
+        }
+      })()
+    },
+    [addResponse, lengthPreset, stashedFiles, userTopic],
+  )
 
 
   const handleSubmit = useCallback(
@@ -315,116 +408,36 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         addUserMsg(text || "See attached files.", files)
         setUserTopic(text || "Attached files")
         if (filesFromSend?.length) setStashedFiles(filesFromSend)
-        if (!filesFromSend?.length && (VAGUE_PATTERNS.test(text) || text.length < 3)) {
-          addThinkingThenResponse(
-            "clarification",
-            "What exactly do you want to learn? Could you give me a bit more detail — for example, a topic, a question, or a concept you'd like to explore?",
-            "Thinking…",
-          )
-          setStep("clarification")
-          return
-        }
-        addThinkingThenResponse(
-          "background",
-          "Before I create your first block, I need a bit of context:\n\n1. **Your background** — How familiar are you with this topic? (e.g. beginner, some experience, expert)\n2. **Why you're learning** — What's driving this? (project, exam, curiosity)\n3. **Objective** — What do you want to get out of it? (quick overview, deep dive, practical skills)\n4. **Constraints** — Any preferences? (short/medium/long, depth level, special focus)",
-          "Gathering context…",
+        generateMainBlock(
+          text || "Attached files",
+          "Not specified",
+          "General learning",
+          "Understand the fundamentals",
+          `${lengthPreset} length`,
+          filesFromSend,
+          webSearchEnabled,
+          false,
+          undefined,
+          text || "Attached files",
         )
-        setStep("background_context")
         return
       }
 
       if (step === "clarification") {
         addUserMsg(text, files)
-        setUserTopic(text)
         if (filesFromSend?.length) setStashedFiles(filesFromSend)
-        addThinkingThenResponse(
-          "background",
-          "Thanks! Before I create your first block:\n\n1. **Your background** — How familiar are you with this topic?\n2. **Why you're learning** — What's driving this?\n3. **Objective** — What do you want to get out of it?\n4. **Constraints** — Any preferences? (short/medium/long, depth level)",
-          "Gathering context…",
+        generateMainBlock(
+          text,
+          userBackground || "Not specified",
+          userContext || "General learning",
+          userObjective || "Understand the fundamentals",
+          userConstraints || `${lengthPreset} length`,
+          filesFromSend,
+          webSearchEnabled,
+          false,
+          backendSessionId || undefined,
+          userTopic || "Learning session",
         )
-        setStep("background_context")
-        return
-      }
-
-      if (step === "background_context") {
-        addUserMsg(text, files)
-        const lines = text.split(/\n/).map((s) => s.trim()).filter(Boolean)
-        const bg = lines.length >= 4 ? lines[0] || "" : text
-        const ctx = lines.length >= 4 ? lines[1] || "" : text
-        const obj = lines.length >= 4 ? lines[2] || "" : text
-        const cstr = lines.length >= 4 ? lines[3] || "" : "medium length"
-        setUserBackground(bg)
-        setUserContext(ctx)
-        setUserObjective(obj)
-        setUserConstraints(cstr)
-        setStep("generating_block")
-        setApiError(null)
-
-        const learnerContext = `Background: ${bg}\nWhy learning: ${ctx}\nObjective: ${obj}\nConstraints: ${cstr}`
-
-        /* Use files from current send, then stashed from idle/clarification, then landing page sessionStorage */
-        let filesForApi: { name: string; type: string; content: string }[] | undefined = filesFromSend?.length ? filesFromSend : undefined
-        if (!filesForApi?.length && stashedFiles.length > 0) filesForApi = stashedFiles
-        if (!filesForApi?.length) {
-          try {
-            const stashed = sessionStorage.getItem("fp-landing-attachments")
-            if (stashed) {
-              sessionStorage.removeItem("fp-landing-attachments")
-              const parsed = JSON.parse(stashed) as { name: string; type: string; base64?: string }[]
-              filesForApi = parsed.filter((f) => f.base64).map((f) => ({ name: f.name, type: f.type, content: f.base64! }))
-            }
-          } catch {
-            /* Ignore */
-          }
-        }
-        setStashedFiles([])
-
-        void (async () => {
-          try {
-            const run = await startBackendSession({
-              question: userTopic,
-              learnerContext,
-              webSearch: webSearchEnabled,
-              files: filesForApi,
-            })
-            const content = run.blockContent?.trim() || buildMainBlockContent(userTopic, bg, ctx, obj, cstr, null, lengthPreset)
-            const block: Block = {
-              id: run.blockId || gid("block"),
-              title: userTopic.length > 78 ? `${userTopic.slice(0, 75)}…` : userTopic,
-              depth: 0,
-              parentId: null,
-              threadId: "thread-main",
-              status: "draft",
-              originQuestion: userTopic,
-              ...(run.blockThinking ? { thinking: run.blockThinking } : {}),
-              model: run.blockModel || "Polaris Union",
-              isEditable: true,
-              summary: `First-principles breakdown of ${userTopic}.`,
-              content,
-              media: [],
-              messages: [],
-            }
-            setBackendSessionId(run.sessionId)
-            setTempBlock(block)
-            setTimeline((p) => [...p, { id: block.id, type: "block", block }])
-            addResponse(
-              "confirm",
-              "Here's your first Main Block. **Confirm** to lock it and start learning, or **request edits** with specific instructions.",
-            )
-            setStep("confirm_gate")
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : "Request failed"
-            setApiError(msg)
-            const block = buildMainBlockFromInputs(userTopic, bg, ctx, obj, cstr, null, lengthPreset)
-            setTempBlock(block)
-            setTimeline((p) => [...p, { id: block.id, type: "block", block }])
-            addResponse(
-              "confirm",
-              "Here's your first Main Block (offline preview). **Confirm** to lock it, or **request edits**.",
-            )
-            setStep("confirm_gate")
-          }
-        })()
         return
       }
 
@@ -455,7 +468,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         return
       }
     },
-    [step, inputValue, stashedFiles, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, addUserMsg, addResponse, addThinkingThenResponse],
+    [step, inputValue, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, backendSessionId, addUserMsg, addResponse, generateMainBlock],
   )
 
   const handleConfirm = useCallback(() => {
@@ -596,8 +609,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
             placeholder={
               step === "idle" || step === "clarification"
                 ? 'Type your topic, e.g. "How does Clawdbot work?"'
-                : step === "background_context"
-                ? "Answer the 4 questions (background, why, objective, constraints)"
                 : step === "confirm_gate"
                 ? "Confirm or request edits?"
                 : step === "awaiting_edit_reply"

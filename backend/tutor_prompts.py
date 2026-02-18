@@ -82,6 +82,7 @@ You have access to the `update_learner_profile` tool. Use it to dynamically adju
 
 **When to call update_learner_profile:**
 - Call it proactively when you notice a clear mismatch (don't wait to be asked!)
+- If you ask a clarifying question and the user shares useful context (background, goal, constraints, learning preferences), call it immediately to store that context.
 - Always provide a brief "reason" explaining why you're updating
 - Continue your response normally after updating - the update is seamless
 
@@ -253,4 +254,3 @@ if __name__ == "__main__":
     print(prompt)
     print("\n=== Topic Calibration Prompt ===")
     print(get_topic_calibration_prompt("Machine Learning"))
-
