@@ -2,10 +2,10 @@
 
 import { useState, useRef, useEffect, useCallback, memo } from "react"
 import Image from "next/image"
-import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useChat, MOCK_RECENT_IDS } from "@/context/ChatContext"
 import { useTheme, useThemeColors, useLogoFilter, useIsDark, type ThemePreference } from "@/context/ThemeContext"
+import { useAuth } from "@/context/AuthContext"
 import {
   PlusCircleIcon,
   BlocksIcon,
@@ -13,7 +13,6 @@ import {
   GuideIcon,
   DiscordIcon,
   FeedbackIcon,
-  HomeIcon,
   ChevronDoubleIcon,
   TrashIcon,
   EditIcon,
@@ -394,6 +393,9 @@ export const Sidebar = memo(function Sidebar() {
   const isDark = useIsDark()
   const logoFilter = useLogoFilter()
   const router = useRouter()
+  const { user, signOutUser, openLoginModal } = useAuth()
+  const profileMenuRef = useRef<HTMLDivElement>(null)
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const {
     state,
     toggleSidebar,
@@ -412,6 +414,50 @@ export const Sidebar = memo(function Sidebar() {
     sessionsLoading,
     sessionsError,
   } = state
+
+  useEffect(() => {
+    if (!profileMenuOpen) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (!profileMenuRef.current) return
+      if (!profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", onMouseDown)
+    return () => document.removeEventListener("mousedown", onMouseDown)
+  }, [profileMenuOpen])
+
+  const displayName = user?.displayName?.trim() || user?.email?.split("@")[0] || "Profile"
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((s) => s[0]?.toUpperCase() || "")
+    .join("") || "U"
+
+  const handleProfileButton = () => {
+    if (!user) {
+      openLoginModal("Sign in to open your profile menu.")
+      return
+    }
+    setProfileMenuOpen((v) => !v)
+  }
+
+  const handleSettings = () => {
+    setProfileMenuOpen(false)
+    setActiveView("settings")
+  }
+
+  const handleReturnHome = () => {
+    setProfileMenuOpen(false)
+    router.push("/")
+  }
+
+  const handleLogout = async () => {
+    setProfileMenuOpen(false)
+    await signOutUser()
+    router.push("/")
+  }
 
   return (
     <aside
@@ -582,7 +628,7 @@ export const Sidebar = memo(function Sidebar() {
         </div>
       )}
 
-      {/* Theme toggle (only shown when expanded) + Return Home */}
+      {/* Theme toggle + profile menu */}
       <div
         style={{
           flexShrink: 0,
@@ -604,33 +650,135 @@ export const Sidebar = memo(function Sidebar() {
           padding: expanded ? "8px 12px 14px" : "8px 0 14px",
           display: "flex",
           justifyContent: expanded ? "flex-start" : "center",
+          position: "relative",
         }}
       >
-        <Link
-          href="/"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
-            background: "none",
-            color: COLORS.iconDefault,
-            cursor: "pointer",
-            padding: expanded ? "6px 10px" : "6px 0",
-            transition: "color 0.2s, background 0.2s",
-            textDecoration: "none",
-            borderRadius: "8px",
-            width: expanded ? "100%" : "auto",
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = COLORS.textPrimary; e.currentTarget.style.background = COLORS.hover }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = COLORS.iconDefault; e.currentTarget.style.background = "transparent" }}
-        >
-          <HomeIcon size={20} />
-          {expanded && (
-            <span style={{ fontFamily: FONTS.mono, fontSize: "12px", fontWeight: 400, letterSpacing: "0.06em", textTransform: "uppercase", whiteSpace: "nowrap" }}>
-              Return Home
+        <div ref={profileMenuRef} style={{ position: "relative", width: expanded ? "100%" : "auto" }}>
+          <button
+            onClick={handleProfileButton}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              width: expanded ? "100%" : "42px",
+              minHeight: "42px",
+              padding: expanded ? "6px 10px" : "0",
+              background: profileMenuOpen ? COLORS.hover : "transparent",
+              border: "none",
+              borderRadius: "8px",
+              color: COLORS.iconDefault,
+              cursor: "pointer",
+              transition: "background 0.2s, color 0.2s",
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = COLORS.textPrimary; if (!profileMenuOpen) e.currentTarget.style.background = COLORS.hover }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = COLORS.iconDefault; if (!profileMenuOpen) e.currentTarget.style.background = "transparent" }}
+            aria-label="Open profile menu"
+          >
+            <span
+              style={{
+                width: "30px",
+                height: "30px",
+                borderRadius: "999px",
+                overflow: "hidden",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "rgba(255,255,255,0.12)",
+                color: COLORS.textPrimary,
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                fontWeight: 700,
+                flexShrink: 0,
+              }}
+            >
+              {user?.photoURL ? (
+                <img src={user.photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              ) : (
+                initials
+              )}
             </span>
+            {expanded && (
+              <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textPrimary, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {displayName}
+              </span>
+            )}
+          </button>
+
+          {profileMenuOpen && (
+            <div
+              style={{
+                position: "absolute",
+                right: expanded ? 0 : -8,
+                bottom: expanded ? "46px" : "46px",
+                minWidth: "180px",
+                background: COLORS.modalBg,
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: "10px",
+                boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
+                padding: "6px",
+                zIndex: 40,
+              }}
+            >
+              <button
+                onClick={handleSettings}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  color: COLORS.textSecondary,
+                  fontFamily: FONTS.sans,
+                  fontSize: "13px",
+                  borderRadius: "7px",
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                Settings
+              </button>
+              <button
+                onClick={handleReturnHome}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  color: COLORS.textSecondary,
+                  fontFamily: FONTS.sans,
+                  fontSize: "13px",
+                  borderRadius: "7px",
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                Return Home
+              </button>
+              <button
+                onClick={() => { void handleLogout() }}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  color: COLORS.danger,
+                  fontFamily: FONTS.sans,
+                  fontSize: "13px",
+                  borderRadius: "7px",
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                Logout
+              </button>
+            </div>
           )}
-        </Link>
+        </div>
       </div>
     </aside>
   )

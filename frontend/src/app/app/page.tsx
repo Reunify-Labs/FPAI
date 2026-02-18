@@ -277,6 +277,22 @@ function FeedbackView() {
   )
 }
 
+function SettingsView() {
+  const COLORS = useThemeColors()
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", padding: "40px" }}>
+      <div style={{ textAlign: "center", maxWidth: "420px" }}>
+        <h2 style={{ fontFamily: FONTS.sans, fontSize: "24px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 10px" }}>
+          Settings
+        </h2>
+        <p style={{ color: COLORS.textTertiary, fontSize: "15px", fontFamily: FONTS.sans, lineHeight: 1.6, margin: 0 }}>
+          Account settings are coming soon.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { user, loading, openLoginModal, isConfigured } = useAuth()
@@ -531,6 +547,7 @@ function AppContent() {
     if (activeView === "new") return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} onSessionComplete={handleSessionComplete} />
     if (activeView === "blocks") return <BlocksView />
     if (activeView === "feedback") return <FeedbackView />
+    if (activeView === "settings") return <SettingsView />
     /* Block session view — loads the Clawdbot demo session */
     if (activeView === "block-session-demo") return <SessionView initialSession={CLAWDBOT_SESSION} conversationId="demo-clawdbot" onRenameToSidebar={renameConversation} onDeleteToSidebar={deleteConversation} />
     if (activeView.startsWith("block-demo-")) {

@@ -14,6 +14,17 @@ function SessionRouteContent() {
   const COLORS = useThemeColors()
   const { user, loading, openLoginModal, isConfigured } = useAuth()
   const searchParams = useSearchParams()
+  const sessionShellStyle = {
+    position: "fixed" as const,
+    top: "90px",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 45,
+    display: "flex",
+    background: COLORS.bg,
+    padding: "24px",
+  }
 
   const sessionId = useMemo(() => searchParams.get("id")?.trim() || "", [searchParams])
 
@@ -56,18 +67,7 @@ function SessionRouteContent() {
 
   if (loading) {
     return (
-      <div
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 50,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: COLORS.bg,
-          padding: "24px",
-        }}
-      >
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
         <p
           style={{
             margin: 0,
@@ -84,18 +84,7 @@ function SessionRouteContent() {
 
   if (!user) {
     return (
-      <div
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 50,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: COLORS.bg,
-          padding: "24px",
-        }}
-      >
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
         <div style={{ maxWidth: "720px", width: "100%" }}>
           <h1
             style={{
@@ -147,18 +136,7 @@ function SessionRouteContent() {
 
   if (missingSessionId) {
     return (
-      <div
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 50,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: COLORS.bg,
-          padding: "24px",
-        }}
-      >
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
         <div style={{ maxWidth: "720px", width: "100%" }}>
           <h1
             style={{
@@ -189,18 +167,7 @@ function SessionRouteContent() {
 
   if (error) {
     return (
-      <div
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 50,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: COLORS.bg,
-          padding: "24px",
-        }}
-      >
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
         <div style={{ maxWidth: "720px", width: "100%" }}>
           <h1
             style={{
@@ -231,18 +198,7 @@ function SessionRouteContent() {
 
   if (!session) {
     return (
-      <div
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 50,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: COLORS.bg,
-          padding: "24px",
-        }}
-      >
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
         <p
           style={{
             margin: 0,
@@ -258,16 +214,8 @@ function SessionRouteContent() {
   }
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 50,
-        display: "flex",
-        background: COLORS.bg,
-      }}
-    >
-      <main style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+    <div style={sessionShellStyle}>
+      <main style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
         <SessionView initialSession={session} backendSessionId={sessionId} />
       </main>
     </div>
