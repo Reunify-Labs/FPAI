@@ -367,6 +367,114 @@ def _extract_reasoning_summary(response: Any) -> str | None:
     return "\n\n".join(summaries)
 
 
+def _convert_messages_for_gemini(messages: List[Dict[str, Any]]) -> tuple[str | None, str]:
+    """
+    Convert chat-style messages into a Gemini-compatible system instruction + prompt text.
+    """
+    system_parts: List[str] = []
+    convo_parts: List[str] = []
+
+    for msg in messages or []:
+        role = msg.get("role")
+        content = _normalize_content(msg.get("content")).strip()
+        if not content:
+            continue
+
+        if role == "system":
+            system_parts.append(content)
+        elif role == "user":
+            convo_parts.append(f"User: {content}")
+        elif role == "assistant":
+            convo_parts.append(f"Assistant: {content}")
+        elif role == "tool":
+            convo_parts.append(f"Tool: {content}")
+        else:
+            convo_parts.append(content)
+
+    system_instruction = "\n\n".join(system_parts) if system_parts else None
+    prompt = "\n\n".join(convo_parts).strip() or ""
+    return system_instruction, prompt
+
+
+def _extract_gemini_content(response: Any) -> str | None:
+    text = getattr(response, "text", None)
+    if isinstance(text, str) and text.strip():
+        return text
+
+    candidates = getattr(response, "candidates", None) or []
+    text_parts: List[str] = []
+    for candidate in candidates:
+        content = getattr(candidate, "content", None)
+        parts = getattr(content, "parts", None) if content else None
+        if not parts:
+            continue
+        for part in parts:
+            part_text = getattr(part, "text", None)
+            if isinstance(part_text, str) and part_text.strip():
+                text_parts.append(part_text)
+
+    if text_parts:
+        return "\n".join(text_parts)
+    return None
+
+
+def gemini_chat(
+    messages,
+    model="gemini-3-flash-preview",
+    temperature=0.7,
+    max_tokens=16192,
+    timeout=30,
+    api_key=None,
+):
+    """
+    Send a request using the Google GenAI SDK (Gemini API).
+    """
+    api_key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        raise LLMError("Missing GEMINI_API_KEY (or GOOGLE_API_KEY)")
+
+    try:
+        from google import genai
+        from google.genai import types as genai_types
+    except Exception as exc:
+        raise LLMError(f"Google GenAI SDK import failed: {exc}") from exc
+
+    system_instruction, prompt = _convert_messages_for_gemini(messages)
+
+    config_kwargs: Dict[str, Any] = {
+        "temperature": temperature,
+        "max_output_tokens": max_tokens,
+    }
+    if system_instruction:
+        config_kwargs["system_instruction"] = system_instruction
+
+    try:
+        config = genai_types.GenerateContentConfig(**config_kwargs)
+    except Exception:
+        # Keep compatibility if SDK config classes change.
+        config = config_kwargs
+
+    client = genai.Client(api_key=api_key)
+    try:
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=config,
+        )
+    except Exception as exc:
+        raise LLMError(f"Gemini API error: {exc}") from exc
+
+    content = _extract_gemini_content(response)
+    if not content:
+        raise LLMError("Unexpected Gemini response format")
+
+    return {
+        "content": content,
+        "tool_calls": None,
+        "reasoning": None,
+    }
+
+
 def openai_chat(
     messages,
     model="gpt-5.2",
@@ -474,7 +582,10 @@ def generate_text(
     if provider == "openai_compat":
         messages = [{"role": "user", "content": prompt}]
         return openai_chat(messages, **kwargs)
-    raise ValueError("provider must be 'hf' or 'openai_compat'")
+    if provider == "gemini":
+        messages = [{"role": "user", "content": prompt}]
+        return gemini_chat(messages, **kwargs)
+    raise ValueError("provider must be 'hf', 'openai_compat', or 'gemini'")
 
 
 def wait_for_hf_model(model, timeout=60, interval=3, token=None):

@@ -346,10 +346,17 @@ jobs:
       - name: Sync secrets to AWS Secrets Manager
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
         run: |
           if [ -z "$OPENAI_API_KEY" ]; then
             echo "::error::Missing GitHub secret OPENAI_API_KEY"
+            exit 1
+          fi
+          EFFECTIVE_GEMINI_API_KEY="${GEMINI_API_KEY:-$GOOGLE_API_KEY}"
+          if [ -z "$EFFECTIVE_GEMINI_API_KEY" ]; then
+            echo "::error::Missing GitHub secret GEMINI_API_KEY (or GOOGLE_API_KEY)"
             exit 1
           fi
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
@@ -365,14 +372,15 @@ jobs:
 
           UPDATED_SECRET=$(printf '%s' "$CURRENT_SECRET" \
             | jq --arg openai_key "$OPENAI_API_KEY" \
+                 --arg gemini_key "$EFFECTIVE_GEMINI_API_KEY" \
                  --arg firebase_sa "$FIREBASE_SERVICE_ACCOUNT_JSON" \
-              '.OPENAI_API_KEY = $openai_key | .FIREBASE_SERVICE_ACCOUNT_JSON = $firebase_sa')
+              '.OPENAI_API_KEY = $openai_key | .GEMINI_API_KEY = $gemini_key | .FIREBASE_SERVICE_ACCOUNT_JSON = $firebase_sa')
 
           aws secretsmanager put-secret-value \
             --secret-id "$SECRET_ID" \
             --secret-string "$UPDATED_SECRET"
 
-          echo "✅ Updated OPENAI_API_KEY + FIREBASE_SERVICE_ACCOUNT_JSON in Secrets Manager ($SECRET_ID)"
+          echo "✅ Updated OPENAI_API_KEY + GEMINI_API_KEY + FIREBASE_SERVICE_ACCOUNT_JSON in Secrets Manager ($SECRET_ID)"
 
       - name: SAM Build
         working-directory: backend

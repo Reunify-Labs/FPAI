@@ -36,6 +36,8 @@ Globals:
         ENVIRONMENT: !Ref Environment
         OPENAI_BASE_URL: !Ref OpenAIBaseUrl
         OPENAI_MODEL: !Ref OpenAIModel
+        MATH_ANIM_LLM_PROVIDER: gemini
+        MATH_ANIM_MODEL: gemini-3-flash-preview
 
 Resources:
   # Lambda Function
@@ -49,6 +51,7 @@ Resources:
       Environment:
         Variables:
           OPENAI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:OPENAI_API_KEY}}'
+          GEMINI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:GEMINI_API_KEY}}'
           FIREBASE_SERVICE_ACCOUNT_JSON: '{{resolve:secretsmanager:fpai/api-keys:SecretString:FIREBASE_SERVICE_ACCOUNT_JSON}}'
           FIREBASE_PROJECT_ID: !Ref FirebaseProjectId
           SESSIONS_TABLE: !Ref SessionsTable

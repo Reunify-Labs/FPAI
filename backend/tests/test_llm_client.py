@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from llm_client import (
     _convert_messages_to_responses_input,
     _extract_reasoning_summary,
+    gemini_chat,
     openai_chat,
 )
 
@@ -135,3 +136,44 @@ def test_openai_chat_includes_web_search_tool_and_reasoning_payload(monkeypatch)
     payload = FakeOpenAI.instances[-1].responses.payload
     assert payload["reasoning"] == {"summary": "auto"}
     assert any(tool.get("type") == "web_search" for tool in payload["tools"])
+
+
+def test_gemini_chat_uses_google_genai_sdk(monkeypatch):
+    class FakeModels:
+        def __init__(self):
+            self.payload = None
+
+        def generate_content(self, **kwargs):
+            self.payload = kwargs
+            return SimpleNamespace(text="ok from gemini")
+
+    class FakeClient:
+        instances = []
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.models = FakeModels()
+            FakeClient.instances.append(self)
+
+    fake_genai_module = types.SimpleNamespace(
+        Client=FakeClient,
+        types=types.SimpleNamespace(
+            GenerateContentConfig=lambda **kwargs: kwargs,
+        ),
+    )
+    fake_google_module = types.SimpleNamespace(genai=fake_genai_module)
+
+    monkeypatch.setitem(sys.modules, "google", fake_google_module)
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai_module)
+
+    result = gemini_chat(
+        messages=[{"role": "user", "content": "hi"}],
+        model="gemini-3-flash-preview",
+        api_key="test-key",
+        max_tokens=123,
+    )
+
+    assert result["content"] == "ok from gemini"
+    payload = FakeClient.instances[-1].models.payload
+    assert payload["model"] == "gemini-3-flash-preview"
+    assert payload["config"]["max_output_tokens"] == 123

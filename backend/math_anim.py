@@ -13,17 +13,27 @@ Capabilities:
 import os
 import subprocess
 import uuid
-import json
 import re
 import boto3
 from typing import Dict, Any, Optional
-from datetime import datetime
 
 # Try to import from local llm_client, but don't fail if running in lambda without it
 try:
-    from llm_client import openai_chat
+    from llm_client import gemini_chat, openai_chat
 except ImportError:
+    gemini_chat = None
     openai_chat = None
+
+
+DEFAULT_ANIM_PROVIDER = "gemini"
+DEFAULT_MODEL_BY_PROVIDER = {
+    "openai": "gpt-5.2",
+    "gemini": "gemini-3-flash-preview",
+}
+PROVIDER_ALIASES = {
+    "openai_compat": "openai",
+    "google": "gemini",
+}
 
 MANIM_SYSTEM_PROMPT = """You are an expert mathematical animator using the Manim Community library (v0.18.0+).
 
@@ -72,12 +82,26 @@ class ExplanationScene(Scene):
 ```
 """
 
-def generate_manim_code(topic: str, model: str = "gpt-5.2") -> str:
+def _resolve_anim_llm(provider: Optional[str] = None, model: Optional[str] = None) -> tuple[str, str]:
+    provider_value = (
+        provider
+        or os.getenv("MATH_ANIM_LLM_PROVIDER")
+        or DEFAULT_ANIM_PROVIDER
+    )
+    provider_key = PROVIDER_ALIASES.get(str(provider_value).strip().lower(), str(provider_value).strip().lower())
+    if provider_key not in DEFAULT_MODEL_BY_PROVIDER:
+        supported = ", ".join(sorted(DEFAULT_MODEL_BY_PROVIDER.keys()))
+        raise ValueError(f"Unsupported animation LLM provider '{provider_value}'. Supported: {supported}")
+
+    model_value = model or os.getenv("MATH_ANIM_MODEL") or DEFAULT_MODEL_BY_PROVIDER[provider_key]
+    return provider_key, str(model_value).strip()
+
+
+def generate_manim_code(topic: str, model: Optional[str] = None, provider: Optional[str] = None) -> str:
     """
     Generate Manim Python code for a given topic using the LLM.
     """
-    if not openai_chat:
-        raise ImportError("llm_client not available")
+    provider_key, model_name = _resolve_anim_llm(provider=provider, model=model)
         
     messages = [
         {"role": "system", "content": MANIM_SYSTEM_PROMPT},
@@ -85,7 +109,16 @@ def generate_manim_code(topic: str, model: str = "gpt-5.2") -> str:
     ]
     
     try:
-        response = openai_chat(messages, model=model, max_tokens=3000, timeout=120)
+        if provider_key == "gemini":
+            if not gemini_chat:
+                raise ImportError("llm_client.gemini_chat not available")
+            response = gemini_chat(messages, model=model_name, max_tokens=3000, timeout=120)
+        elif provider_key == "openai":
+            if not openai_chat:
+                raise ImportError("llm_client.openai_chat not available")
+            response = openai_chat(messages, model=model_name, max_tokens=3000, timeout=120)
+        else:
+            raise ValueError(f"Unsupported animation LLM provider '{provider_key}'")
     except Exception as e:
         # If the LLM fails (e.g. timeout), propagate the error
         raise e
@@ -296,13 +329,13 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
             "error": str(e)
         }
 
-def create_math_animation(topic: str) -> Dict[str, Any]:
+def create_math_animation(topic: str, model: Optional[str] = None, provider: Optional[str] = None) -> Dict[str, Any]:
     """
     Main entry point for the tool.
     generates code -> renders -> uploads -> returns result
     """
     try:
-        code = generate_manim_code(topic)
+        code = generate_manim_code(topic, model=model, provider=provider)
         if not code:
             return {"success": False, "error": "Failed to generate Manim code from LLM."}
             

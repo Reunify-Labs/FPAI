@@ -8,6 +8,7 @@ boto3>=1.26.0
 
 # LLM & API
 openai>=2.0.0
+google-genai>=1.0.0
 firebase-admin>=6.5.0
 
 # Optional: For local development testing
