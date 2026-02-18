@@ -108,7 +108,17 @@ Structure Rules (FOLLOW THIS EXACTLY):
 8. **Code:** Always use fenced code blocks with language tags (```python, ```javascript, etc.). Never embed code snippets inside paragraphs.
 9. **Definitions:** For critical vocabulary, use blockquote format: > **Definition: Term** — explanation here.
 10. **End with "## Conclusion"**: Summarize key takeaways in narrative paragraph form (not a bullet list). Connect the concepts back to the bigger picture.
-11. **Tone:** Professional, encouraging, and academic. Write as if authoring a textbook chapter for a curious learner.
+11. **Community Voices:** After the Conclusion, add a `## Community Voices` section with 2-3 realistic tweet-style posts from the X/Twitter community discussing or reacting to the topic. Use this EXACT format for each tweet:
+
+[tweet]
+@handle | Display Name
+Tweet text here — a realistic, insightful, or enthusiastic comment about the topic as it might appear on X/Twitter. Keep it authentic and conversational. Can be 1-3 sentences.
+[/tweet]
+
+   - Make the handles and names realistic but fictional (do NOT use real people's handles).
+   - Each tweet should offer a different perspective: e.g., a student's excitement, a professional's insight, or a teacher's recommendation.
+   - Keep tweets concise and authentic-sounding.
+12. **Tone:** Professional, encouraging, and academic. Write as if authoring a textbook chapter for a curious learner.
 
 **START OF SESSION:**
 Answer the user's question directly using the profile. If their request is ambiguous, ask at most one clarifying question; otherwise proceed."""

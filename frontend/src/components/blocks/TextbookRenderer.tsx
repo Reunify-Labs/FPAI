@@ -44,11 +44,12 @@ interface TextbookRendererProps {
 /* ── Section parsing patterns ── */
 const SECTION_HEADING_RE = /^##\s+Section\s+([A-Z]):\s*(.+)$/i
 const CONCLUSION_RE = /^##\s+(Conclusion|Summary|Key Takeaways|Wrapping Up|Recap)/i
+const COMMUNITY_RE = /^##\s+(Community Voices|What People Are Saying|Community Discussion)/i
 const H1_TITLE_RE = /^#\s+(.+)$/
 const GENERIC_H2_RE = /^##\s+(.+)$/
 
 interface ParsedSection {
-    type: "section" | "conclusion" | "preamble"
+    type: "section" | "conclusion" | "preamble" | "community"
     label?: string          // "A", "B", "C" ...
     title?: string
     content: string
@@ -96,6 +97,19 @@ function parseTextbookContent(content: string): ParsedContent {
                 title: trimmed.replace(/^##\s+/, ""),
                 content: "",
                 id: "conclusion",
+            }
+            foundFirstSection = true
+            continue
+        }
+
+        // Check for community voices heading
+        if (COMMUNITY_RE.test(trimmed)) {
+            flush()
+            currentSection = {
+                type: "community",
+                title: trimmed.replace(/^##\s+/, ""),
+                content: "",
+                id: "community-voices",
             }
             foundFirstSection = true
             continue
@@ -152,6 +166,42 @@ function parseTextbookContent(content: string): ParsedContent {
     flush()
     result.abstract = abstractLines.join("\n").trim()
     return result
+}
+
+/* ── Tweet parsing from [tweet]...[/tweet] blocks ── */
+interface ParsedTweet {
+    handle: string
+    displayName: string
+    text: string
+}
+
+function parseTweets(content: string): ParsedTweet[] {
+    const tweets: ParsedTweet[] = []
+    const tweetBlockRe = /\[tweet\]\s*\n([\s\S]*?)\[\/?tweet\]/gi
+    let match: RegExpExecArray | null
+    while ((match = tweetBlockRe.exec(content)) !== null) {
+        const block = match[1].trim()
+        const lines = block.split("\n").map((l) => l.trim()).filter(Boolean)
+        if (lines.length >= 2) {
+            // First line: @handle | Display Name
+            const headerMatch = lines[0].match(/^@(\S+)\s*\|\s*(.+)$/)
+            if (headerMatch) {
+                tweets.push({
+                    handle: headerMatch[1],
+                    displayName: headerMatch[2].trim(),
+                    text: lines.slice(1).join(" "),
+                })
+            } else {
+                // Fallback: treat first line as handle
+                tweets.push({
+                    handle: lines[0].replace(/^@/, ""),
+                    displayName: lines[0].replace(/^@/, ""),
+                    text: lines.slice(1).join(" "),
+                })
+            }
+        }
+    }
+    return tweets
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -611,6 +661,124 @@ function ConclusionBlock({ section }: { section: ParsedSection }) {
     )
 }
 
+/** X/Twitter logo SVG */
+function XLogo({ size = 16, color = "currentColor" }: { size?: number; color?: string }) {
+    return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+        </svg>
+    )
+}
+
+/** Community Voices — themed tweet cards */
+function CommunityVoicesBlock({ section }: { section: ParsedSection }) {
+    const COLORS = useThemeColors()
+    const isDark = useIsDark()
+    const tweets = useMemo(() => parseTweets(section.content), [section.content])
+
+    if (tweets.length === 0) return null
+
+    return (
+        <div
+            id={section.id}
+            style={{
+                margin: "48px 0 24px",
+                scrollMarginTop: "24px",
+            }}
+        >
+            {/* Section header */}
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "24px" }}>
+                <XLogo size={20} color={COLORS.textSecondary} />
+                <h3
+                    style={{
+                        fontFamily: FONTS.serif,
+                        fontSize: "22px",
+                        fontWeight: 700,
+                        color: COLORS.textPrimary,
+                        margin: 0,
+                        lineHeight: 1.35,
+                    }}
+                >
+                    {section.title || "Community Voices"}
+                </h3>
+            </div>
+
+            {/* Tweet cards */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+                {tweets.map((tweet, i) => (
+                    <div
+                        key={i}
+                        style={{
+                            padding: "20px 24px",
+                            background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)",
+                            border: `1px solid ${isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)"}`,
+                            borderRadius: "16px",
+                            transition: "all 0.2s ease",
+                            cursor: "default",
+                        }}
+                        onMouseOver={(e) => {
+                            e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.03)"
+                            e.currentTarget.style.borderColor = isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)"
+                            e.currentTarget.style.transform = "translateY(-1px)"
+                        }}
+                        onMouseOut={(e) => {
+                            e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)"
+                            e.currentTarget.style.borderColor = isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)"
+                            e.currentTarget.style.transform = "translateY(0)"
+                        }}
+                    >
+                        {/* Tweet header: avatar + name + handle + X logo */}
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                                {/* Avatar circle with initial */}
+                                <div
+                                    style={{
+                                        width: "40px",
+                                        height: "40px",
+                                        borderRadius: "50%",
+                                        background: `linear-gradient(135deg, ${COLORS.accent}, ${isDark ? "#6366f1" : "#3b82f6"})`,
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                        color: "#fff",
+                                        fontFamily: FONTS.sans,
+                                        fontSize: "16px",
+                                        fontWeight: 700,
+                                    }}
+                                >
+                                    {tweet.displayName.charAt(0).toUpperCase()}
+                                </div>
+                                <div>
+                                    <div style={{ fontFamily: FONTS.sans, fontSize: "15px", fontWeight: 700, color: COLORS.textPrimary, lineHeight: 1.3 }}>
+                                        {tweet.displayName}
+                                    </div>
+                                    <div style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, lineHeight: 1.3 }}>
+                                        @{tweet.handle}
+                                    </div>
+                                </div>
+                            </div>
+                            <XLogo size={16} color={COLORS.textTertiary} />
+                        </div>
+
+                        {/* Tweet text */}
+                        <p
+                            style={{
+                                fontFamily: FONTS.sans,
+                                fontSize: "15px",
+                                color: COLORS.textPrimary,
+                                lineHeight: 1.6,
+                                margin: 0,
+                            }}
+                        >
+                            {tweet.text}
+                        </p>
+                    </div>
+                ))}
+            </div>
+        </div>
+    )
+}
+
 /* ═══════════════════════════════════════════════════════════
  *  Main TextbookRenderer
  * ═══════════════════════════════════════════════════════════ */
@@ -648,6 +816,7 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
     /* Distribute media across sections */
     const contentSections = parsed.sections.filter((s) => s.type === "section")
     const conclusionSection = parsed.sections.find((s) => s.type === "conclusion")
+    const communitySection = parsed.sections.find((s) => s.type === "community")
 
     const sectionMedia = useMemo(() => {
         const result: MediaItem[][] = contentSections.map(() => [])
@@ -749,6 +918,11 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             {/* ── Conclusion ── */}
             {conclusionSection && (
                 <ConclusionBlock section={conclusionSection} />
+            )}
+
+            {/* ── Community Voices ── */}
+            {communitySection && (
+                <CommunityVoicesBlock section={communitySection} />
             )}
         </article>
     )
