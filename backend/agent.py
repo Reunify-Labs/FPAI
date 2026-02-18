@@ -10,6 +10,7 @@ import os
 import re
 
 from llm_client import LLMError, openai_chat
+from tutor_prompts import DEFAULT_USER_PROFILE
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url
 
 
@@ -134,6 +135,13 @@ _AMBIGUOUS_QUERY_RE = re.compile(
     r"^(ss|help|idk|idfk|what|huh|nothing|test|asdf|hi|hello|hey|\.\.\.|\.)$",
     re.IGNORECASE,
 )
+_EMPTY_PROFILE_VALUE_RE = re.compile(r"^(none|n/?a|not specified|unknown|unset)$", re.IGNORECASE)
+_USER_CONTEXT_SIGNAL_RE = re.compile(
+    r"\b(i am|i'm|as a|my background|for work|for school|for class|for an exam|for an interview|"
+    r"my goal|my objective|i need|i want to|i'm trying to|beginner|intermediate|advanced|"
+    r"i already know|i struggle|deadline|project)\b",
+    re.IGNORECASE,
+)
 _MAX_IMAGE_FILES_PER_TURN = 8
 
 
@@ -184,6 +192,75 @@ def _forced_tool_choice_for_user_message(user_message: str, user_profile=None):
     return {"type": "function", "name": "search_wiki_images"}
 
 
+def _has_meaningful_profile(user_profile) -> bool:
+    if not isinstance(user_profile, dict) or not user_profile:
+        return False
+
+    for key, value in user_profile.items():
+        text = str(value or "").strip()
+        if not text:
+            continue
+
+        default_value = str(DEFAULT_USER_PROFILE.get(key, "") or "").strip()
+        if default_value and text.lower() == default_value.lower():
+            continue
+
+        if _EMPTY_PROFILE_VALUE_RE.match(text):
+            continue
+
+        return True
+
+    return False
+
+
+def _message_already_has_context(user_message: str) -> bool:
+    if not isinstance(user_message, str):
+        return False
+    text = user_message.strip()
+    if not text:
+        return False
+    if _USER_CONTEXT_SIGNAL_RE.search(text):
+        return True
+    return len(text.split()) >= 35
+
+
+def _should_force_onboarding_clarification(session, user_message: str) -> bool:
+    """
+    Force a context-capture clarification on a user's very first turn if they have
+    no meaningful saved profile and did not include context in the message itself.
+    """
+    if not isinstance(user_message, str) or not user_message.strip():
+        return False
+    if _has_meaningful_profile(getattr(session, "user_profile", {})):
+        return False
+    if _message_already_has_context(user_message):
+        return False
+
+    # run_agent_with_session appends the current user message before model call.
+    messages = getattr(session, "messages", []) or []
+    user_turns = 0
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if isinstance(content, str) and content.strip():
+            user_turns += 1
+            continue
+        if isinstance(content, list):
+            has_text = any(
+                isinstance(part, dict)
+                and part.get("type") == "input_text"
+                and str(part.get("text") or "").strip()
+                for part in content
+            )
+            if has_text:
+                user_turns += 1
+
+    return user_turns == 1
+
+
 def _looks_like_clarification(text: str) -> bool:
     """Detect short clarification prompts so the frontend can branch UI flow."""
     if not isinstance(text, str):
@@ -212,8 +289,20 @@ def _looks_like_clarification(text: str) -> bool:
         "before i",
         "to tailor",
         "tell me more",
+        "your background",
+        "your goal",
+        "your objective",
+        "your experience",
+        "use case",
+        "constraints",
+        "familiar are you",
     )
-    return any(signal in lowered for signal in clarification_signals)
+    if any(signal in lowered for signal in clarification_signals):
+        return True
+
+    # Catch concise context-capture questions even if wording differs.
+    context_keywords = ("background", "familiar", "experience", "goal", "use case", "constraints", "level")
+    return any(keyword in lowered for keyword in context_keywords)
 
 
 def _build_user_content_for_responses(user_message, files=None):
@@ -574,9 +663,27 @@ def run_agent_with_session(
 
     response_block = Block(**block_kwargs)
 
-    forced_tool_choice = None if web_search else _forced_tool_choice_for_user_message(
-        user_message, user_profile=session.user_profile
-    )
+    force_onboarding_clarification = _should_force_onboarding_clarification(session, user_message)
+    if force_onboarding_clarification:
+        onboarding_context_instruction = (
+            "ONBOARDING CONTEXT CAPTURE:\n"
+            "The learner has no saved profile yet.\n"
+            "Before teaching content, ask exactly two concise clarifying questions tailored to their request:\n"
+            "1) their familiarity/background with this topic\n"
+            "2) their goal/use-case or constraints (exam, project, work, etc.)\n"
+            "Do not provide the explanation yet. Keep it under 90 words."
+        )
+        if messages and messages[0].get("role") == "system":
+            messages.insert(1, {"role": "system", "content": onboarding_context_instruction})
+        else:
+            messages.insert(0, {"role": "system", "content": onboarding_context_instruction})
+
+    if force_onboarding_clarification:
+        forced_tool_choice = "none"
+    else:
+        forced_tool_choice = None if web_search else _forced_tool_choice_for_user_message(
+            user_message, user_profile=session.user_profile
+        )
     active_tools = _tools_for_request(web_search)
     
     for turn in range(max_turns):

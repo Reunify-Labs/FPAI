@@ -525,27 +525,16 @@ def handle_chat(event):
     if isinstance(user_profile, dict):
         merged_profile.update(user_profile)
 
-    # Validate and merge with defaults
-    validated_profile = validate_profile(merged_profile) if merged_profile else None
+    # Validate provided/saved profile if present. Keep truly empty memory as {}.
+    validated_profile = validate_profile(merged_profile) if merged_profile else {}
     
     # Generate the system prompt based on profile or use provided/default
     if system_prompt:
         # User provided explicit system prompt, use it
         final_system_prompt = system_prompt
-    elif validated_profile:
-        # Generate personalized tutor prompt from profile
-        final_system_prompt = get_system_prompt_from_profile(validated_profile)
     else:
-        # Default fallback system prompt
-        final_system_prompt = (
-            "You are a helpful assistant with access to visual tools. "
-            "For each normal response, include at least one relevant static image by calling search_wiki_images "
-            "(unless the user explicitly asks for text-only/no visuals). "
-            "Use generate_math_animation only for math/physics explanations where motion or step-by-step state changes are essential; "
-            "do not use it when a static image is enough. "
-            "If you use generate_math_animation, also include at least one static image via search_wiki_images. "
-            "After tool use, integrate the outputs clearly into your response."
-        )
+        # Always use the adaptive tutor prompt so profile updates/context capture work from turn one.
+        final_system_prompt = get_system_prompt_from_profile(validated_profile or {})
     
     # If topic_name is provided, prepend calibration prompt
     if topic_name:
