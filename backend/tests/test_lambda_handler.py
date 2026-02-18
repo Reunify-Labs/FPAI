@@ -382,7 +382,8 @@ def test_chat_web_search_flag_forwarded_to_async_job():
     assert mock_create_async_job.call_args.kwargs["web_search"] is True
 
 
-def test_chat_merges_saved_user_profile_for_new_sessions():
+def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {
         "httpMethod": "POST",
         "path": "/chat",
@@ -417,7 +418,8 @@ def test_chat_merges_saved_user_profile_for_new_sessions():
     assert created_profile["other_context"] == "Prefer concise explanations"
 
 
-def test_continue_update_profile_persists_to_user_store():
+def test_continue_update_profile_persists_to_user_store(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {
         "httpMethod": "POST",
         "path": "/continue",
