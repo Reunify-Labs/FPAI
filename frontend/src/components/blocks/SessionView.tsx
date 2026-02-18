@@ -18,6 +18,7 @@ import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fil
 import { filesToAttached } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { BlockContentRenderer } from "./BlockContentRenderer"
+import { TextbookRenderer } from "./TextbookRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
@@ -869,222 +870,230 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           )}
 
           <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "28px 40px 120px 40px", flex: 1 }}>
-          {backendError && (
-            <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
-              <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-                Backend error: {backendError}
-              </p>
-            </div>
-          )}
+            {backendError && (
+              <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
+                <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+                  Backend error: {backendError}
+                </p>
+              </div>
+            )}
 
-          {/* ── Pre-block conversation (from GuidedSessionView before confirm) ── */}
-          {session.preBlockConversation && session.preBlockConversation.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginBottom: "32px" }}>
-              {session.preBlockConversation.map((msg, i) =>
-                msg.role === "user" ? (
-                  <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
-                    <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 4px 18px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
-                      {msg.attachments && msg.attachments.length > 0 && (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
-                          {msg.attachments.map((a, j) => (
-                            <FileAttachmentCard key={j} file={{ id: `pre-${i}-${j}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }} COLORS={COLORS} removable={false} />
-                          ))}
+            {/* ── Pre-block conversation (from GuidedSessionView before confirm) ── */}
+            {session.preBlockConversation && session.preBlockConversation.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginBottom: "32px" }}>
+                {session.preBlockConversation.map((msg, i) =>
+                  msg.role === "user" ? (
+                    <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
+                      <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 4px 18px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
+                            {msg.attachments.map((a, j) => (
+                              <FileAttachmentCard key={j} file={{ id: `pre-${i}-${j}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }} COLORS={COLORS} removable={false} />
+                            ))}
+                          </div>
+                        )}
+                        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "right", width: "100%" }}>
+                          <Markdownish content={msg.text} variant="chat" />
                         </div>
-                      )}
-                      <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "right", width: "100%" }}>
-                        <Markdownish content={msg.text} variant="chat" />
+                      </div>
+                      <MessageActionsBar textToCopy={msg.text} showThumbs={false} align="right" />
+                    </div>
+                  ) : (
+                    <div key={i} style={{ display: "flex", gap: "12px" }}>
+                      <div style={{ width: "32px", height: "32px", borderRadius: "50%", background: COLORS.accentDim, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: "2px" }}>
+                        <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={16} height={16} style={{ opacity: 0.7 }} />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
+                        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
+                          <Markdownish content={msg.text} variant="chat" />
+                        </div>
+                        <MessageActionsBar textToCopy={msg.text} showThumbs align="left" />
                       </div>
                     </div>
-                    <MessageActionsBar textToCopy={msg.text} showThumbs={false} align="right" />
-                  </div>
-                ) : (
-                  <div key={i} style={{ display: "flex", gap: "12px" }}>
-                    <div style={{ width: "32px", height: "32px", borderRadius: "50%", background: COLORS.accentDim, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: "2px" }}>
-                      <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={16} height={16} style={{ opacity: 0.7 }} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
-                      <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
-                        <Markdownish content={msg.text} variant="chat" />
-                      </div>
-                      <MessageActionsBar textToCopy={msg.text} showThumbs align="left" />
-                    </div>
-                  </div>
-                ),
-              )}
-            </div>
-          )}
-
-          {/* ── Main blocks: scrollable thread. Subblocks: single block only. ── */}
-          {displayedBlocks.map((block, idx) => {
-            const isActive = block.id === activeBlock.id
-            const isLast = idx === displayedBlocks.length - 1
-            const isSingleBlockView = activeBlock.depth > 0
-            const showDivider = !isLast && displayedBlocks.length > 1
-
-            return (
-              <React.Fragment key={block.id}>
-                <div
-                  id={`thread-block-${block.id}`}
-                  onClick={() => { if (!isSingleBlockView && !isActive) navigate(block.id) }}
-                  style={{
-                    cursor: isSingleBlockView ? "default" : (isActive ? "default" : "pointer"),
-                    opacity: isSingleBlockView ? 1 : (isActive ? 1 : 0.65),
-                    transition: "opacity 0.2s",
-                  }}
-                  onMouseEnter={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.85" }}
-                  onMouseLeave={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.65" }}
-                >
-                {/* ── 0. From source (when created from highlight) — matches ChildLinkSpan ── */}
-                {block.highlightContext && block.sourceBlockId && (
-                  <div style={{ marginBottom: "12px" }}>
-                    <button
-                      onClick={() => navigate(block.sourceBlockId!)}
-                      style={{
-                        fontFamily: FONTS.sans, fontSize: "inherit", fontWeight: 600,
-                        color: COLORS.accent,
-                        background: "rgba(196,117,0,0.25)",
-                        border: "none", borderRadius: "3px",
-                        padding: "2px 6px", cursor: "pointer",
-                        textDecoration: "underline",
-                        textUnderlineOffset: "2px",
-                      }}
-                      title="Jump to source block"
-                    >
-                      From: &ldquo;{block.highlightContext.length > 60 ? block.highlightContext.slice(0, 57) + "…" : block.highlightContext}&rdquo;
-                    </button>
-                  </div>
+                  ),
                 )}
+              </div>
+            )}
 
-                {/* ── 1. Originating user input (right-aligned bubble): file on top, then highlight + question (image 2 style) ── */}
-                {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "4px" }}>
-                    <div style={{
-                      maxWidth: "80%",
-                      background: COLORS.hover,
-                      borderRadius: "18px 18px 4px 18px",
-                      padding: "10px 16px",
-                      border: `1px solid ${COLORS.border}`,
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "10px",
-                      alignItems: "flex-end",
-                    }}>
-                      {/* File attachments on top */}
-                      {block.originAttachments && block.originAttachments.length > 0 && (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
-                          {block.originAttachments.map((f) => (
-                            <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
-                          ))}
+            {/* ── Main blocks: scrollable thread. Subblocks: single block only. ── */}
+            {displayedBlocks.map((block, idx) => {
+              const isActive = block.id === activeBlock.id
+              const isLast = idx === displayedBlocks.length - 1
+              const isSingleBlockView = activeBlock.depth > 0
+              const showDivider = !isLast && displayedBlocks.length > 1
+
+              return (
+                <React.Fragment key={block.id}>
+                  <div
+                    id={`thread-block-${block.id}`}
+                    onClick={() => { if (!isSingleBlockView && !isActive) navigate(block.id) }}
+                    style={{
+                      cursor: isSingleBlockView ? "default" : (isActive ? "default" : "pointer"),
+                      opacity: isSingleBlockView ? 1 : (isActive ? 1 : 0.65),
+                      transition: "opacity 0.2s",
+                    }}
+                    onMouseEnter={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.85" }}
+                    onMouseLeave={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.65" }}
+                  >
+                    {/* ── 0. From source (when created from highlight) — matches ChildLinkSpan ── */}
+                    {block.highlightContext && block.sourceBlockId && (
+                      <div style={{ marginBottom: "12px" }}>
+                        <button
+                          onClick={() => navigate(block.sourceBlockId!)}
+                          style={{
+                            fontFamily: FONTS.sans, fontSize: "inherit", fontWeight: 600,
+                            color: COLORS.accent,
+                            background: "rgba(196,117,0,0.25)",
+                            border: "none", borderRadius: "3px",
+                            padding: "2px 6px", cursor: "pointer",
+                            textDecoration: "underline",
+                            textUnderlineOffset: "2px",
+                          }}
+                          title="Jump to source block"
+                        >
+                          From: &ldquo;{block.highlightContext.length > 60 ? block.highlightContext.slice(0, 57) + "…" : block.highlightContext}&rdquo;
+                        </button>
+                      </div>
+                    )}
+
+                    {/* ── 1. Originating user input (right-aligned bubble): file on top, then highlight + question (image 2 style) ── */}
+                    {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "4px" }}>
+                        <div style={{
+                          maxWidth: "80%",
+                          background: COLORS.hover,
+                          borderRadius: "18px 18px 4px 18px",
+                          padding: "10px 16px",
+                          border: `1px solid ${COLORS.border}`,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "10px",
+                          alignItems: "flex-end",
+                        }}>
+                          {/* File attachments on top */}
+                          {block.originAttachments && block.originAttachments.length > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
+                              {block.originAttachments.map((f) => (
+                                <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
+                              ))}
+                            </div>
+                          )}
+                          {block.highlightContext && (
+                            <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.accent, margin: 0, lineHeight: 1.4, width: "100%" }}>
+                              <span style={{ fontWeight: 600, background: "rgba(196,117,0,0.25)", padding: "1px 4px", borderRadius: "3px" }}>
+                                Highlighted: &ldquo;{block.highlightContext.length > 80 ? block.highlightContext.slice(0, 80) + "…" : block.highlightContext}&rdquo;
+                              </span>
+                            </p>
+                          )}
+                          {block.originQuestion && (
+                            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%" }}>
+                              {block.originQuestion}
+                            </p>
+                          )}
                         </div>
-                      )}
-                      {block.highlightContext && (
-                        <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.accent, margin: 0, lineHeight: 1.4, width: "100%" }}>
-                          <span style={{ fontWeight: 600, background: "rgba(196,117,0,0.25)", padding: "1px 4px", borderRadius: "3px" }}>
-                            Highlighted: &ldquo;{block.highlightContext.length > 80 ? block.highlightContext.slice(0, 80) + "…" : block.highlightContext}&rdquo;
+                        <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="right" />
+                      </div>
+                    )}
+
+                    {/* ── 2. Thinking/reasoning collapsible (like ChatGPT) ── */}
+                    {block.thinking && (
+                      <ThinkingDropdown thinking={block.thinking} model={block.model} />
+                    )}
+
+                    {/* ── 3. Block header with badges ── */}
+                    <div style={{ marginBottom: "16px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
+                        {!isSingleBlockView && displayedBlocks.length > 1 && (
+                          <span style={{ fontFamily: FONTS.mono, fontSize: "10px", fontWeight: 600, color: isActive ? COLORS.accent : COLORS.textTertiary, background: isActive ? COLORS.accentDim : "rgba(255,255,255,0.04)", padding: "2px 8px", borderRadius: "4px" }}>
+                            {idx + 1}/{displayedBlocks.length}
                           </span>
-                        </p>
-                      )}
-                      {block.originQuestion && (
-                        <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%" }}>
-                          {block.originQuestion}
+                        )}
+                        <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
+                          D{block.depth}
+                        </span>
+                        {block.model && (
+                          <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginLeft: "auto" }}>
+                            {block.model}
+                          </span>
+                        )}
+                      </div>
+                      <h2 style={{ fontFamily: FONTS.sans, fontSize: isActive ? "22px" : "18px", fontWeight: 600, color: COLORS.textPrimary, margin: 0, lineHeight: 1.35 }}>
+                        {block.title}
+                      </h2>
+                      {block.summary && (
+                        <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: "8px 0 0", lineHeight: 1.55 }}>
+                          {block.summary}
                         </p>
                       )}
                     </div>
-                    <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="right" />
-                  </div>
-                )}
 
-                {/* ── 2. Thinking/reasoning collapsible (like ChatGPT) ── */}
-                {block.thinking && (
-                  <ThinkingDropdown thinking={block.thinking} model={block.model} />
-                )}
-
-                {/* ── 3. Block header with badges ── */}
-                <div style={{ marginBottom: "16px" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
-                    {!isSingleBlockView && displayedBlocks.length > 1 && (
-                      <span style={{ fontFamily: FONTS.mono, fontSize: "10px", fontWeight: 600, color: isActive ? COLORS.accent : COLORS.textTertiary, background: isActive ? COLORS.accentDim : "rgba(255,255,255,0.04)", padding: "2px 8px", borderRadius: "4px" }}>
-                        {idx + 1}/{displayedBlocks.length}
-                      </span>
-                    )}
-                    <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
-                      D{block.depth}
-                    </span>
-                    {block.model && (
-                      <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginLeft: "auto" }}>
-                        {block.model}
-                      </span>
-                    )}
-                  </div>
-                  <h2 style={{ fontFamily: FONTS.sans, fontSize: isActive ? "22px" : "18px", fontWeight: 600, color: COLORS.textPrimary, margin: 0, lineHeight: 1.35 }}>
-                    {block.title}
-                  </h2>
-                  {block.summary && (
-                    <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: "8px 0 0", lineHeight: 1.55 }}>
-                      {block.summary}
-                    </p>
-                  )}
-                </div>
-
-                {/* ── 4. Block content (interleaved text + media, with highlight-to-create-subblock + inline child links) ── */}
-                <div
-                  style={{ marginBottom: "16px" }}
-                  onMouseUp={() => {
-                    if (!isActive) return
-                    handleTextSelection()
-                  }}
-                >
-                  <BlockContentRenderer
-                    block={block}
-                    variant="view"
-                    childBlocks={getChildren(session.blocks, block)}
-                    onNavigateToChild={navigate}
-                  />
-                  {block.content && (
-                    <MessageActionsBar textToCopy={block.content} showThumbs align="left" />
-                  )}
-                </div>
-
-                {/* ── 6. Confirm/Edit bar for draft/editable blocks ── */}
-                {isActive && block.isEditable && (
-                  <div style={{ display: "flex", gap: "10px", alignItems: "center", padding: "12px 16px", borderRadius: "10px", background: "rgba(196,117,0,0.06)", border: `1px solid rgba(196,117,0,0.15)`, marginBottom: "16px" }}>
-                    <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary, flex: 1 }}>
-                      Does this block look good? Confirm to lock or edit the content.
-                    </span>
-                    <button
-                      onClick={() => handleConfirmBlock(block.id)}
-                      style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600, color: "#000", background: "#81C784", border: "none", borderRadius: "8px", padding: "7px 16px", cursor: "pointer", transition: "all 0.15s" }}
+                    {/* ── 4. Block content (textbook for main blocks, interleaved for sub-blocks) ── */}
+                    <div
+                      style={{ marginBottom: "16px" }}
+                      onMouseUp={() => {
+                        if (!isActive) return
+                        handleTextSelection()
+                      }}
                     >
-                      Confirm
-                    </button>
-                    <button
-                      onClick={() => handleEditBlock(block.id)}
-                      style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", border: `1px solid ${COLORS.border}`, borderRadius: "8px", padding: "7px 16px", cursor: "pointer", transition: "all 0.15s" }}
-                    >
-                      Edit
-                    </button>
-                  </div>
-                )}
+                      {block.depth === 0 ? (
+                        <TextbookRenderer
+                          block={block}
+                          childBlocks={getChildren(session.blocks, block)}
+                          onNavigateToChild={navigate}
+                        />
+                      ) : (
+                        <BlockContentRenderer
+                          block={block}
+                          variant="view"
+                          childBlocks={getChildren(session.blocks, block)}
+                          onNavigateToChild={navigate}
+                        />
+                      )}
+                      {block.content && (
+                        <MessageActionsBar textToCopy={block.content} showThumbs align="left" />
+                      )}
+                    </div>
 
-                {/* Messages array is no longer used for in-block chat.
+                    {/* ── 6. Confirm/Edit bar for draft/editable blocks ── */}
+                    {isActive && block.isEditable && (
+                      <div style={{ display: "flex", gap: "10px", alignItems: "center", padding: "12px 16px", borderRadius: "10px", background: "rgba(196,117,0,0.06)", border: `1px solid rgba(196,117,0,0.15)`, marginBottom: "16px" }}>
+                        <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary, flex: 1 }}>
+                          Does this block look good? Confirm to lock or edit the content.
+                        </span>
+                        <button
+                          onClick={() => handleConfirmBlock(block.id)}
+                          style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600, color: "#000", background: "#81C784", border: "none", borderRadius: "8px", padding: "7px 16px", cursor: "pointer", transition: "all 0.15s" }}
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          onClick={() => handleEditBlock(block.id)}
+                          style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", border: `1px solid ${COLORS.border}`, borderRadius: "8px", padding: "7px 16px", cursor: "pointer", transition: "all 0.15s" }}
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Messages array is no longer used for in-block chat.
                    User questions → create new thread/sub blocks.
                    The AI response IS the block content itself. */}
-                </div>
-                {/* Divider between main blocks — like map page header/legend border */}
-                {showDivider && (
-                  <div
-                    style={{
-                      margin: "50px 0",
-                      borderBottom: `1px solid ${COLORS.border}`,
-                    }}
-                    aria-hidden
-                  />
-                )}
-              </React.Fragment>
-            )
-          })}
+                  </div>
+                  {/* Divider between main blocks — like map page header/legend border */}
+                  {showDivider && (
+                    <div
+                      style={{
+                        margin: "50px 0",
+                        borderBottom: `1px solid ${COLORS.border}`,
+                      }}
+                      aria-hidden
+                    />
+                  )}
+                </React.Fragment>
+              )
+            })}
 
-          <div ref={chatEndRef} />
+            <div ref={chatEndRef} />
           </div>
         </div>
 
@@ -1664,215 +1673,215 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
         }
       }}
     >
-        {/* Hidden file input */}
-        <input ref={fileRef} type="file" multiple accept={FILE_INPUT_ACCEPT} style={{ display: "none" }} onChange={handleFileChange} />
+      {/* Hidden file input */}
+      <input ref={fileRef} type="file" multiple accept={FILE_INPUT_ACCEPT} style={{ display: "none" }} onChange={handleFileChange} />
 
-        {/* Attachments row — top-left, horizontal scroll when overflow (like image 1) */}
-        {attachments.length > 0 && (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "row",
-              gap: "8px",
-              overflowX: "auto",
-              overflowY: "hidden",
-              maxWidth: "100%",
-              paddingBottom: "4px",
-              marginBottom: "4px",
-            }}
-          >
-            {attachments.map((f) => (
-              <div key={f.id} style={{ flexShrink: 0 }}>
-                <FileAttachmentCard file={f} COLORS={COLORS} onRemove={() => removeAttachment(f.id)} removable />
-              </div>
-            ))}
-          </div>
-        )}
+      {/* Attachments row — top-left, horizontal scroll when overflow (like image 1) */}
+      {attachments.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "row",
+            gap: "8px",
+            overflowX: "auto",
+            overflowY: "hidden",
+            maxWidth: "100%",
+            paddingBottom: "4px",
+            marginBottom: "4px",
+          }}
+        >
+          {attachments.map((f) => (
+            <div key={f.id} style={{ flexShrink: 0 }}>
+              <FileAttachmentCard file={f} COLORS={COLORS} onRemove={() => removeAttachment(f.id)} removable />
+            </div>
+          ))}
+        </div>
+      )}
 
-        {/* Row 1: text input + typewriter placeholder */}
-        <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${INPUT_ROW}px` }}>
-          <textarea
-            ref={textareaRef}
-            value={value}
-            onChange={handleInputChange}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend() } }}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            disabled={disabled}
-            rows={1}
-            aria-label="Message input"
+      {/* Row 1: text input + typewriter placeholder */}
+      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${INPUT_ROW}px` }}>
+        <textarea
+          ref={textareaRef}
+          value={value}
+          onChange={handleInputChange}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend() } }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          disabled={disabled}
+          rows={1}
+          aria-label="Message input"
+          style={{
+            width: "100%",
+            background: "transparent",
+            border: "none",
+            outline: "none",
+            resize: "none",
+            fontFamily: FONTS.sans,
+            fontSize: "16px",
+            fontWeight: 400,
+            color: COLORS.textPrimary,
+            lineHeight: `${INPUT_ROW}px`,
+            height: `${inputHeight}px`,
+            maxHeight: `${INPUT_ROW * 2}px`,
+            overflowY: "hidden",
+            padding: 0,
+            margin: 0,
+            position: "relative",
+            zIndex: 1,
+          }}
+        />
+        {/* Typewriter placeholder overlay */}
+        {!value && !focused && typedText && (
+          <span
             style={{
-              width: "100%",
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              resize: "none",
+              position: "absolute",
+              left: 0, top: 0,
+              height: `${INPUT_ROW}px`,
+              lineHeight: `${INPUT_ROW}px`,
               fontFamily: FONTS.sans,
               fontSize: "16px",
               fontWeight: 400,
-              color: COLORS.textPrimary,
-              lineHeight: `${INPUT_ROW}px`,
-              height: `${inputHeight}px`,
-              maxHeight: `${INPUT_ROW * 2}px`,
-              overflowY: "hidden",
-              padding: 0,
-              margin: 0,
-              position: "relative",
-              zIndex: 1,
+              color: COLORS.textDimmed,
+              pointerEvents: "none",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
             }}
-          />
-          {/* Typewriter placeholder overlay */}
-          {!value && !focused && typedText && (
+          >
+            {typedText}
             <span
               style={{
-                position: "absolute",
-                left: 0, top: 0,
-                height: `${INPUT_ROW}px`,
-                lineHeight: `${INPUT_ROW}px`,
-                fontFamily: FONTS.sans,
-                fontSize: "16px",
-                fontWeight: 400,
-                color: COLORS.textDimmed,
-                pointerEvents: "none",
-                whiteSpace: "nowrap",
-                overflow: "hidden",
+                display: "inline-block",
+                width: "2px",
+                height: "18px",
+                background: COLORS.textDimmed,
+                verticalAlign: "middle",
+                marginLeft: "1px",
+                animation: "cursorBlink 0.8s step-end infinite",
               }}
-            >
-              {typedText}
-              <span
-                style={{
-                  display: "inline-block",
-                  width: "2px",
-                  height: "18px",
-                  background: COLORS.textDimmed,
-                  verticalAlign: "middle",
-                  marginLeft: "1px",
-                  animation: "cursorBlink 0.8s step-end infinite",
-                }}
-              />
-            </span>
-          )}
+            />
+          </span>
+        )}
+      </div>
+
+      {/* Row 2: action buttons — left/right flex:1 centers model selector */}
+      {/* onMouseDown preventDefault keeps focus on textarea when tapping icons */}
+      <div
+        onMouseDown={(e) => e.preventDefault()}
+        style={{ display: "flex", alignItems: "center", height: `${INPUT_ROW}px`, flexShrink: 0 }}
+      >
+        {/* Left: Attach + Web search */}
+        <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
+          {/* Attach */}
+          <button
+            onClick={() => fileRef.current?.click()}
+            onMouseEnter={() => setAttachHover(true)}
+            onMouseLeave={() => setAttachHover(false)}
+            style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex" }}
+            aria-label="Attach file"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={attachHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+            </svg>
+          </button>
+          {/* Web search toggle */}
+          <button
+            onClick={() => setWebSearch((p) => !p)}
+            onMouseEnter={() => setGlobeHover(true)}
+            onMouseLeave={() => setGlobeHover(false)}
+            style={{
+              width: "30px", height: "30px", borderRadius: "25px",
+              background: webSearch ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)") : "transparent",
+              border: webSearch ? `1px solid ${COLORS.textPrimary}` : "1px solid transparent",
+              padding: 0, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
+              transition: "background 0.2s, border 0.2s",
+            }}
+            aria-label="Toggle web search"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={webSearch ? (isDark ? "#000" : "#FFF") : globeHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+              <circle cx="12" cy="12" r="10" /><line x1="2" y1="12" x2="22" y2="12" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+            </svg>
+          </button>
         </div>
 
-        {/* Row 2: action buttons — left/right flex:1 centers model selector */}
-        {/* onMouseDown preventDefault keeps focus on textarea when tapping icons */}
-        <div
-          onMouseDown={(e) => e.preventDefault()}
-          style={{ display: "flex", alignItems: "center", height: `${INPUT_ROW}px`, flexShrink: 0 }}
-        >
-          {/* Left: Attach + Web search */}
-          <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
-            {/* Attach */}
-            <button
-              onClick={() => fileRef.current?.click()}
-              onMouseEnter={() => setAttachHover(true)}
-              onMouseLeave={() => setAttachHover(false)}
-              style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex" }}
-              aria-label="Attach file"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={attachHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
-                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-              </svg>
-            </button>
-            {/* Web search toggle */}
-            <button
-              onClick={() => setWebSearch((p) => !p)}
-              onMouseEnter={() => setGlobeHover(true)}
-              onMouseLeave={() => setGlobeHover(false)}
-              style={{
-                width: "30px", height: "30px", borderRadius: "25px",
-                background: webSearch ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)") : "transparent",
-                border: webSearch ? `1px solid ${COLORS.textPrimary}` : "1px solid transparent",
-                padding: 0, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
-                transition: "background 0.2s, border 0.2s",
-              }}
-              aria-label="Toggle web search"
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={webSearch ? (isDark ? "#000" : "#FFF") : globeHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
-                <circle cx="12" cy="12" r="10" /><line x1="2" y1="12" x2="22" y2="12" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-              </svg>
-            </button>
-          </div>
+        {/* Center: Model selector — flex-shrink so it stays centered */}
+        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <ModelBadge />
+        </div>
 
-          {/* Center: Model selector — flex-shrink so it stays centered */}
-          <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <ModelBadge />
-          </div>
-
-          {/* Right: [Length] + Mic + [Confirm] + Send */}
-          <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-end" }}>
-            {/* Length preset — left of mic, same popup style as model selector */}
-            {onLengthChange && (
-              <LengthBadge value={lengthPreset ?? "medium"} onChange={onLengthChange} />
-            )}
-            {/* Mic — wired to useSpeechRecognition */}
+        {/* Right: [Length] + Mic + [Confirm] + Send */}
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-end" }}>
+          {/* Length preset — left of mic, same popup style as model selector */}
+          {onLengthChange && (
+            <LengthBadge value={lengthPreset ?? "medium"} onChange={onLengthChange} />
+          )}
+          {/* Mic — wired to useSpeechRecognition */}
+          <button
+            onClick={mic.toggle}
+            onMouseEnter={() => setMicHover(true)}
+            onMouseLeave={() => setMicHover(false)}
+            style={{
+              background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex",
+              filter: mic.active ? `drop-shadow(0 0 6px ${COLORS.accent})` : "none",
+              transition: "filter 0.2s",
+            }}
+            aria-label={mic.active ? "Stop recording" : "Start voice input"}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={mic.active ? COLORS.accent : micHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+              <rect x="9" y="1" width="6" height="12" rx="3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" />
+            </svg>
+          </button>
+          {/* Confirm — shown when in block confirmation gate */}
+          {showConfirmButton && onConfirm && (
             <button
-              onClick={mic.toggle}
-              onMouseEnter={() => setMicHover(true)}
-              onMouseLeave={() => setMicHover(false)}
+              onClick={onConfirm}
               style={{
-                background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex",
-                filter: mic.active ? `drop-shadow(0 0 6px ${COLORS.accent})` : "none",
-                transition: "filter 0.2s",
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                fontWeight: 600,
+                color: "#000",
+                background: "#81C784",
+                border: "none",
+                borderRadius: "8px",
+                padding: "7px 16px",
+                cursor: "pointer",
+                transition: "all 0.15s",
               }}
-              aria-label={mic.active ? "Stop recording" : "Start voice input"}
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={mic.active ? COLORS.accent : micHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
-                <rect x="9" y="1" width="6" height="12" rx="3" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" />
-              </svg>
+              Confirm
             </button>
-            {/* Confirm — shown when in block confirmation gate */}
-            {showConfirmButton && onConfirm && (
-              <button
-                onClick={onConfirm}
-                style={{
-                  fontFamily: FONTS.sans,
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  color: "#000",
-                  background: "#81C784",
-                  border: "none",
-                  borderRadius: "8px",
-                  padding: "7px 16px",
-                  cursor: "pointer",
-                  transition: "all 0.15s",
-                }}
-              >
-                Confirm
-              </button>
-            )}
-            {/* Send */}
-            <button
-              onClick={doSend}
-              onMouseEnter={() => setSendHover(true)}
-              onMouseLeave={() => setSendHover(false)}
-              disabled={!hasInput || disabled}
-              style={{
-                width: "32px", height: "32px", borderRadius: "50%",
-                background: isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)",
-                border: "none", outline: "none", padding: 0,
-                display: "flex", alignItems: "center", justifyContent: "center",
-                cursor: hasInput && !disabled ? "pointer" : "default",
-                opacity: hasInput && !disabled ? 1 : 0.25,
-                boxShadow: lit
-                  ? isDark
-                    ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
-                    : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
-                  : hasInput
+          )}
+          {/* Send */}
+          <button
+            onClick={doSend}
+            onMouseEnter={() => setSendHover(true)}
+            onMouseLeave={() => setSendHover(false)}
+            disabled={!hasInput || disabled}
+            style={{
+              width: "32px", height: "32px", borderRadius: "50%",
+              background: isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)",
+              border: "none", outline: "none", padding: 0,
+              display: "flex", alignItems: "center", justifyContent: "center",
+              cursor: hasInput && !disabled ? "pointer" : "default",
+              opacity: hasInput && !disabled ? 1 : 0.25,
+              boxShadow: lit
+                ? isDark
+                  ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
+                  : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
+                : hasInput
                   ? isDark
                     ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
                     : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
                   : "none",
-                transition: "opacity 0.2s, box-shadow 0.2s",
-                flexShrink: 0,
-              }}
-              aria-label="Send message"
-            >
-              <img src={isDark ? (lit ? "/assets/send_white.svg" : "/assets/send_black.svg") : (lit ? "/assets/send_black.svg" : "/assets/send_white.svg")} alt="" width={12} height={16} style={{ display: "block", transition: "opacity 0.2s" }} />
-            </button>
-          </div>
+              transition: "opacity 0.2s, box-shadow 0.2s",
+              flexShrink: 0,
+            }}
+            aria-label="Send message"
+          >
+            <img src={isDark ? (lit ? "/assets/send_white.svg" : "/assets/send_black.svg") : (lit ? "/assets/send_black.svg" : "/assets/send_white.svg")} alt="" width={12} height={16} style={{ display: "block", transition: "opacity 0.2s" }} />
+          </button>
         </div>
       </div>
+    </div>
   )
 }
 
