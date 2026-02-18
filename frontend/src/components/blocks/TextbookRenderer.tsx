@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useMemo, useCallback } from "react"
+import React, { useMemo, useCallback, useState } from "react"
 import type { Block, ContentNode, MediaItem } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
@@ -166,6 +166,130 @@ function formatDate(): string {
         day: "numeric",
         year: "numeric",
     })
+}
+
+/** Floating side panel TOC — collapsed: 3 lines, expanded: section list */
+function FloatingTOCPanel({
+    sections,
+}: {
+    sections: ParsedSection[]
+}) {
+    const COLORS = useThemeColors()
+    const isDark = useIsDark()
+    const [isOpen, setIsOpen] = useState(false)
+
+    const tocItems = sections.filter((s) => s.type === "section" || s.type === "conclusion")
+    if (tocItems.length < 2) return null
+
+    const handleNavigate = (id: string) => {
+        const el = document.getElementById(id)
+        if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "start" })
+        }
+        setIsOpen(false)
+    }
+
+    return (
+        <div
+            style={{
+                position: "sticky",
+                top: "120px",
+                float: "right",
+                marginRight: "-56px",
+                zIndex: 50,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "flex-end",
+            }}
+        >
+            {/* Collapsed: 3 horizontal lines button */}
+            <button
+                onClick={() => setIsOpen(!isOpen)}
+                aria-label={isOpen ? "Close table of contents" : "Open table of contents"}
+                style={{
+                    background: "none",
+                    border: "none",
+                    cursor: "pointer",
+                    padding: "10px 8px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "5px",
+                    alignItems: "flex-end",
+                    transition: "opacity 0.2s ease",
+                    opacity: isOpen ? 0.5 : 0.7,
+                }}
+                onMouseOver={(e) => { e.currentTarget.style.opacity = "1" }}
+                onMouseOut={(e) => { e.currentTarget.style.opacity = isOpen ? "0.5" : "0.7" }}
+            >
+                <div style={{ width: "24px", height: "2px", background: COLORS.textSecondary, borderRadius: "1px", transition: "all 0.2s ease" }} />
+                <div style={{ width: "20px", height: "2px", background: COLORS.textTertiary, borderRadius: "1px", transition: "all 0.2s ease" }} />
+                <div style={{ width: "16px", height: "2px", background: COLORS.textTertiary, borderRadius: "1px", transition: "all 0.2s ease" }} />
+            </button>
+
+            {/* Expanded: section list popup */}
+            <div
+                style={{
+                    overflow: "hidden",
+                    maxHeight: isOpen ? "500px" : "0",
+                    opacity: isOpen ? 1 : 0,
+                    transition: "max-height 0.3s ease, opacity 0.2s ease",
+                    marginTop: "8px",
+                }}
+            >
+                <div
+                    style={{
+                        padding: "16px 20px",
+                        background: isDark ? "rgba(30,30,30,0.95)" : "rgba(255,255,255,0.95)",
+                        border: `1px solid ${isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)"}`,
+                        borderRadius: "14px",
+                        backdropFilter: "blur(12px)",
+                        minWidth: "220px",
+                        maxWidth: "280px",
+                        boxShadow: isDark
+                            ? "0 8px 32px rgba(0,0,0,0.4)"
+                            : "0 8px 32px rgba(0,0,0,0.12)",
+                    }}
+                >
+                    {tocItems.map((s) => (
+                        <button
+                            key={s.id}
+                            onClick={() => s.id && handleNavigate(s.id)}
+                            style={{
+                                display: "block",
+                                width: "100%",
+                                textAlign: "left",
+                                background: "none",
+                                border: "none",
+                                cursor: "pointer",
+                                padding: "8px 4px",
+                                fontFamily: FONTS.sans,
+                                fontSize: "14px",
+                                color: COLORS.textSecondary,
+                                lineHeight: 1.4,
+                                borderRadius: "6px",
+                                transition: "all 0.15s ease",
+                            }}
+                            onMouseOver={(e) => {
+                                e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)"
+                                e.currentTarget.style.color = COLORS.accent
+                            }}
+                            onMouseOut={(e) => {
+                                e.currentTarget.style.background = "none"
+                                e.currentTarget.style.color = COLORS.textSecondary
+                            }}
+                        >
+                            {s.label && (
+                                <span style={{ fontWeight: 700, color: COLORS.accent, marginRight: "6px" }}>
+                                    {s.label}.
+                                </span>
+                            )}
+                            <span>{s.title}</span>
+                        </button>
+                    ))}
+                </div>
+            </div>
+        </div>
+    )
 }
 
 /** Table of Contents */
@@ -489,6 +613,11 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                 lineHeight: 1.75,
             }}
         >
+            {/* ── Floating Side Panel TOC ── */}
+            {hasSections && (
+                <FloatingTOCPanel sections={parsed.sections} />
+            )}
+
             {/* ── Big Book Title ── */}
             <h1
                 style={{
