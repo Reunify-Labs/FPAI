@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useMemo } from "react"
+import React, { useMemo, useCallback } from "react"
 import type { Block, ContentNode, MediaItem } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
@@ -12,28 +12,26 @@ import { FONTS } from "@/lib/constants"
 /* ═══════════════════════════════════════════════════════════
  *  TextbookRenderer — "Digital Textbook" layout for main blocks
  *
- *  Philosophy: "The Anti-Bullet Point"
- *  Renders block content as a rich, editorial-quality textbook
- *  with structured chapters, generous whitespace, serif headings,
- *  and mixed-media content blocks.
- *
- *  Structure:
+ *  Layout:
  *  ┌──────────────────────────────────────────────┐
- *  │  Editorial title (serif)                     │
- *  │  ┌─ Learning Objectives card ─────────────┐  │
- *  │  │  • Objective 1                         │  │
- *  │  │  • Objective 2                         │  │
- *  │  └────────────────────────────────────────┘  │
+ *  │  # Big Title (serif, bold, large)            │
+ *  │  Feb 17, 2026                                │
+ *  │  Abstract paragraph...                       │
  *  │                                              │
- *  │  ═══ Chapter 1 ═══                           │
- *  │  Narrative paragraphs, media, math, code...  │
+ *  │  ┌─ Table of Contents ──────────────────┐    │
+ *  │  │  Section A: Title                    │    │
+ *  │  │  Section B: Title                    │    │
+ *  │  │  Section C: Title                    │    │
+ *  │  └──────────────────────────────────────┘    │
  *  │                                              │
- *  │  ═══ Chapter 2 ═══                           │
+ *  │  ═══ Section A: Title ═══                    │
+ *  │  Paragraphs, media, tables, math, code...    │
+ *  │                                              │
+ *  │  ═══ Section B: Title ═══                    │
  *  │  ...                                         │
  *  │                                              │
- *  │  ┌─ Conclusion ──────────────────────────┐   │
- *  │  │  Narrative summary of key takeaways   │   │
- *  │  └───────────────────────────────────────┘   │
+ *  │  ═══ Conclusion ═══                          │
+ *  │  Narrative summary of key takeaways          │
  *  └──────────────────────────────────────────────┘
  * ═══════════════════════════════════════════════════════════ */
 
@@ -44,54 +42,106 @@ interface TextbookRendererProps {
 }
 
 /* ── Section parsing patterns ── */
-const LEARNING_OBJECTIVES_RE = /^##\s+(Learning Objectives|In this section|What you will learn)/i
+const SECTION_HEADING_RE = /^##\s+Section\s+([A-Z]):\s*(.+)$/i
 const CONCLUSION_RE = /^##\s+(Conclusion|Summary|Key Takeaways|Wrapping Up|Recap)/i
-const CHAPTER_HEADING_RE = /^##\s+(.+)$/
+const H1_TITLE_RE = /^#\s+(.+)$/
+const GENERIC_H2_RE = /^##\s+(.+)$/
 
 interface ParsedSection {
-    type: "objectives" | "chapter" | "conclusion" | "preamble"
+    type: "section" | "conclusion" | "preamble"
+    label?: string          // "A", "B", "C" ...
     title?: string
     content: string
+    id?: string             // anchor id for TOC scroll
+}
+
+interface ParsedContent {
+    bookTitle: string | null
+    abstract: string        // text before first ## heading
+    sections: ParsedSection[]
 }
 
 /** Parse markdown content into structured textbook sections */
-function parseTextbookSections(content: string): ParsedSection[] {
+function parseTextbookContent(content: string): ParsedContent {
     const lines = content.split("\n")
-    const sections: ParsedSection[] = []
+    const result: ParsedContent = { bookTitle: null, abstract: "", sections: [] }
     let currentSection: ParsedSection | null = null
+    let abstractLines: string[] = []
+    let foundFirstSection = false
+    let autoLabel = 0  // fallback for non-labeled ## headings
 
     function flush() {
         if (currentSection && currentSection.content.trim()) {
-            sections.push({ ...currentSection, content: currentSection.content.trim() })
+            result.sections.push({ ...currentSection, content: currentSection.content.trim() })
         }
     }
 
     for (const line of lines) {
         const trimmed = line.trim()
 
-        // Check for learning objectives heading
-        if (LEARNING_OBJECTIVES_RE.test(trimmed)) {
-            flush()
-            currentSection = { type: "objectives", title: trimmed.replace(/^##\s+/, ""), content: "" }
-            continue
+        // Extract H1 title (first one found)
+        if (!result.bookTitle) {
+            const titleMatch = trimmed.match(H1_TITLE_RE)
+            if (titleMatch) {
+                result.bookTitle = titleMatch[1]
+                continue
+            }
         }
 
         // Check for conclusion heading
         if (CONCLUSION_RE.test(trimmed)) {
             flush()
-            currentSection = { type: "conclusion", title: trimmed.replace(/^##\s+/, ""), content: "" }
+            currentSection = {
+                type: "conclusion",
+                title: trimmed.replace(/^##\s+/, ""),
+                content: "",
+                id: "conclusion",
+            }
+            foundFirstSection = true
             continue
         }
 
-        // Check for chapter heading (## Something)
-        const chapterMatch = trimmed.match(CHAPTER_HEADING_RE)
-        if (chapterMatch) {
+        // Check for labeled section (## Section A: Title)
+        const sectionMatch = trimmed.match(SECTION_HEADING_RE)
+        if (sectionMatch) {
             flush()
-            currentSection = { type: "chapter", title: chapterMatch[1], content: "" }
+            const label = sectionMatch[1].toUpperCase()
+            const title = sectionMatch[2].trim()
+            currentSection = {
+                type: "section",
+                label,
+                title,
+                content: "",
+                id: `section-${label.toLowerCase()}`,
+            }
+            foundFirstSection = true
             continue
         }
 
-        // If no section yet, this is preamble
+        // Check for generic ## heading (fallback: assign letter automatically)
+        const genericH2 = trimmed.match(GENERIC_H2_RE)
+        if (genericH2 && !result.bookTitle?.includes(genericH2[1])) {
+            flush()
+            const label = String.fromCharCode(65 + autoLabel) // A, B, C...
+            autoLabel++
+            currentSection = {
+                type: "section",
+                label,
+                title: genericH2[1],
+                content: "",
+                id: `section-${label.toLowerCase()}`,
+            }
+            foundFirstSection = true
+            continue
+        }
+
+        // Before first section → abstract/preamble
+        if (!foundFirstSection) {
+            abstractLines.push(line)
+            continue
+        }
+
+        // If no section yet after first heading (shouldn't happen), create preamble
         if (!currentSection) {
             currentSection = { type: "preamble", content: "" }
         }
@@ -100,29 +150,51 @@ function parseTextbookSections(content: string): ParsedSection[] {
     }
 
     flush()
-    return sections
+    result.abstract = abstractLines.join("\n").trim()
+    return result
 }
 
 /* ═══════════════════════════════════════════════════════════
  *  Sub-components
  * ═══════════════════════════════════════════════════════════ */
 
-/** Learning Objectives card */
-function LearningObjectivesCard({
-    section,
+/** Format current date as "Feb 17, 2026" */
+function formatDate(): string {
+    const now = new Date()
+    return now.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+    })
+}
+
+/** Table of Contents */
+function TableOfContents({
+    sections,
 }: {
-    section: ParsedSection
+    sections: ParsedSection[]
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
 
+    const tocItems = sections.filter((s) => s.type === "section" || s.type === "conclusion")
+
+    if (tocItems.length < 2) return null
+
+    const handleClick = useCallback((id: string) => {
+        const el = document.getElementById(id)
+        if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "start" })
+        }
+    }, [])
+
     return (
-        <div
+        <nav
             style={{
                 margin: "32px 0 48px",
-                padding: "28px 32px",
-                background: isDark ? "rgba(196,117,0,0.06)" : "rgba(196,117,0,0.05)",
-                border: `1px solid ${isDark ? "rgba(196,117,0,0.15)" : "rgba(196,117,0,0.2)"}`,
+                padding: "24px 28px",
+                background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)",
+                border: `1px solid ${COLORS.border}`,
                 borderRadius: "14px",
             }}
         >
@@ -131,60 +203,137 @@ function LearningObjectivesCard({
                     fontFamily: FONTS.serif,
                     fontSize: "18px",
                     fontWeight: 700,
-                    color: COLORS.accent,
+                    color: COLORS.textPrimary,
                     margin: "0 0 16px",
                     lineHeight: 1.4,
                 }}
             >
-                In this section, you will learn:
+                Table of Contents
             </h3>
-            <div style={{ paddingLeft: "4px" }}>
-                <Markdownish content={section.content} variant="textbook" />
-            </div>
-        </div>
+            <ul
+                style={{
+                    listStyle: "none",
+                    padding: 0,
+                    margin: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                }}
+            >
+                {tocItems.map((s) => (
+                    <li key={s.id}>
+                        <button
+                            onClick={() => s.id && handleClick(s.id)}
+                            style={{
+                                background: "none",
+                                border: "none",
+                                cursor: "pointer",
+                                padding: "6px 12px",
+                                borderRadius: "8px",
+                                textAlign: "left",
+                                width: "100%",
+                                fontFamily: FONTS.sans,
+                                fontSize: "15px",
+                                color: COLORS.textSecondary,
+                                lineHeight: 1.5,
+                                transition: "all 0.15s ease",
+                            }}
+                            onMouseOver={(e) => {
+                                e.currentTarget.style.background = isDark
+                                    ? "rgba(255,255,255,0.05)"
+                                    : "rgba(0,0,0,0.04)"
+                                e.currentTarget.style.color = COLORS.textPrimary
+                            }}
+                            onMouseOut={(e) => {
+                                e.currentTarget.style.background = "none"
+                                e.currentTarget.style.color = COLORS.textSecondary
+                            }}
+                        >
+                            {s.label && (
+                                <span
+                                    style={{
+                                        fontWeight: 700,
+                                        color: COLORS.accent,
+                                        marginRight: "8px",
+                                    }}
+                                >
+                                    {s.label}.
+                                </span>
+                            )}
+                            {s.title}
+                        </button>
+                    </li>
+                ))}
+            </ul>
+        </nav>
     )
 }
 
-/** Chapter block with generous spacing */
-function ChapterBlock({
+/** Section block with label badge and generous spacing */
+function SectionBlock({
     section,
     media,
-    chapterIndex,
-    totalChapters,
+    sectionIndex,
+    totalSections,
 }: {
     section: ParsedSection
     media: MediaItem[]
-    chapterIndex: number
-    totalChapters: number
+    sectionIndex: number
+    totalSections: number
 }) {
     const COLORS = useThemeColors()
-    const showDivider = chapterIndex < totalChapters - 1
+    const isDark = useIsDark()
+    const showDivider = sectionIndex < totalSections - 1
 
     return (
-        <div style={{ marginBottom: showDivider ? "0" : "48px" }}>
-            {/* Chapter heading */}
+        <div id={section.id} style={{ marginBottom: showDivider ? "0" : "48px", scrollMarginTop: "24px" }}>
+            {/* Section heading with label badge */}
             {section.title && (
-                <h2
-                    style={{
-                        fontFamily: FONTS.serif,
-                        fontSize: "26px",
-                        fontWeight: 700,
-                        color: COLORS.textPrimary,
-                        margin: chapterIndex === 0 ? "0 0 20px" : "8px 0 20px",
-                        lineHeight: 1.35,
-                        letterSpacing: "-0.01em",
-                    }}
-                >
-                    {section.title}
-                </h2>
+                <div style={{ display: "flex", alignItems: "baseline", gap: "12px", margin: sectionIndex === 0 ? "0 0 20px" : "8px 0 20px" }}>
+                    {/* Section letter badge */}
+                    {section.label && (
+                        <span
+                            style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                width: "32px",
+                                height: "32px",
+                                borderRadius: "8px",
+                                background: isDark ? "rgba(196,117,0,0.12)" : "rgba(196,117,0,0.08)",
+                                border: `1px solid ${isDark ? "rgba(196,117,0,0.25)" : "rgba(196,117,0,0.2)"}`,
+                                fontFamily: FONTS.serif,
+                                fontSize: "15px",
+                                fontWeight: 700,
+                                color: COLORS.accent,
+                                flexShrink: 0,
+                            }}
+                        >
+                            {section.label}
+                        </span>
+                    )}
+                    <h2
+                        style={{
+                            fontFamily: FONTS.serif,
+                            fontSize: "26px",
+                            fontWeight: 700,
+                            color: COLORS.textPrimary,
+                            margin: 0,
+                            lineHeight: 1.35,
+                            letterSpacing: "-0.01em",
+                        }}
+                    >
+                        {section.title}
+                    </h2>
+                </div>
             )}
 
-            {/* Chapter content */}
+            {/* Section content */}
             <div style={{ maxWidth: "100%" }}>
                 <Markdownish content={section.content} variant="textbook" />
             </div>
 
-            {/* Media for this chapter */}
+            {/* Media for this section */}
             {media.length > 0 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: "16px", margin: "24px 0" }}>
                     {media.map((item) => (
@@ -193,7 +342,7 @@ function ChapterBlock({
                 </div>
             )}
 
-            {/* Chapter divider */}
+            {/* Section divider */}
             {showDivider && (
                 <div
                     style={{
@@ -230,6 +379,7 @@ function ConclusionBlock({ section }: { section: ParsedSection }) {
 
     return (
         <div
+            id={section.id}
             style={{
                 margin: "48px 0 24px",
                 padding: "32px 36px",
@@ -237,6 +387,7 @@ function ConclusionBlock({ section }: { section: ParsedSection }) {
                 border: `1px solid ${COLORS.border}`,
                 borderRadius: "16px",
                 position: "relative",
+                scrollMarginTop: "24px",
             }}
         >
             {/* Subtle top accent */}
@@ -281,9 +432,9 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
     const COLORS = useThemeColors()
 
     /* Parse content into structured sections */
-    const sections = useMemo(() => {
+    const parsed = useMemo(() => {
         const raw = block.content?.trim() || ""
-        return parseTextbookSections(raw)
+        return parseTextbookContent(raw)
     }, [block.content])
 
     /* Extract media from block content and block.media */
@@ -307,30 +458,28 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
         return combined
     }, [blockMedia, extractedMedia])
 
-    /* Distribute media across chapters (roughly: first media to first chapter, etc.) */
-    const chapters = sections.filter((s) => s.type === "chapter")
-    const objectivesSection = sections.find((s) => s.type === "objectives")
-    const conclusionSection = sections.find((s) => s.type === "conclusion")
-    const preambleSections = sections.filter((s) => s.type === "preamble")
+    /* Distribute media across sections */
+    const contentSections = parsed.sections.filter((s) => s.type === "section")
+    const conclusionSection = parsed.sections.find((s) => s.type === "conclusion")
 
-    /* Distribute media: animation/video media → spread across chapters; images → specific chapters */
-    const chapterMedia = useMemo(() => {
-        const result: MediaItem[][] = chapters.map(() => [])
+    const sectionMedia = useMemo(() => {
+        const result: MediaItem[][] = contentSections.map(() => [])
         let mediaIdx = 0
-        for (let i = 0; i < chapters.length && mediaIdx < allMedia.length; i++) {
+        for (let i = 0; i < contentSections.length && mediaIdx < allMedia.length; i++) {
             result[i].push(allMedia[mediaIdx++])
         }
-        // Remaining media goes to last chapter
+        // Remaining media goes to last section
         while (mediaIdx < allMedia.length) {
             const lastIdx = Math.max(0, result.length - 1)
             if (result[lastIdx]) result[lastIdx].push(allMedia[mediaIdx])
             mediaIdx++
         }
         return result
-    }, [chapters, allMedia])
+    }, [contentSections, allMedia])
 
-    /* If no structured sections were found, render the whole content as a single "chapter" */
-    const hasSections = chapters.length > 0 || objectivesSection || conclusionSection
+    /* Determine title: from parsed H1, block.title, or fallback */
+    const displayTitle = parsed.bookTitle || block.title || "Untitled"
+    const hasSections = contentSections.length > 0 || conclusionSection
 
     return (
         <article
@@ -340,58 +489,55 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                 lineHeight: 1.75,
             }}
         >
-            {/* Editorial title */}
+            {/* ── Big Book Title ── */}
             <h1
                 style={{
                     fontFamily: FONTS.serif,
-                    fontSize: "32px",
-                    fontWeight: 700,
+                    fontSize: "40px",
+                    fontWeight: 800,
                     color: COLORS.textPrimary,
                     margin: "0 0 8px",
-                    lineHeight: 1.3,
-                    letterSpacing: "-0.015em",
+                    lineHeight: 1.2,
+                    letterSpacing: "-0.02em",
                 }}
             >
-                {block.title}
+                {displayTitle}
             </h1>
 
-            {/* Subtitle/summary */}
-            {block.summary && (
-                <p
-                    style={{
-                        fontFamily: FONTS.sans,
-                        fontSize: "15px",
-                        color: COLORS.textMuted,
-                        margin: "0 0 24px",
-                        lineHeight: 1.6,
-                        fontStyle: "italic",
-                    }}
-                >
-                    {block.summary}
-                </p>
-            )}
+            {/* ── Date line ── */}
+            <p
+                style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "14px",
+                    color: COLORS.textTertiary,
+                    margin: "0 0 24px",
+                    lineHeight: 1.5,
+                }}
+            >
+                {formatDate()}
+            </p>
 
-            {/* Learning Objectives */}
-            {objectivesSection && (
-                <LearningObjectivesCard section={objectivesSection} />
-            )}
-
-            {/* Preamble content (text before the first ## heading) */}
-            {preambleSections.map((section, i) => (
-                <div key={`preamble-${i}`} style={{ marginBottom: "32px" }}>
-                    <Markdownish content={section.content} variant="textbook" />
+            {/* ── Abstract / Preamble ── */}
+            {parsed.abstract && (
+                <div style={{ marginBottom: "8px" }}>
+                    <Markdownish content={parsed.abstract} variant="textbook" />
                 </div>
-            ))}
+            )}
 
-            {/* Chapters */}
+            {/* ── Table of Contents ── */}
+            {hasSections && (
+                <TableOfContents sections={parsed.sections} />
+            )}
+
+            {/* ── Content Sections ── */}
             {hasSections ? (
-                chapters.map((section, i) => (
-                    <ChapterBlock
-                        key={`chapter-${i}`}
+                contentSections.map((section, i) => (
+                    <SectionBlock
+                        key={`section-${i}`}
                         section={section}
-                        media={chapterMedia[i] || []}
-                        chapterIndex={i}
-                        totalChapters={chapters.length}
+                        media={sectionMedia[i] || []}
+                        sectionIndex={i}
+                        totalSections={contentSections.length}
                     />
                 ))
             ) : (
@@ -408,18 +554,9 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                 </div>
             )}
 
-            {/* Conclusion */}
+            {/* ── Conclusion ── */}
             {conclusionSection && (
                 <ConclusionBlock section={conclusionSection} />
-            )}
-
-            {/* If no conclusion section was found, render remaining block media */}
-            {!conclusionSection && !hasSections && allMedia.length === 0 && blockMedia.length > 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "16px", margin: "24px 0" }}>
-                    {blockMedia.map((item) => (
-                        <MediaPlaceholder key={item.id} item={item} />
-                    ))}
-                </div>
             )}
         </article>
     )
