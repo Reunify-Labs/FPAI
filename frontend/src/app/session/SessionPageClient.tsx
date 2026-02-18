@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { SessionView } from "@/components/blocks/SessionView"
@@ -27,6 +27,7 @@ function SessionRouteContent() {
   }
 
   const sessionId = useMemo(() => searchParams.get("id")?.trim() || "", [searchParams])
+  const sessionViewReadyRef = useRef(false)
 
   const [session, setSession] = useState<Session | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -35,11 +36,21 @@ function SessionRouteContent() {
 
   useEffect(() => {
     if (!sessionId) return
-    setActiveView(`block-${sessionId}`)
-  }, [sessionId, setActiveView])
-
-  useEffect(() => {
     const view = state.activeView
+    const targetView = `block-${sessionId}`
+
+    // Bootstrap once: force /session into its canonical block view before handling redirects.
+    if (!sessionViewReadyRef.current) {
+      if (view !== targetView) {
+        setActiveView(targetView)
+        return
+      }
+      sessionViewReadyRef.current = true
+      return
+    }
+
+    if (view === targetView) return
+
     if (view === "new" || view === "blocks" || view === "feedback" || view === "settings" || view === "guide" || view === "block-session-demo" || view.startsWith("block-demo-") || view.startsWith("chat-")) {
       router.push("/app")
       return
@@ -50,7 +61,11 @@ function SessionRouteContent() {
         router.push(`/session?id=${encodeURIComponent(nextId)}`)
       }
     }
-  }, [state.activeView, sessionId, router])
+  }, [state.activeView, sessionId, router, setActiveView])
+
+  useEffect(() => {
+    sessionViewReadyRef.current = false
+  }, [sessionId])
 
   useEffect(() => {
     if (!loading && !user) {
