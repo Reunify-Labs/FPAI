@@ -2,7 +2,7 @@ name: Deploy FPAI Frontend to AWS (S3 + CloudFront)
 
 on:
   push:
-    branches: ["main", "feat/*"]
+    branches: ["main"]
     paths:
       - "frontend/**"
       - ".github/workflows/deploy-frontend-aws.yml"
