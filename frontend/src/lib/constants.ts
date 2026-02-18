@@ -28,7 +28,6 @@ export const COLORS = {
 export const FONTS = {
   sans: "var(--font-source-sans), 'Source Sans 3', sans-serif",
   mono: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
-  serif: "var(--font-merriweather), 'Merriweather', Georgia, 'Times New Roman', serif",
 } as const
 
 /** Chat input row height in px — determines single-line height and max expansion */

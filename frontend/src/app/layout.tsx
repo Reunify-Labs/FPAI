@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Source_Sans_3, AR_One_Sans, Overpass_Mono, Merriweather } from "next/font/google";
+import { Geist, Geist_Mono, Source_Sans_3, AR_One_Sans, Overpass_Mono } from "next/font/google";
 import { Navbar } from "@/components/layout/Navbar";
 import { PageIndicator } from "@/components/layout/PageIndicator";
 import { Footer } from "@/components/layout/Footer";
@@ -32,13 +32,6 @@ const overpassMono = Overpass_Mono({
 });
 
 // AR One Sans — used for nav links and buttons
-// Merriweather — serif font for textbook editorial headings
-const merriweather = Merriweather({
-  variable: "--font-merriweather",
-  subsets: ["latin"],
-  weight: ["400", "700"],
-});
-
 const arOneSans = AR_One_Sans({
   variable: "--font-ar-one-sans",
   subsets: ["latin"],
@@ -100,7 +93,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${sourceSans.variable} ${overpassMono.variable} ${arOneSans.variable} ${merriweather.variable} antialiased bg-black text-white min-h-screen flex flex-col`}
+        className={`${geistSans.variable} ${geistMono.variable} ${sourceSans.variable} ${overpassMono.variable} ${arOneSans.variable} antialiased bg-black text-white min-h-screen flex flex-col`}
       >
         <AuthProvider>
           <Navbar />
