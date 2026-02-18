@@ -9,6 +9,8 @@ Sessions are stored as:
 - Append-only session events (messages + blocks) in SESSION_ITEMS_TABLE (many items per session)
 """
 
+import base64
+import logging
 import uuid
 import os
 import json
@@ -17,6 +19,8 @@ from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 from botocore.exceptions import ClientError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -629,53 +633,122 @@ class SessionStore:
         else:
             return list(self._local_sessions.keys())
 
-    def list_by_user(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
-        """Return session metadata (id, created_at, updated_at, user_profile) for a user.
+    def list_by_user(
+        self,
+        user_id: str,
+        limit: int = 20,
+        cursor: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Return paginated session metadata for a user.
 
-        Uses a DynamoDB Scan with a filter expression on owner_user_id.
-        Results are sorted by updated_at descending and capped at *limit*.
+        Uses the ``owner_user_id-updated_at-index`` GSI so this is an
+        O(user_sessions) query, not a full table scan.
+
+        Args:
+            user_id: Firebase UID of the session owner. Must be non-empty.
+            limit:   Maximum sessions per page (default 20).
+            cursor:  Opaque pagination cursor — base64-encoded JSON of the
+                     DynamoDB ``LastEvaluatedKey`` from the previous call.
+
+        Returns:
+            ``{"sessions": [...], "next_cursor": "<str>" | None}``
+
+        Raises:
+            ValueError: If *user_id* is empty.
+            ClientError: On DynamoDB errors (logged with full traceback).
+            Exception: On unexpected errors (logged with full traceback).
         """
-        if not user_id:
-            return []
+        if not user_id or not user_id.strip():
+            raise ValueError("user_id must be non-empty")
 
-        if self.table:
-            from boto3.dynamodb.conditions import Attr
-            try:
-                items: List[Dict[str, Any]] = []
-                start_key = None
-                while True:
-                    kwargs: Dict[str, Any] = {
-                        "FilterExpression": Attr("owner_user_id").eq(user_id),
-                        "ProjectionExpression": "#sid, created_at, updated_at, user_profile, title",
-                        "ExpressionAttributeNames": {"#sid": "id"},
-                    }
-                    if start_key:
-                        kwargs["ExclusiveStartKey"] = start_key
-                    resp = self.table.scan(**kwargs)
-                    items.extend(resp.get("Items") or [])
-                    start_key = resp.get("LastEvaluatedKey")
-                    if not start_key:
-                        break
-
-                # Sort by updated_at descending, then cap.
-                items.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
-                return items[:limit]
-            except Exception:
-                return []
-        else:
-            result = [
+        # ── Local (non-DynamoDB) mode — simple offset-based pagination ──
+        if not self.table:
+            all_sessions = [
                 {
                     "id": s.id,
                     "created_at": s.created_at,
                     "updated_at": s.updated_at,
-                    "user_profile": s.user_profile,
                     "title": s.title,
+                    "owner_user_id": s.user_id,
                 }
                 for s in self._local_sessions.values()
                 if s.user_id == user_id
             ]
-            result.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
-            return result[:limit]
+            all_sessions.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
+
+            offset = 0
+            if cursor:
+                try:
+                    offset = int(json.loads(base64.b64decode(cursor).decode()))
+                except Exception:
+                    offset = 0
+
+            page = all_sessions[offset: offset + limit]
+            next_offset = offset + limit
+            next_cursor: Optional[str] = (
+                base64.b64encode(json.dumps(next_offset).encode()).decode()
+                if next_offset < len(all_sessions)
+                else None
+            )
+            return {"sessions": page, "next_cursor": next_cursor}
+
+        # ── DynamoDB path — GSI query ──
+        from boto3.dynamodb.conditions import Key
+
+        exclusive_start_key: Optional[Dict[str, Any]] = None
+        if cursor:
+            try:
+                exclusive_start_key = json.loads(base64.b64decode(cursor).decode())
+            except Exception:
+                logger.warning(
+                    "list_by_user: invalid cursor ignored. user_id=%s", user_id
+                )
+
+        try:
+            kwargs: Dict[str, Any] = {
+                "IndexName": "owner_user_id-updated_at-index",
+                "KeyConditionExpression": Key("owner_user_id").eq(user_id),
+                "ScanIndexForward": False,  # newest first (descending updated_at)
+                "Limit": limit,
+                "ProjectionExpression": "#sid, title, created_at, updated_at, owner_user_id",
+                "ExpressionAttributeNames": {"#sid": "id"},
+            }
+            if exclusive_start_key:
+                kwargs["ExclusiveStartKey"] = exclusive_start_key
+
+            resp = self.table.query(**kwargs)
+            items: List[Dict[str, Any]] = resp.get("Items") or []
+            last_key = resp.get("LastEvaluatedKey")
+            next_cursor = (
+                base64.b64encode(json.dumps(last_key).encode()).decode()
+                if last_key
+                else None
+            )
+            return {"sessions": items, "next_cursor": next_cursor}
+
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "")
+            if code == "ResourceNotFoundException":
+                logger.error(
+                    "list_by_user: GSI 'owner_user_id-updated_at-index' not found — "
+                    "deploy the updated template.yaml first. user_id=%s",
+                    user_id,
+                )
+            else:
+                logger.error(
+                    "list_by_user: DynamoDB ClientError for user_id=%s: %s",
+                    user_id,
+                    e,
+                    exc_info=True,
+                )
+            raise
+        except Exception:
+            logger.error(
+                "list_by_user: unexpected error for user_id=%s",
+                user_id,
+                exc_info=True,
+            )
+            raise
 
 
 # Global session store instance

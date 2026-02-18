@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback, memo } from "react"
 import Image from "next/image"
 import Link from "next/link"
-import { useChat } from "@/context/ChatContext"
+import { useChat, MOCK_RECENT_IDS } from "@/context/ChatContext"
 import { useTheme, useThemeColors, useLogoFilter, useIsDark, type ThemePreference } from "@/context/ThemeContext"
 import {
   PlusCircleIcon,
@@ -399,9 +399,17 @@ export const Sidebar = memo(function Sidebar() {
     openSearch,
     deleteConversation,
     renameConversation,
+    loadMoreSessions,
   } = useChat()
 
-  const { sidebarExpanded: expanded, activeView, conversations } = state
+  const {
+    sidebarExpanded: expanded,
+    activeView,
+    conversations,
+    sessionsNextCursor,
+    sessionsLoading,
+    sessionsError,
+  } = state
 
   return (
     <aside
@@ -472,6 +480,20 @@ export const Sidebar = memo(function Sidebar() {
             Recents
           </p>
           <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px" }}>
+            {/* Initial loading placeholder — shown only before any real sessions are fetched */}
+            {sessionsLoading && conversations.every((c) => MOCK_RECENT_IDS.has(c.id)) && (
+              <p style={{
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                color: COLORS.textTertiary,
+                textAlign: "center",
+                padding: "12px 0",
+                margin: 0,
+              }}>
+                Loading sessions…
+              </p>
+            )}
+
             {conversations.map((c) => {
               /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → block-{id} */
               const isDemo = c.id === "demo-clawdbot"
@@ -496,6 +518,58 @@ export const Sidebar = memo(function Sidebar() {
                 />
               )
             })}
+
+            {/* Error message */}
+            {sessionsError && (
+              <div style={{
+                padding: "8px 10px",
+                borderRadius: "6px",
+                background: "rgba(255,107,107,0.08)",
+                border: `1px solid ${COLORS.danger}30`,
+                marginTop: "4px",
+              }}>
+                <p style={{
+                  fontFamily: FONTS.sans,
+                  fontSize: "12px",
+                  color: COLORS.danger,
+                  margin: 0,
+                  lineHeight: 1.4,
+                }}>
+                  {sessionsError}
+                </p>
+              </div>
+            )}
+
+            {/* Load More button — only shown when there are more pages and no active error */}
+            {sessionsNextCursor && !sessionsError && (
+              <button
+                onClick={() => void loadMoreSessions()}
+                disabled={sessionsLoading}
+                aria-label="Load more sessions"
+                style={{
+                  width: "100%",
+                  padding: "8px 10px",
+                  marginTop: "4px",
+                  background: "transparent",
+                  border: `1px solid ${COLORS.border}`,
+                  borderRadius: "6px",
+                  color: sessionsLoading ? COLORS.textTertiary : COLORS.textSecondary,
+                  cursor: sessionsLoading ? "not-allowed" : "pointer",
+                  fontFamily: FONTS.sans,
+                  fontSize: "12px",
+                  opacity: sessionsLoading ? 0.6 : 1,
+                  transition: "opacity 0.2s, color 0.2s",
+                }}
+                onMouseEnter={(e) => {
+                  if (!sessionsLoading) e.currentTarget.style.color = COLORS.textPrimary
+                }}
+                onMouseLeave={(e) => {
+                  if (!sessionsLoading) e.currentTarget.style.color = COLORS.textSecondary
+                }}
+              >
+                {sessionsLoading ? "Loading…" : "Load more"}
+              </button>
+            )}
           </div>
         </div>
       )}
