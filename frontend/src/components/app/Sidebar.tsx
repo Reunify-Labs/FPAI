@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useRef, useEffect, useCallback, memo } from "react"
+import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { useChat, MOCK_RECENT_IDS } from "@/context/ChatContext"
@@ -24,7 +24,41 @@ import {
   EASE_OUT,
   DISCORD_URL,
 } from "@/lib/constants"
-import { fetchUserMemory, clearUserMemory } from "@/lib/api"
+import type { Conversation } from "@/types/chat"
+
+type RecentBucketKey = "today" | "yesterday" | "last7Days" | "lastMonth" | "older"
+
+const RECENT_BUCKET_ORDER: RecentBucketKey[] = ["today", "yesterday", "last7Days", "lastMonth", "older"]
+
+const RECENT_BUCKET_LABELS: Record<RecentBucketKey, string> = {
+  today: "Today",
+  yesterday: "Yesterday",
+  last7Days: "Last 7 days",
+  lastMonth: "Last month",
+  older: "Older",
+}
+
+function parseConversationTime(conversation: Conversation): number {
+  const ts = Date.parse(conversation.updatedAt || conversation.createdAt || "")
+  return Number.isNaN(ts) ? 0 : ts
+}
+
+function classifyConversationTime(timestampMs: number, now = new Date()): RecentBucketKey {
+  if (!timestampMs) return "older"
+
+  const startOfToday = new Date(now)
+  startOfToday.setHours(0, 0, 0, 0)
+  const startOfTodayMs = startOfToday.getTime()
+  const startOfYesterdayMs = startOfTodayMs - 24 * 60 * 60 * 1000
+  const startOfLast7DaysMs = startOfTodayMs - 7 * 24 * 60 * 60 * 1000
+  const startOfLastMonthMs = startOfTodayMs - 30 * 24 * 60 * 60 * 1000
+
+  if (timestampMs >= startOfTodayMs) return "today"
+  if (timestampMs >= startOfYesterdayMs) return "yesterday"
+  if (timestampMs >= startOfLast7DaysMs) return "last7Days"
+  if (timestampMs >= startOfLastMonthMs) return "lastMonth"
+  return "older"
+}
 
 /* ═══════════════════════════════════════════════════════════
  *  MenuItem — memoized sidebar row, prevents re-render of
@@ -285,17 +319,6 @@ const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNod
   },
 ]
 
-function formatMemoryValue(value: unknown): string {
-  if (value === null || value === undefined) return "-"
-  if (typeof value === "string") return value
-  if (typeof value === "number" || typeof value === "boolean") return String(value)
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return String(value)
-  }
-}
-
 function ThemeToggle({ expanded }: { expanded: boolean }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -408,12 +431,6 @@ export const Sidebar = memo(function Sidebar() {
   const { user, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
-  const [memoryOpen, setMemoryOpen] = useState(false)
-  const [memoryLoading, setMemoryLoading] = useState(false)
-  const [memoryClearing, setMemoryClearing] = useState(false)
-  const [memoryError, setMemoryError] = useState<string | null>(null)
-  const [memoryData, setMemoryData] = useState<Record<string, unknown>>({})
-  const [memoryHasData, setMemoryHasData] = useState(false)
   const {
     state,
     toggleSidebar,
@@ -433,13 +450,35 @@ export const Sidebar = memo(function Sidebar() {
     sessionsError,
   } = state
 
+  const { groupedConversations, pinnedConversations } = useMemo(() => {
+    const grouped: Record<RecentBucketKey, Conversation[]> = {
+      today: [],
+      yesterday: [],
+      last7Days: [],
+      lastMonth: [],
+      older: [],
+    }
+
+    const pinned = conversations.filter((conversation) => MOCK_RECENT_IDS.has(conversation.id))
+    const regular = conversations
+      .filter((conversation) => !MOCK_RECENT_IDS.has(conversation.id))
+      .slice()
+      .sort((a, b) => parseConversationTime(b) - parseConversationTime(a))
+
+    for (const conversation of regular) {
+      const bucket = classifyConversationTime(parseConversationTime(conversation))
+      grouped[bucket].push(conversation)
+    }
+
+    return { groupedConversations: grouped, pinnedConversations: pinned }
+  }, [conversations])
+
   useEffect(() => {
     if (!profileMenuOpen) return
     const onMouseDown = (e: MouseEvent) => {
       if (!profileMenuRef.current) return
       if (!profileMenuRef.current.contains(e.target as Node)) {
         setProfileMenuOpen(false)
-        setMemoryOpen(false)
       }
     }
     document.addEventListener("mousedown", onMouseDown)
@@ -459,59 +498,23 @@ export const Sidebar = memo(function Sidebar() {
       openLoginModal("Sign in to open your profile menu.")
       return
     }
-    setProfileMenuOpen((v) => {
-      const next = !v
-      if (!next) setMemoryOpen(false)
-      return next
-    })
+    setProfileMenuOpen((v) => !v)
   }
 
   const handleSettings = () => {
     setProfileMenuOpen(false)
-    setMemoryOpen(false)
     setActiveView("settings")
   }
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
-    setMemoryOpen(false)
     router.push("/")
   }
 
   const handleLogout = async () => {
     setProfileMenuOpen(false)
-    setMemoryOpen(false)
     await signOutUser()
     router.push("/")
-  }
-
-  const handleOpenMemory = async () => {
-    setMemoryOpen(true)
-    setMemoryLoading(true)
-    setMemoryError(null)
-    try {
-      const result = await fetchUserMemory()
-      setMemoryData(result.memory)
-      setMemoryHasData(result.hasMemory)
-    } catch (err) {
-      setMemoryError(err instanceof Error ? err.message : "Failed to load memory")
-    } finally {
-      setMemoryLoading(false)
-    }
-  }
-
-  const handleClearMemory = async () => {
-    setMemoryClearing(true)
-    setMemoryError(null)
-    try {
-      await clearUserMemory()
-      setMemoryData({})
-      setMemoryHasData(false)
-    } catch (err) {
-      setMemoryError(err instanceof Error ? err.message : "Failed to clear memory")
-    } finally {
-      setMemoryClearing(false)
-    }
   }
 
   return (
@@ -597,7 +600,60 @@ export const Sidebar = memo(function Sidebar() {
               </p>
             )}
 
-            {conversations.map((c) => {
+            {RECENT_BUCKET_ORDER.map((bucket) => {
+              const items = groupedConversations[bucket]
+              if (items.length === 0) return null
+
+              return (
+                <div key={bucket} style={{ marginBottom: "8px" }}>
+                  <p
+                    style={{
+                      fontFamily: FONTS.sans,
+                      fontSize: "11px",
+                      color: COLORS.textTertiary,
+                      margin: "0 0 4px 0",
+                      padding: "4px 8px",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.04em",
+                    }}
+                  >
+                    {RECENT_BUCKET_LABELS[bucket]}
+                  </p>
+                  {items.map((c) => {
+                    /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
+                    const isDemo = c.id === "demo-clawdbot"
+                    const isBlock = c.kind === "block"
+                    const blockSessionId = c.backendSessionId || c.id
+                    const viewKey = isDemo
+                      ? "block-session-demo"
+                      : isBlock && c.id.startsWith("demo-")
+                      ? `block-demo-${c.id}`
+                      : isBlock
+                      ? `block-${blockSessionId}`
+                      : `chat-${c.id}`
+                    return (
+                      <RecentItem
+                        key={c.id}
+                        id={c.id}
+                        title={c.title}
+                        isActive={activeView === viewKey}
+                        onSelect={() => {
+                          if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
+                            setActiveView(viewKey)
+                            return
+                          }
+                          router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                        }}
+                        onRename={renameConversation}
+                        onDelete={deleteConversation}
+                      />
+                    )
+                  })}
+                </div>
+              )
+            })}
+
+            {pinnedConversations.map((c) => {
               /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
               const isDemo = c.id === "demo-clawdbot"
               const isBlock = c.kind === "block"
@@ -774,158 +830,63 @@ export const Sidebar = memo(function Sidebar() {
                 zIndex: 40,
               }}
             >
-              {!memoryOpen ? (
-                <>
-                  <button
-                    onClick={() => { void handleOpenMemory() }}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      border: "none",
-                      background: "transparent",
-                      color: COLORS.textSecondary,
-                      fontFamily: FONTS.sans,
-                      fontSize: "13px",
-                      borderRadius: "7px",
-                      padding: "8px 10px",
-                      cursor: "pointer",
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                  >
-                    Memory
-                  </button>
-                  <button
-                    onClick={handleSettings}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      border: "none",
-                      background: "transparent",
-                      color: COLORS.textSecondary,
-                      fontFamily: FONTS.sans,
-                      fontSize: "13px",
-                      borderRadius: "7px",
-                      padding: "8px 10px",
-                      cursor: "pointer",
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                  >
-                    Settings
-                  </button>
-                  <button
-                    onClick={handleReturnHome}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      border: "none",
-                      background: "transparent",
-                      color: COLORS.textSecondary,
-                      fontFamily: FONTS.sans,
-                      fontSize: "13px",
-                      borderRadius: "7px",
-                      padding: "8px 10px",
-                      cursor: "pointer",
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                  >
-                    Return Home
-                  </button>
-                  <button
-                    onClick={() => { void handleLogout() }}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      border: "none",
-                      background: "transparent",
-                      color: COLORS.danger,
-                      fontFamily: FONTS.sans,
-                      fontSize: "13px",
-                      borderRadius: "7px",
-                      padding: "8px 10px",
-                      cursor: "pointer",
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                  >
-                    Logout
-                  </button>
-                </>
-              ) : (
-                <div style={{ padding: "6px 8px", minWidth: "260px", maxWidth: "320px" }}>
-                  <button
-                    onClick={() => setMemoryOpen(false)}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      border: "none",
-                      background: "transparent",
-                      color: COLORS.textSecondary,
-                      fontFamily: FONTS.sans,
-                      fontSize: "12px",
-                      borderRadius: "7px",
-                      padding: "4px 2px 8px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    ← Back
-                  </button>
-                  <p style={{ margin: "0 0 8px", fontFamily: FONTS.sans, fontSize: "13px", fontWeight: 600, color: COLORS.textPrimary }}>
-                    Saved Memory
-                  </p>
-                  {memoryLoading ? (
-                    <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
-                      Loading…
-                    </p>
-                  ) : memoryError ? (
-                    <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-                      {memoryError}
-                    </p>
-                  ) : !memoryHasData ? (
-                    <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
-                      No saved memory yet.
-                    </p>
-                  ) : (
-                    <div style={{ maxHeight: "220px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "6px", marginBottom: "10px" }}>
-                      {Object.entries(memoryData).map(([key, value]) => (
-                        <div key={key} style={{ border: `1px solid ${COLORS.border}`, borderRadius: "6px", padding: "6px 8px", background: COLORS.hover }}>
-                          <p style={{ margin: "0 0 4px", fontFamily: FONTS.sans, fontSize: "11px", color: COLORS.textTertiary, textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                            {key.replace(/_/g, " ")}
-                          </p>
-                          <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textSecondary, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-                            {formatMemoryValue(value)}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <button
-                    onClick={() => { void handleClearMemory() }}
-                    disabled={memoryClearing || memoryLoading}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      border: "none",
-                      background: "transparent",
-                      color: COLORS.danger,
-                      opacity: memoryClearing || memoryLoading ? 0.6 : 1,
-                      fontFamily: FONTS.sans,
-                      fontSize: "12px",
-                      borderRadius: "7px",
-                      padding: "8px 10px",
-                      cursor: memoryClearing || memoryLoading ? "not-allowed" : "pointer",
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!memoryClearing && !memoryLoading) e.currentTarget.style.background = "rgba(255,107,107,0.08)"
-                    }}
-                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                  >
-                    {memoryClearing ? "Clearing…" : "Clear Memory"}
-                  </button>
-                </div>
-              )}
+              <button
+                onClick={handleSettings}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  color: COLORS.textSecondary,
+                  fontFamily: FONTS.sans,
+                  fontSize: "13px",
+                  borderRadius: "7px",
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                Settings
+              </button>
+              <button
+                onClick={handleReturnHome}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  color: COLORS.textSecondary,
+                  fontFamily: FONTS.sans,
+                  fontSize: "13px",
+                  borderRadius: "7px",
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                Return Home
+              </button>
+              <button
+                onClick={() => { void handleLogout() }}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  color: COLORS.danger,
+                  fontFamily: FONTS.sans,
+                  fontSize: "13px",
+                  borderRadius: "7px",
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                Logout
+              </button>
             </div>
           )}
         </div>
