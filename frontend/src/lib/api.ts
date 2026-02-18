@@ -331,6 +331,51 @@ export async function continueBackendSession({
   }
 }
 
+export interface BackendSessionSummary {
+  id: string
+  title?: string
+  created_at?: string
+  updated_at?: string
+  user_profile?: Record<string, unknown>
+}
+
+interface ListSessionsResponse {
+  success?: boolean
+  sessions?: BackendSessionSummary[]
+  next_cursor?: string | null
+  error?: string
+}
+
+export interface FetchUserSessionsOptions {
+  limit?: number
+  cursor?: string
+  signal?: AbortSignal
+}
+
+export interface FetchUserSessionsResult {
+  sessions: BackendSessionSummary[]
+  nextCursor: string | null
+}
+
+export async function fetchUserSessions(
+  opts: FetchUserSessionsOptions = {},
+): Promise<FetchUserSessionsResult> {
+  const { limit = 20, cursor, signal } = opts
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (cursor) params.set("cursor", cursor)
+  const data = await fetchJson<ListSessionsResponse>(`/sessions?${params.toString()}`, {
+    method: "GET",
+    signal,
+  })
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to list sessions")
+  }
+  return {
+    sessions: data.sessions ?? [],
+    nextCursor: data.next_cursor ?? null,
+  }
+}
+
 export async function fetchBackendSession(sessionId: string, signal?: AbortSignal): Promise<BackendSession> {
   const data = await fetchJson<SessionResponse>(`/session?id=${encodeURIComponent(sessionId)}`, {
     method: "GET",

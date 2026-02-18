@@ -5,6 +5,7 @@ import {
   useContext,
   useReducer,
   useCallback,
+  useEffect,
   useRef,
   type ReactNode,
   type Dispatch,
@@ -18,7 +19,8 @@ import type {
   InputFeatures,
 } from "@/types/chat"
 import { generateId } from "@/lib/constants"
-import { requestAssistantReply } from "@/lib/api"
+import { requestAssistantReply, fetchUserSessions } from "@/lib/api"
+import { useAuth } from "@/context/AuthContext"
 
 /* ═══════════════════════════════════════════════════════════
  *  Chat Reducer — pure function, easy to test, no side effects.
@@ -30,6 +32,10 @@ import { requestAssistantReply } from "@/lib/api"
 const MOCK_RECENTS: Conversation[] = [
   { id: "demo-clawdbot", kind: "block", title: "How does Clawdbot work?", createdAt: "2026-02-08T10:00:00Z", updatedAt: "2026-02-08T10:00:00Z", messages: [] },
 ]
+
+/** Set of IDs that are always pinned at the bottom of the sidebar recents list. */
+export const MOCK_RECENT_IDS = new Set(MOCK_RECENTS.map((m) => m.id))
+
 const initialState: ChatState = {
   conversations: MOCK_RECENTS,
   activeView: "new",
@@ -39,6 +45,9 @@ const initialState: ChatState = {
   inputValue: "",
   inputFeatures: { webSearch: false, lengthPreset: "medium" as const },
   isSending: false,
+  sessionsNextCursor: null,
+  sessionsLoading: false,
+  sessionsError: null,
 }
 
 function chatReducer(state: ChatState, action: ChatAction): ChatState {
@@ -63,6 +72,28 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case "CLOSE_SEARCH":
       return { ...state, searchOpen: false }
+
+    case "SET_CONVERSATIONS":
+      return { ...state, conversations: action.conversations }
+
+    case "APPEND_CONVERSATIONS": {
+      // Separate pinned mocks from regular sessions currently in state
+      const existing = state.conversations.filter((c) => !MOCK_RECENT_IDS.has(c.id))
+      const mocks = state.conversations.filter((c) => MOCK_RECENT_IDS.has(c.id))
+      // De-duplicate: skip incoming sessions already present in state
+      const existingIds = new Set(existing.map((c) => c.id))
+      const incoming = action.conversations.filter((c) => !existingIds.has(c.id))
+      return { ...state, conversations: [...existing, ...incoming, ...mocks] }
+    }
+
+    case "SET_SESSIONS_LOADING":
+      return { ...state, sessionsLoading: action.loading }
+
+    case "SET_SESSIONS_ERROR":
+      return { ...state, sessionsError: action.error }
+
+    case "SET_SESSIONS_NEXT_CURSOR":
+      return { ...state, sessionsNextCursor: action.cursor }
 
     case "ADD_CONVERSATION":
       return {
@@ -177,6 +208,8 @@ interface ChatContextValue {
   sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => Promise<void>
   setInputValue: (value: string) => void
   setInputFeatures: (features: Partial<InputFeatures>) => void
+  /** Fetches the next page of sessions and appends them to the sidebar recents list. */
+  loadMoreSessions: () => Promise<void>
 }
 
 const ChatContext = createContext<ChatContextValue | null>(null)
@@ -184,6 +217,47 @@ const ChatContext = createContext<ChatContextValue | null>(null)
 export function ChatProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(chatReducer, initialState)
   const sendingRef = useRef(false)
+  const { user } = useAuth()
+
+  /* Load sessions from the backend when the user logs in */
+  useEffect(() => {
+    if (!user) return
+    const controller = new AbortController()
+
+    dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
+    dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+
+    fetchUserSessions({ limit: 20, signal: controller.signal })
+      .then(({ sessions, nextCursor }) => {
+        if (controller.signal.aborted) return
+
+        const loaded: Conversation[] = sessions.map((s) => ({
+          id: s.id,
+          kind: "block" as const,
+          backendSessionId: s.id,
+          title: s.title || s.id,
+          createdAt: s.created_at ?? new Date().toISOString(),
+          updatedAt: s.updated_at ?? new Date().toISOString(),
+          messages: [],
+        }))
+
+        /* Keep the demo session pinned at the end, add loaded sessions before it */
+        dispatch({ type: "SET_CONVERSATIONS", conversations: [...loaded, ...MOCK_RECENTS] })
+        dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        const message = err instanceof Error ? err.message : "Failed to load sessions"
+        dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
+        }
+      })
+
+    return () => controller.abort()
+  }, [user])
 
   const setActiveView = useCallback(
     (view: SidebarView) => {
@@ -317,6 +391,38 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  const loadMoreSessions = useCallback(async () => {
+    if (state.sessionsLoading || !state.sessionsNextCursor || !user) return
+
+    dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
+    dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+
+    try {
+      const { sessions, nextCursor } = await fetchUserSessions({
+        limit: 20,
+        cursor: state.sessionsNextCursor,
+      })
+
+      const loaded: Conversation[] = sessions.map((s) => ({
+        id: s.id,
+        kind: "block" as const,
+        backendSessionId: s.id,
+        title: s.title || s.id,
+        createdAt: s.created_at ?? new Date().toISOString(),
+        updatedAt: s.updated_at ?? new Date().toISOString(),
+        messages: [],
+      }))
+
+      dispatch({ type: "APPEND_CONVERSATIONS", conversations: loaded })
+      dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to load more sessions"
+      dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+    } finally {
+      dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
+    }
+  }, [state.sessionsLoading, state.sessionsNextCursor, user])
+
   return (
     <ChatContext.Provider
       value={{
@@ -335,6 +441,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         sendMessage,
         setInputValue,
         setInputFeatures,
+        loadMoreSessions,
       }}
     >
       {children}

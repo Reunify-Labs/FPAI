@@ -14,10 +14,13 @@ Endpoints:
 
 import base64
 import json
+import logging
 import os
 import traceback
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 import time
 import uuid
@@ -480,11 +483,12 @@ def handle_chat(event):
 
     question_with_attachments = _merge_question_with_attachments(question, attachments)
     
-    # Create session with user profile
+    # Create session with user profile; store raw question as the human-readable title.
     session = session_store.create(
         system_message=final_system_prompt,
         user_profile=validated_profile or {},
         owner_user_id=auth_user.user_id,
+        title=question[:200] if question else "",
     )
     
     files = body.get("files")  # Optional: [{name, type, content: base64}]
@@ -647,12 +651,76 @@ def find_block_by_id(blocks, block_id):
     return None
 
 
+def handle_list_sessions(event):
+    """
+    List sessions belonging to the authenticated user.
+
+    GET /sessions
+    GET /sessions?limit=20
+    GET /sessions?limit=20&cursor=<base64_last_key>
+
+    Returns:
+        200: { success: true, sessions: [...], next_cursor: "..." | null }
+        400: { success: false, error: "..." }  — bad parameters
+        500: { success: false, error: "..." }  — unexpected backend error
+    """
+    auth_user = _get_authenticated_user(event)
+    params = event.get("queryStringParameters") or {}
+
+    # Validate and parse limit
+    try:
+        limit = min(int(params.get("limit", 20)), 100)
+        if limit < 1:
+            return create_response(400, {
+                "success": False,
+                "error": "limit must be a positive integer",
+            })
+    except (TypeError, ValueError):
+        return create_response(400, {
+            "success": False,
+            "error": "limit must be a valid integer",
+        })
+
+    # Defensive user_id check (auth middleware guarantees this, but be safe)
+    user_id = (auth_user.user_id or "").strip()
+    if not user_id:
+        return create_response(400, {
+            "success": False,
+            "error": "Authenticated user ID is missing",
+        })
+
+    # Cursor is an opaque base64 token — pass through to models layer for validation
+    cursor = params.get("cursor") or None
+
+    try:
+        result = session_store.list_by_user(user_id, limit=limit, cursor=cursor)
+    except ValueError as e:
+        return create_response(400, {"success": False, "error": str(e)})
+    except Exception as e:
+        logger.error(
+            "handle_list_sessions: error for user_id=%s: %s",
+            user_id,
+            e,
+            exc_info=True,
+        )
+        return create_response(500, {
+            "success": False,
+            "error": "Failed to retrieve sessions. Please try again.",
+        })
+
+    return create_response(200, {
+        "success": True,
+        "sessions": result["sessions"],
+        "next_cursor": result["next_cursor"],
+    })
+
+
 def handle_session(event):
     """
     Get session information.
-    
+
     GET /session?id=uuid
-    
+
     Returns the full session with all blocks and conversation history.
     Video URLs are regenerated to ensure they're always valid.
     """
@@ -1157,6 +1225,8 @@ def handler(event, context):
         return handle_continue(event)
     elif resource == "/jobs/{job_id}" and method == "GET":
         return handle_get_job(event)
+    elif path == "/sessions" and method == "GET":
+        return handle_list_sessions(event)
     elif path == "/session" and method == "GET":
         return handle_session(event)
     elif path == "/images":

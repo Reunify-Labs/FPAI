@@ -58,6 +58,8 @@ export type ChatAction =
   | { type: "CLOSE_GUIDE" }
   | { type: "OPEN_SEARCH" }
   | { type: "CLOSE_SEARCH" }
+  | { type: "SET_CONVERSATIONS"; conversations: Conversation[] }
+  | { type: "APPEND_CONVERSATIONS"; conversations: Conversation[] }
   | { type: "ADD_CONVERSATION"; conversation: Conversation }
   | { type: "UPSERT_CONVERSATION"; conversation: Conversation; makeActiveView?: SidebarView }
   | { type: "DELETE_CONVERSATION"; id: string }
@@ -68,6 +70,9 @@ export type ChatAction =
   | { type: "SET_IS_SENDING"; isSending: boolean }
   | { type: "SET_INPUT_VALUE"; value: string }
   | { type: "SET_INPUT_FEATURES"; features: Partial<InputFeatures> }
+  | { type: "SET_SESSIONS_LOADING"; loading: boolean }
+  | { type: "SET_SESSIONS_ERROR"; error: string | null }
+  | { type: "SET_SESSIONS_NEXT_CURSOR"; cursor: string | null }
 
 /** Global chat state */
 export interface ChatState {
@@ -81,4 +86,10 @@ export interface ChatState {
   inputFeatures: InputFeatures
   /** True while waiting for backend response */
   isSending: boolean
+  /** Cursor for fetching the next page of sessions. Null when all pages are loaded. */
+  sessionsNextCursor: string | null
+  /** True while the initial session list fetch (or a "load more") is in flight. */
+  sessionsLoading: boolean
+  /** Non-null if the last session fetch failed. Cleared on a successful re-fetch. */
+  sessionsError: string | null
 }
