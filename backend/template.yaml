@@ -130,6 +130,18 @@ Resources:
             Path: /jobs/{job_id}
             Method: GET
             RestApiId: !Ref FPAIApi
+        GetMemory:
+          Type: Api
+          Properties:
+            Path: /memory
+            Method: GET
+            RestApiId: !Ref FPAIApi
+        DeleteMemory:
+          Type: Api
+          Properties:
+            Path: /memory
+            Method: DELETE
+            RestApiId: !Ref FPAIApi
         CorsOptions:
           Type: Api
           Properties:
