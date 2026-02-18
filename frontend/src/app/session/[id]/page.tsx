@@ -1,5 +1,11 @@
 "use client"
 
+// Required for `output: 'export'` — session IDs are not known at build time,
+// so we export an empty list and rely on client-side useParams() at runtime.
+export function generateStaticParams() {
+  return []
+}
+
 import { useEffect, useMemo, useState } from "react"
 import { useParams } from "next/navigation"
 import { SessionView } from "@/components/blocks/SessionView"

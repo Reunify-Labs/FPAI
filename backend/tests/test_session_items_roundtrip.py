@@ -147,7 +147,9 @@ def test_dynamodb_event_storage_roundtrip_matches_session_shape():
     store.table = sessions_table
     store.items_table = items_table
 
-    session = store.create(system_message="SYS", user_profile={"learning_style": "Mixed"})
+    # owner_user_id must match the auth-bypass user injected by conftest so that
+    # _enforce_session_owner passes when GET /session is called via handler().
+    session = store.create(system_message="SYS", user_profile={"learning_style": "Mixed"}, owner_user_id="auth-bypass-user")
 
     jobs_table.put_item(
         Item={

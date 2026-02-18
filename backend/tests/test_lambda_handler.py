@@ -374,9 +374,11 @@ def test_continue_async_success():
     with patch('lambda_handler.session_store'), \
          patch('lambda_handler.get_lambda_client'), \
          patch('lambda_handler.get_jobs_table'):
-        # Mock session retrieval
+        # Mock session retrieval — user_id must match the auth-bypass user so
+        # _enforce_session_owner doesn't reject the request with a 403.
         mock_session = MagicMock()
         mock_session.id = "test-session-id"
+        mock_session.user_id = "auth-bypass-user"
         mock_session.user_profile = {}
         lambda_handler.session_store.get.return_value = mock_session
         
