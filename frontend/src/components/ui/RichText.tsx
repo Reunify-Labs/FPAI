@@ -6,7 +6,7 @@ import { Highlight, themes } from "prism-react-renderer"
 import { FONTS } from "@/lib/constants"
 import { useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
 
-type Variant = "view" | "card" | "chat"
+type Variant = "view" | "card" | "chat" | "textbook"
 
 type VariantStyle = {
   h2: { fontSize: string; margin: string; color: string }
@@ -46,6 +46,15 @@ function getVariantStyles(C: ThemeColors): Record<Variant, VariantStyle> {
       table: { fontSize: "13px" },
       code: { fontSize: "13px" },
       math: { margin: "10px 0" },
+    },
+    textbook: {
+      h2: { fontSize: "26px", margin: "48px 0 16px", color: C.textPrimary },
+      h3: { fontSize: "20px", margin: "36px 0 12px", color: C.textPrimary },
+      p: { fontSize: "16.5px", margin: "12px 0", color: C.textPrimary, lineHeight: 1.8 },
+      bullet: { fontSize: "16px", color: C.textPrimary, lineHeight: "28px" },
+      table: { fontSize: "14px" },
+      code: { fontSize: "13.5px" },
+      math: { margin: "20px 0" },
     },
   }
 }
@@ -91,7 +100,7 @@ function CodeBlock({ code, language, variant, COLORS }: { code: string; language
   const isDark = useIsDark()
   const [copied, setCopied] = useState(false)
   const theme = isDark ? themes.vsDark : themes.vsLight
-  const codeFontSize = variant === "card" ? "11px" : variant === "chat" ? "13px" : "13px"
+  const codeFontSize = variant === "card" ? "11px" : variant === "textbook" ? "13.5px" : variant === "chat" ? "13px" : "13px"
   const lang = language?.trim() || "text"
   const trimmedCode = code.trim()
 
@@ -411,7 +420,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     const singleLineMath = extractSingleLineBlockMath(trimmed)
     if (singleLineMath) {
       elements.push(
-          <div key={`math-${i}`} style={{ overflowX: "auto", margin: styles.math.margin }}>
+        <div key={`math-${i}`} style={{ overflowX: "auto", margin: styles.math.margin }}>
           <KatexMath tex={singleLineMath.expr} displayMode={true} fallbackColor={COLORS.textSecondary} />
         </div>,
       )
@@ -486,17 +495,62 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     if (trimmed === "") continue
     if (/^•\s*$/.test(trimmed)) continue
 
+    /* ── Blockquote (textbook: styled sidebar; others: simple) ── */
+    if (trimmed.startsWith("> ")) {
+      const quoteText = trimmed.replace(/^>\s*/, "")
+      const isDefinition = quoteText.startsWith("**Definition") || quoteText.startsWith("**definition")
+      if (variant === "textbook" && isDefinition) {
+        elements.push(
+          <div
+            key={`def-${i}`}
+            style={{
+              margin: "24px 0",
+              padding: "20px 24px",
+              background: COLORS.accentDim,
+              borderLeft: `4px solid ${COLORS.accent}`,
+              borderRadius: "0 10px 10px 0",
+            }}
+          >
+            <p style={{ fontFamily: FONTS.sans, fontSize: "15.5px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.7 }}>
+              <InlineRich text={quoteText} variant={variant} />
+            </p>
+          </div>,
+        )
+      } else {
+        elements.push(
+          <blockquote
+            key={`bq-${i}`}
+            style={{
+              margin: variant === "textbook" ? "20px 0" : "10px 0",
+              padding: variant === "textbook" ? "12px 20px" : "8px 14px",
+              borderLeft: `3px solid ${COLORS.accent}`,
+              fontStyle: "italic",
+              color: COLORS.textSecondary,
+            }}
+          >
+            <p style={{ fontFamily: FONTS.sans, fontSize: styles.p.fontSize, color: COLORS.textSecondary, margin: 0, lineHeight: styles.p.lineHeight }}>
+              <InlineRich text={quoteText} variant={variant} />
+            </p>
+          </blockquote>,
+        )
+      }
+      continue
+    }
+
     /* ── Headings: # / ## / ### ── */
+    const isTextbook = variant === "textbook"
+    const headingFont = isTextbook ? FONTS.serif : FONTS.sans
+
     if (trimmed.startsWith("# ") && !trimmed.startsWith("## ")) {
       elements.push(
         <h2
           key={i}
           style={{
-            fontFamily: FONTS.sans,
-            fontSize: variant === "view" ? "24px" : styles.h2.fontSize,
+            fontFamily: headingFont,
+            fontSize: isTextbook ? "28px" : variant === "view" ? "24px" : styles.h2.fontSize,
             fontWeight: 700,
             color: COLORS.textPrimary,
-            margin: variant === "view" ? "32px 0 12px" : styles.h2.margin,
+            margin: isTextbook ? "48px 0 16px" : variant === "view" ? "32px 0 12px" : styles.h2.margin,
             lineHeight: 1.3,
           }}
         >
@@ -511,8 +565,8 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
         <h4
           key={i}
           style={{
-            fontFamily: FONTS.sans,
-            fontSize: styles.h3.fontSize,
+            fontFamily: isTextbook ? FONTS.serif : FONTS.sans,
+            fontSize: isTextbook ? "18px" : styles.h3.fontSize,
             fontWeight: 600,
             color: styles.h3.color,
             margin: styles.h3.margin,
@@ -530,9 +584,9 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
         <h3
           key={i}
           style={{
-            fontFamily: FONTS.sans,
+            fontFamily: headingFont,
             fontSize: styles.h2.fontSize,
-            fontWeight: 600,
+            fontWeight: isTextbook ? 700 : 600,
             color: styles.h2.color,
             margin: styles.h2.margin,
             lineHeight: 1.35,
@@ -630,6 +684,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
           color: styles.p.color,
           margin: styles.p.margin,
           lineHeight: styles.p.lineHeight,
+          ...(isTextbook ? { maxWidth: "65ch" } : {}),
         }}
       >
         <InlineRich text={line} variant={variant} />
