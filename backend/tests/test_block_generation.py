@@ -77,7 +77,7 @@ def test_run_agent_with_session_uses_create_main_block_tool_output():
     from agent import run_agent_with_session
     from models import Session
 
-    session = Session(system_prompt="You are a tutor.", user_profile={})
+    session = Session(system_prompt="You are a tutor.", user_profile={"__context_slots__": "familiarity,goal"})
 
     with patch("agent.openai_chat") as mock_chat:
         mock_chat.side_effect = [
@@ -100,7 +100,7 @@ def test_run_agent_with_session_uses_create_main_block_tool_output():
             session=session,
             user_message="How do computers work?",
             model="test-model",
-            max_turns=1,
+            max_turns=2,
             verbose=False,
             persist_block=True,
         )
@@ -109,6 +109,64 @@ def test_run_agent_with_session_uses_create_main_block_tool_output():
     assert block.metadata.get("response_kind") == "answer"
     assert block.metadata.get("generated_title") == "How Computers Work"
     assert block.metadata.get("generated_summary") == "A first-principles intro."
+
+
+def test_run_agent_with_session_blocks_main_block_until_goal_context_captured():
+    """create_main_block should fail until both required context slots are present."""
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session(system_prompt="You are a tutor.", user_profile={"knowledge_level": "Beginner", "__context_slots__": "familiarity"})
+
+    with patch("agent.openai_chat") as mock_chat:
+        mock_chat.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {
+                            "name": "create_main_block",
+                            "arguments": '{"title":"How Computers Work","content":"# How Computers Work\\n\\nBody"}',
+                        },
+                    }
+                ],
+            },
+            {"content": "What are you learning this for (exam, project, or curiosity)?", "tool_calls": None},
+        ]
+        block = run_agent_with_session(
+            session=session,
+            user_message="No, I am a total beginner",
+            model="test-model",
+            max_turns=2,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert block.metadata.get("response_kind") == "clarification"
+    assert "What are you learning this for" in block.content
+    assert "tool_results" in block.metadata
+    first_tool = block.metadata["tool_results"][0]
+    assert first_tool.get("tool_name") == "create_main_block"
+    assert first_tool.get("success") is False
+    assert first_tool.get("result", {}).get("missing_context") == ["goal_or_constraint"]
+
+
+def test_update_learner_profile_marks_familiarity_slot_even_when_level_unchanged():
+    """Calling update_learner_profile with knowledge_level should capture familiarity slot."""
+    from agent import execute_tool
+    from models import Session
+
+    session = Session(user_profile={"knowledge_level": "Beginner"})
+    result = execute_tool(
+        "update_learner_profile",
+        {"knowledge_level": "Beginner", "reason": "User explicitly said they are a beginner"},
+        session=session,
+    )
+
+    assert result.get("success") is True
+    assert "familiarity" in str(session.user_profile.get("__context_slots__", ""))
 
 
 def test_process_async_job_drilldown_persists_event_with_parent_block_id():

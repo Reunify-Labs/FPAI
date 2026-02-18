@@ -9,6 +9,7 @@ import json
 import os
 
 from llm_client import LLMError, openai_chat
+from tutor_prompts import DEFAULT_USER_PROFILE
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url
 
 
@@ -142,6 +143,63 @@ TOOLS = [
 ]
 
 _MAX_IMAGE_FILES_PER_TURN = 8
+_CONTEXT_SLOTS_KEY = "__context_slots__"
+_CONTEXT_SLOT_FAMILIARITY = "familiarity"
+_CONTEXT_SLOT_GOAL = "goal"
+_EMPTY_CONTEXT_VALUES = {"", "none", "n/a", "na", "not specified", "unknown", "unset"}
+
+
+def _normalize_text(value):
+    return str(value or "").strip()
+
+
+def _is_meaningful_profile_value(field, value):
+    text = _normalize_text(value)
+    if not text:
+        return False
+    if text.lower() in _EMPTY_CONTEXT_VALUES:
+        return False
+
+    default_value = _normalize_text(DEFAULT_USER_PROFILE.get(field))
+    if default_value and text.lower() == default_value.lower():
+        return False
+    return True
+
+
+def _parse_context_slots(profile):
+    if not isinstance(profile, dict):
+        return set()
+    raw = _normalize_text(profile.get(_CONTEXT_SLOTS_KEY))
+    if not raw:
+        return set()
+    return {part.strip().lower() for part in raw.split(",") if part.strip()}
+
+
+def _serialize_context_slots(slots):
+    if not slots:
+        return ""
+    return ",".join(sorted(slots))
+
+
+def _context_missing_fields(profile):
+    slots = _parse_context_slots(profile)
+
+    if _CONTEXT_SLOT_FAMILIARITY not in slots and _is_meaningful_profile_value(
+        "knowledge_level", (profile or {}).get("knowledge_level")
+    ):
+        slots.add(_CONTEXT_SLOT_FAMILIARITY)
+    if _CONTEXT_SLOT_GOAL not in slots:
+        has_goal = _is_meaningful_profile_value("learning_goal", (profile or {}).get("learning_goal"))
+        has_context = _is_meaningful_profile_value("other_context", (profile or {}).get("other_context"))
+        if has_goal or has_context:
+            slots.add(_CONTEXT_SLOT_GOAL)
+
+    missing = []
+    if _CONTEXT_SLOT_FAMILIARITY not in slots:
+        missing.append("familiarity")
+    if _CONTEXT_SLOT_GOAL not in slots:
+        missing.append("goal_or_constraint")
+    return missing
 
 
 def _build_user_content_for_responses(user_message, files=None):
@@ -268,6 +326,8 @@ def execute_tool(name, arguments, session=None):
         # Get current profile or initialize empty
         current_profile = session.user_profile or {}
         previous_profile = current_profile.copy()
+        context_slots = _parse_context_slots(current_profile)
+        previous_slots = set(context_slots)
         
         # Update only the fields that were provided
         updatable_fields = [
@@ -286,6 +346,21 @@ def execute_tool(name, arguments, session=None):
                 if old_value != new_value:
                     current_profile[field] = new_value
                     updates_made[field] = {"from": old_value, "to": new_value}
+
+        # Track context capture deterministically for block-generation gating.
+        if _normalize_text(arguments.get("knowledge_level")):
+            context_slots.add(_CONTEXT_SLOT_FAMILIARITY)
+        if _normalize_text(arguments.get("learning_goal")) or _is_meaningful_profile_value(
+            "other_context", arguments.get("other_context")
+        ):
+            context_slots.add(_CONTEXT_SLOT_GOAL)
+
+        if context_slots != previous_slots:
+            current_profile[_CONTEXT_SLOTS_KEY] = _serialize_context_slots(context_slots)
+            updates_made[_CONTEXT_SLOTS_KEY] = {
+                "from": _serialize_context_slots(previous_slots) or "Not set",
+                "to": _serialize_context_slots(context_slots),
+            }
         
         if not updates_made:
             return {
@@ -305,6 +380,19 @@ def execute_tool(name, arguments, session=None):
         }
 
     elif name == "create_main_block":
+        if session is not None:
+            missing = _context_missing_fields(session.user_profile or {})
+            if missing:
+                return {
+                    "success": False,
+                    "error": "Insufficient learner context before creating main block",
+                    "missing_context": missing,
+                    "action": (
+                        "Ask a follow-up question for missing context and call update_learner_profile "
+                        "before calling create_main_block again."
+                    ),
+                }
+
         title = str(arguments.get("title") or "").strip()
         summary = str(arguments.get("summary") or "").strip()
         content = str(arguments.get("content") or "").strip()
@@ -378,8 +466,8 @@ def run_agent(
         {
             "role": "system",
             "content": (
-                "Decision protocol: call create_main_block when you have enough context to generate the final learning block. "
-                "If context is insufficient, ask clarification questions first and do not call create_main_block."
+                "Decision protocol: before create_main_block, capture both familiarity/background and goal/constraint. "
+                "If either is missing, ask a follow-up question and update_learner_profile first."
             ),
         },
     )
@@ -515,8 +603,8 @@ def run_agent_with_session(
         else:
             messages.insert(0, {"role": "system", "content": web_search_instruction})
     block_decision_instruction = (
-        "Decision protocol: call create_main_block when you have enough context to generate the final learning block. "
-        "If context is insufficient, ask clarification questions first and do not call create_main_block."
+        "Decision protocol: before create_main_block, capture both familiarity/background and goal/constraint. "
+        "If either is missing, ask a follow-up question and update_learner_profile first."
     )
     if messages and messages[0].get("role") == "system":
         messages.insert(1, {"role": "system", "content": block_decision_instruction})

@@ -826,6 +826,8 @@ def handle_get_memory(event):
     """
     auth_user = _get_authenticated_user(event)
     memory = _load_saved_user_profile(auth_user.user_id)
+    if isinstance(memory, dict):
+        memory = {k: v for k, v in memory.items() if not str(k).startswith("__")}
     return create_response(200, {
         "success": True,
         "user_id": auth_user.user_id,
