@@ -799,7 +799,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
           color: styles.p.color,
           margin: styles.p.margin,
           lineHeight: styles.p.lineHeight,
-          ...(isTextbook ? { maxWidth: "65ch" } : {}),
+
         }}
       >
         <InlineRich text={line} variant={variant} />
