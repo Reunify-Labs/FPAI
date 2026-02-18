@@ -59,6 +59,10 @@ function nextId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${(++_idCounter).toString(36)}`
 }
 
+function normalizeUserText(value: string | undefined): string {
+  return (value || "").replace(/\s+/g, " ").trim().toLowerCase()
+}
+
 interface SessionViewProps {
   initialSession: Session
   backendSessionId?: string
@@ -268,6 +272,29 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     : -1
   const hasMainThreadPrev = mainThreadIdx > 0
   const hasMainThreadNext = mainThreadIdx >= 0 && mainThreadIdx < mainThreadSiblings.length - 1
+
+  const rootOriginQuestions = useMemo(() => {
+    const values = new Set<string>()
+    for (const block of session.blocks) {
+      if (block.depth !== 0) continue
+      const normalized = normalizeUserText(block.originQuestion)
+      if (normalized) values.add(normalized)
+    }
+    return values
+  }, [session.blocks])
+
+  const preBlockConversationForRender = useMemo(() => {
+    const source = session.preBlockConversation ?? []
+    if (source.length === 0) return source
+
+    return source.filter((msg) => {
+      if (msg.role !== "user") return true
+      if (msg.attachments && msg.attachments.length > 0) return true
+      const normalized = normalizeUserText(msg.text)
+      if (!normalized) return false
+      return !rootOriginQuestions.has(normalized)
+    })
+  }, [session.preBlockConversation, rootOriginQuestions])
 
   /* ════════════ Auto-scroll on block change ════════════ */
 
@@ -880,9 +907,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
             )}
 
             {/* ── Pre-block conversation (from GuidedSessionView before confirm) ── */}
-            {session.preBlockConversation && session.preBlockConversation.length > 0 && (
+            {preBlockConversationForRender.length > 0 && (
               <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginBottom: "32px" }}>
-                {session.preBlockConversation.map((msg, i) =>
+                {preBlockConversationForRender.map((msg, i) =>
                   msg.role === "user" ? (
                     <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
                       <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 4px 18px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>

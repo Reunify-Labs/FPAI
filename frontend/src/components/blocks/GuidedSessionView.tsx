@@ -368,10 +368,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
           setBackendSessionId(run.sessionId)
           setTempBlock(block)
           setTimeline((p) => [...p, { id: block.id, type: "block", block }])
-          addResponse(
-            "confirm",
-            "Here's your first Main Block. **Confirm** to lock it and start learning, or **request edits** with specific instructions.",
-          )
           setStep("confirm_gate")
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Request failed"
@@ -380,10 +376,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
           const block = buildMainBlockFromInputs(blockTopic, background, context, objective, constraints, null, lengthPreset)
           setTempBlock(block)
           setTimeline((p) => [...p, { id: block.id, type: "block", block }])
-          addResponse(
-            "confirm",
-            "Here's your first Main Block (offline preview). **Confirm** to lock it, or **request edits**.",
-          )
           setStep("confirm_gate")
         }
       })()
@@ -459,10 +451,6 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
             const without = p.filter((x) => x.type !== "block")
             return [...without, { id: block.id, type: "block", block }]
           })
-          addResponse(
-            "confirm",
-            "I've updated the block based on your edits. **Confirm** to proceed, or request more changes.",
-          )
           setStep("confirm_gate")
         }, 600)
         return

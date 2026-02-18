@@ -19,7 +19,7 @@ import type {
   InputFeatures,
 } from "@/types/chat"
 import { generateId } from "@/lib/constants"
-import { requestAssistantReply, fetchUserSessions } from "@/lib/api"
+import { requestAssistantReply, fetchUserSessions, fetchBackendSession } from "@/lib/api"
 import { useAuth } from "@/context/AuthContext"
 
 /* ═══════════════════════════════════════════════════════════
@@ -48,6 +48,57 @@ const initialState: ChatState = {
   sessionsNextCursor: null,
   sessionsLoading: false,
   sessionsError: null,
+}
+
+function sanitizeTitle(value: string): string {
+  return value.replace(/\s+/g, " ").trim().slice(0, 200)
+}
+
+function isLikelyUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+}
+
+function shouldHydrateTitle(title: string | undefined, sessionId: string): boolean {
+  const cleaned = sanitizeTitle(title || "")
+  if (!cleaned) return true
+  if (cleaned === sessionId) return true
+  if (isLikelyUuid(cleaned)) return true
+  return false
+}
+
+function extractTextFromMessageContent(content: unknown): string {
+  if (typeof content === "string") return sanitizeTitle(content)
+
+  if (Array.isArray(content)) {
+    const parts: string[] = []
+    for (const item of content) {
+      if (typeof item === "string") {
+        const text = sanitizeTitle(item)
+        if (text) parts.push(text)
+        continue
+      }
+      if (!item || typeof item !== "object") continue
+      const record = item as Record<string, unknown>
+      const textValue = typeof record.text === "string" ? sanitizeTitle(record.text) : ""
+      if (textValue) parts.push(textValue)
+    }
+    return sanitizeTitle(parts.join(" "))
+  }
+
+  return ""
+}
+
+function extractFirstUserMessageTitle(messages: unknown): string {
+  if (!Array.isArray(messages)) return ""
+
+  for (const msg of messages) {
+    if (!msg || typeof msg !== "object") continue
+    const record = msg as Record<string, unknown>
+    if (record.role !== "user") continue
+    const text = extractTextFromMessageContent(record.content)
+    if (text) return text
+  }
+  return ""
 }
 
 function chatReducer(state: ChatState, action: ChatAction): ChatState {
@@ -217,7 +268,58 @@ const ChatContext = createContext<ChatContextValue | null>(null)
 export function ChatProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(chatReducer, initialState)
   const sendingRef = useRef(false)
+  const hydratedSessionTitlesRef = useRef<Map<string, string>>(new Map())
   const { user } = useAuth()
+
+  const buildConversationsFromSessions = useCallback(
+    async (
+      sessions: Array<{
+        id: string
+        title?: string
+        created_at?: string
+        updated_at?: string
+      }>,
+      signal?: AbortSignal,
+    ): Promise<Conversation[]> => {
+      const needHydration = sessions.filter((s) => shouldHydrateTitle(s.title, s.id))
+
+      if (needHydration.length > 0) {
+        await Promise.all(
+          needHydration.map(async (s) => {
+            if (hydratedSessionTitlesRef.current.has(s.id)) return
+            try {
+              const full = await fetchBackendSession(s.id, signal)
+              const firstUserMessage = extractFirstUserMessageTitle(full.messages)
+              if (firstUserMessage) {
+                hydratedSessionTitlesRef.current.set(s.id, firstUserMessage)
+              }
+            } catch {
+              // Best-effort hydration only; keep fallback title when unavailable.
+            }
+          }),
+        )
+      }
+
+      return sessions.map((s) => {
+        const hydratedTitle = hydratedSessionTitlesRef.current.get(s.id)
+        const cleanedTitle = sanitizeTitle(s.title || "")
+        const title = shouldHydrateTitle(cleanedTitle, s.id)
+          ? (hydratedTitle || "Untitled session")
+          : cleanedTitle
+
+        return {
+          id: s.id,
+          kind: "block" as const,
+          backendSessionId: s.id,
+          title,
+          createdAt: s.created_at ?? new Date().toISOString(),
+          updatedAt: s.updated_at ?? new Date().toISOString(),
+          messages: [],
+        }
+      })
+    },
+    [],
+  )
 
   /* Load sessions from the backend when the user logs in */
   useEffect(() => {
@@ -228,18 +330,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     dispatch({ type: "SET_SESSIONS_ERROR", error: null })
 
     fetchUserSessions({ limit: 20, signal: controller.signal })
-      .then(({ sessions, nextCursor }) => {
+      .then(async ({ sessions, nextCursor }) => {
         if (controller.signal.aborted) return
 
-        const loaded: Conversation[] = sessions.map((s) => ({
-          id: s.id,
-          kind: "block" as const,
-          backendSessionId: s.id,
-          title: s.title || s.id,
-          createdAt: s.created_at ?? new Date().toISOString(),
-          updatedAt: s.updated_at ?? new Date().toISOString(),
-          messages: [],
-        }))
+        const loaded = await buildConversationsFromSessions(sessions, controller.signal)
+        if (controller.signal.aborted) return
 
         /* Keep the demo session pinned at the end, add loaded sessions before it */
         dispatch({ type: "SET_CONVERSATIONS", conversations: [...loaded, ...MOCK_RECENTS] })
@@ -257,7 +352,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       })
 
     return () => controller.abort()
-  }, [user])
+  }, [user, buildConversationsFromSessions])
 
   const setActiveView = useCallback(
     (view: SidebarView) => {
@@ -403,15 +498,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         cursor: state.sessionsNextCursor,
       })
 
-      const loaded: Conversation[] = sessions.map((s) => ({
-        id: s.id,
-        kind: "block" as const,
-        backendSessionId: s.id,
-        title: s.title || s.id,
-        createdAt: s.created_at ?? new Date().toISOString(),
-        updatedAt: s.updated_at ?? new Date().toISOString(),
-        messages: [],
-      }))
+      const loaded = await buildConversationsFromSessions(sessions)
 
       dispatch({ type: "APPEND_CONVERSATIONS", conversations: loaded })
       dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
@@ -421,7 +508,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     } finally {
       dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
     }
-  }, [state.sessionsLoading, state.sessionsNextCursor, user])
+  }, [state.sessionsLoading, state.sessionsNextCursor, user, buildConversationsFromSessions])
 
   return (
     <ChatContext.Provider
