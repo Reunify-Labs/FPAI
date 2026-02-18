@@ -235,9 +235,16 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
                 {alt}
               </video>,
             )
-          } else {
+          } else if (isBrowserDisplayable(url)) {
             nodes.push(
               <img key={`img-${key++}`} src={url} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
+            )
+          } else {
+            // Unsupported format — render as link
+            nodes.push(
+              <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline" }}>
+                {alt || url}
+              </a>,
             )
           }
           cursor = urlEnd + 1
@@ -381,6 +388,12 @@ function isImageUrl(url: string): boolean {
   return IMAGE_EXTENSIONS.test(url)
 }
 
+/** Formats browsers can't render as <img> */
+const UNSUPPORTED_EXTENSIONS = /\.(djvu|pdf|doc|docx|ppt|pptx|xls|xlsx|tiff?)(\?|$)/i
+function isBrowserDisplayable(url: string): boolean {
+  return !UNSUPPORTED_EXTENSIONS.test(url)
+}
+
 function isRawMediaUrl(line: string): { type: "image" | "video"; url: string } | null {
   const trimmed = line.trim()
   // Standalone URL lines (with or without "Video:" / "Image:" prefix)
@@ -505,12 +518,21 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
             {alt}
           </video>,
         )
-      } else {
+      } else if (isBrowserDisplayable(url)) {
         elements.push(
           <figure key={`media-${i}`} style={{ margin: "16px 0" }}>
             <img src={url} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px" }} />
             {alt && <figcaption style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, marginTop: "6px", fontStyle: "italic" }}>{alt}</figcaption>}
           </figure>,
+        )
+      } else {
+        // Unsupported format — render as link
+        elements.push(
+          <p key={`link-${i}`} style={{ margin: "12px 0" }}>
+            <a href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", fontFamily: FONTS.sans, fontSize: "15px" }}>
+              {alt || "View document"}
+            </a>
+          </p>,
         )
       }
       continue
