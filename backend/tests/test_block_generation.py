@@ -169,6 +169,27 @@ def test_update_learner_profile_marks_familiarity_slot_even_when_level_unchanged
     assert "familiarity" in str(session.user_profile.get("__context_slots__", ""))
 
 
+def test_update_learner_profile_appends_topic_scoped_other_context_notes():
+    """other_context should accumulate topic-scoped notes instead of overwriting memory."""
+    from agent import execute_tool
+    from models import Session
+
+    session = Session(user_profile={"other_context": "Math: Intermediate"})
+    result = execute_tool(
+        "update_learner_profile",
+        {
+            "other_context": "Computers: Beginner",
+            "reason": "User said they are a beginner in computers",
+        },
+        session=session,
+    )
+
+    assert result.get("success") is True
+    note = str(session.user_profile.get("other_context") or "")
+    assert "Math: Intermediate" in note
+    assert "Computers: Beginner" in note
+
+
 def test_process_async_job_drilldown_persists_event_with_parent_block_id():
     """Drill-down via parent_block_id should be recorded as an event with parent_block_id."""
     from lambda_handler import process_async_job

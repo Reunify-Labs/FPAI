@@ -74,6 +74,7 @@ TOOLS = [
                 "or when they explicitly indicate a preference change. Examples: "
                 "- Update knowledge_level to 'Advanced' if the learner uses advanced terminology correctly. "
                 "- Update knowledge_level to 'Beginner' if the learner struggles with basic concepts. "
+                "- For topic-specific level statements, also write a scoped note in other_context (e.g., 'Computers: Beginner'). "
                 "- Update learning_style if the learner asks for more code examples or visual explanations. "
                 "- Update chosen_vibe if the learner asks you to be more formal or casual."
             ),
@@ -100,7 +101,10 @@ TOOLS = [
                     },
                     "other_context": {
                         "type": "string",
-                        "description": "Additional context or constraints observed",
+                        "description": (
+                            "Additional context or constraints observed. "
+                            "Use this to store topic-scoped memory notes when relevant (e.g., 'Computers: Beginner')."
+                        ),
                     },
                     "reason": {
                         "type": "string",
@@ -200,6 +204,39 @@ def _context_missing_fields(profile):
     if _CONTEXT_SLOT_GOAL not in slots:
         missing.append("goal_or_constraint")
     return missing
+
+
+def _normalize_note(text):
+    return _normalize_text(text).strip(" -•\t")
+
+
+def _merge_other_context_notes(existing, incoming):
+    current = _normalize_text(existing)
+    new_note = _normalize_note(incoming)
+    if not new_note:
+        return current
+
+    if not current or current.lower() in _EMPTY_CONTEXT_VALUES:
+        return new_note
+
+    # Deduplicate by normalized segments (split on ; or newline).
+    existing_parts = []
+    seen = set()
+    for raw_part in current.replace("\n", ";").split(";"):
+        part = _normalize_note(raw_part)
+        if not part:
+            continue
+        key = part.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        existing_parts.append(part)
+
+    if new_note.lower() in seen:
+        return "; ".join(existing_parts)
+
+    existing_parts.append(new_note)
+    return "; ".join(existing_parts)
 
 
 def _build_user_content_for_responses(user_message, files=None):
@@ -343,6 +380,8 @@ def execute_tool(name, arguments, session=None):
             if field in arguments and arguments[field]:
                 old_value = current_profile.get(field, "Not set")
                 new_value = arguments[field]
+                if field == "other_context":
+                    new_value = _merge_other_context_notes(current_profile.get("other_context"), new_value)
                 if old_value != new_value:
                     current_profile[field] = new_value
                     updates_made[field] = {"from": old_value, "to": new_value}
