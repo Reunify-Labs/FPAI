@@ -15,6 +15,7 @@ import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/Theme
 import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import type { Session } from "@/types/block"
+import { useAuth } from "@/context/AuthContext"
 
 /* ——— Lazy-loaded modals — only pulled in when opened ——— */
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
@@ -39,6 +40,7 @@ const DEMO_SESSION_ID = "demo-clawdbot"
 
 function BlocksView() {
   const COLORS = useThemeColors()
+  const router = useRouter()
   const { state, setActiveView, deleteConversation, renameConversation } = useChat()
   const { conversations } = state
 
@@ -78,11 +80,21 @@ function BlocksView() {
                     : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`
                 }
                 isBlockSession={isDemo || isBlockSession}
-                onSelect={() =>
-                  setActiveView(
-                    isDemo ? "block-session-demo" : isBlockSession && c.id.startsWith("demo-") ? `block-demo-${c.id}` : isBlockSession ? `block-${blockSessionId}` : `chat-${c.id}`,
-                  )
-                }
+                onSelect={() => {
+                  if (isDemo) {
+                    setActiveView("block-session-demo")
+                    return
+                  }
+                  if (isBlockSession && c.id.startsWith("demo-")) {
+                    setActiveView(`block-demo-${c.id}`)
+                    return
+                  }
+                  if (isBlockSession) {
+                    router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                    return
+                  }
+                  setActiveView(`chat-${c.id}`)
+                }}
                 onRename={(title) => renameConversation(c.id, title)}
                 onDelete={() => deleteConversation(c.id)}
               />
@@ -263,6 +275,63 @@ function FeedbackView() {
       </div>
     </div>
   )
+}
+
+function AuthGate({ children }: { children: React.ReactNode }) {
+  const COLORS = useThemeColors()
+  const { user, loading, openLoginModal, isConfigured } = useAuth()
+
+  useEffect(() => {
+    if (!loading && !user) {
+      openLoginModal("Sign in to access the app.")
+    }
+  }, [loading, user, openLoginModal])
+
+  if (loading) {
+    return (
+      <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%" }}>
+        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary }}>
+          Checking authentication...
+        </p>
+      </div>
+    )
+  }
+
+  if (!user) {
+    return (
+      <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%" }}>
+        <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 10px" }}>
+          Sign in required
+        </h2>
+        <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textSecondary, lineHeight: 1.6 }}>
+          Please sign in to access your sessions and chats.
+        </p>
+        <button
+          onClick={() => openLoginModal("Sign in to access the app.")}
+          style={{
+            border: "none",
+            borderRadius: "8px",
+            background: "#C47500",
+            color: "#fff",
+            padding: "10px 14px",
+            fontFamily: FONTS.sans,
+            fontSize: "14px",
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          Open Login
+        </button>
+        {!isConfigured ? (
+          <p style={{ margin: "12px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+            Firebase auth is not configured in this environment.
+          </p>
+        ) : null}
+      </div>
+    )
+  }
+
+  return <>{children}</>
 }
 
 function ChatSessionView({ chatId }: { chatId: string }) {
@@ -474,7 +543,7 @@ function AppContent() {
     return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} />
   }, [activeView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions])
 
-  return (
+  const appShell = (
     <div
       style={{
         position: "fixed",
@@ -523,6 +592,8 @@ function AppContent() {
       </main>
     </div>
   )
+
+  return <AuthGate>{appShell}</AuthGate>
 }
 
 /* ═══════════════ Page entry ═══════════════

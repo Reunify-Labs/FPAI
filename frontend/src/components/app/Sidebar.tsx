@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback, memo } from "react"
 import Image from "next/image"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { useChat, MOCK_RECENT_IDS } from "@/context/ChatContext"
 import { useTheme, useThemeColors, useLogoFilter, useIsDark, type ThemePreference } from "@/context/ThemeContext"
 import {
@@ -392,6 +393,7 @@ export const Sidebar = memo(function Sidebar() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const logoFilter = useLogoFilter()
+  const router = useRouter()
   const {
     state,
     toggleSidebar,
@@ -495,7 +497,7 @@ export const Sidebar = memo(function Sidebar() {
             )}
 
             {conversations.map((c) => {
-              /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → block-{id} */
+              /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
               const isDemo = c.id === "demo-clawdbot"
               const isBlock = c.kind === "block"
               const blockSessionId = c.backendSessionId || c.id
@@ -512,7 +514,13 @@ export const Sidebar = memo(function Sidebar() {
                   id={c.id}
                   title={c.title}
                   isActive={activeView === viewKey}
-                  onSelect={() => setActiveView(viewKey)}
+                  onSelect={() => {
+                    if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
+                      setActiveView(viewKey)
+                      return
+                    }
+                    router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                  }}
                   onRename={renameConversation}
                   onDelete={deleteConversation}
                 />

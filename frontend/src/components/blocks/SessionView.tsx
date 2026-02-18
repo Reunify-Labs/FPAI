@@ -700,6 +700,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       <TopBar
         title={session.question}
         session={session}
+        backendSessionId={backendId}
         isMainBlockActive={activeBlock?.depth === 0}
         onPrintPdf={activeBlock?.depth === 0 ? handlePrint : undefined}
         onRename={(t) => {
@@ -1208,6 +1209,7 @@ function ShareChannelIcon({ id, copied, COLORS }: { id: string; copied: boolean;
 interface TopBarProps {
   title: string
   session?: Session
+  backendSessionId?: string
   isMainBlockActive?: boolean
   onPrintPdf?: () => void
   onRename: (t: string) => void
@@ -1217,7 +1219,7 @@ interface TopBarProps {
   COLORS: import("@/context/ThemeContext").ThemeColors
 }
 
-function TopBar({ title, session, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS }: TopBarProps) {
+function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -1248,6 +1250,9 @@ function TopBar({ title, session, isMainBlockActive, onPrintPdf, onRename, onDel
   }
 
   const getShareUrl = () => {
+    if (backendSessionId) {
+      return `${typeof window !== "undefined" ? window.location.origin : ""}/session?id=${encodeURIComponent(backendSessionId)}`
+    }
     if (session) {
       const json = JSON.stringify(session)
       const payload = btoa(unescape(encodeURIComponent(json)))
