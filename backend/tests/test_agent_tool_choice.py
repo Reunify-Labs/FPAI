@@ -2,54 +2,54 @@ import sys
 
 sys.path.insert(0, ".")
 
-from agent import _forced_tool_choice_for_user_message
+from agent import _context_missing_fields, _merge_other_context_notes, execute_tool
 
 
-def test_defaults_to_image_tool_for_general_math_without_animation_signal():
-    choice = _forced_tool_choice_for_user_message("tell me about sin waves", user_profile={})
-    assert isinstance(choice, dict)
-    assert choice.get("type") == "function"
-    assert choice.get("name") == "search_wiki_images"
+class DummySession:
+    def __init__(self, profile=None):
+        self.user_profile = profile or {}
 
 
-def test_defaults_to_image_tool_for_non_math_topics():
-    choice = _forced_tool_choice_for_user_message("tell me about graph databases", user_profile={})
-    assert isinstance(choice, dict)
-    assert choice.get("type") == "function"
-    assert choice.get("name") == "search_wiki_images"
+def test_context_missing_fields_requires_both_slots():
+    missing = _context_missing_fields({})
+    assert missing == ["familiarity", "goal_or_constraint"]
 
 
-def test_forces_image_tool_when_user_asks_for_images():
-    choice = _forced_tool_choice_for_user_message("Show me images of red pandas", user_profile={})
-    assert isinstance(choice, dict)
-    assert choice.get("type") == "function"
-    assert choice.get("name") == "search_wiki_images"
+def test_context_missing_fields_infers_familiarity_from_non_default_level():
+    missing = _context_missing_fields({"knowledge_level": "Intermediate"})
+    assert missing == ["goal_or_constraint"]
 
 
-def test_respects_text_only_opt_out():
-    choice = _forced_tool_choice_for_user_message("Explain sine waves (text only)", user_profile={})
-    assert choice == "none"
+def test_context_missing_fields_satisfied_with_slots():
+    missing = _context_missing_fields({"__context_slots__": "familiarity,goal"})
+    assert missing == []
 
 
-def test_defaults_to_image_tool_for_textual_learners_without_opt_out():
-    choice = _forced_tool_choice_for_user_message(
-        "tell me about sine waves",
-        user_profile={"learning_style": "Textual"},
+def test_merge_other_context_notes_appends_and_deduplicates():
+    merged = _merge_other_context_notes("Math: Intermediate; Computers: Beginner", "Computers: Beginner")
+    assert merged == "Math: Intermediate; Computers: Beginner"
+
+    appended = _merge_other_context_notes("Math: Intermediate", "Computers: Beginner")
+    assert appended == "Math: Intermediate; Computers: Beginner"
+
+
+def test_create_main_block_rejected_when_context_missing():
+    session = DummySession({})
+    result = execute_tool(
+        "create_main_block",
+        {"title": "How Computers Work", "content": "# How Computers Work"},
+        session=session,
     )
-    assert isinstance(choice, dict)
-    assert choice.get("name") == "search_wiki_images"
+    assert result.get("success") is False
+    assert result.get("missing_context") == ["familiarity", "goal_or_constraint"]
 
 
-def test_forces_math_animation_when_user_explicitly_requests_animation_steps():
-    choice = _forced_tool_choice_for_user_message(
-        "Animate sine wave evolution over time step-by-step",
-        user_profile={},
+def test_create_main_block_succeeds_when_context_complete():
+    session = DummySession({"__context_slots__": "familiarity,goal"})
+    result = execute_tool(
+        "create_main_block",
+        {"title": "How Computers Work", "content": "# How Computers Work"},
+        session=session,
     )
-    assert isinstance(choice, dict)
-    assert choice.get("type") == "function"
-    assert choice.get("name") == "generate_math_animation"
-
-
-def test_vague_prompt_does_not_force_visual_tool():
-    choice = _forced_tool_choice_for_user_message("help", user_profile={})
-    assert choice == "none"
+    assert result.get("success") is True
+    assert result.get("title") == "How Computers Work"
