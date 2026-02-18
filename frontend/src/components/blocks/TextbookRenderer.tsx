@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useMemo, useCallback, useState } from "react"
+import React, { useMemo, useCallback, useState, useRef, useEffect } from "react"
 import type { Block, ContentNode, MediaItem } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
@@ -178,6 +178,19 @@ function FloatingTOCPanel({
     const isDark = useIsDark()
     const [isOpen, setIsOpen] = useState(false)
     const [isHovered, setIsHovered] = useState(false)
+    const panelRef = useRef<HTMLDivElement>(null)
+
+    // Close on click outside
+    useEffect(() => {
+        if (!isOpen) return
+        const handleClickOutside = (e: MouseEvent) => {
+            if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
+                setIsOpen(false)
+            }
+        }
+        document.addEventListener("mousedown", handleClickOutside)
+        return () => document.removeEventListener("mousedown", handleClickOutside)
+    }, [isOpen])
 
     const tocItems = sections.filter((s) => s.type === "section" || s.type === "conclusion")
     if (tocItems.length < 2) return null
@@ -192,6 +205,7 @@ function FloatingTOCPanel({
 
     return (
         <div
+            ref={panelRef}
             style={{
                 position: "fixed",
                 right: "24px",
