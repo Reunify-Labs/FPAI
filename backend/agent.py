@@ -7,10 +7,8 @@ to invoke tools like Wikipedia image search.
 
 import json
 import os
-import re
 
 from llm_client import LLMError, openai_chat
-from tutor_prompts import DEFAULT_USER_PROFILE
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url
 
 
@@ -112,197 +110,38 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_main_block",
+            "description": (
+                "Create the final learning block artifact when you have enough context to teach. "
+                "Call this tool when you're ready to produce a full textbook-style block. "
+                "If context is insufficient, ask clarification questions first and do NOT call this tool yet."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": "A concise editorial title for the block",
+                    },
+                    "summary": {
+                        "type": "string",
+                        "description": "One short summary sentence for the block",
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "The full markdown content for the block",
+                    },
+                },
+                "required": ["content"],
+            },
+        },
+    },
 ]
 
-_VISUAL_OPT_OUT_RE = re.compile(
-    r"\b(text only|no visuals|no visual|no images|no image|no pictures|no picture|no video|no animation|no tools)\b",
-    re.IGNORECASE,
-)
-_IMAGE_REQUEST_RE = re.compile(r"\b(image|images|picture|pictures|photo|photos)\b", re.IGNORECASE)
-_ANIMATION_REQUEST_RE = re.compile(
-    r"\b(animate|animation|video|visualize|visualise|plot|graph)\b",
-    re.IGNORECASE,
-)
-_MATH_VISUAL_RE = re.compile(
-    r"\b(sine|sinusoid|sinusoidal|sin|cosine|cos|tangent|tan|trigonometry|trig|fourier|wave|oscillation|harmonic|frequency|amplitude|phase|derivative|integral|calculus|algebra|matrix|vector|geometry|kinematics|projectile|velocity|acceleration)\b",
-    re.IGNORECASE,
-)
-_ANIMATION_STRONG_SIGNAL_RE = re.compile(
-    r"\b(animate|animation|video|show me (the )?steps|step[- ]by[- ]step|over time|evolution|transform|transition)\b",
-    re.IGNORECASE,
-)
-_AMBIGUOUS_QUERY_RE = re.compile(
-    r"^(ss|help|idk|idfk|what|huh|nothing|test|asdf|hi|hello|hey|\.\.\.|\.)$",
-    re.IGNORECASE,
-)
-_EMPTY_PROFILE_VALUE_RE = re.compile(r"^(none|n/?a|not specified|unknown|unset)$", re.IGNORECASE)
-_USER_CONTEXT_SIGNAL_RE = re.compile(
-    r"\b(i am|i'm|as a|my background|for work|for school|for class|for an exam|for an interview|"
-    r"my goal|my objective|i need|i want to|i'm trying to|beginner|intermediate|advanced|"
-    r"i already know|i struggle|deadline|project)\b",
-    re.IGNORECASE,
-)
 _MAX_IMAGE_FILES_PER_TURN = 8
-
-
-def _learning_style_wants_visuals(user_profile):
-    style = ""
-    if isinstance(user_profile, dict):
-        style = str(user_profile.get("learning_style") or "")
-    # Treat missing style as Mixed, since the block UI is visual by nature.
-    if not style.strip():
-        style = "Mixed"
-    return bool(re.search(r"visual|mixed", style, re.IGNORECASE))
-
-
-def _forced_tool_choice_for_user_message(user_message: str, user_profile=None):
-    """
-    Decide whether to force a specific tool call on the first turn.
-
-    Important: forcing a tool on every turn can cause loops. This is intended for turn 0 only.
-    """
-    if not isinstance(user_message, str):
-        return None
-
-    text = user_message.strip()
-    if not text:
-        return None
-
-    # Let the model ask clarifying questions first for vague prompts.
-    if len(text) < 12 or _AMBIGUOUS_QUERY_RE.match(text):
-        return "none"
-
-    if _VISUAL_OPT_OUT_RE.search(text):
-        return "none"
-
-    # If the user explicitly asks for images, force the image search tool.
-    if _IMAGE_REQUEST_RE.search(text):
-        return {"type": "function", "name": "search_wiki_images"}
-
-    wants_visuals = _learning_style_wants_visuals(user_profile)
-    is_math_visual = bool(_MATH_VISUAL_RE.search(text))
-    asks_for_visual = bool(_ANIMATION_REQUEST_RE.search(text))
-    strong_animation_signal = bool(_ANIMATION_STRONG_SIGNAL_RE.search(text))
-
-    # Use animation only when math/physics content and the user clearly wants motion/steps.
-    if is_math_visual and (strong_animation_signal or (asks_for_visual and wants_visuals)):
-        return {"type": "function", "name": "generate_math_animation"}
-
-    # Default: include at least one static image in normal responses.
-    return {"type": "function", "name": "search_wiki_images"}
-
-
-def _has_meaningful_profile(user_profile) -> bool:
-    if not isinstance(user_profile, dict) or not user_profile:
-        return False
-
-    for key, value in user_profile.items():
-        text = str(value or "").strip()
-        if not text:
-            continue
-
-        default_value = str(DEFAULT_USER_PROFILE.get(key, "") or "").strip()
-        if default_value and text.lower() == default_value.lower():
-            continue
-
-        if _EMPTY_PROFILE_VALUE_RE.match(text):
-            continue
-
-        return True
-
-    return False
-
-
-def _message_already_has_context(user_message: str) -> bool:
-    if not isinstance(user_message, str):
-        return False
-    text = user_message.strip()
-    if not text:
-        return False
-    if _USER_CONTEXT_SIGNAL_RE.search(text):
-        return True
-    return len(text.split()) >= 35
-
-
-def _should_force_onboarding_clarification(session, user_message: str) -> bool:
-    """
-    Force a context-capture clarification on a user's very first turn if they have
-    no meaningful saved profile and did not include context in the message itself.
-    """
-    if not isinstance(user_message, str) or not user_message.strip():
-        return False
-    if _has_meaningful_profile(getattr(session, "user_profile", {})):
-        return False
-    if _message_already_has_context(user_message):
-        return False
-
-    # run_agent_with_session appends the current user message before model call.
-    messages = getattr(session, "messages", []) or []
-    user_turns = 0
-    for msg in messages:
-        if not isinstance(msg, dict):
-            continue
-        if msg.get("role") != "user":
-            continue
-        content = msg.get("content")
-        if isinstance(content, str) and content.strip():
-            user_turns += 1
-            continue
-        if isinstance(content, list):
-            has_text = any(
-                isinstance(part, dict)
-                and part.get("type") == "input_text"
-                and str(part.get("text") or "").strip()
-                for part in content
-            )
-            if has_text:
-                user_turns += 1
-
-    return user_turns == 1
-
-
-def _looks_like_clarification(text: str) -> bool:
-    """Detect short clarification prompts so the frontend can branch UI flow."""
-    if not isinstance(text, str):
-        return False
-
-    cleaned = text.strip()
-    if not cleaned:
-        return False
-
-    lowered = cleaned.lower()
-    if lowered.startswith("# "):
-        return False
-    if len(cleaned) > 500:
-        return False
-    if "?" not in cleaned:
-        return False
-
-    clarification_signals = (
-        "could you clarify",
-        "can you clarify",
-        "can you share",
-        "what exactly",
-        "which one",
-        "what's your",
-        "what is your",
-        "before i",
-        "to tailor",
-        "tell me more",
-        "your background",
-        "your goal",
-        "your objective",
-        "your experience",
-        "use case",
-        "constraints",
-        "familiar are you",
-    )
-    if any(signal in lowered for signal in clarification_signals):
-        return True
-
-    # Catch concise context-capture questions even if wording differs.
-    context_keywords = ("background", "familiar", "experience", "goal", "use case", "constraints", "level")
-    return any(keyword in lowered for keyword in context_keywords)
 
 
 def _build_user_content_for_responses(user_message, files=None):
@@ -464,6 +303,20 @@ def execute_tool(name, arguments, session=None):
             "updates": updates_made,
             "current_profile": current_profile,
         }
+
+    elif name == "create_main_block":
+        title = str(arguments.get("title") or "").strip()
+        summary = str(arguments.get("summary") or "").strip()
+        content = str(arguments.get("content") or "").strip()
+        if not content:
+            return {"success": False, "error": "Missing required field: content"}
+
+        return {
+            "success": True,
+            "title": title,
+            "summary": summary,
+            "content": content,
+        }
         
     else:
         return {"success": False, "error": f"Unknown tool: {name}"}
@@ -495,6 +348,8 @@ def run_agent(
     
     system_message = system_message or (
         "You are a helpful assistant with access to visual tools. "
+        "Use create_main_block to finalize full learning content when context is sufficient. "
+        "If context is missing, ask concise clarification questions first and do not call create_main_block yet. "
         "For each normal response, include at least one relevant static image by calling search_wiki_images "
         "(unless the user explicitly asks for text-only/no visuals). "
         "Use generate_math_animation only for math/physics explanations where motion or step-by-step state changes are essential; "
@@ -518,8 +373,18 @@ def run_agent(
                 ),
             },
         )
+    messages.insert(
+        1 if messages and messages[0].get("role") == "system" else 0,
+        {
+            "role": "system",
+            "content": (
+                "Decision protocol: call create_main_block when you have enough context to generate the final learning block. "
+                "If context is insufficient, ask clarification questions first and do not call create_main_block."
+            ),
+        },
+    )
 
-    forced_tool_choice = None if web_search else _forced_tool_choice_for_user_message(user_message)
+    forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
     
     for turn in range(max_turns):
@@ -649,6 +514,14 @@ def run_agent_with_session(
             messages.insert(1, {"role": "system", "content": web_search_instruction})
         else:
             messages.insert(0, {"role": "system", "content": web_search_instruction})
+    block_decision_instruction = (
+        "Decision protocol: call create_main_block when you have enough context to generate the final learning block. "
+        "If context is insufficient, ask clarification questions first and do not call create_main_block."
+    )
+    if messages and messages[0].get("role") == "system":
+        messages.insert(1, {"role": "system", "content": block_decision_instruction})
+    else:
+        messages.insert(0, {"role": "system", "content": block_decision_instruction})
 
     # Create a block for this response
     block_kwargs = {
@@ -663,28 +536,9 @@ def run_agent_with_session(
 
     response_block = Block(**block_kwargs)
 
-    force_onboarding_clarification = _should_force_onboarding_clarification(session, user_message)
-    if force_onboarding_clarification:
-        onboarding_context_instruction = (
-            "ONBOARDING CONTEXT CAPTURE:\n"
-            "The learner has no saved profile yet.\n"
-            "Before teaching content, ask exactly two concise clarifying questions tailored to their request:\n"
-            "1) their familiarity/background with this topic\n"
-            "2) their goal/use-case or constraints (exam, project, work, etc.)\n"
-            "Do not provide the explanation yet. Keep it under 90 words."
-        )
-        if messages and messages[0].get("role") == "system":
-            messages.insert(1, {"role": "system", "content": onboarding_context_instruction})
-        else:
-            messages.insert(0, {"role": "system", "content": onboarding_context_instruction})
-
-    if force_onboarding_clarification:
-        forced_tool_choice = "none"
-    else:
-        forced_tool_choice = None if web_search else _forced_tool_choice_for_user_message(
-            user_message, user_profile=session.user_profile
-        )
+    forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
+    created_main_block = None
     
     for turn in range(max_turns):
         if verbose:
@@ -723,11 +577,19 @@ def run_agent_with_session(
         
         # If no tool calls, we're done
         if not tool_calls:
-            response_block.content = content or ""
-            response_block.metadata["response_kind"] = (
-                "clarification" if _looks_like_clarification(content or "") else "answer"
-            )
-            session.add_assistant_message(content)
+            assistant_message_content = content or ""
+            if isinstance(created_main_block, dict):
+                response_block.content = str(created_main_block.get("content") or "")
+                if created_main_block.get("title"):
+                    response_block.metadata["generated_title"] = created_main_block["title"]
+                if created_main_block.get("summary"):
+                    response_block.metadata["generated_summary"] = created_main_block["summary"]
+                response_block.metadata["response_kind"] = "answer"
+                assistant_message_content = response_block.content
+            else:
+                response_block.content = content or ""
+                response_block.metadata["response_kind"] = "clarification"
+            session.add_assistant_message(assistant_message_content)
             if persist_block:
                 session.add_block(response_block)
             return response_block
@@ -775,6 +637,13 @@ def run_agent_with_session(
             # Add images directly if present
             if result.get("images"):
                 tool_result_entry["images"] = result["images"]
+            
+            if name == "create_main_block" and result.get("success"):
+                created_main_block = {
+                    "title": str(result.get("title") or "").strip(),
+                    "summary": str(result.get("summary") or "").strip(),
+                    "content": str(result.get("content") or "").strip(),
+                }
             
             # Add video info if present (for animations)
             if result.get("video_url"):

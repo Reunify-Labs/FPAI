@@ -52,17 +52,14 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
 
 
 def test_run_agent_with_session_marks_clarification_responses():
-    """Clarification-style responses should be labeled for frontend flow control."""
+    """If no block tool is called, treat the response as clarification flow."""
     from agent import run_agent_with_session
     from models import Session
 
     session = Session()
 
     with patch("agent.openai_chat") as mock_chat:
-        mock_chat.return_value = {
-            "content": "Could you clarify your current background with this topic?",
-            "tool_calls": None,
-        }
+        mock_chat.return_value = {"content": "Could you share your background and goal?", "tool_calls": None}
         block = run_agent_with_session(
             session=session,
             user_message="Help",
@@ -75,18 +72,30 @@ def test_run_agent_with_session_marks_clarification_responses():
     assert block.metadata.get("response_kind") == "clarification"
 
 
-def test_run_agent_with_session_forces_onboarding_clarification_without_memory():
-    """First turn with empty profile should capture context before teaching."""
+def test_run_agent_with_session_uses_create_main_block_tool_output():
+    """When create_main_block is called, response content should come from tool payload."""
     from agent import run_agent_with_session
     from models import Session
 
     session = Session(system_prompt="You are a tutor.", user_profile={})
 
     with patch("agent.openai_chat") as mock_chat:
-        mock_chat.return_value = {
-            "content": "What is your background with this topic, and what are you using it for?",
-            "tool_calls": None,
-        }
+        mock_chat.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {
+                            "name": "create_main_block",
+                            "arguments": '{"title":"How Computers Work","summary":"A first-principles intro.","content":"# How Computers Work\\n\\nComputers process instructions."}',
+                        },
+                    }
+                ],
+            },
+            {"content": "Done", "tool_calls": None},
+        ]
         block = run_agent_with_session(
             session=session,
             user_message="How do computers work?",
@@ -96,47 +105,10 @@ def test_run_agent_with_session_forces_onboarding_clarification_without_memory()
             persist_block=True,
         )
 
-    first_call = mock_chat.call_args
-    messages = first_call.args[0]
-    assert first_call.kwargs.get("tool_choice") == "none"
-    assert any(
-        isinstance(msg, dict)
-        and msg.get("role") == "system"
-        and "ONBOARDING CONTEXT CAPTURE" in str(msg.get("content", ""))
-        for msg in messages
-    )
-    assert block.metadata.get("response_kind") == "clarification"
-
-
-def test_run_agent_with_session_skips_onboarding_when_profile_exists():
-    """Meaningful stored profile should skip first-turn onboarding clarification forcing."""
-    from agent import run_agent_with_session
-    from models import Session
-
-    session = Session(system_prompt="You are a tutor.", user_profile={"knowledge_level": "Advanced"})
-
-    with patch("agent.openai_chat") as mock_chat:
-        mock_chat.return_value = {"content": "Direct answer", "tool_calls": None}
-        run_agent_with_session(
-            session=session,
-            user_message="How do computers work?",
-            model="test-model",
-            max_turns=1,
-            verbose=False,
-            persist_block=True,
-        )
-
-    first_call = mock_chat.call_args
-    messages = first_call.args[0]
-    tool_choice = first_call.kwargs.get("tool_choice")
-    assert isinstance(tool_choice, dict)
-    assert tool_choice.get("name") == "search_wiki_images"
-    assert not any(
-        isinstance(msg, dict)
-        and msg.get("role") == "system"
-        and "ONBOARDING CONTEXT CAPTURE" in str(msg.get("content", ""))
-        for msg in messages
-    )
+    assert block.content.startswith("# How Computers Work")
+    assert block.metadata.get("response_kind") == "answer"
+    assert block.metadata.get("generated_title") == "How Computers Work"
+    assert block.metadata.get("generated_summary") == "A first-principles intro."
 
 
 def test_process_async_job_drilldown_persists_event_with_parent_block_id():
