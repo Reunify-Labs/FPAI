@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
+import { Sidebar } from "@/components/app/Sidebar"
 import { SessionView } from "@/components/blocks/SessionView"
 import { FONTS } from "@/lib/constants"
 import { fetchBackendSession } from "@/lib/api"
@@ -9,9 +10,12 @@ import { toUiSession } from "@/lib/blockSession"
 import type { Session } from "@/types/block"
 import { ThemeProvider, useThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
+import { ChatProvider, useChat } from "@/context/ChatContext"
 
 function SessionRouteContent() {
   const COLORS = useThemeColors()
+  const router = useRouter()
+  const { state, setActiveView } = useChat()
   const { user, loading, openLoginModal, isConfigured } = useAuth()
   const searchParams = useSearchParams()
   const sessionShellStyle = {
@@ -20,7 +24,6 @@ function SessionRouteContent() {
     zIndex: 60,
     display: "flex",
     background: COLORS.bg,
-    padding: "24px",
   }
 
   const sessionId = useMemo(() => searchParams.get("id")?.trim() || "", [searchParams])
@@ -29,6 +32,25 @@ function SessionRouteContent() {
   const [error, setError] = useState<string | null>(null)
 
   const missingSessionId = !sessionId
+
+  useEffect(() => {
+    if (!sessionId) return
+    setActiveView(`block-${sessionId}`)
+  }, [sessionId, setActiveView])
+
+  useEffect(() => {
+    const view = state.activeView
+    if (view === "new" || view === "blocks" || view === "feedback" || view === "settings" || view === "guide" || view === "block-session-demo" || view.startsWith("block-demo-") || view.startsWith("chat-")) {
+      router.push("/app")
+      return
+    }
+    if (view.startsWith("block-")) {
+      const nextId = view.replace("block-", "")
+      if (nextId && nextId !== sessionId) {
+        router.push(`/session?id=${encodeURIComponent(nextId)}`)
+      }
+    }
+  }, [state.activeView, sessionId, router])
 
   useEffect(() => {
     if (!loading && !user) {
@@ -64,7 +86,7 @@ function SessionRouteContent() {
 
   if (loading) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
         <p
           style={{
             margin: 0,
@@ -81,7 +103,7 @@ function SessionRouteContent() {
 
   if (!user) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
         <div style={{ maxWidth: "720px", width: "100%" }}>
           <h1
             style={{
@@ -133,7 +155,7 @@ function SessionRouteContent() {
 
   if (missingSessionId) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
         <div style={{ maxWidth: "720px", width: "100%" }}>
           <h1
             style={{
@@ -164,7 +186,7 @@ function SessionRouteContent() {
 
   if (error) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
         <div style={{ maxWidth: "720px", width: "100%" }}>
           <h1
             style={{
@@ -195,7 +217,7 @@ function SessionRouteContent() {
 
   if (!session) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center" }}>
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
         <p
           style={{
             margin: 0,
@@ -212,6 +234,7 @@ function SessionRouteContent() {
 
   return (
     <div style={sessionShellStyle}>
+      <Sidebar />
       <main style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
         <SessionView initialSession={session} backendSessionId={sessionId} />
       </main>
@@ -222,7 +245,9 @@ function SessionRouteContent() {
 export default function SessionPageClient() {
   return (
     <ThemeProvider>
-      <SessionRouteContent />
+      <ChatProvider>
+        <SessionRouteContent />
+      </ChatProvider>
     </ThemeProvider>
   )
 }
