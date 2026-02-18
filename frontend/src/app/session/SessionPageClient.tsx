@@ -16,11 +16,8 @@ function SessionRouteContent() {
   const searchParams = useSearchParams()
   const sessionShellStyle = {
     position: "fixed" as const,
-    top: "90px",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 45,
+    inset: 0,
+    zIndex: 60,
     display: "flex",
     background: COLORS.bg,
     padding: "24px",
