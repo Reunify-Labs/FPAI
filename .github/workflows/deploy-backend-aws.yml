@@ -343,12 +343,17 @@ jobs:
       - name: Who am I (debug)
         run: aws sts get-caller-identity
 
-      - name: Sync OpenAI key to AWS Secrets Manager
+      - name: Sync secrets to AWS Secrets Manager
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
         run: |
           if [ -z "$OPENAI_API_KEY" ]; then
             echo "::error::Missing GitHub secret OPENAI_API_KEY"
+            exit 1
+          fi
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::Missing GitHub secret FIREBASE_SERVICE_ACCOUNT_JSON"
             exit 1
           fi
 
@@ -358,14 +363,16 @@ jobs:
             --query SecretString \
             --output text 2>/dev/null || echo "{}")
 
-          UPDATED_SECRET=$(printf '%s' "$CURRENT_SECRET" | jq --arg openai_key "$OPENAI_API_KEY" \
-            '.OPENAI_API_KEY = $openai_key')
+          UPDATED_SECRET=$(printf '%s' "$CURRENT_SECRET" \
+            | jq --arg openai_key "$OPENAI_API_KEY" \
+                 --arg firebase_sa "$FIREBASE_SERVICE_ACCOUNT_JSON" \
+              '.OPENAI_API_KEY = $openai_key | .FIREBASE_SERVICE_ACCOUNT_JSON = $firebase_sa')
 
           aws secretsmanager put-secret-value \
             --secret-id "$SECRET_ID" \
             --secret-string "$UPDATED_SECRET"
 
-          echo "✅ Updated OPENAI_API_KEY in Secrets Manager ($SECRET_ID)"
+          echo "✅ Updated OPENAI_API_KEY + FIREBASE_SERVICE_ACCOUNT_JSON in Secrets Manager ($SECRET_ID)"
 
       - name: SAM Build
         working-directory: backend
@@ -381,7 +388,7 @@ jobs:
             --resolve-s3 \
             --resolve-image-repos \
             --capabilities CAPABILITY_IAM \
-            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=gpt-5.2"
+            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=gpt-5.2 FirebaseProjectId=fpai-cbcb2"
 
       - name: Get API Endpoint
         id: get-endpoint
