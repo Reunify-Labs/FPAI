@@ -76,6 +76,7 @@ function renderKatex(tex: string, displayMode: boolean): string | null {
 }
 
 function KatexMath({ tex, displayMode, fallbackColor }: { tex: string; displayMode: boolean; fallbackColor: string }) {
+  const COLORS = useThemeColors()
   const html = useMemo(() => renderKatex(tex, displayMode), [tex, displayMode])
   if (!html) {
     return (
@@ -93,7 +94,7 @@ function KatexMath({ tex, displayMode, fallbackColor }: { tex: string; displayMo
       </code>
     )
   }
-  return <span dangerouslySetInnerHTML={{ __html: html }} />
+  return <span style={{ color: COLORS.textPrimary }} dangerouslySetInnerHTML={{ __html: html }} />
 }
 
 function CodeBlock({ code, language, variant, COLORS }: { code: string; language: string; variant: Variant; COLORS: ThemeColors }) {
@@ -205,8 +206,10 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
     const nextBold = allowBold ? findNextIndex(text, cursor, "**") : Number.POSITIVE_INFINITY
     const nextTexParen = findNextIndex(text, cursor, "\\(")
     const nextDollar = findNextIndex(text, cursor, "$")
+    const nextImgLink = findNextIndex(text, cursor, "![")
+    const nextLink = findNextIndex(text, cursor, "[")
 
-    const next = Math.min(nextCode, nextBold, nextTexParen, nextDollar)
+    const next = Math.min(nextCode, nextBold, nextTexParen, nextDollar, nextImgLink, nextLink)
     if (!Number.isFinite(next)) {
       const rest = text.slice(cursor)
       if (rest) nodes.push(<span key={`t-${key++}`}>{rest}</span>)
@@ -216,6 +219,58 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
     if (next > cursor) {
       nodes.push(<span key={`t-${key++}`}>{text.slice(cursor, next)}</span>)
       cursor = next
+    }
+
+    // ![alt](url) — markdown image
+    if (cursor === nextImgLink) {
+      const altEnd = text.indexOf("]", cursor + 2)
+      if (altEnd !== -1 && text[altEnd + 1] === "(") {
+        const urlEnd = text.indexOf(")", altEnd + 2)
+        if (urlEnd !== -1) {
+          const alt = text.slice(cursor + 2, altEnd)
+          const url = text.slice(altEnd + 2, urlEnd)
+          if (isVideoUrl(url)) {
+            nodes.push(
+              <video key={`vid-${key++}`} src={url} controls style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }}>
+                {alt}
+              </video>,
+            )
+          } else {
+            nodes.push(
+              <img key={`img-${key++}`} src={url} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
+            )
+          }
+          cursor = urlEnd + 1
+          continue
+        }
+      }
+      // Not a valid image, emit as text and advance
+      nodes.push(<span key={`t-${key++}`}>{text[cursor]}</span>)
+      cursor += 1
+      continue
+    }
+
+    // [text](url) — markdown link (but not image)
+    if (cursor === nextLink && cursor !== nextImgLink) {
+      const labelEnd = text.indexOf("]", cursor + 1)
+      if (labelEnd !== -1 && text[labelEnd + 1] === "(") {
+        const urlEnd = text.indexOf(")", labelEnd + 2)
+        if (urlEnd !== -1) {
+          const label = text.slice(cursor + 1, labelEnd)
+          const url = text.slice(labelEnd + 2, urlEnd)
+          nodes.push(
+            <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline" }}>
+              {label}
+            </a>,
+          )
+          cursor = urlEnd + 1
+          continue
+        }
+      }
+      // Not a valid link, emit as text
+      nodes.push(<span key={`t-${key++}`}>{text[cursor]}</span>)
+      cursor += 1
+      continue
     }
 
     // `code`
@@ -312,6 +367,29 @@ export function InlineRich({ text, variant = "view" }: { text: string; variant?:
   const COLORS = useThemeColors()
   const VS = useMemo(() => getVariantStyles(COLORS), [COLORS])
   return <>{renderInline(text, variant, COLORS, VS)}</>
+}
+
+/* ── Helpers for media URL detection ── */
+const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|avi|mkv)(\?|$)/i
+const IMAGE_EXTENSIONS = /\.(png|jpg|jpeg|gif|svg|webp|bmp)(\?|$)/i
+
+function isVideoUrl(url: string): boolean {
+  return VIDEO_EXTENSIONS.test(url)
+}
+
+function isImageUrl(url: string): boolean {
+  return IMAGE_EXTENSIONS.test(url)
+}
+
+function isRawMediaUrl(line: string): { type: "image" | "video"; url: string } | null {
+  const trimmed = line.trim()
+  // Standalone URL lines (with or without "Video:" / "Image:" prefix)
+  const prefixMatch = trimmed.match(/^(?:Video|Image|Animation):\s*(https?:\/\/.+)$/i)
+  const url = prefixMatch ? prefixMatch[1] : (trimmed.startsWith("http") ? trimmed : null)
+  if (!url) return null
+  if (isVideoUrl(url)) return { type: "video", url }
+  if (isImageUrl(url)) return { type: "image", url }
+  return null
 }
 
 function isTableLine(line: string): boolean {
@@ -415,6 +493,43 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
 
     // End table if needed
     if (inTable && !isTableLine(line)) flushTable()
+
+    // Markdown image on its own line: ![alt](url)
+    const imgLineMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/)
+    if (imgLineMatch) {
+      const alt = imgLineMatch[1]
+      const url = imgLineMatch[2]
+      if (isVideoUrl(url)) {
+        elements.push(
+          <video key={`media-${i}`} src={url} controls style={{ maxWidth: "100%", borderRadius: "12px", margin: "16px 0" }}>
+            {alt}
+          </video>,
+        )
+      } else {
+        elements.push(
+          <figure key={`media-${i}`} style={{ margin: "16px 0" }}>
+            <img src={url} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px" }} />
+            {alt && <figcaption style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, marginTop: "6px", fontStyle: "italic" }}>{alt}</figcaption>}
+          </figure>,
+        )
+      }
+      continue
+    }
+
+    // Raw media URL on its own line (e.g. Video: https://...mp4)
+    const rawMedia = isRawMediaUrl(trimmed)
+    if (rawMedia) {
+      if (rawMedia.type === "video") {
+        elements.push(
+          <video key={`media-${i}`} src={rawMedia.url} controls style={{ maxWidth: "100%", borderRadius: "12px", margin: "16px 0" }} />,
+        )
+      } else {
+        elements.push(
+          <img key={`media-${i}`} src={rawMedia.url} alt="" style={{ maxWidth: "100%", borderRadius: "12px", margin: "16px 0" }} />,
+        )
+      }
+      continue
+    }
 
     // Block math fences (support $$...$$ and \[...\])
     const singleLineMath = extractSingleLineBlockMath(trimmed)
