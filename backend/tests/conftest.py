@@ -23,6 +23,7 @@ def mock_aws_env(monkeypatch):
     monkeypatch.setenv("JOBS_TABLE", "fpai-jobs-test")
     monkeypatch.setenv("SESSIONS_TABLE", "fpai-sessions-test")
     monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "fpai-backend-test")
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
 
 
 @pytest.fixture(autouse=True)

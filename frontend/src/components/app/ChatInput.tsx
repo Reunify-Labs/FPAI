@@ -12,6 +12,7 @@ import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
 import { filesToAttached, attachedToMessageFormat } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
+import { useAuth } from "@/context/AuthContext"
 
 /* ═══════════════════════════════════════════════════════════
  *  ChatInput — memoized input component with typewriter,
@@ -22,6 +23,7 @@ import type { AttachedFile } from "@/types/file"
 const ChatInput = memo(function ChatInput() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const { user, loading, openLoginModal } = useAuth()
   const { state, setInputValue, setInputFeatures, addConversation, sendMessage } = useChat()
   const bg = isDark ? "#0A0A0A" : COLORS.modalBg
   const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
@@ -75,6 +77,11 @@ const ChatInput = memo(function ChatInput() {
   )
 
   const handleSend = useCallback(async () => {
+    if (loading || !user) {
+      openLoginModal("Sign in to send messages.")
+      return
+    }
+
     const content = inputValue.trim()
     if ((!content && attachments.length === 0) || isSending) return
 
@@ -99,6 +106,9 @@ const ChatInput = memo(function ChatInput() {
     getConversationTitle,
     setInputValue,
     sendMessage,
+    loading,
+    user,
+    openLoginModal,
   ])
 
   const effectiveBorder = inputFocused ? borderFocused : border

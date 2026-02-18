@@ -22,6 +22,11 @@ Parameters:
     Default: gpt-5.2
     Description: Model to use for chat completions
 
+  FirebaseProjectId:
+    Type: String
+    Default: ""
+    Description: Firebase project id used for ID token verification
+
 Globals:
   Function:
     Timeout: 900
@@ -44,6 +49,8 @@ Resources:
       Environment:
         Variables:
           OPENAI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:OPENAI_API_KEY}}'
+          FIREBASE_SERVICE_ACCOUNT_JSON: '{{resolve:secretsmanager:fpai/api-keys:SecretString:FIREBASE_SERVICE_ACCOUNT_JSON}}'
+          FIREBASE_PROJECT_ID: !Ref FirebaseProjectId
           SESSIONS_TABLE: !Ref SessionsTable
           SESSION_ITEMS_TABLE: !Ref SessionItemsTable
           JOBS_TABLE: !Ref JobsTable

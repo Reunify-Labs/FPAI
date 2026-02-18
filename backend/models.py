@@ -68,6 +68,8 @@ class Session:
     user_profile: Dict[str, Any] = field(default_factory=dict)
     # Stored separately in DynamoDB metadata, but surfaced as the first system message on load.
     system_prompt: str = ""
+    # Owner user id (Firebase uid). Required for access control in authenticated mode.
+    user_id: str = ""
     
     def add_user_message(self, content: str) -> None:
         self.messages.append({"role": "user", "content": content})
@@ -140,6 +142,7 @@ class Session:
             created_at=data.get("created_at", datetime.utcnow().isoformat()),
             updated_at=data.get("updated_at", datetime.utcnow().isoformat()),
             user_profile=user_profile,
+            user_id=data.get("user_id", "") or data.get("owner_user_id", "") or "",
         )
 
 
@@ -388,8 +391,13 @@ class SessionStore:
         self,
         system_message: Optional[str] = None,
         user_profile: Optional[Dict[str, Any]] = None,
+        owner_user_id: Optional[str] = None,
     ) -> Session:
-        session = Session(user_profile=user_profile or {}, system_prompt=system_message or "")
+        session = Session(
+            user_profile=user_profile or {},
+            system_prompt=system_message or "",
+            user_id=(owner_user_id or "").strip(),
+        )
         # Keep system prompt as the first message for compatibility with existing agent logic.
         if system_message:
             session.messages.append({"role": "system", "content": system_message})
@@ -417,6 +425,7 @@ class SessionStore:
                     updated_at=item.get("updated_at", datetime.utcnow().isoformat()),
                     user_profile=user_profile if isinstance(user_profile, dict) else {},
                     system_prompt=system_prompt,
+                    user_id=item.get("owner_user_id", "") or "",
                 )
 
                 # Re-hydrate system prompt as first system message (if present).
@@ -495,6 +504,7 @@ class SessionStore:
                         session.messages[0].get("content") if session.messages and session.messages[0].get("role") == "system" else ""
                     ),
                     "user_profile": json.dumps(session.user_profile or {}),
+                    "owner_user_id": (session.user_id or "").strip(),
                 }
 
                 self.table.put_item(Item=db_item)

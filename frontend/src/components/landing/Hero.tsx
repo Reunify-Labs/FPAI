@@ -11,6 +11,7 @@ import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fil
 import { filesToAttached } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
+import { useAuth } from "@/context/AuthContext"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -562,9 +563,15 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
 
 export function Hero() {
   const router = useRouter()
+  const { user, loading, openLoginModal } = useAuth()
   /* ——— Chat active state (hover OR typing OR textarea focused) ——— */
   const [chatActive, setChatActive] = useState(false)
   const handleHeroSubmit = useCallback((text: string, files?: AttachedFile[]) => {
+    if (loading || !user) {
+      openLoginModal("Sign in to start a chat session.")
+      return
+    }
+
     const question = text.trim()
     if (!question && !files?.length) return
 
@@ -585,7 +592,7 @@ export function Hero() {
 
     /* Pass via URL so app triggers new-block flow (question → context → block → confirm) */
     router.push(`/app?q=${encodeURIComponent(messageText)}`)
-  }, [router])
+  }, [loading, user, openLoginModal, router])
 
   /* ——— Mouse parallax — direct DOM refs for performance (no React re-renders) ——— */
   const sectionRef = useRef<HTMLDivElement>(null)

@@ -15,6 +15,7 @@ import { attachedToMessageFormat } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { BlockChatInputBar, ThinkingDropdown } from "./SessionView"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
+import { useAuth } from "@/context/AuthContext"
 
 /* pre-block state machine per main.md:
    idle → (optional clarification) → mandatory background/context → generate main block (temp) → confirmation/edit → learning
@@ -236,6 +237,7 @@ interface GuidedSessionViewProps {
 export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionComplete }: GuidedSessionViewProps) {
   const COLORS = useThemeColors()
   const logoFilter = useLogoFilter()
+  const { user, loading, openLoginModal } = useAuth()
   const { dispatch } = useChat()
   const [step, setStep] = useState<PreBlockStep>("idle")
   const [timeline, setTimeline] = useState<TimelineItem[]>([])
@@ -260,6 +262,12 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
   }, [timeline.length])
+
+  useEffect(() => {
+    if (!loading && !user) {
+      openLoginModal("Sign in to create a new learning session.")
+    }
+  }, [loading, user, openLoginModal])
 
   const addUserMsg = useCallback((text: string, attachments?: { name: string; url: string; type: string }[]): TimelineItem => {
     const item: TimelineItem = { id: gid("u"), type: "user", text, attachments }
@@ -500,6 +508,11 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
   }, [tempBlock, step, userTopic, backendSessionId, timeline, dispatch, onSessionComplete])
 
   const handleSend = useCallback((text?: string, attachments?: AttachedFile[], webSearchEnabled = false) => {
+    if (loading || !user) {
+      openLoginModal("Sign in to continue.")
+      return
+    }
+
     const msgAttachments = attachments?.length ? attachedToMessageFormat(attachments) : undefined
     const filesForApi = attachments?.length
       ? attachments.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })).filter((f) => f.content)
@@ -509,7 +522,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
       return
     }
     void handleSubmit(text, msgAttachments, filesForApi, webSearchEnabled)
-  }, [handleSubmit, step])
+  }, [loading, user, openLoginModal, handleSubmit, step])
 
   /* Landing-page handoff: ?q= or session storage bootstrap */
   useEffect(() => {

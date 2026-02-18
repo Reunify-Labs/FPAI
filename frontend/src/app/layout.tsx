@@ -3,6 +3,7 @@ import { Geist, Geist_Mono, Source_Sans_3, AR_One_Sans, Overpass_Mono } from "ne
 import { Navbar } from "@/components/layout/Navbar";
 import { PageIndicator } from "@/components/layout/PageIndicator";
 import { Footer } from "@/components/layout/Footer";
+import { AuthProvider } from "@/context/AuthContext";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 
@@ -94,12 +95,14 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${sourceSans.variable} ${overpassMono.variable} ${arOneSans.variable} antialiased bg-black text-white min-h-screen flex flex-col`}
       >
-        <Navbar />
-        <PageIndicator />
-        <main className="flex-1 w-full flex flex-col pt-16">
-          {children}
-        </main>
-        <Footer />
+        <AuthProvider>
+          <Navbar />
+          <PageIndicator />
+          <main className="flex-1 w-full flex flex-col pt-16">
+            {children}
+          </main>
+          <Footer />
+        </AuthProvider>
       </body>
     </html>
   );

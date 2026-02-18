@@ -203,6 +203,53 @@ def test_images_no_results_maps_to_404():
     assert response["statusCode"] == 404
 
 
+def test_auth_required_rejects_missing_bearer_token(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/health",
+        "headers": {},
+    }
+
+    response = handler(event, None)
+    assert response["statusCode"] == 401
+
+
+def test_auth_required_accepts_valid_token(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/health",
+        "headers": {"Authorization": "Bearer test-token"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify:
+        mock_verify.return_value = {"uid": "user-1", "email": "user@example.com"}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+
+
+def test_session_endpoint_blocks_cross_user_access(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/session",
+        "headers": {"Authorization": "Bearer test-token"},
+        "queryStringParameters": {"id": "session-1"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
+        mock_verify.return_value = {"uid": "user-a"}
+        mock_session = MagicMock()
+        mock_session.user_id = "user-b"
+        mock_store.get.return_value = mock_session
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 403
+
+
 def test_create_response_cors():
     """Test response creation with CORS headers."""
     response = create_response(200, {"test": "data"})

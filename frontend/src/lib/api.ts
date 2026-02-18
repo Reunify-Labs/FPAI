@@ -1,3 +1,5 @@
+import { firebaseAuth } from "@/lib/firebaseClient"
+
 const DEFAULT_API_BASE = "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
 const POLL_TIMEOUT_MS = 15 * 60 * 1000
 
@@ -139,7 +141,14 @@ function extractModel(metadata?: BackendBlockNode["metadata"]): string | undefin
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, init)
+  const headers = new Headers(init?.headers)
+  const token = await (firebaseAuth?.currentUser?.getIdToken().catch(() => null) ?? null)
+  if (token) headers.set("Authorization", `Bearer ${token}`)
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+  })
   const text = await response.text()
   let data: Record<string, unknown> = {}
   if (text) {

@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from "react"
 import { Send, Loader2, Image, Video, User, Bot, Sparkles, Play } from "lucide-react"
+import { useAuth } from "@/context/AuthContext"
 
 // API endpoint - use environment variable or default
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
@@ -42,6 +43,7 @@ const DEMO_PROMPTS = [
 ]
 
 export default function DemoPage() {
+    const { user, loading, openLoginModal, getIdToken } = useAuth()
     const [messages, setMessages] = useState<Message[]>([])
     const [input, setInput] = useState("")
     const [isLoading, setIsLoading] = useState(false)
@@ -59,6 +61,11 @@ export default function DemoPage() {
     }, [messages])
 
     const sendMessage = async (messageText?: string) => {
+        if (loading || !user) {
+            openLoginModal("Sign in to use the demo chat.")
+            return
+        }
+
         const text = messageText || input
         if (!text.trim() || isLoading) return
 
@@ -80,6 +87,7 @@ export default function DemoPage() {
         ])
 
         try {
+            const token = await getIdToken()
             const endpoint = sessionId ? "/continue" : "/chat"
             const body = sessionId
                 ? { session_id: sessionId, question: text }
@@ -87,7 +95,10 @@ export default function DemoPage() {
 
             const response = await fetch(`${API_BASE}${endpoint}`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
                 body: JSON.stringify(body),
             })
 

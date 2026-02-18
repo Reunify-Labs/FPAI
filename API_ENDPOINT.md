@@ -6,6 +6,15 @@
 ## API Endpoint
 **Base URL**: `https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod`
 
+## Authentication
+All API endpoints require Firebase Authentication.
+
+Include this header in every request:
+
+```http
+Authorization: Bearer <firebase-id-token>
+```
+
 ## Available Routes
 
 ### **GET** `/health`

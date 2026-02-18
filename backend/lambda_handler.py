@@ -16,6 +16,8 @@ import base64
 import json
 import os
 import traceback
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional
 
 import time
 import uuid
@@ -35,6 +37,7 @@ from tutor_prompts import (
 # Internal globals for lazy initialization
 _lambda_client = None
 _jobs_table = None
+_firebase_app = None
 
 _TEXT_ATTACHMENT_EXTENSIONS = {
     "txt",
@@ -144,6 +147,135 @@ def get_jobs_table():
             except Exception as e:
                 print(f"Warning: Failed to initialize DynamoDB table: {e}")
     return _jobs_table
+
+
+@dataclass
+class AuthenticatedUser:
+    user_id: str
+    email: str = ""
+    claims: Dict[str, Any] = field(default_factory=dict)
+
+
+def _auth_required() -> bool:
+    # Defaults to secure behavior. Tests can disable via AUTH_REQUIRED=false.
+    return str(os.getenv("AUTH_REQUIRED", "true")).strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _get_header(event: Dict[str, Any], header_name: str) -> str:
+    headers = event.get("headers") or {}
+    if not isinstance(headers, dict):
+        return ""
+
+    target = header_name.lower()
+    for key, value in headers.items():
+        if isinstance(key, str) and key.lower() == target:
+            return str(value or "")
+    return ""
+
+
+def _extract_bearer_token(event: Dict[str, Any]) -> Optional[str]:
+    raw = _get_header(event, "Authorization").strip()
+    if not raw:
+        return None
+
+    parts = raw.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    token = parts[1].strip()
+    return token or None
+
+
+def _get_firebase_auth_module():
+    try:
+        import firebase_admin
+        from firebase_admin import auth as firebase_auth
+        from firebase_admin import credentials
+    except Exception as e:
+        raise RuntimeError(f"Firebase admin SDK unavailable: {e}") from e
+    return firebase_admin, firebase_auth, credentials
+
+
+def _init_firebase_app():
+    global _firebase_app
+    if _firebase_app is not None:
+        return _firebase_app
+
+    firebase_admin, _, credentials = _get_firebase_auth_module()
+
+    project_id = str(os.getenv("FIREBASE_PROJECT_ID", "")).strip()
+    sa_json = str(os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "")).strip()
+    sa_b64 = str(os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON_B64", "")).strip()
+
+    options = {"projectId": project_id} if project_id else None
+    cred = None
+
+    try:
+        if sa_json:
+            cred = credentials.Certificate(json.loads(sa_json))
+        elif sa_b64:
+            decoded = base64.b64decode(sa_b64).decode("utf-8")
+            cred = credentials.Certificate(json.loads(decoded))
+    except Exception as e:
+        raise RuntimeError(f"Invalid Firebase service account configuration: {e}") from e
+
+    try:
+        if cred is not None:
+            _firebase_app = firebase_admin.initialize_app(cred, options)
+        elif options:
+            _firebase_app = firebase_admin.initialize_app(options=options)
+        else:
+            _firebase_app = firebase_admin.initialize_app()
+    except ValueError:
+        # Already initialized in warm Lambda runtime.
+        _firebase_app = firebase_admin.get_app()
+
+    return _firebase_app
+
+
+def _verify_firebase_token(id_token: str) -> Dict[str, Any]:
+    _, firebase_auth, _ = _get_firebase_auth_module()
+    app = _init_firebase_app()
+    claims = firebase_auth.verify_id_token(id_token, app=app, check_revoked=False)
+    if not isinstance(claims, dict):
+        raise ValueError("Invalid token claims")
+    return claims
+
+
+def authenticate_request(event: Dict[str, Any]):
+    if not _auth_required():
+        return AuthenticatedUser(user_id="auth-bypass-user"), None
+
+    token = _extract_bearer_token(event)
+    if not token:
+        return None, create_response(401, {"error": "Unauthorized: Missing Bearer token"})
+
+    try:
+        claims = _verify_firebase_token(token)
+    except Exception as e:
+        return None, create_response(401, {"error": f"Unauthorized: {e}"})
+
+    user_id = str(claims.get("uid") or claims.get("sub") or "").strip()
+    if not user_id:
+        return None, create_response(401, {"error": "Unauthorized: Token missing uid"})
+
+    email = str(claims.get("email") or "").strip()
+    return AuthenticatedUser(user_id=user_id, email=email, claims=claims), None
+
+
+def _get_authenticated_user(event: Dict[str, Any]) -> AuthenticatedUser:
+    user = event.get("_auth_user")
+    if isinstance(user, AuthenticatedUser):
+        return user
+    raise RuntimeError("Authenticated user missing from request context")
+
+
+def _enforce_session_owner(session, user: AuthenticatedUser):
+    owner_id = str(getattr(session, "user_id", "") or "").strip()
+    if not owner_id:
+        return create_response(403, {"success": False, "error": "Session owner missing"})
+    if owner_id != user.user_id:
+        return create_response(403, {"success": False, "error": "Forbidden: Session does not belong to user"})
+    return None
 
 
 def _is_text_attachment(name, mime):
@@ -302,6 +434,8 @@ def handle_chat(event):
         body = json.loads(event.get("body", "{}"))
     except json.JSONDecodeError:
         return create_response(400, {"error": "Invalid JSON body"})
+
+    auth_user = _get_authenticated_user(event)
     
     question = body.get("question")
     if not question:
@@ -350,6 +484,7 @@ def handle_chat(event):
     session = session_store.create(
         system_message=final_system_prompt,
         user_profile=validated_profile or {},
+        owner_user_id=auth_user.user_id,
     )
     
     files = body.get("files")  # Optional: [{name, type, content: base64}]
@@ -364,6 +499,7 @@ def handle_chat(event):
         action="chat",
         files=files,
         web_search=web_search,
+        owner_user_id=auth_user.user_id,
     )
     
     return create_response(202, {
@@ -415,6 +551,8 @@ def handle_continue(event):
         body = json.loads(event.get("body", "{}"))
     except json.JSONDecodeError:
         return create_response(400, {"error": "Invalid JSON body"})
+
+    auth_user = _get_authenticated_user(event)
     
     session_id = body.get("session_id")
     if not session_id:
@@ -439,6 +577,10 @@ def handle_continue(event):
             "success": False,
             "error": f"Session not found: {session_id}",
         })
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
     
     # Update user profile if requested
     if update_profile and isinstance(update_profile, dict):
@@ -472,6 +614,7 @@ def handle_continue(event):
         files=files,
         highlight_context=highlight_context,
         web_search=web_search,
+        owner_user_id=auth_user.user_id,
     )
     
     return create_response(202, {
@@ -515,6 +658,8 @@ def handle_session(event):
     """
     params = event.get("queryStringParameters") or {}
     session_id = params.get("id")
+
+    auth_user = _get_authenticated_user(event)
     
     if not session_id:
         return create_response(400, {"error": "Missing 'id' parameter"})
@@ -525,6 +670,10 @@ def handle_session(event):
             "success": False,
             "error": f"Session not found: {session_id}",
         })
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
     
     # Convert to dict and regenerate any expired video URLs
     session_dict = session.to_dict()
@@ -634,6 +783,7 @@ def create_async_job(
     files=None,
     highlight_context=None,
     web_search=False,
+    owner_user_id="",
 ):
     """Create a job record and trigger async processing."""
     job_id = str(uuid.uuid4())
@@ -646,6 +796,7 @@ def create_async_job(
         table.put_item(Item={
             "id": job_id,
             "session_id": session_id,
+            "owner_user_id": owner_user_id or "",
             "status": "PENDING",
             "created_at": datetime.utcnow().isoformat(),
             "expiration_time": expiration
@@ -659,7 +810,8 @@ def create_async_job(
         "user_message": user_message,
         "model": model,
         "action": action,
-        "parent_block_id": parent_block_id
+        "parent_block_id": parent_block_id,
+        "owner_user_id": owner_user_id or "",
     }
     if files:
         payload["files"] = files
@@ -921,6 +1073,7 @@ def handle_get_job(event):
     """
     path_params = event.get("pathParameters") or {}
     job_id = path_params.get("job_id")
+    auth_user = _get_authenticated_user(event)
     
     if not job_id:
         return create_response(400, {"error": "Missing job_id"})
@@ -935,6 +1088,21 @@ def handle_get_job(event):
         
         if not item:
             return create_response(404, {"error": "Job not found"})
+
+        owner_user_id = str(item.get("owner_user_id") or "").strip()
+        if owner_user_id and owner_user_id != auth_user.user_id:
+            return create_response(403, {"error": "Forbidden: Job does not belong to user"})
+
+        # Backward compatibility with older job rows that predate owner_user_id.
+        if not owner_user_id:
+            session_id = str(item.get("session_id") or "").strip()
+            if session_id:
+                session = session_store.get(session_id)
+                if not session:
+                    return create_response(404, {"error": "Session not found for job"})
+                ownership_error = _enforce_session_owner(session, auth_user)
+                if ownership_error:
+                    return ownership_error
             
         # Parse result if it's a string
         result = item.get("result")
@@ -969,6 +1137,11 @@ def handler(event, context):
     # Handle CORS preflight
     if event.get("httpMethod") == "OPTIONS":
         return create_response(200, "")
+
+    auth_user, auth_error = authenticate_request(event)
+    if auth_error:
+        return auth_error
+    event["_auth_user"] = auth_user
     
     path = event.get("path", "/")
     method = event.get("httpMethod", "GET")
