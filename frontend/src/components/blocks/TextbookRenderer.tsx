@@ -168,7 +168,7 @@ function formatDate(): string {
     })
 }
 
-/** Floating side panel TOC — collapsed: 3 lines, expanded: section list */
+/** Floating side panel TOC — collapsed: lines per section, expanded: animated section list */
 function FloatingTOCPanel({
     sections,
 }: {
@@ -177,6 +177,7 @@ function FloatingTOCPanel({
     const COLORS = useThemeColors()
     const isDark = useIsDark()
     const [isOpen, setIsOpen] = useState(false)
+    const [isHovered, setIsHovered] = useState(false)
 
     const tocItems = sections.filter((s) => s.type === "section" || s.type === "conclusion")
     if (tocItems.length < 2) return null
@@ -192,98 +193,146 @@ function FloatingTOCPanel({
     return (
         <div
             style={{
-                position: "sticky",
-                top: "120px",
-                float: "right",
-                marginRight: "-56px",
-                zIndex: 50,
+                position: "fixed",
+                right: "24px",
+                top: "50%",
+                transform: "translateY(-50%)",
+                zIndex: 100,
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "flex-end",
             }}
         >
-            {/* Collapsed: 3 horizontal lines button */}
+            {/* Collapsed: one line per section */}
             <button
                 onClick={() => setIsOpen(!isOpen)}
+                onMouseEnter={() => setIsHovered(true)}
+                onMouseLeave={() => setIsHovered(false)}
                 aria-label={isOpen ? "Close table of contents" : "Open table of contents"}
                 style={{
                     background: "none",
                     border: "none",
                     cursor: "pointer",
-                    padding: "10px 8px",
+                    padding: "12px 10px",
                     display: "flex",
                     flexDirection: "column",
-                    gap: "5px",
+                    gap: "6px",
                     alignItems: "flex-end",
-                    transition: "opacity 0.2s ease",
-                    opacity: isOpen ? 0.5 : 0.7,
+                    transition: "transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease",
+                    transform: isHovered ? "scale(1.15)" : "scale(1)",
+                    opacity: isOpen ? 0.4 : isHovered ? 1 : 0.65,
                 }}
-                onMouseOver={(e) => { e.currentTarget.style.opacity = "1" }}
-                onMouseOut={(e) => { e.currentTarget.style.opacity = isOpen ? "0.5" : "0.7" }}
             >
-                <div style={{ width: "24px", height: "2px", background: COLORS.textSecondary, borderRadius: "1px", transition: "all 0.2s ease" }} />
-                <div style={{ width: "20px", height: "2px", background: COLORS.textTertiary, borderRadius: "1px", transition: "all 0.2s ease" }} />
-                <div style={{ width: "16px", height: "2px", background: COLORS.textTertiary, borderRadius: "1px", transition: "all 0.2s ease" }} />
+                {tocItems.map((_, idx) => {
+                    const maxW = 28
+                    const minW = 14
+                    const step = tocItems.length > 1 ? (maxW - minW) / (tocItems.length - 1) : 0
+                    const w = maxW - step * idx
+                    return (
+                        <div
+                            key={idx}
+                            style={{
+                                width: `${w}px`,
+                                height: "2.5px",
+                                background: isHovered ? COLORS.accent : COLORS.textSecondary,
+                                borderRadius: "2px",
+                                transition: "all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)",
+                                transform: isHovered ? `translateX(-${idx * 2}px)` : "translateX(0)",
+                                opacity: isHovered ? 1 : 0.5 + (0.5 * (tocItems.length - idx) / tocItems.length),
+                            }}
+                        />
+                    )
+                })}
             </button>
 
-            {/* Expanded: section list popup */}
+            {/* Expanded: animated section list popup */}
             <div
                 style={{
-                    overflow: "hidden",
-                    maxHeight: isOpen ? "500px" : "0",
+                    position: "absolute",
+                    right: "0",
+                    top: "50%",
+                    pointerEvents: isOpen ? "auto" : "none",
+                    transform: isOpen
+                        ? "translateY(-50%) scale(1)"
+                        : "translateY(-50%) scale(0.85)",
                     opacity: isOpen ? 1 : 0,
-                    transition: "max-height 0.3s ease, opacity 0.2s ease",
-                    marginTop: "8px",
+                    transition: "transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.25s ease",
+                    transformOrigin: "right center",
                 }}
             >
                 <div
                     style={{
-                        padding: "16px 20px",
-                        background: isDark ? "rgba(30,30,30,0.95)" : "rgba(255,255,255,0.95)",
-                        border: `1px solid ${isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)"}`,
-                        borderRadius: "14px",
-                        backdropFilter: "blur(12px)",
-                        minWidth: "220px",
-                        maxWidth: "280px",
+                        padding: "20px 24px",
+                        background: isDark ? "rgba(22,22,24,0.96)" : "rgba(255,255,255,0.97)",
+                        border: `1px solid ${isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)"}`,
+                        borderRadius: "16px",
+                        backdropFilter: "blur(16px)",
+                        minWidth: "280px",
+                        maxWidth: "340px",
                         boxShadow: isDark
-                            ? "0 8px 32px rgba(0,0,0,0.4)"
-                            : "0 8px 32px rgba(0,0,0,0.12)",
+                            ? "0 12px 48px rgba(0,0,0,0.5), 0 2px 8px rgba(0,0,0,0.3)"
+                            : "0 12px 48px rgba(0,0,0,0.14), 0 2px 8px rgba(0,0,0,0.06)",
                     }}
                 >
-                    {tocItems.map((s) => (
+                    <p
+                        style={{
+                            fontFamily: FONTS.sans,
+                            fontSize: "11px",
+                            fontWeight: 600,
+                            textTransform: "uppercase",
+                            letterSpacing: "0.08em",
+                            color: COLORS.textTertiary,
+                            margin: "0 0 12px 4px",
+                        }}
+                    >
+                        Contents
+                    </p>
+                    {tocItems.map((s, idx) => (
                         <button
                             key={s.id}
                             onClick={() => s.id && handleNavigate(s.id)}
                             style={{
-                                display: "block",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "8px",
                                 width: "100%",
                                 textAlign: "left",
                                 background: "none",
                                 border: "none",
                                 cursor: "pointer",
-                                padding: "8px 4px",
+                                padding: "10px 8px",
                                 fontFamily: FONTS.sans,
-                                fontSize: "14px",
+                                fontSize: "15px",
                                 color: COLORS.textSecondary,
                                 lineHeight: 1.4,
-                                borderRadius: "6px",
-                                transition: "all 0.15s ease",
+                                borderRadius: "8px",
+                                transition: "all 0.2s ease",
+                                opacity: isOpen ? 1 : 0,
+                                transform: isOpen ? "translateX(0)" : "translateX(12px)",
+                                transitionDelay: isOpen ? `${idx * 50}ms` : "0ms",
                             }}
                             onMouseOver={(e) => {
-                                e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)"
+                                e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.04)"
                                 e.currentTarget.style.color = COLORS.accent
+                                e.currentTarget.style.transform = "translateX(4px)"
                             }}
                             onMouseOut={(e) => {
                                 e.currentTarget.style.background = "none"
                                 e.currentTarget.style.color = COLORS.textSecondary
+                                e.currentTarget.style.transform = "translateX(0)"
                             }}
                         >
                             {s.label && (
-                                <span style={{ fontWeight: 700, color: COLORS.accent, marginRight: "6px" }}>
+                                <span style={{
+                                    fontWeight: 700,
+                                    color: COLORS.accent,
+                                    fontSize: "13px",
+                                    minWidth: "20px",
+                                }}>
                                     {s.label}.
                                 </span>
                             )}
-                            <span>{s.title}</span>
+                            <span style={{ flex: 1 }}>{s.title}</span>
                         </button>
                     ))}
                 </div>
