@@ -70,6 +70,8 @@ class Session:
     system_prompt: str = ""
     # Owner user id (Firebase uid). Required for access control in authenticated mode.
     user_id: str = ""
+    # Human-readable title derived from the first user question.
+    title: str = ""
     
     def add_user_message(self, content: str) -> None:
         self.messages.append({"role": "user", "content": content})
@@ -392,11 +394,13 @@ class SessionStore:
         system_message: Optional[str] = None,
         user_profile: Optional[Dict[str, Any]] = None,
         owner_user_id: Optional[str] = None,
+        title: Optional[str] = None,
     ) -> Session:
         session = Session(
             user_profile=user_profile or {},
             system_prompt=system_message or "",
             user_id=(owner_user_id or "").strip(),
+            title=(title or "").strip(),
         )
         # Keep system prompt as the first message for compatibility with existing agent logic.
         if system_message:
@@ -505,6 +509,7 @@ class SessionStore:
                     ),
                     "user_profile": json.dumps(session.user_profile or {}),
                     "owner_user_id": (session.user_id or "").strip(),
+                    "title": (session.title or "").strip(),
                 }
 
                 self.table.put_item(Item=db_item)
@@ -623,6 +628,54 @@ class SessionStore:
                 return []
         else:
             return list(self._local_sessions.keys())
+
+    def list_by_user(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        """Return session metadata (id, created_at, updated_at, user_profile) for a user.
+
+        Uses a DynamoDB Scan with a filter expression on owner_user_id.
+        Results are sorted by updated_at descending and capped at *limit*.
+        """
+        if not user_id:
+            return []
+
+        if self.table:
+            from boto3.dynamodb.conditions import Attr
+            try:
+                items: List[Dict[str, Any]] = []
+                start_key = None
+                while True:
+                    kwargs: Dict[str, Any] = {
+                        "FilterExpression": Attr("owner_user_id").eq(user_id),
+                        "ProjectionExpression": "#sid, created_at, updated_at, user_profile, title",
+                        "ExpressionAttributeNames": {"#sid": "id"},
+                    }
+                    if start_key:
+                        kwargs["ExclusiveStartKey"] = start_key
+                    resp = self.table.scan(**kwargs)
+                    items.extend(resp.get("Items") or [])
+                    start_key = resp.get("LastEvaluatedKey")
+                    if not start_key:
+                        break
+
+                # Sort by updated_at descending, then cap.
+                items.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
+                return items[:limit]
+            except Exception:
+                return []
+        else:
+            result = [
+                {
+                    "id": s.id,
+                    "created_at": s.created_at,
+                    "updated_at": s.updated_at,
+                    "user_profile": s.user_profile,
+                    "title": s.title,
+                }
+                for s in self._local_sessions.values()
+                if s.user_id == user_id
+            ]
+            result.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
+            return result[:limit]
 
 
 # Global session store instance

@@ -331,6 +331,28 @@ export async function continueBackendSession({
   }
 }
 
+export interface BackendSessionSummary {
+  id: string
+  title?: string
+  created_at?: string
+  updated_at?: string
+  user_profile?: Record<string, unknown>
+}
+
+interface ListSessionsResponse {
+  success?: boolean
+  sessions?: BackendSessionSummary[]
+  error?: string
+}
+
+export async function fetchUserSessions(signal?: AbortSignal): Promise<BackendSessionSummary[]> {
+  const data = await fetchJson<ListSessionsResponse>("/sessions", { method: "GET", signal })
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to list sessions")
+  }
+  return data.sessions ?? []
+}
+
 export async function fetchBackendSession(sessionId: string, signal?: AbortSignal): Promise<BackendSession> {
   const data = await fetchJson<SessionResponse>(`/session?id=${encodeURIComponent(sessionId)}`, {
     method: "GET",

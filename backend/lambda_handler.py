@@ -480,11 +480,12 @@ def handle_chat(event):
 
     question_with_attachments = _merge_question_with_attachments(question, attachments)
     
-    # Create session with user profile
+    # Create session with user profile; store raw question as the human-readable title.
     session = session_store.create(
         system_message=final_system_prompt,
         user_profile=validated_profile or {},
         owner_user_id=auth_user.user_id,
+        title=question[:200] if question else "",
     )
     
     files = body.get("files")  # Optional: [{name, type, content: base64}]
@@ -647,12 +648,37 @@ def find_block_by_id(blocks, block_id):
     return None
 
 
+def handle_list_sessions(event):
+    """
+    List all sessions belonging to the authenticated user.
+
+    GET /sessions
+    GET /sessions?limit=50
+
+    Returns lightweight session metadata (id, created_at, updated_at, user_profile)
+    sorted by updated_at descending.
+    """
+    auth_user = _get_authenticated_user(event)
+    params = event.get("queryStringParameters") or {}
+    try:
+        limit = min(int(params.get("limit", 50)), 200)
+    except (TypeError, ValueError):
+        limit = 50
+
+    sessions = session_store.list_by_user(auth_user.user_id, limit=limit)
+
+    return create_response(200, {
+        "success": True,
+        "sessions": sessions,
+    })
+
+
 def handle_session(event):
     """
     Get session information.
-    
+
     GET /session?id=uuid
-    
+
     Returns the full session with all blocks and conversation history.
     Video URLs are regenerated to ensure they're always valid.
     """
@@ -1157,6 +1183,8 @@ def handler(event, context):
         return handle_continue(event)
     elif resource == "/jobs/{job_id}" and method == "GET":
         return handle_get_job(event)
+    elif path == "/sessions" and method == "GET":
+        return handle_list_sessions(event)
     elif path == "/session" and method == "GET":
         return handle_session(event)
     elif path == "/images":

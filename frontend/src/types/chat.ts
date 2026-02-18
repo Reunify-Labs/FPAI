@@ -58,6 +58,7 @@ export type ChatAction =
   | { type: "CLOSE_GUIDE" }
   | { type: "OPEN_SEARCH" }
   | { type: "CLOSE_SEARCH" }
+  | { type: "SET_CONVERSATIONS"; conversations: Conversation[] }
   | { type: "ADD_CONVERSATION"; conversation: Conversation }
   | { type: "UPSERT_CONVERSATION"; conversation: Conversation; makeActiveView?: SidebarView }
   | { type: "DELETE_CONVERSATION"; id: string }

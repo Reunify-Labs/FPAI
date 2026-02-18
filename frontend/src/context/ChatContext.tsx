@@ -5,6 +5,7 @@ import {
   useContext,
   useReducer,
   useCallback,
+  useEffect,
   useRef,
   type ReactNode,
   type Dispatch,
@@ -18,7 +19,8 @@ import type {
   InputFeatures,
 } from "@/types/chat"
 import { generateId } from "@/lib/constants"
-import { requestAssistantReply } from "@/lib/api"
+import { requestAssistantReply, fetchUserSessions } from "@/lib/api"
+import { useAuth } from "@/context/AuthContext"
 
 /* ═══════════════════════════════════════════════════════════
  *  Chat Reducer — pure function, easy to test, no side effects.
@@ -63,6 +65,9 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case "CLOSE_SEARCH":
       return { ...state, searchOpen: false }
+
+    case "SET_CONVERSATIONS":
+      return { ...state, conversations: action.conversations }
 
     case "ADD_CONVERSATION":
       return {
@@ -184,6 +189,37 @@ const ChatContext = createContext<ChatContextValue | null>(null)
 export function ChatProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(chatReducer, initialState)
   const sendingRef = useRef(false)
+  const { user } = useAuth()
+
+  /* Load sessions from the backend when the user logs in */
+  useEffect(() => {
+    if (!user) return
+    const controller = new AbortController()
+
+    void fetchUserSessions(controller.signal).then((sessions) => {
+      if (controller.signal.aborted) return
+
+      const loaded: Conversation[] = sessions.map((s) => ({
+        id: s.id,
+        kind: "block" as const,
+        backendSessionId: s.id,
+        title: s.title || s.id,
+        createdAt: s.created_at ?? new Date().toISOString(),
+        updatedAt: s.updated_at ?? new Date().toISOString(),
+        messages: [],
+      }))
+
+      /* Keep the demo session pinned at the end, add loaded sessions before it */
+      dispatch({
+        type: "SET_CONVERSATIONS",
+        conversations: [...loaded, ...MOCK_RECENTS],
+      })
+    }).catch(() => {
+      /* Silently ignore — user still sees the demo session */
+    })
+
+    return () => controller.abort()
+  }, [user])
 
   const setActiveView = useCallback(
     (view: SidebarView) => {

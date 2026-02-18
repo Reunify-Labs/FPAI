@@ -97,6 +97,12 @@ Resources:
             Path: /continue
             Method: POST
             RestApiId: !Ref FPAIApi
+        Sessions:
+          Type: Api
+          Properties:
+            Path: /sessions
+            Method: GET
+            RestApiId: !Ref FPAIApi
         Session:
           Type: Api
           Properties:
