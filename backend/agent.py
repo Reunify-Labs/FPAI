@@ -47,9 +47,10 @@ TOOLS = [
             "name": "generate_math_animation",
             "description": (
                 "Generate a short mathematical animation video using Manim. "
-                "Use ONLY for math/physics concepts where motion or step-by-step state changes are essential "
-                "(e.g., transforming equations, changing graphs over time, geometric constructions, kinematics, wave behavior). "
-                "Do NOT use when a static image is sufficient, and do NOT use for general/non-math topics. "
+                "Use for math/physics/CS concepts that benefit from visual demonstration — "
+                "transforms (Fourier, Laplace), wave behavior, graph evolution, geometric constructions, "
+                "kinematics, convergence, matrix operations, sorting algorithms, or any concept where "
+                "seeing the process adds insight. Do NOT use for non-math/non-science topics. "
                 "Keep animations short and focused, then still include at least one static image via search_wiki_images."
             ),
             "parameters": {
@@ -479,8 +480,8 @@ def run_agent(
         "If context is missing, ask concise clarification questions first and do not call create_main_block yet. "
         "For each normal response, include at least one relevant static image by calling search_wiki_images "
         "(unless the user explicitly asks for text-only/no visuals). "
-        "Use generate_math_animation only for math/physics explanations where motion or step-by-step state changes are essential; "
-        "do not use it when a static image is enough. "
+        "Use generate_math_animation for math/physics/CS concepts that benefit from visual demonstration; "
+        "do not use it for non-math/non-science topics. "
         "If you use generate_math_animation, also include at least one static image via search_wiki_images. "
         "After tool use, integrate the outputs clearly into your response."
     )

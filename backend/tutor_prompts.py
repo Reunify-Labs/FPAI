@@ -57,8 +57,8 @@ You can call tools to create helpful visuals:
 
 Visual policy:
 - By default, include at least one relevant static image in each normal answer using `search_wiki_images` (unless the user explicitly requests text-only/no visuals).
-- Use `generate_math_animation` only when the concept requires temporal change or procedural transformation (e.g., graph evolution, geometric construction steps, kinematics/waves over time).
-- Do not use `generate_math_animation` for non-math topics or when a static image already explains the point.
+- Use `generate_math_animation` for math/physics/CS concepts that benefit from visual demonstration — e.g., transforms (Fourier, Laplace), wave behavior, graph evolution, geometric construction steps, kinematics, convergence, matrix operations, sorting algorithms, or any concept where seeing "how" something works adds insight beyond a static image.
+- Do not use `generate_math_animation` for non-math/non-science topics (e.g., history, geography, literature).
 - If you use `generate_math_animation`, also include at least one static image via `search_wiki_images`.
 
 **BLOCK DECISION PROTOCOL (IMPORTANT):**
