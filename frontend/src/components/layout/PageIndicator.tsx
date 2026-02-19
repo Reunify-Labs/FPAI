@@ -1,6 +1,7 @@
 "use client"
 
 import { usePathname } from "next/navigation"
+import { useIsMobile } from "@/hooks/useIsMobile"
 
 const pageLabels: Record<string, string> = {
   "/": "HOME",
@@ -10,12 +11,13 @@ const pageLabels: Record<string, string> = {
 
 export function PageIndicator() {
   const pathname = usePathname()
+  const isMobile = useIsMobile(900)
   /* Normalize: strip trailing slash so /about/ matches /about */
   const normPath = (pathname || "/").replace(/\/+$/, "") || "/"
   const label = pageLabels[normPath]
 
-  /* Hidden on /app and any route without a label */
-  if (!label || normPath.startsWith("/app")) return null
+  /* Hidden on /app, /session, and any route without a label */
+  if (isMobile || !label || normPath.startsWith("/app") || normPath.startsWith("/session")) return null
 
   return (
     <div

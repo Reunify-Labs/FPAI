@@ -448,9 +448,21 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user, openLoginModal])
 
+  /* Full-screen overlay style — prevents landing page chrome from flashing through */
+  const gateShellStyle: React.CSSProperties = {
+    position: "fixed",
+    inset: 0,
+    zIndex: 50,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: COLORS.bg,
+    padding: "24px",
+  }
+
   if (loading) {
     return (
-      <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%" }}>
+      <div style={gateShellStyle}>
         <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary }}>
           Checking authentication...
         </p>
@@ -460,34 +472,36 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (!user) {
     return (
-      <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%" }}>
-        <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 10px" }}>
-          Sign in required
-        </h2>
-        <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textSecondary, lineHeight: 1.6 }}>
-          Please sign in to access your sessions and chats.
-        </p>
-        <button
-          onClick={() => openLoginModal("Sign in to access the app.")}
-          style={{
-            border: "none",
-            borderRadius: "8px",
-            background: "#C47500",
-            color: "#fff",
-            padding: "10px 14px",
-            fontFamily: FONTS.sans,
-            fontSize: "14px",
-            fontWeight: 600,
-            cursor: "pointer",
-          }}
-        >
-          Open Login
-        </button>
-        {!isConfigured ? (
-          <p style={{ margin: "12px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-            Firebase auth is not configured in this environment.
+      <div style={gateShellStyle}>
+        <div style={{ maxWidth: "720px", width: "100%" }}>
+          <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 10px" }}>
+            Sign in required
+          </h2>
+          <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textSecondary, lineHeight: 1.6 }}>
+            Please sign in to access your sessions and chats.
           </p>
-        ) : null}
+          <button
+            onClick={() => openLoginModal("Sign in to access the app.")}
+            style={{
+              border: "none",
+              borderRadius: "8px",
+              background: "#C47500",
+              color: "#fff",
+              padding: "10px 14px",
+              fontFamily: FONTS.sans,
+              fontSize: "14px",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Open Login
+          </button>
+          {!isConfigured ? (
+            <p style={{ margin: "12px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+              Firebase auth is not configured in this environment.
+            </p>
+          ) : null}
+        </div>
       </div>
     )
   }
