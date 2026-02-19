@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
+import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
 import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
-import { FONTS } from "@/lib/constants"
 import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import type { Session } from "@/types/block"
@@ -25,6 +25,16 @@ function SessionRouteContent() {
     zIndex: 60,
     display: "flex",
     background: COLORS.bg,
+  }
+  const gateShellStyle = {
+    position: "fixed" as const,
+    inset: 0,
+    zIndex: 70,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: COLORS.bg,
+    padding: "24px",
   }
 
   const sessionId = useMemo(() => searchParams.get("id")?.trim() || "", [searchParams])
@@ -119,201 +129,80 @@ function SessionRouteContent() {
 
   if (loading || (user && betaLoading)) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
-        <p
-          style={{
-            margin: 0,
-            fontFamily: FONTS.sans,
-            fontSize: "14px",
-            color: COLORS.textSecondary,
-          }}
-        >
-          {loading ? "Checking authentication..." : "Checking beta access..."}
-        </p>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title={loading ? "Checking authentication" : "Checking beta access"}
+        message="Preparing this session and validating account access."
+        tone="loading"
+        shellStyle={gateShellStyle}
+      />
     )
   }
 
   if (!user) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
-        <div style={{ maxWidth: "720px", width: "100%" }}>
-          <h1
-            style={{
-              margin: "0 0 10px",
-              fontFamily: FONTS.sans,
-              fontSize: "22px",
-              fontWeight: 600,
-              color: COLORS.textPrimary,
-            }}
-          >
-            Sign in required
-          </h1>
-          <p
-            style={{
-              margin: "0 0 14px",
-              fontFamily: FONTS.sans,
-              fontSize: "14px",
-              lineHeight: 1.6,
-              color: COLORS.textSecondary,
-            }}
-          >
-            Please sign in to access this session.
-          </p>
-          <button
-            onClick={() => openLoginModal("Sign in to access this session.")}
-            style={{
-              border: "none",
-              borderRadius: "8px",
-              background: "#C47500",
-              color: "#fff",
-              padding: "10px 14px",
-              fontFamily: FONTS.sans,
-              fontSize: "14px",
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            Open Login
-          </button>
-          {!isConfigured ? (
-            <p style={{ margin: "12px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-              Firebase auth is not configured in this environment.
-            </p>
-          ) : null}
-        </div>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Sign in required"
+        message="Please sign in to access this session."
+        detail={!isConfigured ? "Firebase auth is not configured in this environment." : null}
+        actionLabel="Open Login"
+        onAction={() => openLoginModal("Sign in to access this session.")}
+        tone="neutral"
+        shellStyle={gateShellStyle}
+      />
     )
   }
 
   if (!betaAccess) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
-        <div style={{ maxWidth: "720px", width: "100%" }}>
-          <h1
-            style={{
-              margin: "0 0 10px",
-              fontFamily: FONTS.sans,
-              fontSize: "22px",
-              fontWeight: 600,
-              color: COLORS.textPrimary,
-            }}
-          >
-            Invite required
-          </h1>
-          <p
-            style={{
-              margin: "0 0 14px",
-              fontFamily: FONTS.sans,
-              fontSize: "14px",
-              lineHeight: 1.6,
-              color: COLORS.textSecondary,
-            }}
-          >
-            This beta session view is invite-only. Sign in with an invited account or redeem an invite link.
-          </p>
-          {betaReason ? (
-            <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
-              Access status: {betaReason}
-            </p>
-          ) : null}
-          <button
-            onClick={() => openLoginModal("Sign in with your invited account to access this session.")}
-            style={{
-              border: "none",
-              borderRadius: "8px",
-              background: "#C47500",
-              color: "#fff",
-              padding: "10px 14px",
-              fontFamily: FONTS.sans,
-              fontSize: "14px",
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            Open Login
-          </button>
-        </div>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Invite required"
+        message="This beta session view is invite-only. Sign in with an invited account or redeem an invite link."
+        detail={betaReason ? `Access status: ${betaReason}` : null}
+        actionLabel="Open Login"
+        onAction={() => openLoginModal("Sign in with your invited account to access this session.")}
+        tone="warning"
+        shellStyle={gateShellStyle}
+      />
     )
   }
 
   if (missingSessionId) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
-        <div style={{ maxWidth: "720px", width: "100%" }}>
-          <h1
-            style={{
-              margin: "0 0 10px",
-              fontFamily: FONTS.sans,
-              fontSize: "22px",
-              fontWeight: 600,
-              color: COLORS.textPrimary,
-            }}
-          >
-            Invalid session link
-          </h1>
-          <p
-            style={{
-              margin: 0,
-              fontFamily: FONTS.sans,
-              fontSize: "14px",
-              lineHeight: 1.6,
-              color: COLORS.textSecondary,
-            }}
-          >
-            Missing session id in URL.
-          </p>
-        </div>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Invalid session link"
+        message="The session URL is missing an id."
+        tone="warning"
+        shellStyle={gateShellStyle}
+      />
     )
   }
 
   if (error) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
-        <div style={{ maxWidth: "720px", width: "100%" }}>
-          <h1
-            style={{
-              margin: "0 0 10px",
-              fontFamily: FONTS.sans,
-              fontSize: "22px",
-              fontWeight: 600,
-              color: COLORS.textPrimary,
-            }}
-          >
-            Failed to load session
-          </h1>
-          <p
-            style={{
-              margin: 0,
-              fontFamily: FONTS.sans,
-              fontSize: "14px",
-              lineHeight: 1.6,
-              color: COLORS.danger,
-            }}
-          >
-            {error}
-          </p>
-        </div>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Failed to load session"
+        message="We couldn't load this session right now."
+        detail={error}
+        tone="error"
+        shellStyle={gateShellStyle}
+      />
     )
   }
 
   if (!session) {
     return (
-      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
-        <p
-          style={{
-            margin: 0,
-            fontFamily: FONTS.sans,
-            fontSize: "14px",
-            color: COLORS.textSecondary,
-          }}
-        >
-          Loading session...
-        </p>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Loading session"
+        message="Fetching session data and syncing your latest state."
+        tone="loading"
+        shellStyle={gateShellStyle}
+      />
     )
   }
 
