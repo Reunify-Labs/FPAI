@@ -524,34 +524,10 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         highlightContext: highlightedText,
       })
       if (run.sessionId !== backendId) setBackendId(run.sessionId)
-
-      if (backendId) {
-        await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id, {
-          blockId: run.blockId,
-          patch: { highlightContext: highlightedText, sourceBlockId: activeBlock.id },
-        })
-      } else {
-        const newDepth = parent.depth + 1
-        const newBlock: Block = {
-          id: run.blockId ?? nextId("block"),
-          title: parent.title.length > 40 ? `${parent.title.slice(0, 37)}…` : parent.title,
-          depth: newDepth,
-          parentId: parent.id,
-          threadId: `thread-${nextId("t")}`,
-          status: "learning",
-          originQuestion,
-          highlightContext: highlightedText,
-          sourceBlockId: activeBlock.id,
-          ...(run.blockThinking ? { thinking: run.blockThinking } : {}),
-          model: run.blockModel || "Polaris Union",
-          isEditable: true,
-          summary: `Focused exploration of "${highlightedText}" from "${parent.title}".`,
-          content: run.blockContent?.trim() || buildSubBlockContent(originQuestion, parent.title, newDepth, inputLength),
-          media: [],
-          messages: [],
-        }
-        setSession((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: newBlock.id }))
-      }
+      await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id, {
+        blockId: run.blockId,
+        patch: { highlightContext: highlightedText, sourceBlockId: activeBlock.id },
+      })
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error"
       setBackendError(message)

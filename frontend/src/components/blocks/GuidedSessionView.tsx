@@ -9,9 +9,10 @@ import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { BlockContentRenderer } from "./BlockContentRenderer"
-import { continueBackendSession, startBackendSession } from "@/lib/api"
+import { continueBackendSession, fetchBackendSession, startBackendSession } from "@/lib/api"
 import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 import { attachedToMessageFormat } from "@/lib/attachFiles"
+import { toUiSession } from "@/lib/blockSession"
 import type { AttachedFile } from "@/types/file"
 import { BlockChatInputBar, ThinkingDropdown } from "./SessionView"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
@@ -348,23 +349,44 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
           }
 
           const blockTopic = (topicForBlock || userTopic || question).trim() || "Learning session"
-          const content = responseText || buildMainBlockContent(blockTopic, background, context, objective, constraints, null, lengthPreset)
-          const block: Block = {
-            id: run.blockId || gid("block"),
-            title: blockTopic.length > 78 ? `${blockTopic.slice(0, 75)}…` : blockTopic,
-            depth: 0,
-            parentId: null,
-            threadId: "thread-main",
-            status: "draft",
-            originQuestion: blockTopic,
-            ...(run.blockThinking ? { thinking: run.blockThinking } : {}),
-            model: run.blockModel || "Polaris Union",
-            isEditable: true,
-            summary: `First-principles breakdown of ${blockTopic}.`,
-            content,
-            media: [],
-            messages: [],
+          let canonicalBlock: Block | null = null
+          try {
+            const backend = await fetchBackendSession(run.sessionId)
+            const uiSession = toUiSession(backend, { questionFallback: blockTopic })
+            canonicalBlock =
+              (run.blockId ? uiSession.blocks.find((b) => b.id === run.blockId) : undefined) ||
+              uiSession.blocks.find((b) => b.depth === 0) ||
+              uiSession.blocks[0] ||
+              null
+          } catch {
+            // Best effort. Fallback to immediate run payload.
           }
+
+          const content = canonicalBlock?.content?.trim()
+            || responseText
+            || buildMainBlockContent(blockTopic, background, context, objective, constraints, null, lengthPreset)
+          const block: Block = canonicalBlock
+            ? {
+                ...canonicalBlock,
+                status: "draft",
+                isEditable: true,
+              }
+            : {
+                id: run.blockId || gid("block"),
+                title: blockTopic.length > 78 ? `${blockTopic.slice(0, 75)}…` : blockTopic,
+                depth: 0,
+                parentId: null,
+                threadId: "thread-main",
+                status: "draft",
+                originQuestion: blockTopic,
+                ...(run.blockThinking ? { thinking: run.blockThinking } : {}),
+                model: run.blockModel || "Polaris Union",
+                isEditable: true,
+                summary: `First-principles breakdown of ${blockTopic}.`,
+                content,
+                media: [],
+                messages: [],
+              }
           setBackendSessionId(run.sessionId)
           setTempBlock(block)
           setTimeline((p) => [...p, { id: block.id, type: "block", block }])
