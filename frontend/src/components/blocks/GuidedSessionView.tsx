@@ -30,6 +30,19 @@ type TimelineItem =
   | { id: string; type: "thinking"; label?: string }
   | { id: string; type: "response"; subtype: "clarification"; text: string }
 
+function looksLikeMainBlockContent(text: string): boolean {
+  const normalized = text.trim()
+  if (!normalized) return false
+  if (normalized.length < 600) return false
+
+  const hasMarkdownSection = /(^|\n)\s{0,3}##\s+section\s+[a-z0-9]/i.test(normalized)
+  const hasPlainSection = /(^|\n)\s{0,3}section\s+[a-z0-9]\s*:/i.test(normalized)
+  const hasConclusion = /(^|\n)\s{0,3}(##\s+)?conclusion\b/i.test(normalized)
+  const paragraphCount = normalized.split(/\n\s*\n/).filter((p) => p.trim().length > 0).length
+
+  return paragraphCount >= 4 && (hasMarkdownSection || hasPlainSection || hasConclusion)
+}
+
 /* ── ID helper ── */
 let _gidCounter = 0
 function gid(prefix: string): string {
@@ -248,6 +261,11 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSes
 
           const responseText = run.blockContent?.trim() || ""
           if (run.responseKind === "clarification") {
+            if (looksLikeMainBlockContent(responseText)) {
+              const blockTopic = (topicForBlock || userTopic || question).trim() || "Learning session"
+              navigateToSession(run.sessionId, blockTopic, timelineRef.current)
+              return
+            }
             setBackendSessionId(run.sessionId)
             addResponse(
               "clarification",
