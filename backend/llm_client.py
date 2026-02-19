@@ -422,7 +422,7 @@ def gemini_chat(
     messages,
     model="gemini-3-flash-preview",
     temperature=0.7,
-    max_tokens=18000,
+    max_tokens=16192,
     timeout=30,
     api_key=None,
 ):
@@ -479,7 +479,7 @@ def openai_chat(
     messages,
     model="gpt-5.2",
     temperature=0.7,
-    max_tokens=18000,
+    max_tokens=16192,
     timeout=30,
     api_key=None,
     base_url=None,
