@@ -9,6 +9,7 @@ import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { BlockContentRenderer } from "./BlockContentRenderer"
+import { TextbookRenderer } from "./TextbookRenderer"
 import { continueBackendSession, fetchBackendSession, startBackendSession } from "@/lib/api"
 import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 import { attachedToMessageFormat } from "@/lib/attachFiles"
@@ -755,7 +756,11 @@ function TimelineItemRenderer({ item, sessionId }: { item: TimelineItem; session
             )}
           </div>
           <div style={{ fontFamily: FONTS.sans, fontSize: "15px", lineHeight: 1.75 }}>
-            <BlockContentRenderer block={block} variant="view" />
+            {block.depth === 0 ? (
+              <TextbookRenderer block={block} />
+            ) : (
+              <BlockContentRenderer block={block} variant="view" />
+            )}
           </div>
         </div>
         {block.content && (
