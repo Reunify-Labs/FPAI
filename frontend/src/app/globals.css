@@ -33,3 +33,8 @@ a:visited {
     text-wrap: balance;
   }
 }
+
+/* Modal inputs — placeholder color (inline styles can't target ::placeholder) */
+[data-fpai-modal] input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}

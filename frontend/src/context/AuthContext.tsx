@@ -23,13 +23,28 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-const inputBase =
-  "w-full h-12 rounded-xl border bg-white/5 text-white text-[15px] px-4 box-border outline-none transition-all duration-200 font-[inherit] placeholder:text-white/40 " +
-  "border-white/20 hover:border-white/30 hover:bg-white/[0.07] focus:border-white/50 focus:bg-white/[0.08] focus:ring-2 focus:ring-white/20"
+const fontSans = "var(--font-source-sans), 'Source Sans 3', sans-serif"
+const fontMono = "var(--font-ar-one-sans), 'AR One Sans', sans-serif"
 
-function GoogleIcon({ className }: { className?: string }) {
+const inputStyle: React.CSSProperties = {
+  width: "100%",
+  height: "48px",
+  borderRadius: "12px",
+  border: "1px solid rgba(255,255,255,0.2)",
+  background: "rgba(255,255,255,0.05)",
+  color: "#FFFFFF",
+  fontSize: "15px",
+  padding: "0 16px",
+  boxSizing: "border-box",
+  outline: "none",
+  fontFamily: fontSans,
+  marginBottom: "12px",
+  transition: "border-color 0.2s, background 0.2s",
+}
+
+function GoogleIcon() {
   return (
-    <svg className={className} viewBox="0 0 24 24" width="20" height="20" aria-hidden>
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden style={{ flexShrink: 0 }}>
       <path
         fill="#4285F4"
         d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -118,28 +133,78 @@ function AuthModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[2200] flex items-center justify-center bg-black/70 backdrop-blur-md p-4">
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 2200,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "rgba(0,0,0,0.7)",
+        backdropFilter: "blur(10px)",
+        WebkitBackdropFilter: "blur(10px)",
+        padding: "16px",
+      }}
+    >
       <div
-        className="w-[min(420px,94vw)] rounded-2xl border border-white/[0.12] bg-black/80 backdrop-blur-xl p-6 sm:p-8 box-border"
+        data-fpai-modal
         style={{
+          width: "min(420px, 94vw)",
+          borderRadius: "16px",
+          border: "1px solid rgba(255,255,255,0.12)",
+          background: "rgba(0,0,0,0.8)",
+          backdropFilter: "blur(16px)",
+          WebkitBackdropFilter: "blur(16px)",
+          padding: "24px 32px",
+          boxSizing: "border-box",
           boxShadow:
             "0 0 0 1px rgba(255,255,255,0.06), 0 24px 64px -12px rgba(0,0,0,0.6), 0 0 32px -8px rgba(255,255,255,0.08)",
         }}
       >
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="m-0 font-[var(--font-source-sans)] text-xl font-semibold text-white">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
+          <h2
+            style={{
+              margin: 0,
+              fontFamily: fontSans,
+              fontSize: "20px",
+              fontWeight: 600,
+              color: "#FFFFFF",
+            }}
+          >
             Sign in required
           </h2>
           <button
             onClick={onClose}
-            className="w-9 h-9 rounded-full border border-white/20 bg-white/5 text-white/90 text-xl leading-none inline-flex items-center justify-center cursor-pointer transition-colors duration-200 hover:bg-white/10 hover:border-white/30"
+            style={{
+              width: "36px",
+              height: "36px",
+              borderRadius: "50%",
+              border: "1px solid rgba(255,255,255,0.2)",
+              background: "rgba(255,255,255,0.05)",
+              color: "rgba(255,255,255,0.9)",
+              fontSize: "20px",
+              lineHeight: 1,
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+              transition: "background 0.2s, border-color 0.2s",
+            }}
             aria-label="Close login dialog"
           >
             ×
           </button>
         </div>
 
-        <p className="m-0 mb-4 font-[var(--font-source-sans)] text-[14px] text-white/70">
+        <p
+          style={{
+            margin: "0 0 16px 0",
+            fontFamily: fontSans,
+            fontSize: "14px",
+            color: "rgba(255,255,255,0.7)",
+          }}
+        >
           {reason || "Please sign in to continue."}
         </p>
 
@@ -147,46 +212,75 @@ function AuthModal({
           type="button"
           onClick={() => void submitGoogle()}
           disabled={busy}
-          className="w-full h-12 rounded-xl border border-white/20 bg-white/5 text-white flex items-center justify-center gap-3 px-4 font-[var(--font-source-sans)] text-[15px] transition-all duration-200 hover:border-white/30 hover:bg-white/[0.08] disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:border-white/20 disabled:hover:bg-white/5"
+          style={{
+            width: "100%",
+            height: "48px",
+            borderRadius: "12px",
+            border: "1px solid rgba(255,255,255,0.2)",
+            background: "rgba(255,255,255,0.05)",
+            color: "#FFFFFF",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "12px",
+            padding: "0 16px",
+            fontFamily: fontSans,
+            fontSize: "15px",
+            cursor: busy ? "not-allowed" : "pointer",
+            opacity: busy ? 0.6 : 1,
+            transition: "border-color 0.2s, background 0.2s",
+          }}
         >
-          <GoogleIcon className="shrink-0" />
+          <GoogleIcon />
           Continue with Google
         </button>
 
-        <div className="flex items-center gap-3 my-4">
-          <div className="flex-1 h-px bg-white/15" />
-          <span className="text-[12px] text-white/45 font-[var(--font-source-sans)]">or</span>
-          <div className="flex-1 h-px bg-white/15" />
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", margin: "16px 0" }}>
+          <div style={{ flex: 1, height: "1px", background: "rgba(255,255,255,0.15)" }} />
+          <span style={{ fontSize: "12px", color: "rgba(255,255,255,0.45)", fontFamily: fontSans }}>or</span>
+          <div style={{ flex: 1, height: "1px", background: "rgba(255,255,255,0.15)" }} />
         </div>
 
-        <div className="space-y-3">
-          <input
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="Email"
-            type="email"
-            autoComplete="email"
-            className={inputBase}
-          />
-          <input
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password"
-            type="password"
-            autoComplete={mode === "signup" ? "new-password" : "current-password"}
-            className={inputBase}
-          />
-        </div>
+        <input
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="Email"
+          type="email"
+          autoComplete="email"
+          style={inputStyle}
+        />
+        <input
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Password"
+          type="password"
+          autoComplete={mode === "signup" ? "new-password" : "current-password"}
+          style={{ ...inputStyle, marginBottom: 0 }}
+        />
 
         {error ? (
-          <p className="mt-3 mb-0 text-[#ff8d8d] text-[13px] leading-snug">{error}</p>
+          <p style={{ margin: "12px 0 0 0", color: "#ff8d8d", fontSize: "13px", lineHeight: 1.4 }}>{error}</p>
         ) : null}
 
         <button
           type="button"
           onClick={() => void submitEmail()}
           disabled={busy}
-          className="mt-4 w-full h-12 rounded-full border border-[#BCBCBC] bg-white/90 text-black font-[var(--font-ar-one-sans)] text-[15px] font-semibold transition-all duration-200 hover:bg-white hover:shadow-[0_0_20px_rgba(255,255,255,0.2)] disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:bg-white/90 disabled:hover:shadow-none"
+          style={{
+            marginTop: "16px",
+            width: "100%",
+            height: "48px",
+            borderRadius: "999px",
+            border: "1px solid #BCBCBC",
+            background: "rgba(255,255,255,0.9)",
+            color: "#000000",
+            fontFamily: fontMono,
+            fontSize: "15px",
+            fontWeight: 600,
+            cursor: busy ? "not-allowed" : "pointer",
+            opacity: busy ? 0.6 : 1,
+            transition: "background 0.2s, box-shadow 0.2s",
+          }}
         >
           {mode === "signup" ? "Create account" : "Sign in with email"}
         </button>
@@ -194,7 +288,17 @@ function AuthModal({
         <button
           type="button"
           onClick={() => setMode((m) => (m === "signin" ? "signup" : "signin"))}
-          className="mt-3 w-full bg-transparent border-0 text-white/75 text-[13px] cursor-pointer font-[var(--font-source-sans)] hover:text-white/95 transition-colors"
+          style={{
+            marginTop: "12px",
+            width: "100%",
+            background: "transparent",
+            border: "none",
+            color: "rgba(255,255,255,0.75)",
+            fontSize: "13px",
+            cursor: "pointer",
+            fontFamily: fontSans,
+            transition: "color 0.2s",
+          }}
         >
           {mode === "signin" ? "Need an account? Create one" : "Already have an account? Sign in"}
         </button>
