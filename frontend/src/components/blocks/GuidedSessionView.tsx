@@ -740,32 +740,42 @@ function TimelineItemRenderer({ item, sessionId }: { item: TimelineItem; session
     const block = item.block
     return (
       <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "4px" }}>
-        <div style={{ padding: "16px", borderRadius: "12px", background: "rgba(255,255,255,0.03)", border: `1px solid ${COLORS.border}` }}>
-          <div style={{ marginBottom: "12px" }}>
-            {block.thinking && <ThinkingDropdown thinking={block.thinking} model={block.model} />}
+        {/* Thinking/reasoning collapsible */}
+        {block.thinking && <ThinkingDropdown thinking={block.thinking} model={block.model} />}
+
+        {/* Block header — matches SessionView layout */}
+        <div style={{ marginBottom: "16px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
             <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
-              Main Block (draft)
+              D{block.depth}
             </span>
-            <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "10px 0 8px", lineHeight: 1.35 }}>
-              {block.title}
-            </h2>
-            {block.summary && (
-              <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: 0, lineHeight: 1.55 }}>
-                {block.summary}
-              </p>
+            {block.model && (
+              <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginLeft: "auto" }}>
+                {block.model}
+              </span>
             )}
           </div>
-          <div style={{ fontFamily: FONTS.sans, fontSize: "15px", lineHeight: 1.75 }}>
-            {block.depth === 0 ? (
-              <TextbookRenderer block={block} />
-            ) : (
-              <BlockContentRenderer block={block} variant="view" />
-            )}
-          </div>
+          <h2 style={{ fontFamily: FONTS.sans, fontSize: "22px", fontWeight: 600, color: COLORS.textPrimary, margin: 0, lineHeight: 1.35 }}>
+            {block.title}
+          </h2>
+          {block.summary && (
+            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: "8px 0 0", lineHeight: 1.55 }}>
+              {block.summary}
+            </p>
+          )}
         </div>
-        {block.content && (
-          <MessageActionsBar textToCopy={block.content} showThumbs align="left" sessionId={sessionId} blockId={block.id} />
-        )}
+
+        {/* Block content — TextbookRenderer for depth 0, BlockContentRenderer otherwise */}
+        <div style={{ marginBottom: "16px" }}>
+          {block.depth === 0 ? (
+            <TextbookRenderer block={block} />
+          ) : (
+            <BlockContentRenderer block={block} variant="view" />
+          )}
+          {block.content && (
+            <MessageActionsBar textToCopy={block.content} showThumbs align="left" sessionId={sessionId} blockId={block.id} />
+          )}
+        </div>
       </div>
     )
   }
