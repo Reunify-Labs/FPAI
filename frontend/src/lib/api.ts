@@ -272,7 +272,11 @@ async function requestJobResult(
   }
 
   if (started.job_id) {
-    return pollJobResult(started.job_id, signal)
+    const result = await pollJobResult(started.job_id, signal)
+    if (!result.session_id && started.session_id) {
+      return { ...result, session_id: started.session_id }
+    }
+    return result
   }
 
   return started
