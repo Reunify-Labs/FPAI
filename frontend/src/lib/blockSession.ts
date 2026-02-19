@@ -58,20 +58,22 @@ function normalizeToolResults(raw: unknown): BackendToolResult[] {
 
 function extractMedia(node: BackendBlockNode): MediaItem[] {
   const media: MediaItem[] = []
+  const seen = new Set<string>()
   const toolResults = normalizeToolResults(node.metadata?.tool_results)
 
   for (const result of toolResults) {
     const images = Array.isArray(result.images)
       ? result.images
       : Array.isArray(result.result?.images)
-      ? (result.result.images as unknown[])
-      : []
+        ? (result.result.images as unknown[])
+        : []
 
     if (images.length > 0) {
       for (const image of images) {
         const imageObj = toRecord(image)
         const src = toText(imageObj.url).trim()
-        if (!src) continue
+        if (!src || seen.has(src)) continue
+        seen.add(src)
         media.push({
           id: `media-${node.id || "block"}-${media.length + 1}`,
           type: "image",
@@ -82,7 +84,8 @@ function extractMedia(node: BackendBlockNode): MediaItem[] {
     }
 
     const videoUrl = toText(result.video_url).trim() || toText(result.result?.video_url).trim()
-    if (videoUrl) {
+    if (videoUrl && !seen.has(videoUrl)) {
+      seen.add(videoUrl)
       media.push({
         id: `media-${node.id || "block"}-${media.length + 1}`,
         type: result.tool_name === "generate_math_animation" ? "animation" : "video",

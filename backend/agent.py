@@ -22,7 +22,8 @@ TOOLS = [
             "description": (
                 "Search Wikimedia Commons for images related to a topic. "
                 "Default visual tool: include at least 1 relevant image in each normal answer unless the user explicitly asks for text-only/no visuals. "
-                "Use for photos, diagrams, maps, charts, objects, places, people, or any concept where a static reference image helps."
+                "Use for photos, diagrams, maps, charts, objects, places, people, or any concept where a static reference image helps. "
+                "IMPORTANT: Always use English search terms. Do NOT search for the same concept twice in one response — each call should use a distinct query."
             ),
             "parameters": {
                 "type": "object",
@@ -328,14 +329,19 @@ def execute_tool(name, arguments, session=None):
         limit = arguments.get("limit", 3)
         try:
             images = search_wiki_images(query, limit=limit)
-            # Verify each image
+            # Verify each image — deduplicate by URL
             verified_images = []
+            seen_urls = set()
             for img in images:
-                ok, content_type = verify_image_url(img.get("url"))
+                url = img.get("url", "").strip()
+                if not url or url in seen_urls:
+                    continue
+                ok, content_type = verify_image_url(url)
                 if ok:
+                    seen_urls.add(url)
                     verified_images.append({
                         "title": img.get("title"),
-                        "url": img.get("url"),
+                        "url": url,
                         "mime": content_type or img.get("mime"),
                     })
             if not verified_images:

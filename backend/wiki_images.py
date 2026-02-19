@@ -46,6 +46,7 @@ def search_wiki_images(
         "srsearch": query_text,
         "srnamespace": 6,
         "srlimit": max(1, min(10, limit_value)),
+        "srlanguage": "en",
     }
     search_data = _http_get_json(wiki_api, search_params)
     results = search_data.get("query", {}).get("search", [])

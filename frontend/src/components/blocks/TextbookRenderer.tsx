@@ -522,7 +522,12 @@ function SectionBlock({
 
             {/* Media for this section */}
             {media.length > 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "16px", margin: "24px 0" }}>
+                <div style={{
+                    display: "grid",
+                    gridTemplateColumns: media.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
+                    gap: "16px",
+                    margin: "24px 0",
+                }}>
                     {media.map((item) => (
                         <MediaPlaceholder key={item.id} item={item} />
                     ))}
@@ -737,7 +742,12 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                 <div style={{ marginBottom: "32px" }}>
                     <Markdownish content={block.content || ""} variant="textbook" />
                     {allMedia.length > 0 && (
-                        <div style={{ display: "flex", flexDirection: "column", gap: "16px", margin: "24px 0" }}>
+                        <div style={{
+                            display: "grid",
+                            gridTemplateColumns: allMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
+                            gap: "16px",
+                            margin: "24px 0",
+                        }}>
                             {allMedia.map((item) => (
                                 <MediaPlaceholder key={item.id} item={item} />
                             ))}
