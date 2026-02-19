@@ -231,7 +231,7 @@ function getMusicState(): SharedMusicState | null {
       audio,
       muted: persisted.muted,
       hasStartedThisSession: persisted.hasStartedThisSession || persisted.currentTime > 0,
-      wasPlayingBeforeAppRoute: persisted.wasPlayingBeforeAppRoute,
+      wasPlayingBeforeAppRoute: persisted.wasPlayingBeforeAppRoute || persisted.wasPlaying,
     }
   }
   return window.__fpaiMusicState
@@ -249,13 +249,21 @@ export function Footer() {
     const state = getMusicState()
     if (!state) return
     const audio = state.audio
-    writePersistedMusicState({
+
+    const nextPersisted: Partial<PersistedMusicState> = {
       muted: state.muted,
       hasStartedThisSession: state.hasStartedThisSession,
       wasPlayingBeforeAppRoute: state.wasPlayingBeforeAppRoute,
-      currentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
       wasPlaying: !audio.paused && !audio.ended,
-    })
+    }
+
+    const currentTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
+    // Avoid clobbering an already-restored timestamp with 0 during early mount.
+    if (currentTime > 0 || !state.hasStartedThisSession) {
+      nextPersisted.currentTime = currentTime
+    }
+
+    writePersistedMusicState(nextPersisted)
   }
 
   /* ——— Music: play once per session, persist across home/about/team, pause on app ——— */
@@ -266,25 +274,40 @@ export function Footer() {
     audio.muted = state.muted
     setMuted(state.muted)
 
+    let listenersAttached = false
+
+    const removeListeners = () => {
+      if (!listenersAttached) return
+      listenersAttached = false
+      document.removeEventListener("click", startOnInteraction)
+      document.removeEventListener("keydown", startOnInteraction)
+      document.removeEventListener("touchstart", startOnInteraction)
+    }
+
+    const addListeners = () => {
+      if (listenersAttached) return
+      listenersAttached = true
+      document.addEventListener("click", startOnInteraction, { once: true })
+      document.addEventListener("keydown", startOnInteraction, { once: true })
+      document.addEventListener("touchstart", startOnInteraction, { once: true })
+    }
+
     const tryPlay = () => {
       const latest = getMusicState()
       if (!latest || latest.muted) return
       if (!latest.audio.paused || latest.audio.ended) return
       latest.audio.play().then(() => {
         latest.hasStartedThisSession = true
+        latest.wasPlayingBeforeAppRoute = false
         persistFromState()
-      }).catch(() => {})
-    }
-
-    const removeListeners = () => {
-      document.removeEventListener("click", startOnInteraction)
-      document.removeEventListener("keydown", startOnInteraction)
-      document.removeEventListener("touchstart", startOnInteraction)
+        removeListeners()
+      }).catch(() => {
+        addListeners()
+      })
     }
 
     const startOnInteraction = () => {
       tryPlay()
-      removeListeners()
     }
 
     if (isAppRoute) {
@@ -298,18 +321,9 @@ export function Footer() {
 
     /* Non-app route (home, about, team): start once or resume after app, never restart */
     if (!state.hasStartedThisSession && !state.muted) {
-      audio.play().then(() => {
-        state.hasStartedThisSession = true
-        persistFromState()
-      }).catch(() => {
-        document.addEventListener("click", startOnInteraction, { once: true })
-        document.addEventListener("keydown", startOnInteraction, { once: true })
-        document.addEventListener("touchstart", startOnInteraction, { once: true })
-      })
+      tryPlay()
     } else if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
       tryPlay()
-      state.wasPlayingBeforeAppRoute = false
-      persistFromState()
     }
     /* If already playing (e.g. switched home <-> about <-> team): do nothing */
 
