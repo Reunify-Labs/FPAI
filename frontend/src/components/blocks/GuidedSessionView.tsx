@@ -126,7 +126,12 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSes
   const [stashedFiles, setStashedFiles] = useState<{ name: string; type: string; content: string }[]>([])
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  const timelineRef = useRef<TimelineItem[]>([])
   const autoSubmittedRef = useRef(false)
+
+  useEffect(() => {
+    timelineRef.current = timeline
+  }, [timeline])
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })
@@ -179,9 +184,9 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSes
       updatedAt: now,
       messages: [],
     }
-    dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, makeActiveView: `block-${sessionId}` })
     /* Store preBlockConversation in sessionStorage for BackendBlockSessionView to pick up */
     sessionStorage.setItem(`fp-preblock-${sessionId}`, JSON.stringify(preBlockConversation))
+    dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, makeActiveView: `block-${sessionId}` })
   }, [dispatch])
 
   const generateMainBlock = useCallback(
@@ -254,10 +259,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSes
 
           /* Block generated — navigate directly to SessionView */
           const blockTopic = (topicForBlock || userTopic || question).trim() || "Learning session"
-          setTimeline((prev) => {
-            navigateToSession(run.sessionId, blockTopic, prev)
-            return prev
-          })
+          navigateToSession(run.sessionId, blockTopic, timelineRef.current)
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Request failed"
           setApiError(msg)
