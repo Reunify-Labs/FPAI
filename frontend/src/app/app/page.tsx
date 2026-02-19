@@ -7,6 +7,7 @@ import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import ChatInput from "@/components/app/ChatInput"
 import MessageList from "@/components/app/MessageList"
+import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
 import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { CLAWDBOT_SESSION } from "@/data/clawdbot-session"
@@ -462,83 +463,43 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (loading || (user && betaLoading)) {
     return (
-      <div style={gateShellStyle}>
-        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary }}>
-          {loading ? "Checking authentication..." : "Checking beta access..."}
-        </p>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title={loading ? "Checking authentication" : "Checking beta access"}
+        message="Preparing your workspace and validating account access."
+        tone="loading"
+        shellStyle={gateShellStyle}
+      />
     )
   }
 
   if (!user) {
     return (
-      <div style={gateShellStyle}>
-        <div style={{ maxWidth: "720px", width: "100%" }}>
-          <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 10px" }}>
-            Sign in required
-          </h2>
-          <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textSecondary, lineHeight: 1.6 }}>
-            Please sign in to access your sessions and chats.
-          </p>
-          <button
-            onClick={() => openLoginModal("Sign in to access the app.")}
-            style={{
-              border: "none",
-              borderRadius: "8px",
-              background: "#C47500",
-              color: "#fff",
-              padding: "10px 14px",
-              fontFamily: FONTS.sans,
-              fontSize: "14px",
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            Open Login
-          </button>
-          {!isConfigured ? (
-            <p style={{ margin: "12px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-              Firebase auth is not configured in this environment.
-            </p>
-          ) : null}
-        </div>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Sign in required"
+        message="Please sign in to access your sessions and chats."
+        detail={!isConfigured ? "Firebase auth is not configured in this environment." : null}
+        actionLabel="Open Login"
+        onAction={() => openLoginModal("Sign in to access the app.")}
+        tone="neutral"
+        shellStyle={gateShellStyle}
+      />
     )
   }
 
   if (!betaAccess) {
     return (
-      <div style={gateShellStyle}>
-        <div style={{ maxWidth: "720px", width: "100%" }}>
-          <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 10px" }}>
-            Invite required
-          </h2>
-          <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textSecondary, lineHeight: 1.6 }}>
-            This beta is invite-only. Sign in with an account that already has access, or use an invite link and create an account.
-          </p>
-          {betaReason ? (
-            <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
-              Access status: {betaReason}
-            </p>
-          ) : null}
-          <button
-            onClick={() => openLoginModal("Sign in with your invited account to access the beta.")}
-            style={{
-              border: "none",
-              borderRadius: "8px",
-              background: "#C47500",
-              color: "#fff",
-              padding: "10px 14px",
-              fontFamily: FONTS.sans,
-              fontSize: "14px",
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            Open Login
-          </button>
-        </div>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Invite required"
+        message="This beta is invite-only. Sign in with an account that already has access, or use an invite link and create one."
+        detail={betaReason ? `Access status: ${betaReason}` : null}
+        actionLabel="Open Login"
+        onAction={() => openLoginModal("Sign in with your invited account to access the beta.")}
+        tone="warning"
+        shellStyle={gateShellStyle}
+      />
     )
   }
 
@@ -635,24 +596,26 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
 
   if (error) {
     return (
-      <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%" }}>
-        <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 8px" }}>
-          Failed to load session
-        </h2>
-        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.danger, lineHeight: 1.6 }}>
-          {error}
-        </p>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Failed to load session"
+        message="We couldn't load this session right now."
+        detail={error}
+        tone="error"
+        insetMode="inline"
+      />
     )
   }
 
   if (!session) {
     return (
-      <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%" }}>
-        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary }}>
-          Loading session...
-        </p>
-      </div>
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Loading session"
+        message="Fetching session data and syncing your latest state."
+        tone="loading"
+        insetMode="inline"
+      />
     )
   }
 

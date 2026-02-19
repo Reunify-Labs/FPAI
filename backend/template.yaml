@@ -69,6 +69,7 @@ Resources:
           USERS_TABLE: !Ref UsersTable
           INVITES_TABLE: !Ref InvitesTable
           FEEDBACK_TABLE: !Ref FeedbackTable
+          WAITLIST_TABLE: !Ref WaitlistTable
           VIDEO_BUCKET: !Ref VideoBucket
       Policies:
         - DynamoDBCrudPolicy:
@@ -83,6 +84,8 @@ Resources:
             TableName: !Ref InvitesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref FeedbackTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref WaitlistTable
         - S3CrudPolicy:
             BucketName: !Ref VideoBucket
         - Statement:
@@ -185,6 +188,12 @@ Resources:
           Type: Api
           Properties:
             Path: /invites/redeem
+            Method: POST
+            RestApiId: !Ref FPAIApi
+        Waitlist:
+          Type: Api
+          Properties:
+            Path: /waitlist
             Method: POST
             RestApiId: !Ref FPAIApi
         CorsOptions:
@@ -330,6 +339,32 @@ Resources:
         - IndexName: session_id-created_at-index
           KeySchema:
             - AttributeName: session_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # DynamoDB Table for marketing waitlist signups
+  WaitlistTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-waitlist-${Environment}
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: email_lower
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      GlobalSecondaryIndexes:
+        - IndexName: email_lower-created_at-index
+          KeySchema:
+            - AttributeName: email_lower
               KeyType: HASH
             - AttributeName: created_at
               KeyType: RANGE

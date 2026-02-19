@@ -21,6 +21,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import traceback
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
@@ -47,6 +48,7 @@ _lambda_client = None
 _jobs_table = None
 _firebase_app = None
 _invites_table = None
+_waitlist_table = None
 
 _TEXT_ATTACHMENT_EXTENSIONS = {
     "txt",
@@ -171,6 +173,19 @@ def get_feedback_table():
             except Exception as e:
                 print(f"Warning: Failed to initialize feedback table: {e}")
     return _feedback_table
+
+
+def get_waitlist_table():
+    global _waitlist_table
+    if _waitlist_table is None:
+        table_name = os.getenv("WAITLIST_TABLE")
+        if table_name:
+            try:
+                _dynamodb = boto3.resource("dynamodb")
+                _waitlist_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize waitlist table: {e}")
+    return _waitlist_table
 
 
 def get_invites_table():
@@ -452,7 +467,7 @@ def auto_grandfather_if_existing_user(user_id: str, email: str = "") -> bool:
 def _beta_gate_bypassed(path: str, method: str) -> bool:
     if method == "OPTIONS":
         return True
-    return path in {"/", "/health", "/access", "/invites/redeem"}
+    return path in {"/", "/health", "/access", "/invites/redeem", "/waitlist"}
 
 
 def _enforce_beta_access(event: Dict[str, Any]):
@@ -660,6 +675,131 @@ def create_response(status_code, body, cors=True):
         "headers": headers,
         "body": json.dumps(body) if isinstance(body, (dict, list)) else body,
     }
+
+
+def _validate_email(value: str) -> bool:
+    return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", value))
+
+
+def _normalize_text(value: Any, max_len: int) -> str:
+    if value is None:
+        return ""
+    normalized = " ".join(str(value).strip().split())
+    if not normalized:
+        return ""
+    return normalized[:max_len]
+
+
+def _get_client_ip(event: Dict[str, Any]) -> str:
+    request_context = event.get("requestContext") or {}
+    identity = request_context.get("identity") or {}
+    ip = str(identity.get("sourceIp") or "").strip()
+    if ip:
+        return ip[:128]
+
+    http_ctx = request_context.get("http") or {}
+    ip = str(http_ctx.get("sourceIp") or "").strip()
+    if ip:
+        return ip[:128]
+
+    forwarded = _get_header(event, "X-Forwarded-For")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first[:128]
+    return ""
+
+
+def handle_waitlist_signup(event):
+    """
+    Public waitlist signup endpoint.
+
+    POST /waitlist
+    Body: {
+      "name": "...",
+      "email": "...",
+      "field": "...",
+      "is_student": true|false,
+      "source": "optional",
+      "page_path": "optional"
+    }
+    """
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except json.JSONDecodeError:
+        return create_response(400, {"success": False, "code": "WAITLIST_INVALID_BODY", "error": "Invalid JSON body"})
+
+    if not isinstance(body, dict):
+        return create_response(400, {"success": False, "code": "WAITLIST_INVALID_BODY", "error": "Invalid JSON body"})
+
+    name = _normalize_text(body.get("name"), 120)
+    email = _normalize_text(body.get("email"), 255).lower()
+    field_value = _normalize_text(body.get("field"), 160)
+    source = _normalize_text(body.get("source"), 120)
+    page_path = _normalize_text(body.get("page_path"), 180)
+    is_student = bool(body.get("is_student"))
+
+    if not name:
+        return create_response(400, {"success": False, "code": "WAITLIST_NAME_REQUIRED", "error": "Name is required"})
+    if not email:
+        return create_response(400, {"success": False, "code": "WAITLIST_EMAIL_REQUIRED", "error": "Email is required"})
+    if not _validate_email(email):
+        return create_response(400, {"success": False, "code": "WAITLIST_EMAIL_INVALID", "error": "Email is invalid"})
+    if not field_value:
+        return create_response(400, {"success": False, "code": "WAITLIST_FIELD_REQUIRED", "error": "Field is required"})
+
+    table = get_waitlist_table()
+    if not table:
+        return create_response(500, {"success": False, "code": "WAITLIST_STORAGE_UNAVAILABLE", "error": "Waitlist storage is not configured"})
+
+    now_epoch = int(time.time())
+    now_iso = datetime.utcnow().isoformat()
+    entry_id = str(uuid.uuid4())
+    request_context = event.get("requestContext") or {}
+    request_id = str(request_context.get("requestId") or request_context.get("request-id") or "").strip()
+    user_agent = _normalize_text(_get_header(event, "User-Agent"), 320)
+    referer = _normalize_text(_get_header(event, "Referer"), 300)
+    origin = _normalize_text(_get_header(event, "Origin"), 200)
+    country = _normalize_text(_get_header(event, "CloudFront-Viewer-Country"), 8)
+    ip_address = _get_client_ip(event)
+
+    item = {
+        "id": entry_id,
+        "email": email,
+        "email_lower": email,
+        "name": name,
+        "field": field_value,
+        "is_student": is_student,
+        "status": "NEW",
+        "created_at": now_iso,
+        "created_at_epoch": now_epoch,
+        "ip_address": ip_address,
+        "user_agent": user_agent,
+        "referer": referer,
+        "origin": origin,
+        "request_id": request_id,
+    }
+    if source:
+        item["source"] = source
+    if page_path:
+        item["page_path"] = page_path
+    if country:
+        item["country"] = country
+
+    try:
+        table.put_item(Item=item)
+    except Exception as e:
+        logger.exception("Failed to save waitlist entry")
+        return create_response(500, {"success": False, "code": "WAITLIST_SAVE_FAILED", "error": str(e)})
+
+    return create_response(
+        200,
+        {
+            "success": True,
+            "entry_id": entry_id,
+            "created_at": now_iso,
+        },
+    )
 
 
 def handle_chat(event):
@@ -1867,6 +2007,13 @@ def handler(event, context):
     if event.get("httpMethod") == "OPTIONS":
         return create_response(200, "")
 
+    path = event.get("path", "/")
+    method = event.get("httpMethod", "GET")
+
+    # Public route used by marketing/landing pages.
+    if path == "/waitlist" and method == "POST":
+        return handle_waitlist_signup(event)
+
     auth_user, auth_error = authenticate_request(event)
     if auth_error:
         return auth_error
@@ -1875,9 +2022,7 @@ def handler(event, context):
     beta_error = _enforce_beta_access(event)
     if beta_error:
         return beta_error
-    
-    path = event.get("path", "/")
-    method = event.get("httpMethod", "GET")
+
     # Handle path parameters for /jobs/{job_id}
     resource = event.get("resource", path)  # API Gateway uses resource pattern like /jobs/{job_id}
     

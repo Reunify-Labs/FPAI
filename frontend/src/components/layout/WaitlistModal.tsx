@@ -1,6 +1,7 @@
 "use client"
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react"
+import { submitWaitlistSignup } from "@/lib/api"
 
 const WAITLIST_EVENT = "open-waitlist-modal"
 
@@ -9,6 +10,7 @@ type WaitlistPayload = {
 }
 
 type WaitlistEntry = {
+  entryId?: string
   name: string
   email: string
   field: string
@@ -61,6 +63,8 @@ export function WaitlistModal() {
   const [isStudent, setIsStudent] = useState(false)
   const [source, setSource] = useState<string | undefined>(undefined)
   const [copied, setCopied] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   const shareUrl = "https://fpai.reunifylabs.com/"
 
@@ -96,6 +100,8 @@ export function WaitlistModal() {
       setEmail("")
       setField("")
       setIsStudent(false)
+      setIsSubmitting(false)
+      setSubmitError(null)
       setIsOpen(true)
     }
 
@@ -126,27 +132,52 @@ export function WaitlistModal() {
     )
   }, [name, email, field])
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!canSubmit) return
+    if (!canSubmit || isSubmitting) return
 
-    const entry: WaitlistEntry = {
-      name: name.trim(),
-      email: email.trim(),
-      field: field.trim(),
-      isStudent,
-      source,
-      createdAt: new Date().toISOString(),
+    setIsSubmitting(true)
+    setSubmitError(null)
+
+    const pagePath = typeof window !== "undefined" ? window.location.pathname : undefined
+
+    try {
+      const result = await submitWaitlistSignup({
+        name,
+        email,
+        field,
+        isStudent,
+        source,
+        pagePath,
+      })
+
+      const entry: WaitlistEntry = {
+        entryId: result.entryId || undefined,
+        name: name.trim(),
+        email: email.trim(),
+        field: field.trim(),
+        isStudent,
+        source,
+        createdAt: result.createdAt || new Date().toISOString(),
+      }
+
+      if (typeof window !== "undefined") {
+        try {
+          const stored = window.localStorage.getItem("fpai_waitlist_entries")
+          const parsed = stored ? (JSON.parse(stored) as WaitlistEntry[]) : []
+          parsed.push(entry)
+          window.localStorage.setItem("fpai_waitlist_entries", JSON.stringify(parsed))
+        } catch {
+          // Ignore local cache failures; backend is source of truth.
+        }
+      }
+
+      setIsSubmitted(true)
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "Failed to join waitlist. Please try again.")
+    } finally {
+      setIsSubmitting(false)
     }
-
-    if (typeof window !== "undefined") {
-      const stored = window.localStorage.getItem("fpai_waitlist_entries")
-      const parsed = stored ? (JSON.parse(stored) as WaitlistEntry[]) : []
-      parsed.push(entry)
-      window.localStorage.setItem("fpai_waitlist_entries", JSON.stringify(parsed))
-    }
-
-    setIsSubmitted(true)
   }
 
   if (!isOpen) return null
@@ -394,25 +425,31 @@ export function WaitlistModal() {
               </span>
             </label>
 
+            {submitError ? (
+              <p style={{ margin: "10px 0 0", fontFamily: fontSans, fontSize: "13px", color: "#ff9f9f", lineHeight: 1.5 }}>
+                {submitError}
+              </p>
+            ) : null}
+
             <button
               type="submit"
-              disabled={!canSubmit}
+              disabled={!canSubmit || isSubmitting}
               style={{
                 marginTop: "24px",
                 width: "100%",
                 height: "48px",
                 borderRadius: "999px",
                 border: "1px solid #BCBCBC",
-                background: canSubmit ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.2)",
-                color: canSubmit ? "#000000" : "rgba(0,0,0,0.5)",
+                background: canSubmit && !isSubmitting ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.2)",
+                color: canSubmit && !isSubmitting ? "#000000" : "rgba(0,0,0,0.5)",
                 fontFamily: fontMono,
                 fontSize: "14px",
                 fontWeight: 600,
-                cursor: canSubmit ? "pointer" : "not-allowed",
+                cursor: canSubmit && !isSubmitting ? "pointer" : "not-allowed",
                 transition: "background 0.2s, box-shadow 0.2s",
               }}
             >
-              Join Waitlist
+              {isSubmitting ? "Joining..." : "Join Waitlist"}
             </button>
           </form>
         )}

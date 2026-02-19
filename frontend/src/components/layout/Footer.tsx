@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useRef, useEffect } from "react"
+import { useState, useEffect } from "react"
 import { usePathname } from "next/navigation"
 import Link from "next/link"
 import { useIsMobile } from "@/hooks/useIsMobile"
@@ -124,22 +124,114 @@ type SharedMusicState = {
   wasPlayingBeforeAppRoute: boolean
 }
 
+type PersistedMusicState = {
+  muted: boolean
+  hasStartedThisSession: boolean
+  wasPlayingBeforeAppRoute: boolean
+  currentTime: number
+  wasPlaying: boolean
+}
+
+const MUSIC_STATE_STORAGE_KEY = "fpai:music-state:v2"
+
 declare global {
   interface Window {
     __fpaiMusicState?: SharedMusicState
   }
 }
 
-function getMusicState(): SharedMusicState | null {
-  if (typeof window === "undefined") return null
-  if (!window.__fpaiMusicState) {
-    const audio = new Audio("/assets/MUSIC.mp3")
-    audio.loop = false
-    window.__fpaiMusicState = {
-      audio,
+function readPersistedMusicState(): PersistedMusicState {
+  if (typeof window === "undefined") {
+    return {
       muted: false,
       hasStartedThisSession: false,
       wasPlayingBeforeAppRoute: false,
+      currentTime: 0,
+      wasPlaying: false,
+    }
+  }
+
+  try {
+    const raw = window.sessionStorage.getItem(MUSIC_STATE_STORAGE_KEY)
+    if (!raw) {
+      return {
+        muted: false,
+        hasStartedThisSession: false,
+        wasPlayingBeforeAppRoute: false,
+        currentTime: 0,
+        wasPlaying: false,
+      }
+    }
+
+    const parsed = JSON.parse(raw) as Partial<PersistedMusicState>
+    return {
+      muted: Boolean(parsed.muted),
+      hasStartedThisSession: Boolean(parsed.hasStartedThisSession),
+      wasPlayingBeforeAppRoute: Boolean(parsed.wasPlayingBeforeAppRoute),
+      currentTime: Number.isFinite(parsed.currentTime) && (parsed.currentTime || 0) > 0 ? Number(parsed.currentTime) : 0,
+      wasPlaying: Boolean(parsed.wasPlaying),
+    }
+  } catch {
+    return {
+      muted: false,
+      hasStartedThisSession: false,
+      wasPlayingBeforeAppRoute: false,
+      currentTime: 0,
+      wasPlaying: false,
+    }
+  }
+}
+
+function writePersistedMusicState(next: Partial<PersistedMusicState>): void {
+  if (typeof window === "undefined") return
+
+  try {
+    const current = readPersistedMusicState()
+    const merged: PersistedMusicState = {
+      muted: typeof next.muted === "boolean" ? next.muted : current.muted,
+      hasStartedThisSession:
+        typeof next.hasStartedThisSession === "boolean" ? next.hasStartedThisSession : current.hasStartedThisSession,
+      wasPlayingBeforeAppRoute:
+        typeof next.wasPlayingBeforeAppRoute === "boolean" ? next.wasPlayingBeforeAppRoute : current.wasPlayingBeforeAppRoute,
+      currentTime:
+        Number.isFinite(next.currentTime) && (next.currentTime || 0) >= 0
+          ? Number(next.currentTime)
+          : current.currentTime,
+      wasPlaying: typeof next.wasPlaying === "boolean" ? next.wasPlaying : current.wasPlaying,
+    }
+    window.sessionStorage.setItem(MUSIC_STATE_STORAGE_KEY, JSON.stringify(merged))
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function getMusicState(): SharedMusicState | null {
+  if (typeof window === "undefined") return null
+  if (!window.__fpaiMusicState) {
+    const persisted = readPersistedMusicState()
+    const audio = new Audio("/assets/MUSIC.mp3")
+    audio.loop = false
+    audio.muted = persisted.muted
+
+    const restoreTime = () => {
+      if (!Number.isFinite(persisted.currentTime) || persisted.currentTime <= 0) return
+      try {
+        audio.currentTime = persisted.currentTime
+      } catch {
+        // Ignore currentTime restoration failures.
+      }
+    }
+    if (audio.readyState >= 1) {
+      restoreTime()
+    } else {
+      audio.addEventListener("loadedmetadata", restoreTime, { once: true })
+    }
+
+    window.__fpaiMusicState = {
+      audio,
+      muted: persisted.muted,
+      hasStartedThisSession: persisted.hasStartedThisSession || persisted.currentTime > 0,
+      wasPlayingBeforeAppRoute: persisted.wasPlayingBeforeAppRoute,
     }
   }
   return window.__fpaiMusicState
@@ -152,14 +244,25 @@ export function Footer() {
 
   const [muted, setMuted] = useState(false)
   const [contactHovered, setContactHovered] = useState(false)
-  const audioRef = useRef<HTMLAudioElement | null>(null)
+
+  const persistFromState = () => {
+    const state = getMusicState()
+    if (!state) return
+    const audio = state.audio
+    writePersistedMusicState({
+      muted: state.muted,
+      hasStartedThisSession: state.hasStartedThisSession,
+      wasPlayingBeforeAppRoute: state.wasPlayingBeforeAppRoute,
+      currentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+      wasPlaying: !audio.paused && !audio.ended,
+    })
+  }
 
   /* ——— Music: play once per session, persist across home/about/team, pause on app ——— */
   useEffect(() => {
     const state = getMusicState()
     if (!state) return
     const audio = state.audio
-    audioRef.current = audio
     audio.muted = state.muted
     setMuted(state.muted)
 
@@ -169,6 +272,7 @@ export function Footer() {
       if (!latest.audio.paused || latest.audio.ended) return
       latest.audio.play().then(() => {
         latest.hasStartedThisSession = true
+        persistFromState()
       }).catch(() => {})
     }
 
@@ -187,6 +291,7 @@ export function Footer() {
       if (!audio.paused) {
         state.wasPlayingBeforeAppRoute = true
         audio.pause()
+        persistFromState()
       }
       return
     }
@@ -195,6 +300,7 @@ export function Footer() {
     if (!state.hasStartedThisSession && !state.muted) {
       audio.play().then(() => {
         state.hasStartedThisSession = true
+        persistFromState()
       }).catch(() => {
         document.addEventListener("click", startOnInteraction, { once: true })
         document.addEventListener("keydown", startOnInteraction, { once: true })
@@ -203,18 +309,59 @@ export function Footer() {
     } else if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
       tryPlay()
       state.wasPlayingBeforeAppRoute = false
+      persistFromState()
     }
     /* If already playing (e.g. switched home <-> about <-> team): do nothing */
 
-    return () => removeListeners()
-  }, [isAppRoute, pathname])
+    const persistOnTimeUpdate = () => persistFromState()
+    const persistOnVisibilityChange = () => {
+      if (document.visibilityState === "hidden") persistFromState()
+    }
+    const persistOnBeforeUnload = () => persistFromState()
+
+    audio.addEventListener("timeupdate", persistOnTimeUpdate)
+    audio.addEventListener("play", persistOnTimeUpdate)
+    audio.addEventListener("pause", persistOnTimeUpdate)
+    window.addEventListener("beforeunload", persistOnBeforeUnload)
+    document.addEventListener("visibilitychange", persistOnVisibilityChange)
+
+    return () => {
+      removeListeners()
+      audio.removeEventListener("timeupdate", persistOnTimeUpdate)
+      audio.removeEventListener("play", persistOnTimeUpdate)
+      audio.removeEventListener("pause", persistOnTimeUpdate)
+      window.removeEventListener("beforeunload", persistOnBeforeUnload)
+      document.removeEventListener("visibilitychange", persistOnVisibilityChange)
+    }
+  }, [isAppRoute])
 
   useEffect(() => {
     const state = getMusicState()
     if (!state) return
     state.muted = muted
     state.audio.muted = muted
+    persistFromState()
   }, [muted])
+
+  const toggleMuted = () => {
+    setMuted((prev) => {
+      const next = !prev
+      const state = getMusicState()
+      if (state) {
+        state.muted = next
+        state.audio.muted = next
+        if (!next && state.audio.paused && !state.audio.ended) {
+          state.audio.play().then(() => {
+            state.hasStartedThisSession = true
+            persistFromState()
+          }).catch(() => {})
+        } else {
+          persistFromState()
+        }
+      }
+      return next
+    })
+  }
 
   /* Hide entirely on app-shell routes — these pages render their own chrome */
   if (isAppRoute) return null
@@ -273,15 +420,7 @@ export function Footer() {
           </div>
 
           <button
-            onClick={() => {
-              setMuted((prev) => {
-                const next = !prev
-                if (!next && audioRef.current && audioRef.current.paused) {
-                  audioRef.current.play().catch(() => {})
-                }
-                return next
-              })
-            }}
+            onClick={toggleMuted}
             className="relative flex items-center justify-center overflow-hidden"
             style={{
               ...glassBase,
@@ -416,15 +555,7 @@ export function Footer() {
       </div>
 
       <button
-        onClick={() => {
-          setMuted((prev) => {
-            const next = !prev
-            if (!next && audioRef.current && audioRef.current.paused) {
-              audioRef.current.play().catch(() => {})
-            }
-            return next
-          })
-        }}
+        onClick={toggleMuted}
         className="relative flex items-center justify-center overflow-hidden transition-all duration-200 hover:scale-105"
         style={{
           ...glassBase,

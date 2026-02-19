@@ -863,3 +863,82 @@ def test_claim_set_failure_keeps_db_beta_access():
 
     assert granted is True
     assert mock_existing.metadata["beta_access"] is True
+
+
+def test_waitlist_signup_public_without_auth(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/waitlist",
+        "headers": {
+            "User-Agent": "Mozilla/5.0 Test Browser",
+            "X-Forwarded-For": "203.0.113.99, 70.41.3.18",
+            "Origin": "https://fpai.reunifylabs.com",
+            "Referer": "https://fpai.reunifylabs.com/about",
+        },
+        "requestContext": {
+            "requestId": "req-123",
+        },
+        "body": json.dumps(
+            {
+                "name": "Test User",
+                "email": "test@example.com",
+                "field": "Computer Science",
+                "is_student": True,
+                "source": "about-page",
+                "page_path": "/about",
+            }
+        ),
+    }
+
+    mock_table = MagicMock()
+    with patch("lambda_handler.get_waitlist_table") as mock_get_table:
+        mock_get_table.return_value = mock_table
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert isinstance(body.get("entry_id"), str) and body["entry_id"]
+    assert isinstance(body.get("created_at"), str) and body["created_at"]
+
+    saved = mock_table.put_item.call_args.kwargs["Item"]
+    assert saved["email"] == "test@example.com"
+    assert saved["email_lower"] == "test@example.com"
+    assert saved["name"] == "Test User"
+    assert saved["field"] == "Computer Science"
+    assert saved["is_student"] is True
+    assert saved["source"] == "about-page"
+    assert saved["page_path"] == "/about"
+    assert saved["ip_address"] == "203.0.113.99"
+    assert saved["request_id"] == "req-123"
+    assert saved["status"] == "NEW"
+
+
+def test_waitlist_signup_rejects_invalid_email(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/waitlist",
+        "body": json.dumps(
+            {
+                "name": "Test User",
+                "email": "not-an-email",
+                "field": "Physics",
+                "is_student": False,
+            }
+        ),
+    }
+
+    with patch("lambda_handler.get_waitlist_table") as mock_get_table:
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert body["code"] == "WAITLIST_EMAIL_INVALID"
+    mock_get_table.assert_not_called()

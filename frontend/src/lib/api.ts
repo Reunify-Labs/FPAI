@@ -150,6 +150,14 @@ interface RedeemInviteResponse {
   error?: string
 }
 
+interface WaitlistSubmitResponse {
+  success?: boolean
+  entry_id?: string
+  created_at?: string
+  code?: string
+  error?: string
+}
+
 export interface AssistantReply {
   sessionId?: string
   content: string
@@ -292,6 +300,49 @@ export async function redeemInviteToken(token: string, signal?: AbortSignal): Pr
     redeemed: Boolean(data.redeemed),
     inviteId: typeof data.invite_id === "string" && data.invite_id.trim() ? data.invite_id : null,
     reasonCode: typeof data.reason_code === "string" ? data.reason_code : null,
+  }
+}
+
+export interface WaitlistSignupInput {
+  name: string
+  email: string
+  field: string
+  isStudent: boolean
+  source?: string
+  pagePath?: string
+  signal?: AbortSignal
+}
+
+export async function submitWaitlistSignup({
+  name,
+  email,
+  field,
+  isStudent,
+  source,
+  pagePath,
+  signal,
+}: WaitlistSignupInput): Promise<{ entryId: string | null; createdAt: string | null }> {
+  const data = await fetchJson<WaitlistSubmitResponse>("/waitlist", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: name.trim(),
+      email: email.trim(),
+      field: field.trim(),
+      is_student: Boolean(isStudent),
+      source: source?.trim() || undefined,
+      page_path: pagePath?.trim() || undefined,
+    }),
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to submit waitlist signup")
+  }
+
+  return {
+    entryId: typeof data.entry_id === "string" && data.entry_id.trim() ? data.entry_id : null,
+    createdAt: typeof data.created_at === "string" && data.created_at.trim() ? data.created_at : null,
   }
 }
 
