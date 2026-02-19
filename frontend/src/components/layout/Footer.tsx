@@ -154,6 +154,7 @@ export function Footer() {
   const [contactHovered, setContactHovered] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
+  /* ——— Music: play once per session, persist across home/about/team, pause on app ——— */
   useEffect(() => {
     const state = getMusicState()
     if (!state) return
@@ -182,44 +183,31 @@ export function Footer() {
       removeListeners()
     }
 
-    if (!isAppRoute) {
-      if (!state.hasStartedThisSession && !state.muted) {
-        audio.play().then(() => {
-          state.hasStartedThisSession = true
-        }).catch(() => {
-          document.addEventListener("click", startOnInteraction, { once: true })
-          document.addEventListener("keydown", startOnInteraction, { once: true })
-          document.addEventListener("touchstart", startOnInteraction, { once: true })
-        })
-      } else if (state.wasPlayingBeforeAppRoute) {
-        tryPlay()
-        state.wasPlayingBeforeAppRoute = false
+    if (isAppRoute) {
+      if (!audio.paused) {
+        state.wasPlayingBeforeAppRoute = true
+        audio.pause()
       }
-    }
-
-    return () => {
-      removeListeners()
-    }
-  }, [isAppRoute])
-
-  useEffect(() => {
-    const state = getMusicState()
-    if (!state) return
-
-    const audio = state.audio
-    audioRef.current = audio
-
-    if (isAppRoute && !audio.paused) {
-      state.wasPlayingBeforeAppRoute = true
-      audio.pause()
       return
     }
 
-    if (!isAppRoute && state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
-      audio.play().catch(() => {})
+    /* Non-app route (home, about, team): start once or resume after app, never restart */
+    if (!state.hasStartedThisSession && !state.muted) {
+      audio.play().then(() => {
+        state.hasStartedThisSession = true
+      }).catch(() => {
+        document.addEventListener("click", startOnInteraction, { once: true })
+        document.addEventListener("keydown", startOnInteraction, { once: true })
+        document.addEventListener("touchstart", startOnInteraction, { once: true })
+      })
+    } else if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
+      tryPlay()
       state.wasPlayingBeforeAppRoute = false
     }
-  }, [isAppRoute])
+    /* If already playing (e.g. switched home <-> about <-> team): do nothing */
+
+    return () => removeListeners()
+  }, [isAppRoute, pathname])
 
   useEffect(() => {
     const state = getMusicState()

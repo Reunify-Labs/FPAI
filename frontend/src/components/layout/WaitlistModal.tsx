@@ -22,6 +22,13 @@ export function openWaitlistModal(payload?: WaitlistPayload) {
   window.dispatchEvent(new CustomEvent(WAITLIST_EVENT, { detail: payload ?? {} }))
 }
 
+const inputBase =
+  "w-full h-12 rounded-xl border bg-white/5 text-white text-base px-4 box-border outline-none transition-all duration-200 font-[inherit] placeholder:text-white/40 " +
+  "border-white/20 hover:border-white/30 hover:bg-white/[0.07] focus:border-white/50 focus:bg-white/[0.08] focus:ring-2 focus:ring-white/20"
+
+const labelBase =
+  "block mb-2 font-[inherit] text-[15px] font-medium text-white/95"
+
 export function WaitlistModal() {
   const [isOpen, setIsOpen] = useState(false)
   const [isSubmitted, setIsSubmitted] = useState(false)
@@ -98,249 +105,118 @@ export function WaitlistModal() {
       role="dialog"
       aria-modal="true"
       aria-label="Waitlist sign up"
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 120,
-      }}
+      className="fixed inset-0 z-[120]"
     >
       <button
         aria-label="Close waitlist modal"
         onClick={closeModal}
-        style={{
-          position: "absolute",
-          inset: 0,
-          border: "none",
-          background: "rgba(0,0,0,0.72)",
-          backdropFilter: "blur(10px)",
-          WebkitBackdropFilter: "blur(10px)",
-          cursor: "pointer",
-        }}
+        className="absolute inset-0 border-0 cursor-pointer bg-black/70 backdrop-blur-md"
       />
 
       <div
+        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(520px,calc(100vw-32px))] rounded-2xl border border-white/[0.12] bg-black/80 backdrop-blur-xl p-6 sm:p-8 box-border"
         style={{
-          position: "absolute",
-          left: "50%",
-          top: "50%",
-          transform: "translate(-50%, -50%)",
-          width: "min(560px, calc(100vw - 32px))",
-          borderRadius: "24px",
-          border: "1px solid rgba(255,255,255,0.18)",
-          background: "rgba(0,0,0,0.68)",
           boxShadow:
-            "0 0 24px rgba(255,255,255,0.22), 0 18px 48px rgba(0,0,0,0.45), inset 0 1px 1px rgba(255,255,255,0.12)",
-          backdropFilter: "blur(16px)",
-          WebkitBackdropFilter: "blur(16px)",
-          padding: "24px",
-          boxSizing: "border-box",
+            "0 0 0 1px rgba(255,255,255,0.06), 0 24px 64px -12px rgba(0,0,0,0.6), 0 0 32px -8px rgba(255,255,255,0.08)",
         }}
       >
         <button
           type="button"
           onClick={closeModal}
           aria-label="Close"
-          style={{
-            position: "absolute",
-            right: "14px",
-            top: "14px",
-            width: "30px",
-            height: "30px",
-            borderRadius: "999px",
-            border: "1px solid rgba(255,255,255,0.24)",
-            background: "rgba(255,255,255,0.03)",
-            color: "rgba(255,255,255,0.88)",
-            fontSize: "20px",
-            lineHeight: 1,
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-          }}
+          className="absolute right-4 top-4 w-9 h-9 rounded-full border border-white/20 bg-white/5 text-white/90 text-xl leading-none inline-flex items-center justify-center cursor-pointer transition-colors duration-200 hover:bg-white/10 hover:border-white/30"
         >
           ×
         </button>
 
         <h3
-          style={{
-            fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-            fontSize: "clamp(30px, 4vw, 42px)",
-            lineHeight: "1.1",
-            fontWeight: 600,
-            margin: 0,
-            color: "#FFFFFF",
-          }}
+          className="font-[var(--font-source-sans)] text-[clamp(26px,3.5vw,36px)] leading-tight font-semibold m-0 text-white"
         >
           Join the Waitlist
         </h3>
         <p
-          style={{
-            fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-            fontSize: "19px",
-            lineHeight: 1.45,
-            margin: "10px 0 0 0",
-            color: "rgba(255,255,255,0.75)",
-          }}
+          className="font-[var(--font-source-sans)] text-[15px] sm:text-[16px] leading-relaxed mt-1.5 text-white/70"
         >
           Early access for builders learning from first principles.
         </p>
 
         {isSubmitted ? (
           <div
-            style={{
-              marginTop: "24px",
-              borderRadius: "14px",
-              border: "1px solid rgba(255,255,255,0.2)",
-              background: "rgba(255,255,255,0.05)",
-              padding: "14px 16px",
-              color: "rgba(255,255,255,0.9)",
-            }}
+            className="mt-6 rounded-xl border border-white/15 bg-white/[0.06] px-5 py-4 text-white/95 font-[var(--font-source-sans)] text-[15px]"
           >
             You&apos;re on the list. We&apos;ll reach out when access opens.
           </div>
         ) : (
-          <form onSubmit={handleSubmit} style={{ marginTop: "18px" }}>
-            <div style={{ marginBottom: "12px" }}>
-              <label
-                style={{
-                  display: "block",
-                  marginBottom: "4px",
-                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                  fontSize: "18px",
-                  color: "rgba(255,255,255,0.96)",
-                }}
-              >
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="waitlist-name" className={labelBase}>
                 Name
               </label>
               <input
+                id="waitlist-name"
                 type="text"
                 value={name}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(e) => setName(e.target.value)}
                 placeholder="Your name"
-                style={{
-                  width: "100%",
-                  height: "44px",
-                  borderRadius: "12px",
-                  border: "1px solid rgba(255,255,255,0.26)",
-                  background: "rgba(255,255,255,0.06)",
-                  color: "#FFFFFF",
-                  fontSize: "16px",
-                  padding: "0 14px",
-                  boxSizing: "border-box",
-                  outline: "none",
-                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                }}
+                className={inputBase}
                 required
               />
             </div>
 
-            <div style={{ marginBottom: "12px" }}>
-              <label
-                style={{
-                  display: "block",
-                  marginBottom: "4px",
-                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                  fontSize: "18px",
-                  color: "rgba(255,255,255,0.96)",
-                }}
-              >
+            <div>
+              <label htmlFor="waitlist-email" className={labelBase}>
                 Email
               </label>
               <input
+                id="waitlist-email"
                 type="email"
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                style={{
-                  width: "100%",
-                  height: "44px",
-                  borderRadius: "12px",
-                  border: "1px solid rgba(255,255,255,0.26)",
-                  background: "rgba(255,255,255,0.06)",
-                  color: "#FFFFFF",
-                  fontSize: "16px",
-                  padding: "0 14px",
-                  boxSizing: "border-box",
-                  outline: "none",
-                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                }}
+                className={inputBase}
                 required
               />
             </div>
 
-            <div style={{ marginBottom: "12px" }}>
-              <label
-                style={{
-                  display: "block",
-                  marginBottom: "4px",
-                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                  fontSize: "18px",
-                  color: "rgba(255,255,255,0.96)",
-                }}
-              >
+            <div>
+              <label htmlFor="waitlist-field" className={labelBase}>
                 Field
               </label>
               <input
+                id="waitlist-field"
                 type="text"
                 value={field}
-                onChange={(event) => setField(event.target.value)}
+                onChange={(e) => setField(e.target.value)}
                 placeholder="CS, Math, Biology, Engineering..."
-                style={{
-                  width: "100%",
-                  height: "44px",
-                  borderRadius: "12px",
-                  border: "1px solid rgba(255,255,255,0.26)",
-                  background: "rgba(255,255,255,0.06)",
-                  color: "#FFFFFF",
-                  fontSize: "16px",
-                  padding: "0 14px",
-                  boxSizing: "border-box",
-                  outline: "none",
-                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                }}
+                className={inputBase}
                 required
               />
             </div>
 
             <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "10px",
-                borderRadius: "12px",
-                border: "1px solid rgba(255,255,255,0.18)",
-                background: "rgba(255,255,255,0.05)",
-                padding: "11px 12px",
-                color: "rgba(255,255,255,0.9)",
-                fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                fontSize: "18px",
-              }}
+              className="flex items-center gap-3 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-3 cursor-pointer transition-colors duration-200 hover:bg-white/[0.06] hover:border-white/20"
             >
               <input
                 type="checkbox"
                 checked={isStudent}
-                onChange={(event) => setIsStudent(event.target.checked)}
-                style={{ width: "18px", height: "18px" }}
+                onChange={(e) => setIsStudent(e.target.checked)}
+                className="w-5 h-5 shrink-0 rounded-md border-2 border-white/30 bg-white/5 cursor-pointer transition-colors checked:bg-white/25 checked:border-white/50 focus:ring-2 focus:ring-white/20 focus:ring-offset-0 focus:outline-none"
               />
-              I&apos;m a student (optional)
+              <span className="font-[var(--font-source-sans)] text-[15px] text-white/90">
+                I&apos;m a student (optional)
+              </span>
             </label>
 
             <button
               type="submit"
               disabled={!canSubmit}
-              style={{
-                marginTop: "14px",
-                width: "100%",
-                height: "46px",
-                borderRadius: "999px",
-                border: "1px solid #BCBCBC",
-                background: canSubmit ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.28)",
-                color: canSubmit ? "#000000" : "rgba(0,0,0,0.55)",
-                fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
-                fontSize: "15px",
-                fontWeight: 600,
-                cursor: canSubmit ? "pointer" : "not-allowed",
-              }}
+              className={`
+                mt-2 w-full h-12 rounded-full border font-[var(--font-ar-one-sans)] text-[15px] font-semibold transition-all duration-200
+                ${canSubmit
+                  ? "border-[#BCBCBC] bg-white/90 text-black cursor-pointer hover:bg-white hover:shadow-[0_0_20px_rgba(255,255,255,0.2)]"
+                  : "border-white/20 bg-white/20 text-black/50 cursor-not-allowed"
+                }
+              `}
             >
               Join Waitlist
             </button>
