@@ -1,6 +1,7 @@
 "use client"
 
 import { memo, useState, useRef, useCallback } from "react"
+import { useRouter } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
@@ -21,6 +22,7 @@ import { useAuth } from "@/context/AuthContext"
  * ═══════════════════════════════════════════════════════════ */
 
 const ChatInput = memo(function ChatInput() {
+  const router = useRouter()
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const { user, loading, openLoginModal } = useAuth()
@@ -92,20 +94,26 @@ const ChatInput = memo(function ChatInput() {
     } else {
       conversationId = addConversation(getConversationTitle(messageText)).id
     }
+    const existingConversation = state.conversations.find((c) => c.id === conversationId)
 
     setInputValue("")
     const msgAttachments = attachments.length > 0 ? attachedToMessageFormat(attachments) : undefined
     setAttachments([])
-    await sendMessage(conversationId, messageText, msgAttachments)
+    const sessionId = await sendMessage(conversationId, messageText, msgAttachments)
+    if (sessionId && sessionId !== existingConversation?.backendSessionId) {
+      router.push(`/session?id=${encodeURIComponent(sessionId)}`)
+    }
   }, [
     inputValue,
     attachments,
     isSending,
     activeView,
+    state.conversations,
     addConversation,
     getConversationTitle,
     setInputValue,
     sendMessage,
+    router,
     loading,
     user,
     openLoginModal,

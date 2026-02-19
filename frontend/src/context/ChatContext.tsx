@@ -194,7 +194,7 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return {
         ...state,
         conversations: state.conversations.map((c) =>
-          c.id === action.id ? { ...c, backendSessionId: action.sessionId } : c,
+          c.id === action.id ? { ...c, backendSessionId: action.sessionId, kind: "block" } : c,
         ),
       }
 
@@ -262,7 +262,7 @@ interface ChatContextValue {
   upsertConversation: (conversation: Conversation, makeActiveView?: SidebarView) => void
   deleteConversation: (id: string) => void
   renameConversation: (id: string, title: string) => void
-  sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => Promise<void>
+  sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => Promise<string | undefined>
   setInputValue: (value: string) => void
   setInputFeatures: (features: Partial<InputFeatures>) => void
   /** Fetches the next page of sessions and appends them to the sidebar recents list. */
@@ -475,7 +475,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const sendMessage = useCallback(
     async (conversationId: string, content: string, attachments?: Message["attachments"]) => {
       const trimmed = content.trim()
-      if (!trimmed || sendingRef.current) return
+      if (!trimmed || sendingRef.current) return undefined
 
       const existingConversation = state.conversations.find((c) => c.id === conversationId)
       const userMessage: Message = {
@@ -512,7 +512,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           files: filesForApi?.length ? filesForApi : undefined,
         })
 
-        if (reply.sessionId && reply.sessionId !== existingConversation?.backendSessionId) {
+        if (
+          reply.sessionId &&
+          (reply.sessionId !== existingConversation?.backendSessionId || existingConversation?.kind !== "block")
+        ) {
           dispatch({
             type: "SET_CONVERSATION_SESSION_ID",
             id: conversationId,
@@ -528,6 +531,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           thinking: reply.thinking,
           streamStatus: "complete",
         })
+        return reply.sessionId
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
         dispatch({
@@ -537,6 +541,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           content: `Backend error: ${message}`,
           streamStatus: "error",
         })
+        return undefined
       } finally {
         sendingRef.current = false
         dispatch({ type: "SET_IS_SENDING", isSending: false })
