@@ -911,7 +911,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                         <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
                           <Markdownish content={msg.text} variant="chat" />
                         </div>
-                        <MessageActionsBar textToCopy={msg.text} showThumbs align="left" />
+                        <MessageActionsBar textToCopy={msg.text} showThumbs align="left" sessionId={backendId} messageId={`preblock-${i}`} />
                       </div>
                     </div>
                   ),
@@ -1054,7 +1054,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                         />
                       )}
                       {block.content && (
-                        <MessageActionsBar textToCopy={block.content} showThumbs align="left" />
+                        <MessageActionsBar textToCopy={block.content} showThumbs align="left" sessionId={backendId} blockId={block.id} />
                       )}
                     </div>
 

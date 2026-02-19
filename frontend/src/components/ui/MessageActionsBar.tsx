@@ -2,6 +2,7 @@
 
 import React, { useState, useCallback } from "react"
 import { useThemeColors } from "@/context/ThemeContext"
+import { submitFeedback } from "@/lib/api"
 
 /* ═══════════════════════════════════════════════════════════
  *  MessageActionsBar — copy, thumbs up, thumbs down.
@@ -15,12 +16,17 @@ interface MessageActionsBarProps {
   showThumbs?: boolean
   /** Align left or right (user = right, assistant = left) */
   align?: "left" | "right"
+  /** IDs for persisting feedback to backend */
+  sessionId?: string
+  blockId?: string
+  messageId?: string
 }
 
-export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left" }: MessageActionsBarProps) {
+export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left", sessionId, blockId, messageId }: MessageActionsBarProps) {
   const COLORS = useThemeColors()
   const [copied, setCopied] = useState(false)
-  const [thumbsUp, setThumbsUp] = useState<boolean | null>(null)
+  const [vote, setVote] = useState<"up" | "down" | null>(null)
+  const [showThanks, setShowThanks] = useState(false)
 
   const hasContent = textToCopy.trim().length > 0
   if (!hasContent && !showThumbs) return null
@@ -35,6 +41,26 @@ export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left
       /* Ignore */
     }
   }, [textToCopy])
+
+  const handleVote = useCallback((newVote: "up" | "down") => {
+    const resolved = vote === newVote ? null : newVote
+    setVote(resolved)
+    if (resolved) {
+      setShowThanks(true)
+      setTimeout(() => setShowThanks(false), 2000)
+      submitFeedback({
+        sessionId,
+        blockId,
+        messageId,
+        vote: resolved,
+        contentSnippet: textToCopy.slice(0, 200),
+      }).catch(() => {
+        /* Best-effort — don't block UI */
+      })
+    } else {
+      setShowThanks(false)
+    }
+  }, [vote, sessionId, blockId, messageId, textToCopy])
 
   const iconSize = 16
   const btnStyle: React.CSSProperties = {
@@ -86,43 +112,57 @@ export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left
       {showThumbs && (
         <>
           <button
-            onClick={() => setThumbsUp(thumbsUp === true ? null : true)}
+            onClick={() => handleVote("up")}
             aria-label="Good response"
             title="Good response"
             style={{
               ...btnStyle,
-              color: thumbsUp === true ? COLORS.accent : COLORS.textTertiary,
+              color: vote === "up" ? COLORS.accent : COLORS.textTertiary,
             }}
             onMouseEnter={(e) => {
-              if (thumbsUp !== true) e.currentTarget.style.color = COLORS.textPrimary
+              if (vote !== "up") e.currentTarget.style.color = COLORS.textPrimary
             }}
             onMouseLeave={(e) => {
-              if (thumbsUp !== true) e.currentTarget.style.color = COLORS.textTertiary
+              if (vote !== "up") e.currentTarget.style.color = COLORS.textTertiary
             }}
           >
-            <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill={thumbsUp === true ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill={vote === "up" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
             </svg>
           </button>
           <button
-            onClick={() => setThumbsUp(thumbsUp === false ? null : false)}
+            onClick={() => handleVote("down")}
             aria-label="Not helpful"
             title="Not helpful"
             style={{
               ...btnStyle,
-              color: thumbsUp === false ? COLORS.danger : COLORS.textTertiary,
+              color: vote === "down" ? COLORS.danger : COLORS.textTertiary,
             }}
             onMouseEnter={(e) => {
-              if (thumbsUp !== false) e.currentTarget.style.color = COLORS.textPrimary
+              if (vote !== "down") e.currentTarget.style.color = COLORS.textPrimary
             }}
             onMouseLeave={(e) => {
-              if (thumbsUp !== false) e.currentTarget.style.color = COLORS.textTertiary
+              if (vote !== "down") e.currentTarget.style.color = COLORS.textTertiary
             }}
           >
-            <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill={thumbsUp === false ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill={vote === "down" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
             </svg>
           </button>
+          {showThanks && (
+            <span
+              style={{
+                fontSize: "12px",
+                color: COLORS.textTertiary,
+                fontFamily: "var(--font-source-sans), sans-serif",
+                marginLeft: "2px",
+                opacity: 0.9,
+                transition: "opacity 0.3s ease-in",
+              }}
+            >
+              Thanks for your feedback!
+            </span>
+          )}
         </>
       )}
     </div>

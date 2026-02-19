@@ -586,7 +586,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
         {timeline.length > 0 && (
           <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "32px 40px 120px 40px", display: "flex", flexDirection: "column", gap: "20px" }}>
             {timeline.map((item) => (
-              <TimelineItemRenderer key={item.id} item={item} />
+              <TimelineItemRenderer key={item.id} item={item} sessionId={backendSessionId ?? undefined} />
             ))}
             {step === "generating_block" && (
               <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "8px 0" }}>
@@ -634,7 +634,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed, onSessionCo
   )
 }
 
-function TimelineItemRenderer({ item }: { item: TimelineItem }) {
+function TimelineItemRenderer({ item, sessionId }: { item: TimelineItem; sessionId?: string }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const logoFilter = useLogoFilter()
@@ -717,7 +717,7 @@ function TimelineItemRenderer({ item }: { item: TimelineItem }) {
               <Markdownish content={item.text} variant="chat" />
             </div>
           </div>
-          <MessageActionsBar textToCopy={item.text} showThumbs align="left" />
+          <MessageActionsBar textToCopy={item.text} showThumbs align="left" sessionId={sessionId} messageId={item.id} />
         </div>
       </div>
     )
@@ -759,7 +759,7 @@ function TimelineItemRenderer({ item }: { item: TimelineItem }) {
           </div>
         </div>
         {block.content && (
-          <MessageActionsBar textToCopy={block.content} showThumbs align="left" />
+          <MessageActionsBar textToCopy={block.content} showThumbs align="left" sessionId={sessionId} blockId={block.id} />
         )}
       </div>
     )

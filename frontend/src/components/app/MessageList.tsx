@@ -19,7 +19,7 @@ import { extractMediaFromText } from "@/lib/mediaFromText"
  *  only for the active message.
  * ═══════════════════════════════════════════════════════════ */
 const MessageBubble = memo(
-  function MessageBubble({ message }: { message: Message }) {
+  function MessageBubble({ message, sessionId }: { message: Message; sessionId?: string }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
     const isUser = message.role === "user"
@@ -163,6 +163,8 @@ const MessageBubble = memo(
               textToCopy={message.content ?? displayText}
               showThumbs={!isUser}
               align={isUser ? "right" : "left"}
+              sessionId={sessionId}
+              messageId={message.id}
             />
           )}
         </div>
@@ -180,7 +182,7 @@ const MessageBubble = memo(
  *  MessageList — scrollable container that auto-scrolls to
  *  bottom on new messages or streaming updates.
  * ═══════════════════════════════════════════════════════════ */
-const MessageList = memo(function MessageList({ messages }: { messages: Message[] }) {
+const MessageList = memo(function MessageList({ messages, sessionId }: { messages: Message[]; sessionId?: string }) {
   const bottomRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
@@ -217,7 +219,7 @@ const MessageList = memo(function MessageList({ messages }: { messages: Message[
       aria-live="polite"
     >
       {messages.map((msg) => (
-        <MessageBubble key={msg.id} message={msg} />
+        <MessageBubble key={msg.id} message={msg} sessionId={sessionId} />
       ))}
       <div ref={bottomRef} />
     </div>

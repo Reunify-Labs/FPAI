@@ -58,6 +58,7 @@ Resources:
           SESSION_ITEMS_TABLE: !Ref SessionItemsTable
           JOBS_TABLE: !Ref JobsTable
           USERS_TABLE: !Ref UsersTable
+          FEEDBACK_TABLE: !Ref FeedbackTable
           VIDEO_BUCKET: !Ref VideoBucket
       Policies:
         - DynamoDBCrudPolicy:
@@ -68,6 +69,8 @@ Resources:
             TableName: !Ref JobsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FeedbackTable
         - S3CrudPolicy:
             BucketName: !Ref VideoBucket
         - Statement:
@@ -153,6 +156,12 @@ Resources:
           Properties:
             Path: /memory
             Method: DELETE
+            RestApiId: !Ref FPAIApi
+        Feedback:
+          Type: Api
+          Properties:
+            Path: /feedback
+            Method: POST
             RestApiId: !Ref FPAIApi
         CorsOptions:
           Type: Api
@@ -261,6 +270,32 @@ Resources:
           KeySchema:
             - AttributeName: email
               KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  # DynamoDB Table for Feedback (thumbs up/down on responses)
+  FeedbackTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-feedback-${Environment}
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+        - AttributeName: session_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      GlobalSecondaryIndexes:
+        - IndexName: session_id-created_at-index
+          KeySchema:
+            - AttributeName: session_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
           Projection:
             ProjectionType: ALL
 

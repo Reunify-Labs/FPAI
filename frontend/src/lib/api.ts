@@ -485,6 +485,28 @@ export async function fetchUserMemory(signal?: AbortSignal): Promise<UserMemory>
   }
 }
 
+export async function submitFeedback(params: {
+  sessionId?: string
+  blockId?: string
+  messageId?: string
+  vote: "up" | "down"
+  contentSnippet?: string
+  signal?: AbortSignal
+}): Promise<void> {
+  const body: Record<string, unknown> = { vote: params.vote }
+  if (params.sessionId) body.session_id = params.sessionId
+  if (params.blockId) body.block_id = params.blockId
+  if (params.messageId) body.message_id = params.messageId
+  if (params.contentSnippet) body.content_snippet = params.contentSnippet
+
+  await fetchJson<{ success?: boolean; error?: string }>("/feedback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: params.signal,
+  })
+}
+
 export async function clearUserMemory(signal?: AbortSignal): Promise<void> {
   const data = await fetchJson<MemoryResponse>("/memory", {
     method: "DELETE",

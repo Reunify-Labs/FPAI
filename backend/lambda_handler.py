@@ -154,6 +154,20 @@ def get_jobs_table():
                 print(f"Warning: Failed to initialize DynamoDB table: {e}")
     return _jobs_table
 
+_feedback_table = None
+
+def get_feedback_table():
+    global _feedback_table
+    if _feedback_table is None:
+        table_name = os.getenv("FEEDBACK_TABLE")
+        if table_name:
+            try:
+                _dynamodb = boto3.resource("dynamodb")
+                _feedback_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize feedback table: {e}")
+    return _feedback_table
+
 
 @dataclass
 class AuthenticatedUser:
@@ -1405,6 +1419,53 @@ def handle_get_job(event):
         return create_response(500, {"error": str(e)})
 
 
+def handle_feedback(event):
+    """POST /feedback — save thumbs up/down feedback for a response."""
+    try:
+        auth_user = _get_authenticated_user(event)
+        body = json.loads(event.get("body") or "{}")
+
+        session_id = body.get("session_id", "").strip()
+        block_id = body.get("block_id", "").strip()
+        message_id = body.get("message_id", "").strip()
+        vote = body.get("vote", "").strip()
+        content_snippet = body.get("content_snippet", "")[:200]
+
+        if vote not in ("up", "down"):
+            return create_response(400, {"error": "vote must be 'up' or 'down'"})
+        if not session_id and not block_id and not message_id:
+            return create_response(400, {"error": "At least one of session_id, block_id, or message_id is required"})
+
+        table = get_feedback_table()
+        if not table:
+            return create_response(500, {"error": "Feedback storage not configured"})
+
+        feedback_id = str(uuid.uuid4())
+        now = datetime.utcnow().isoformat()
+
+        item = {
+            "id": feedback_id,
+            "user_id": auth_user.user_id,
+            "vote": vote,
+            "created_at": now,
+        }
+        if session_id:
+            item["session_id"] = session_id
+        if block_id:
+            item["block_id"] = block_id
+        if message_id:
+            item["message_id"] = message_id
+        if content_snippet:
+            item["content_snippet"] = content_snippet
+
+        table.put_item(Item=item)
+
+        return create_response(200, {"success": True, "feedback_id": feedback_id})
+    except Exception as e:
+        logger.exception("Failed to save feedback")
+        return create_response(500, {"error": str(e)})
+
+
 def handler(event, context):
     """
     Main Lambda handler - routes requests to appropriate handlers.
@@ -1450,6 +1511,8 @@ def handler(event, context):
         return handle_get_memory(event)
     elif path == "/memory" and method == "DELETE":
         return handle_clear_memory(event)
+    elif path == "/feedback" and method == "POST":
+        return handle_feedback(event)
     elif path == "/images":
         return handle_search_images(event)
     elif path == "/tools" and method == "GET":
