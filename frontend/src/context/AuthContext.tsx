@@ -165,6 +165,7 @@ function AuthModal({
 
   return (
     <div
+      onClick={onClose}
       style={{
         position: "fixed",
         inset: 0,
@@ -176,12 +177,15 @@ function AuthModal({
         backdropFilter: "blur(10px)",
         WebkitBackdropFilter: "blur(10px)",
         padding: "16px",
+        cursor: "pointer",
       }}
     >
       <div
         data-fpai-modal
+        onClick={(e) => e.stopPropagation()}
         style={{
           width: "min(420px, 94vw)",
+          cursor: "default",
           borderRadius: "16px",
           border: "1px solid rgba(255,255,255,0.12)",
           background: "rgba(0,0,0,0.8)",
