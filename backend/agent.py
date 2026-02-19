@@ -7,6 +7,7 @@ to invoke tools like Wikipedia image search.
 
 import json
 import os
+import re
 
 from llm_client import LLMError, openai_chat
 from tutor_prompts import DEFAULT_USER_PROFILE
@@ -220,6 +221,12 @@ _ANIMATION_POLICY_INSTRUCTION = (
     "once unless the user requests text-only/no animation. Also include at least one static reference image when visuals are allowed."
 )
 
+_CLARIFICATION_HARD_RULE_INSTRUCTION = (
+    "Clarification mode hard rule: when context is missing, output only a brief clarification prompt. "
+    "Do not output chapter-style content, headings, long explanations, tables, code, or formulas. "
+    "Ask at most 1-2 targeted questions."
+)
+
 
 def _normalize_text(value):
     return str(value or "").strip()
@@ -380,6 +387,7 @@ def _apply_runtime_policy_instructions(messages, user_message, web_search=False)
     _insert_system_instruction(messages, _BLOCK_DECISION_INSTRUCTION)
     _insert_system_instruction(messages, _MEMORY_UPDATE_INSTRUCTION)
     _insert_system_instruction(messages, _ANIMATION_POLICY_INSTRUCTION)
+    _insert_system_instruction(messages, _CLARIFICATION_HARD_RULE_INSTRUCTION)
 
     if _should_prioritize_math_animation(user_message):
         _insert_system_instruction(
@@ -389,6 +397,46 @@ def _apply_runtime_policy_instructions(messages, user_message, web_search=False)
                 "Prefer calling generate_math_animation once in this response unless the user asked for text-only/no animation."
             ),
         )
+
+
+def _is_concise_clarification(text):
+    cleaned = _normalize_text(text)
+    if not cleaned:
+        return False
+    if len(cleaned) > 420:
+        return False
+    if re.search(r"(^|\n)\s*#{1,6}\s+", cleaned, flags=re.IGNORECASE):
+        return False
+    if re.search(r"(^|\n)\s*(section\s+[a-z0-9]|conclusion)\b", cleaned, flags=re.IGNORECASE):
+        return False
+    chunks = [p for p in re.split(r"\n\s*\n", cleaned) if p.strip()]
+    if len(chunks) > 2:
+        return False
+    return "?" in cleaned
+
+
+def _build_clarification_follow_up(session=None):
+    missing = _context_missing_fields((session.user_profile or {}) if session is not None else {})
+    questions = []
+
+    if "familiarity" in missing:
+        questions.append("What is your current familiarity with this topic (beginner, intermediate, or advanced)?")
+    if "goal_or_constraint" in missing:
+        questions.append("What are you learning this for (project, exam, work, or curiosity), and any constraints?")
+
+    if not questions:
+        questions.append("What part should I focus on first?")
+
+    intro = "Before I generate the full block, I need a quick clarification:"
+    if len(questions) == 1:
+        return f"{intro}\n\n{questions[0]}"
+    return f"{intro}\n\n1) {questions[0]}\n2) {questions[1]}"
+
+
+def _sanitize_clarification_response(content, session=None):
+    if _is_concise_clarification(content):
+        return _normalize_text(content)
+    return _build_clarification_follow_up(session=session)
 
 
 def _tools_for_request(web_search=False):
@@ -802,8 +850,11 @@ def run_agent_with_session(
                 response_block.metadata["response_kind"] = "answer"
                 assistant_message_content = response_block.content
             else:
-                response_block.content = content or ""
+                response_block.content = _sanitize_clarification_response(content or "", session=session)
                 response_block.metadata["response_kind"] = "clarification"
+                response_block.metadata["clarification_sanitized"] = True
+                response_block.metadata["clarification_missing_context"] = _context_missing_fields(session.user_profile or {})
+                assistant_message_content = response_block.content
             session.add_assistant_message(assistant_message_content)
             if persist_block:
                 session.add_block(response_block)

@@ -6,6 +6,7 @@ from agent import (
     _context_missing_fields,
     _merge_other_context_notes,
     _requests_text_only,
+    _sanitize_clarification_response,
     _should_prioritize_math_animation,
     execute_tool,
 )
@@ -68,3 +69,25 @@ def test_should_prioritize_math_animation_detects_eligible_query():
 def test_should_prioritize_math_animation_respects_text_only_request():
     assert _requests_text_only("Explain Fourier transform, text only and no animation.") is True
     assert _should_prioritize_math_animation("Explain Fourier transform, text only and no animation.") is False
+
+
+def test_sanitize_clarification_rewrites_long_chapter_like_content():
+    session = DummySession({"__context_slots__": "familiarity"})
+    long_text = (
+        "# Inside a Computer\n\n"
+        "## Section A: Intro\n\n"
+        "This is a long instructional explanation that should not appear in clarification mode. "
+        "It keeps going with details and structure that look like a chapter.\n\n"
+        "## Conclusion\n\n"
+        "More long-form teaching text."
+    )
+    sanitized = _sanitize_clarification_response(long_text, session=session)
+    assert "Section A" not in sanitized
+    assert "Conclusion" not in sanitized
+    assert "What are you learning this for" in sanitized
+
+
+def test_sanitize_clarification_keeps_short_question():
+    session = DummySession({})
+    short_question = "What is your background with this topic, and what is your goal?"
+    assert _sanitize_clarification_response(short_question, session=session) == short_question
