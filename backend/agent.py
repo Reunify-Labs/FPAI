@@ -48,10 +48,13 @@ TOOLS = [
             "name": "generate_math_animation",
             "description": (
                 "Generate a short mathematical animation video using Manim. "
-                "Use for math/physics/CS concepts that benefit from visual demonstration — "
+                "Default for eligible math/physics/CS process-centric concepts: call this tool when motion, "
+                "transformation, progression over time, or stepwise mechanics are central to understanding. "
+                "Use for concepts that benefit from visual demonstration — "
                 "transforms (Fourier, Laplace), wave behavior, graph evolution, geometric constructions, "
                 "kinematics, convergence, matrix operations, sorting algorithms, or any concept where "
                 "seeing the process adds insight. Do NOT use for non-math/non-science topics. "
+                "Unless the user explicitly requests text-only/no animation, prefer including one animation for eligible topics. "
                 "Keep animations short and focused, then still include at least one static image via search_wiki_images."
             ),
             "parameters": {
@@ -72,13 +75,16 @@ TOOLS = [
             "name": "update_learner_profile",
             "description": (
                 "Update the learner's profile based on observed behavior during the conversation. "
-                "Use this tool when you observe that the learner's actual level differs from their profile, "
-                "or when they explicitly indicate a preference change. Examples: "
+                "Use this tool proactively whenever the learner reveals background/familiarity, goal/use-case, "
+                "constraints, learning style, or tone preferences. Do not wait for explicit requests. "
+                "If the learner answers a clarification question with profile-relevant details, call this tool in that same turn. "
+                "If multiple details are present, update multiple fields in one call. Examples: "
                 "- Update knowledge_level to 'Advanced' if the learner uses advanced terminology correctly. "
                 "- Update knowledge_level to 'Beginner' if the learner struggles with basic concepts. "
                 "- For topic-specific level statements, also write a scoped note in other_context (e.g., 'Computers: Beginner'). "
                 "- Update learning_style if the learner asks for more code examples or visual explanations. "
-                "- Update chosen_vibe if the learner asks you to be more formal or casual."
+                "- Update chosen_vibe if the learner asks you to be more formal or casual. "
+                "Always include a concise reason."
             ),
             "parameters": {
                 "type": "object",
@@ -153,6 +159,66 @@ _CONTEXT_SLOTS_KEY = "__context_slots__"
 _CONTEXT_SLOT_FAMILIARITY = "familiarity"
 _CONTEXT_SLOT_GOAL = "goal"
 _EMPTY_CONTEXT_VALUES = {"", "none", "n/a", "na", "not specified", "unknown", "unset"}
+_ANIMATION_TOPIC_KEYWORDS = (
+    "math",
+    "mathematics",
+    "physics",
+    "computer science",
+    "algorithm",
+    "fourier",
+    "laplace",
+    "fft",
+    "convolution",
+    "signal",
+    "spectrum",
+    "wave",
+    "oscillation",
+    "kinematics",
+    "projectile",
+    "trajectory",
+    "velocity",
+    "acceleration",
+    "matrix",
+    "eigen",
+    "graph",
+    "sorting",
+    "bfs",
+    "dfs",
+    "markov",
+    "gradient descent",
+    "differential equation",
+    "ode",
+    "pde",
+)
+_TEXT_ONLY_KEYWORDS = (
+    "text only",
+    "text-only",
+    "just text",
+    "no visuals",
+    "no visual",
+    "no animation",
+    "without animation",
+    "no image",
+    "no images",
+    "no diagram",
+    "no diagrams",
+)
+
+_BLOCK_DECISION_INSTRUCTION = (
+    "Decision protocol: before create_main_block, capture both familiarity/background and goal/constraint. "
+    "If either is missing, ask a follow-up question and update_learner_profile first."
+)
+
+_MEMORY_UPDATE_INSTRUCTION = (
+    "Memory policy: when the user reveals profile-relevant details (familiarity/background, goal/use-case, "
+    "constraints, style, or tone), call update_learner_profile in the same turn. "
+    "Do this proactively after clarification answers; do not leave new user context unstored."
+)
+
+_ANIMATION_POLICY_INSTRUCTION = (
+    "Animation policy: for eligible math/physics/CS process-centric topics, prefer calling generate_math_animation "
+    "once unless the user requests text-only/no animation. Also include at least one static reference image when visuals are allowed."
+)
 
 
 def _normalize_text(value):
@@ -275,6 +341,54 @@ def _build_user_content_for_responses(user_message, files=None):
         images_added += 1
 
     return parts
+
+
+def _insert_system_instruction(messages, instruction):
+    payload = {"role": "system", "content": instruction}
+    if messages and messages[0].get("role") == "system":
+        messages.insert(1, payload)
+    else:
+        messages.insert(0, payload)
+
+
+def _requests_text_only(user_message):
+    lowered = _normalize_text(user_message).lower()
+    if not lowered:
+        return False
+    return any(keyword in lowered for keyword in _TEXT_ONLY_KEYWORDS)
+
+
+def _should_prioritize_math_animation(user_message):
+    if _requests_text_only(user_message):
+        return False
+    lowered = _normalize_text(user_message).lower()
+    if not lowered:
+        return False
+    return any(keyword in lowered for keyword in _ANIMATION_TOPIC_KEYWORDS)
+
+
+def _apply_runtime_policy_instructions(messages, user_message, web_search=False):
+    if web_search:
+        _insert_system_instruction(
+            messages,
+            (
+                "Web search mode is enabled for this request. "
+                "Use the built-in web_search tool for timely factual lookups when needed."
+            ),
+        )
+
+    _insert_system_instruction(messages, _BLOCK_DECISION_INSTRUCTION)
+    _insert_system_instruction(messages, _MEMORY_UPDATE_INSTRUCTION)
+    _insert_system_instruction(messages, _ANIMATION_POLICY_INSTRUCTION)
+
+    if _should_prioritize_math_animation(user_message):
+        _insert_system_instruction(
+            messages,
+            (
+                "This user query appears animation-eligible (math/physics/CS dynamics). "
+                "Prefer calling generate_math_animation once in this response unless the user asked for text-only/no animation."
+            ),
+        )
 
 
 def _tools_for_request(web_search=False):
@@ -484,9 +598,12 @@ def run_agent(
         "You are a helpful assistant with access to visual tools. "
         "Use create_main_block to finalize full learning content when context is sufficient. "
         "If context is missing, ask concise clarification questions first and do not call create_main_block yet. "
+        "When the user reveals learning profile details (background, goals, constraints, style, tone), "
+        "call update_learner_profile in the same turn so memory stays current. "
         "For each normal response, include at least one relevant static image by calling search_wiki_images "
         "(unless the user explicitly asks for text-only/no visuals). "
-        "Use generate_math_animation for math/physics/CS concepts that benefit from visual demonstration; "
+        "For eligible math/physics/CS process-centric topics, prefer generate_math_animation once by default "
+        "(unless the user explicitly requests text-only/no animation); "
         "do not use it for non-math/non-science topics. "
         "If you use generate_math_animation, also include at least one static image via search_wiki_images. "
         "After tool use, integrate the outputs clearly into your response."
@@ -496,27 +613,7 @@ def run_agent(
         {"role": "system", "content": system_message},
         {"role": "user", "content": _build_user_content_for_responses(user_message, files)},
     ]
-    if web_search:
-        messages.insert(
-            1,
-            {
-                "role": "system",
-                "content": (
-                    "Web search mode is enabled for this request. "
-                    "Use the built-in web_search tool for timely factual lookups when needed."
-                ),
-            },
-        )
-    messages.insert(
-        1 if messages and messages[0].get("role") == "system" else 0,
-        {
-            "role": "system",
-            "content": (
-                "Decision protocol: before create_main_block, capture both familiarity/background and goal/constraint. "
-                "If either is missing, ask a follow-up question and update_learner_profile first."
-            ),
-        },
-    )
+    _apply_runtime_policy_instructions(messages, user_message, web_search=web_search)
 
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
@@ -639,23 +736,7 @@ def run_agent_with_session(
             messages.insert(1, {"role": "system", "content": extra_system_message})
         else:
             messages.insert(0, {"role": "system", "content": extra_system_message})
-    if web_search:
-        web_search_instruction = (
-            "Web search mode is enabled for this request. "
-            "Use the built-in web_search tool for timely factual lookups when needed."
-        )
-        if messages and messages[0].get("role") == "system":
-            messages.insert(1, {"role": "system", "content": web_search_instruction})
-        else:
-            messages.insert(0, {"role": "system", "content": web_search_instruction})
-    block_decision_instruction = (
-        "Decision protocol: before create_main_block, capture both familiarity/background and goal/constraint. "
-        "If either is missing, ask a follow-up question and update_learner_profile first."
-    )
-    if messages and messages[0].get("role") == "system":
-        messages.insert(1, {"role": "system", "content": block_decision_instruction})
-    else:
-        messages.insert(0, {"role": "system", "content": block_decision_instruction})
+    _apply_runtime_policy_instructions(messages, user_message, web_search=web_search)
 
     # Create a block for this response
     block_kwargs = {

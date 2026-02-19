@@ -2,7 +2,13 @@ import sys
 
 sys.path.insert(0, ".")
 
-from agent import _context_missing_fields, _merge_other_context_notes, execute_tool
+from agent import (
+    _context_missing_fields,
+    _merge_other_context_notes,
+    _requests_text_only,
+    _should_prioritize_math_animation,
+    execute_tool,
+)
 
 
 class DummySession:
@@ -53,3 +59,12 @@ def test_create_main_block_succeeds_when_context_complete():
     )
     assert result.get("success") is True
     assert result.get("title") == "How Computers Work"
+
+
+def test_should_prioritize_math_animation_detects_eligible_query():
+    assert _should_prioritize_math_animation("Can you explain Fourier transform intuition?") is True
+
+
+def test_should_prioritize_math_animation_respects_text_only_request():
+    assert _requests_text_only("Explain Fourier transform, text only and no animation.") is True
+    assert _should_prioritize_math_animation("Explain Fourier transform, text only and no animation.") is False
