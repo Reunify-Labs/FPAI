@@ -27,6 +27,14 @@ Parameters:
     Default: ""
     Description: Firebase project id used for ID token verification
 
+  BetaGateEnabled:
+    Type: String
+    Default: "true"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Enables invite-based beta access gate
+
 Globals:
   Function:
     Timeout: 900
@@ -54,10 +62,12 @@ Resources:
           GEMINI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:GEMINI_API_KEY}}'
           FIREBASE_SERVICE_ACCOUNT_JSON: '{{resolve:secretsmanager:fpai/api-keys:SecretString:FIREBASE_SERVICE_ACCOUNT_JSON}}'
           FIREBASE_PROJECT_ID: !Ref FirebaseProjectId
+          BETA_GATE_ENABLED: !Ref BetaGateEnabled
           SESSIONS_TABLE: !Ref SessionsTable
           SESSION_ITEMS_TABLE: !Ref SessionItemsTable
           JOBS_TABLE: !Ref JobsTable
           USERS_TABLE: !Ref UsersTable
+          INVITES_TABLE: !Ref InvitesTable
           FEEDBACK_TABLE: !Ref FeedbackTable
           VIDEO_BUCKET: !Ref VideoBucket
       Policies:
@@ -69,6 +79,8 @@ Resources:
             TableName: !Ref JobsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InvitesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref FeedbackTable
         - S3CrudPolicy:
@@ -161,6 +173,18 @@ Resources:
           Type: Api
           Properties:
             Path: /feedback
+            Method: POST
+            RestApiId: !Ref FPAIApi
+        Access:
+          Type: Api
+          Properties:
+            Path: /access
+            Method: GET
+            RestApiId: !Ref FPAIApi
+        RedeemInvite:
+          Type: Api
+          Properties:
+            Path: /invites/redeem
             Method: POST
             RestApiId: !Ref FPAIApi
         CorsOptions:
@@ -272,6 +296,19 @@ Resources:
               KeyType: HASH
           Projection:
             ProjectionType: ALL
+
+  # DynamoDB table for one-time invite tokens (stores only token hash)
+  InvitesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-invites-${Environment}
+      AttributeDefinitions:
+        - AttributeName: token_hash
+          AttributeType: S
+      KeySchema:
+        - AttributeName: token_hash
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
 
   # DynamoDB Table for Feedback (thumbs up/down on responses)
   FeedbackTable:

@@ -389,6 +389,12 @@ jobs:
       - name: SAM Deploy
         working-directory: backend
         run: |
+          if [ "${{ env.ENVIRONMENT }}" = "prod" ]; then
+            BETA_GATE_ENABLED=true
+          else
+            BETA_GATE_ENABLED=false
+          fi
+
           sam deploy \
             --config-env ${{ env.ENVIRONMENT }} \
             --no-confirm-changeset \
@@ -396,7 +402,7 @@ jobs:
             --resolve-s3 \
             --resolve-image-repos \
             --capabilities CAPABILITY_IAM \
-            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=gpt-5.2 FirebaseProjectId=fpai-cbcb2"
+            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=gpt-5.2 FirebaseProjectId=fpai-cbcb2 BetaGateEnabled=${BETA_GATE_ENABLED}"
 
       - name: Get API Endpoint
         id: get-endpoint

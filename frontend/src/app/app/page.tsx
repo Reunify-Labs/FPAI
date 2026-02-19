@@ -440,7 +440,7 @@ function SettingsView() {
 
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
-  const { user, loading, openLoginModal, isConfigured } = useAuth()
+  const { user, loading, openLoginModal, isConfigured, betaAccess, betaLoading, betaReason } = useAuth()
 
   useEffect(() => {
     if (!loading && !user) {
@@ -460,11 +460,11 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     padding: "24px",
   }
 
-  if (loading) {
+  if (loading || (user && betaLoading)) {
     return (
       <div style={gateShellStyle}>
         <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary }}>
-          Checking authentication...
+          {loading ? "Checking authentication..." : "Checking beta access..."}
         </p>
       </div>
     )
@@ -501,6 +501,42 @@ function AuthGate({ children }: { children: React.ReactNode }) {
               Firebase auth is not configured in this environment.
             </p>
           ) : null}
+        </div>
+      </div>
+    )
+  }
+
+  if (!betaAccess) {
+    return (
+      <div style={gateShellStyle}>
+        <div style={{ maxWidth: "720px", width: "100%" }}>
+          <h2 style={{ fontFamily: FONTS.sans, fontSize: "20px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 10px" }}>
+            Invite required
+          </h2>
+          <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textSecondary, lineHeight: 1.6 }}>
+            This beta is invite-only. Sign in with an account that already has access, or use an invite link and create an account.
+          </p>
+          {betaReason ? (
+            <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+              Access status: {betaReason}
+            </p>
+          ) : null}
+          <button
+            onClick={() => openLoginModal("Sign in with your invited account to access the beta.")}
+            style={{
+              border: "none",
+              borderRadius: "8px",
+              background: "#C47500",
+              color: "#fff",
+              padding: "10px 14px",
+              fontFamily: FONTS.sans,
+              fontSize: "14px",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Open Login
+          </button>
         </div>
       </div>
     )

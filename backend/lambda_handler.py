@@ -17,6 +17,7 @@ Endpoints:
 """
 
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ import time
 import uuid
 import boto3
 from datetime import datetime
+from botocore.exceptions import ClientError
 
 from agent import run_agent_with_session, execute_tool, TOOLS
 from llm_client import LLMError
@@ -44,6 +46,7 @@ from tutor_prompts import (
 _lambda_client = None
 _jobs_table = None
 _firebase_app = None
+_invites_table = None
 
 _TEXT_ATTACHMENT_EXTENSIONS = {
     "txt",
@@ -155,6 +158,7 @@ def get_jobs_table():
     return _jobs_table
 
 _feedback_table = None
+_FALSEY_ENV_VALUES = {"0", "false", "no", "off"}
 
 def get_feedback_table():
     global _feedback_table
@@ -169,6 +173,19 @@ def get_feedback_table():
     return _feedback_table
 
 
+def get_invites_table():
+    global _invites_table
+    if _invites_table is None:
+        table_name = os.getenv("INVITES_TABLE")
+        if table_name:
+            try:
+                _dynamodb = boto3.resource("dynamodb")
+                _invites_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize invites table: {e}")
+    return _invites_table
+
+
 @dataclass
 class AuthenticatedUser:
     user_id: str
@@ -178,7 +195,14 @@ class AuthenticatedUser:
 
 def _auth_required() -> bool:
     # Defaults to secure behavior. Tests can disable via AUTH_REQUIRED=false.
-    return str(os.getenv("AUTH_REQUIRED", "true")).strip().lower() not in {"0", "false", "no", "off"}
+    return str(os.getenv("AUTH_REQUIRED", "true")).strip().lower() not in _FALSEY_ENV_VALUES
+
+
+def _beta_gate_enabled() -> bool:
+    # If auth is disabled (local/tests), also disable beta gating.
+    if not _auth_required():
+        return False
+    return str(os.getenv("BETA_GATE_ENABLED", "false")).strip().lower() not in _FALSEY_ENV_VALUES
 
 
 def _get_header(event: Dict[str, Any], header_name: str) -> str:
@@ -296,6 +320,166 @@ def _enforce_session_owner(session, user: AuthenticatedUser):
     if owner_id != user.user_id:
         return create_response(403, {"success": False, "error": "Forbidden: Session does not belong to user"})
     return None
+
+
+def hash_invite_token(token: str) -> str:
+    normalized = str(token or "").strip()
+    if not normalized:
+        return ""
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _set_beta_custom_claim(user_id: str) -> bool:
+    if not isinstance(user_id, str) or not user_id.strip():
+        return False
+    try:
+        _, firebase_auth, _ = _get_firebase_auth_module()
+        app = _init_firebase_app()
+        current_claims: Dict[str, Any] = {}
+        try:
+            user_record = firebase_auth.get_user(user_id, app=app)
+            if isinstance(getattr(user_record, "custom_claims", None), dict):
+                current_claims = dict(user_record.custom_claims)
+        except Exception:
+            current_claims = {}
+
+        if current_claims.get("beta_access") is True:
+            return True
+
+        current_claims["beta_access"] = True
+        firebase_auth.set_custom_user_claims(user_id, current_claims, app=app)
+        return True
+    except Exception as e:
+        logger.warning("Failed to set beta_access custom claim for user_id=%s: %s", user_id, e)
+        return False
+
+
+def grant_beta_access(
+    user_id: str,
+    email: str = "",
+    reason: str = "invite_redeem",
+    invite_id: str = "",
+) -> bool:
+    if not isinstance(user_id, str) or not user_id.strip():
+        return False
+    user_id = user_id.strip()
+    if user_id == "auth-bypass-user":
+        return True
+
+    now_epoch = int(time.time())
+    try:
+        existing = user_store.get(user_id)
+    except Exception as e:
+        logger.warning("Failed to read user while granting beta access user_id=%s: %s", user_id, e)
+        existing = None
+
+    if existing:
+        metadata = getattr(existing, "metadata", {})
+        if not isinstance(metadata, dict):
+            metadata = {}
+        metadata["beta_access"] = True
+        metadata["beta_granted_at_epoch"] = now_epoch
+        metadata["beta_grant_reason"] = reason
+        metadata["beta_invite_id"] = invite_id or ""
+        existing.metadata = metadata
+        if email and not getattr(existing, "email", ""):
+            existing.email = email
+        user_store.save(existing)
+    else:
+        user_store.create(
+            user_id=user_id,
+            email=email or "",
+            metadata={
+                "beta_access": True,
+                "beta_granted_at_epoch": now_epoch,
+                "beta_grant_reason": reason,
+                "beta_invite_id": invite_id or "",
+            },
+        )
+
+    _set_beta_custom_claim(user_id)
+    return True
+
+
+def user_has_beta_access(user_id: str, claims: Optional[Dict[str, Any]] = None) -> bool:
+    if isinstance(claims, dict) and claims.get("beta_access") is True:
+        return True
+
+    if not isinstance(user_id, str) or not user_id.strip():
+        return False
+    if user_id.strip() == "auth-bypass-user":
+        return True
+
+    try:
+        existing = user_store.get(user_id.strip())
+    except Exception:
+        existing = None
+    if not existing:
+        return False
+
+    metadata = getattr(existing, "metadata", {})
+    if not isinstance(metadata, dict):
+        return False
+    return metadata.get("beta_access") is True
+
+
+def auto_grandfather_if_existing_user(user_id: str, email: str = "") -> bool:
+    if not isinstance(user_id, str) or not user_id.strip():
+        return False
+    if user_id.strip() == "auth-bypass-user":
+        return True
+
+    if user_has_beta_access(user_id):
+        return True
+
+    try:
+        result = session_store.list_by_user(user_id.strip(), limit=1)
+    except Exception as e:
+        logger.warning("Failed to evaluate grandfather access for user_id=%s: %s", user_id, e)
+        return False
+
+    sessions = result.get("sessions") if isinstance(result, dict) else []
+    if isinstance(sessions, list) and sessions:
+        return grant_beta_access(
+            user_id=user_id,
+            email=email,
+            reason="grandfather_existing_sessions",
+            invite_id="",
+        )
+    return False
+
+
+def _beta_gate_bypassed(path: str, method: str) -> bool:
+    if method == "OPTIONS":
+        return True
+    return path in {"/", "/health", "/access", "/invites/redeem"}
+
+
+def _enforce_beta_access(event: Dict[str, Any]):
+    if not _beta_gate_enabled():
+        return None
+
+    path = str(event.get("path", "/") or "/")
+    method = str(event.get("httpMethod", "GET") or "GET").upper()
+    if _beta_gate_bypassed(path, method):
+        return None
+
+    auth_user = _get_authenticated_user(event)
+    if user_has_beta_access(auth_user.user_id, auth_user.claims):
+        return None
+    if auto_grandfather_if_existing_user(auth_user.user_id, auth_user.email):
+        return None
+
+    return create_response(
+        403,
+        {
+            "success": False,
+            "code": "BETA_ACCESS_REQUIRED",
+            "error": "Invite redemption required for beta access.",
+            "beta_access": False,
+            "reason_code": "BETA_ACCESS_REQUIRED",
+        },
+    )
 
 
 def _load_saved_user_profile(user_id: str) -> Dict[str, Any]:
@@ -976,6 +1160,209 @@ def handle_clear_memory(event):
     })
 
 
+def handle_get_access(event):
+    """
+    Resolve beta access for the authenticated user.
+
+    GET /access
+    """
+    auth_user = _get_authenticated_user(event)
+
+    if user_has_beta_access(auth_user.user_id, auth_user.claims):
+        return create_response(
+            200,
+            {
+                "success": True,
+                "beta_access": True,
+                "reason_code": "BETA_ACCESS_GRANTED",
+                "source": "user_metadata_or_claim",
+            },
+        )
+
+    if auto_grandfather_if_existing_user(auth_user.user_id, auth_user.email):
+        return create_response(
+            200,
+            {
+                "success": True,
+                "beta_access": True,
+                "reason_code": "BETA_ACCESS_GRANTED",
+                "source": "grandfather_existing_sessions",
+            },
+        )
+
+    return create_response(
+        200,
+        {
+            "success": True,
+            "beta_access": False,
+            "reason_code": "BETA_ACCESS_REQUIRED",
+            "source": "none",
+        },
+    )
+
+
+def _invite_error(status_code: int, code: str, message: str):
+    return create_response(
+        status_code,
+        {
+            "success": False,
+            "code": code,
+            "error": message,
+        },
+    )
+
+
+def handle_redeem_invite(event):
+    """
+    Redeem one-time invite token and grant beta access.
+
+    POST /invites/redeem
+    Body: {"token": "<raw-token>"}
+    """
+    auth_user = _get_authenticated_user(event)
+
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except json.JSONDecodeError:
+        return _invite_error(400, "INVITE_INVALID", "Invalid JSON body.")
+
+    token = str((body or {}).get("token") or "").strip()
+    if not token:
+        return _invite_error(400, "INVITE_INVALID", "Missing invite token.")
+
+    table = get_invites_table()
+    if not table:
+        return _invite_error(500, "INVITE_INVALID", "Invites table is not configured.")
+
+    token_hash = hash_invite_token(token)
+    now_epoch = int(time.time())
+
+    try:
+        existing = table.get_item(Key={"token_hash": token_hash}).get("Item") or {}
+    except Exception:
+        existing = {}
+
+    if not existing:
+        return _invite_error(404, "INVITE_INVALID", "Invite token is invalid.")
+
+    invite_id = str(existing.get("invite_id") or "")
+    status = str(existing.get("status") or "ACTIVE").upper()
+    expires_at = int(existing.get("expires_at_epoch") or 0)
+    redeemed_by = str(existing.get("redeemed_by_uid") or "").strip()
+
+    if expires_at and expires_at <= now_epoch:
+        try:
+            table.update_item(
+                Key={"token_hash": token_hash},
+                UpdateExpression="SET #status = :expired",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={":expired": "EXPIRED"},
+            )
+        except Exception:
+            pass
+        return _invite_error(410, "INVITE_EXPIRED", "Invite token has expired.")
+
+    if status == "REDEEMED":
+        if redeemed_by == auth_user.user_id:
+            grant_beta_access(
+                user_id=auth_user.user_id,
+                email=auth_user.email,
+                reason="invite_redeem",
+                invite_id=invite_id,
+            )
+            return create_response(
+                200,
+                {
+                    "success": True,
+                    "beta_access": True,
+                    "redeemed": True,
+                    "invite_id": invite_id,
+                    "reason_code": "INVITE_ALREADY_REDEEMED_BY_USER",
+                },
+            )
+        return _invite_error(409, "INVITE_ALREADY_USED", "Invite token has already been used.")
+
+    if status in {"REVOKED", "EXPIRED"}:
+        code = "INVITE_EXPIRED" if status == "EXPIRED" else "INVITE_INVALID"
+        message = "Invite token has expired." if status == "EXPIRED" else "Invite token is not active."
+        return _invite_error(410 if status == "EXPIRED" else 400, code, message)
+
+    try:
+        table.update_item(
+            Key={"token_hash": token_hash},
+            ConditionExpression=(
+                "attribute_exists(token_hash) "
+                "AND #expires_at_epoch > :now "
+                "AND (attribute_not_exists(#status) OR #status = :active) "
+                "AND (attribute_not_exists(#redeemed_by_uid) OR #redeemed_by_uid = :empty)"
+            ),
+            UpdateExpression=(
+                "SET #status = :redeemed, "
+                "#redeemed_at_epoch = :now, "
+                "#redeemed_by_uid = :uid"
+            ),
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#expires_at_epoch": "expires_at_epoch",
+                "#redeemed_at_epoch": "redeemed_at_epoch",
+                "#redeemed_by_uid": "redeemed_by_uid",
+            },
+            ExpressionAttributeValues={
+                ":now": now_epoch,
+                ":active": "ACTIVE",
+                ":redeemed": "REDEEMED",
+                ":uid": auth_user.user_id,
+                ":empty": "",
+            },
+        )
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            latest = table.get_item(Key={"token_hash": token_hash}).get("Item") or {}
+            latest_status = str(latest.get("status") or "").upper()
+            latest_redeemed_by = str(latest.get("redeemed_by_uid") or "").strip()
+            latest_expires_at = int(latest.get("expires_at_epoch") or 0)
+            if latest_expires_at and latest_expires_at <= now_epoch:
+                return _invite_error(410, "INVITE_EXPIRED", "Invite token has expired.")
+            if latest_status == "REDEEMED" and latest_redeemed_by == auth_user.user_id:
+                grant_beta_access(
+                    user_id=auth_user.user_id,
+                    email=auth_user.email,
+                    reason="invite_redeem",
+                    invite_id=str(latest.get("invite_id") or invite_id),
+                )
+                return create_response(
+                    200,
+                    {
+                        "success": True,
+                        "beta_access": True,
+                        "redeemed": True,
+                        "invite_id": str(latest.get("invite_id") or invite_id),
+                        "reason_code": "INVITE_ALREADY_REDEEMED_BY_USER",
+                    },
+                )
+            return _invite_error(409, "INVITE_ALREADY_USED", "Invite token has already been used.")
+        return _invite_error(500, "INVITE_INVALID", f"Failed to redeem invite: {e}")
+    except Exception as e:
+        return _invite_error(500, "INVITE_INVALID", f"Failed to redeem invite: {e}")
+
+    grant_beta_access(
+        user_id=auth_user.user_id,
+        email=auth_user.email,
+        reason="invite_redeem",
+        invite_id=invite_id,
+    )
+    return create_response(
+        200,
+        {
+            "success": True,
+            "beta_access": True,
+            "redeemed": True,
+            "invite_id": invite_id,
+            "reason_code": "INVITE_REDEEMED",
+        },
+    )
+
+
 def regenerate_video_urls_in_blocks(blocks):
     """
     Recursively scan blocks and regenerate presigned URLs for any videos.
@@ -1484,6 +1871,10 @@ def handler(event, context):
     if auth_error:
         return auth_error
     event["_auth_user"] = auth_user
+
+    beta_error = _enforce_beta_access(event)
+    if beta_error:
+        return beta_error
     
     path = event.get("path", "/")
     method = event.get("httpMethod", "GET")
@@ -1513,6 +1904,10 @@ def handler(event, context):
         return handle_clear_memory(event)
     elif path == "/feedback" and method == "POST":
         return handle_feedback(event)
+    elif path == "/access" and method == "GET":
+        return handle_get_access(event)
+    elif path == "/invites/redeem" and method == "POST":
+        return handle_redeem_invite(event)
     elif path == "/images":
         return handle_search_images(event)
     elif path == "/tools" and method == "GET":

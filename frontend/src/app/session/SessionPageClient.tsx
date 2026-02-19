@@ -17,7 +17,7 @@ function SessionRouteContent() {
   const COLORS = useThemeColors()
   const router = useRouter()
   const { state, setActiveView } = useChat()
-  const { user, loading, openLoginModal, isConfigured } = useAuth()
+  const { user, loading, openLoginModal, isConfigured, betaAccess, betaLoading, betaReason } = useAuth()
   const searchParams = useSearchParams()
   const sessionShellStyle = {
     position: "fixed" as const,
@@ -93,7 +93,7 @@ function SessionRouteContent() {
 
   useEffect(() => {
     if (!sessionId) return
-    if (!user) return
+    if (!user || !betaAccess) return
 
     let cancelled = false
 
@@ -115,9 +115,9 @@ function SessionRouteContent() {
     return () => {
       cancelled = true
     }
-  }, [sessionId, user])
+  }, [sessionId, user, betaAccess])
 
-  if (loading) {
+  if (loading || (user && betaLoading)) {
     return (
       <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
         <p
@@ -128,7 +128,7 @@ function SessionRouteContent() {
             color: COLORS.textSecondary,
           }}
         >
-          Checking authentication...
+          {loading ? "Checking authentication..." : "Checking beta access..."}
         </p>
       </div>
     )
@@ -181,6 +181,58 @@ function SessionRouteContent() {
               Firebase auth is not configured in this environment.
             </p>
           ) : null}
+        </div>
+      </div>
+    )
+  }
+
+  if (!betaAccess) {
+    return (
+      <div style={{ ...sessionShellStyle, alignItems: "center", justifyContent: "center", padding: "24px" }}>
+        <div style={{ maxWidth: "720px", width: "100%" }}>
+          <h1
+            style={{
+              margin: "0 0 10px",
+              fontFamily: FONTS.sans,
+              fontSize: "22px",
+              fontWeight: 600,
+              color: COLORS.textPrimary,
+            }}
+          >
+            Invite required
+          </h1>
+          <p
+            style={{
+              margin: "0 0 14px",
+              fontFamily: FONTS.sans,
+              fontSize: "14px",
+              lineHeight: 1.6,
+              color: COLORS.textSecondary,
+            }}
+          >
+            This beta session view is invite-only. Sign in with an invited account or redeem an invite link.
+          </p>
+          {betaReason ? (
+            <p style={{ margin: "0 0 14px", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+              Access status: {betaReason}
+            </p>
+          ) : null}
+          <button
+            onClick={() => openLoginModal("Sign in with your invited account to access this session.")}
+            style={{
+              border: "none",
+              borderRadius: "8px",
+              background: "#C47500",
+              color: "#fff",
+              padding: "10px 14px",
+              fontFamily: FONTS.sans,
+              fontSize: "14px",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Open Login
+          </button>
         </div>
       </div>
     )

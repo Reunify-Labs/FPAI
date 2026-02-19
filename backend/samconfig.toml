@@ -30,18 +30,18 @@ warm_containers = "EAGER"
 # Production environment
 [prod.deploy.parameters]
 stack_name = "fpai-backend-prod"
-parameter_overrides = "Environment=prod OpenAIModel=gpt-5.2"
+parameter_overrides = "Environment=prod OpenAIModel=gpt-5.2 BetaGateEnabled=true"
 confirm_changeset = false
 fail_on_empty_changeset = false
 
 # Staging environment
 [staging.deploy.parameters]
 stack_name = "fpai-backend-staging"
-parameter_overrides = "Environment=staging"
+parameter_overrides = "Environment=staging BetaGateEnabled=false"
 confirm_changeset = true
 
 # Development environment
 [dev.deploy.parameters]
 stack_name = "fpai-backend-dev"
-parameter_overrides = "Environment=dev"
+parameter_overrides = "Environment=dev BetaGateEnabled=false"
 confirm_changeset = false

@@ -13,6 +13,30 @@ function pollIntervalMs(elapsedMs: number): number {
 const API_BASE =
   (process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || DEFAULT_API_BASE).replace(/\/+$/, "")
 
+export class ApiError extends Error {
+  status: number
+  code?: string
+  betaAccess?: boolean
+  reasonCode?: string
+
+  constructor(
+    message: string,
+    opts: {
+      status: number
+      code?: string
+      betaAccess?: boolean
+      reasonCode?: string
+    },
+  ) {
+    super(message)
+    this.name = "ApiError"
+    this.status = opts.status
+    this.code = opts.code
+    this.betaAccess = opts.betaAccess
+    this.reasonCode = opts.reasonCode
+  }
+}
+
 interface BackendImage {
   title?: string
   url?: string
@@ -107,6 +131,25 @@ interface MemoryResponse {
   error?: string
 }
 
+interface AccessStatusResponse {
+  success?: boolean
+  beta_access?: boolean
+  reason_code?: string
+  source?: string
+  code?: string
+  error?: string
+}
+
+interface RedeemInviteResponse {
+  success?: boolean
+  beta_access?: boolean
+  redeemed?: boolean
+  invite_id?: string
+  reason_code?: string
+  code?: string
+  error?: string
+}
+
 export interface AssistantReply {
   sessionId?: string
   content: string
@@ -186,10 +229,70 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`
-    throw new Error(message)
+    throw new ApiError(message, {
+      status: response.status,
+      code: typeof data?.code === "string" ? data.code : undefined,
+      betaAccess: typeof data?.beta_access === "boolean" ? data.beta_access : undefined,
+      reasonCode: typeof data?.reason_code === "string" ? data.reason_code : undefined,
+    })
   }
 
   return data as T
+}
+
+export interface AccessStatus {
+  betaAccess: boolean
+  reasonCode: string | null
+  source: string | null
+}
+
+export async function fetchAccessStatus(signal?: AbortSignal): Promise<AccessStatus> {
+  const data = await fetchJson<AccessStatusResponse>("/access", {
+    method: "GET",
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to fetch access status")
+  }
+
+  return {
+    betaAccess: Boolean(data.beta_access),
+    reasonCode: typeof data.reason_code === "string" ? data.reason_code : null,
+    source: typeof data.source === "string" ? data.source : null,
+  }
+}
+
+export interface RedeemInviteResult {
+  betaAccess: boolean
+  redeemed: boolean
+  inviteId: string | null
+  reasonCode: string | null
+}
+
+export async function redeemInviteToken(token: string, signal?: AbortSignal): Promise<RedeemInviteResult> {
+  const normalized = token.trim()
+  if (!normalized) {
+    throw new Error("Invite token is required")
+  }
+
+  const data = await fetchJson<RedeemInviteResponse>("/invites/redeem", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: normalized }),
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Invite redemption failed")
+  }
+
+  return {
+    betaAccess: Boolean(data.beta_access),
+    redeemed: Boolean(data.redeemed),
+    inviteId: typeof data.invite_id === "string" && data.invite_id.trim() ? data.invite_id : null,
+    reasonCode: typeof data.reason_code === "string" ? data.reason_code : null,
+  }
 }
 
 function toAssistantReply(result: BackendResult, fallbackSessionId?: string): AssistantReply {

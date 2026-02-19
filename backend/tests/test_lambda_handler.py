@@ -5,6 +5,7 @@ Unit tests for the Lambda handler.
 import json
 import sys
 import os
+import time
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -558,3 +559,307 @@ def test_continue_async_success():
     assert response["statusCode"] == 202
     body = json.loads(response["body"])
     assert "job_id" in body
+
+
+def test_get_access_requires_invite_for_new_user(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/access",
+        "headers": {"Authorization": "Bearer test-token"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.user_store"
+    ) as mock_user_store, patch("lambda_handler.session_store") as mock_session_store:
+        mock_verify.return_value = {"uid": "new-user"}
+        mock_user_store.get.return_value = None
+        mock_session_store.list_by_user.return_value = {"sessions": []}
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["beta_access"] is False
+    assert body["reason_code"] == "BETA_ACCESS_REQUIRED"
+
+
+def test_get_access_auto_grandfathers_existing_user(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/access",
+        "headers": {"Authorization": "Bearer test-token"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.user_store"
+    ) as mock_user_store, patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.grant_beta_access"
+    ) as mock_grant:
+        mock_verify.return_value = {"uid": "existing-user", "email": "existing@example.com"}
+        mock_user_store.get.return_value = None
+        mock_session_store.list_by_user.return_value = {"sessions": [{"id": "session-1"}]}
+        mock_grant.return_value = True
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["beta_access"] is True
+    assert body["source"] == "grandfather_existing_sessions"
+    mock_grant.assert_called_once()
+
+
+def test_redeem_invite_success(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "POST",
+        "path": "/invites/redeem",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps({"token": "raw-token"}),
+    }
+
+    now = int(time.time())
+    item = {
+        "token_hash": lambda_handler.hash_invite_token("raw-token"),
+        "invite_id": "invite-1",
+        "status": "ACTIVE",
+        "expires_at_epoch": now + 3600,
+    }
+    mock_table = MagicMock()
+    mock_table.get_item.return_value = {"Item": item}
+    mock_table.update_item.return_value = {}
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.get_invites_table"
+    ) as mock_get_table, patch("lambda_handler.grant_beta_access") as mock_grant:
+        mock_verify.return_value = {"uid": "user-1", "email": "u@example.com"}
+        mock_get_table.return_value = mock_table
+        mock_grant.return_value = True
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["beta_access"] is True
+    assert body["invite_id"] == "invite-1"
+    mock_grant.assert_called_once()
+
+
+def test_redeem_invite_invalid_token(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "POST",
+        "path": "/invites/redeem",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps({"token": "missing-token"}),
+    }
+
+    mock_table = MagicMock()
+    mock_table.get_item.return_value = {}
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.get_invites_table"
+    ) as mock_get_table:
+        mock_verify.return_value = {"uid": "user-1"}
+        mock_get_table.return_value = mock_table
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 404
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert body["code"] == "INVITE_INVALID"
+
+
+def test_redeem_invite_expired(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "POST",
+        "path": "/invites/redeem",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps({"token": "expired-token"}),
+    }
+
+    item = {
+        "token_hash": lambda_handler.hash_invite_token("expired-token"),
+        "invite_id": "invite-expired",
+        "status": "ACTIVE",
+        "expires_at_epoch": int(time.time()) - 10,
+    }
+    mock_table = MagicMock()
+    mock_table.get_item.return_value = {"Item": item}
+    mock_table.update_item.return_value = {}
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.get_invites_table"
+    ) as mock_get_table:
+        mock_verify.return_value = {"uid": "user-1"}
+        mock_get_table.return_value = mock_table
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 410
+    body = json.loads(response["body"])
+    assert body["code"] == "INVITE_EXPIRED"
+
+
+def test_redeem_invite_already_used_by_other_user(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "POST",
+        "path": "/invites/redeem",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps({"token": "used-token"}),
+    }
+
+    item = {
+        "token_hash": lambda_handler.hash_invite_token("used-token"),
+        "invite_id": "invite-used",
+        "status": "REDEEMED",
+        "expires_at_epoch": int(time.time()) + 600,
+        "redeemed_by_uid": "someone-else",
+    }
+    mock_table = MagicMock()
+    mock_table.get_item.return_value = {"Item": item}
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.get_invites_table"
+    ) as mock_get_table:
+        mock_verify.return_value = {"uid": "user-1"}
+        mock_get_table.return_value = mock_table
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 409
+    body = json.loads(response["body"])
+    assert body["code"] == "INVITE_ALREADY_USED"
+
+
+def test_redeem_invite_idempotent_for_same_user(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "POST",
+        "path": "/invites/redeem",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps({"token": "used-token"}),
+    }
+
+    item = {
+        "token_hash": lambda_handler.hash_invite_token("used-token"),
+        "invite_id": "invite-used",
+        "status": "REDEEMED",
+        "expires_at_epoch": int(time.time()) + 600,
+        "redeemed_by_uid": "user-1",
+    }
+    mock_table = MagicMock()
+    mock_table.get_item.return_value = {"Item": item}
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.get_invites_table"
+    ) as mock_get_table, patch("lambda_handler.grant_beta_access") as mock_grant:
+        mock_verify.return_value = {"uid": "user-1", "email": "user@example.com"}
+        mock_get_table.return_value = mock_table
+        mock_grant.return_value = True
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["beta_access"] is True
+    mock_grant.assert_called_once()
+
+
+def test_beta_gate_blocks_protected_route_without_access(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/tools",
+        "headers": {"Authorization": "Bearer test-token"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.user_store"
+    ) as mock_user_store, patch("lambda_handler.session_store") as mock_session_store:
+        mock_verify.return_value = {"uid": "new-user"}
+        mock_user_store.get.return_value = None
+        mock_session_store.list_by_user.return_value = {"sessions": []}
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 403
+    body = json.loads(response["body"])
+    assert body["code"] == "BETA_ACCESS_REQUIRED"
+
+
+def test_beta_gate_allows_route_with_beta_claim(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/tools",
+        "headers": {"Authorization": "Bearer test-token"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify:
+        mock_verify.return_value = {"uid": "user-1", "beta_access": True}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+
+
+def test_beta_gate_allows_route_with_metadata_access(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/tools",
+        "headers": {"Authorization": "Bearer test-token"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.user_store"
+    ) as mock_user_store:
+        mock_verify.return_value = {"uid": "user-1"}
+        existing_user = MagicMock()
+        existing_user.metadata = {"beta_access": True}
+        mock_user_store.get.return_value = existing_user
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+
+
+def test_claim_set_failure_keeps_db_beta_access():
+    mock_user_store = MagicMock()
+    mock_existing = MagicMock()
+    mock_existing.metadata = {}
+    mock_existing.email = ""
+    mock_user_store.get.return_value = mock_existing
+
+    with patch("lambda_handler.user_store", mock_user_store), patch(
+        "lambda_handler._set_beta_custom_claim"
+    ) as mock_set_claim:
+        mock_set_claim.return_value = False
+        granted = lambda_handler.grant_beta_access(
+            user_id="user-1",
+            email="user@example.com",
+            reason="invite_redeem",
+            invite_id="invite-123",
+        )
+
+    assert granted is True
+    assert mock_existing.metadata["beta_access"] is True
