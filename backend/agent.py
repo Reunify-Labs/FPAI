@@ -412,7 +412,7 @@ def _is_concise_clarification(text):
     chunks = [p for p in re.split(r"\n\s*\n", cleaned) if p.strip()]
     if len(chunks) > 2:
         return False
-    return "?" in cleaned
+    return True
 
 
 def _build_clarification_follow_up(session=None):
