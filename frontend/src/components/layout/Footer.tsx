@@ -117,36 +117,57 @@ const socials = [
   { label: "I", href: "https://www.instagram.com/reunify_labs/", title: "Instagram" },
 ]
 
-let sharedAudio: HTMLAudioElement | null = null
-let sharedMuted = false
-let hasStartedThisSession = false
-let wasPlayingBeforeAppRoute = false
+type SharedMusicState = {
+  audio: HTMLAudioElement
+  muted: boolean
+  hasStartedThisSession: boolean
+  wasPlayingBeforeAppRoute: boolean
+}
+
+declare global {
+  interface Window {
+    __fpaiMusicState?: SharedMusicState
+  }
+}
+
+function getMusicState(): SharedMusicState | null {
+  if (typeof window === "undefined") return null
+  if (!window.__fpaiMusicState) {
+    const audio = new Audio("/assets/MUSIC.mp3")
+    audio.loop = false
+    window.__fpaiMusicState = {
+      audio,
+      muted: false,
+      hasStartedThisSession: false,
+      wasPlayingBeforeAppRoute: false,
+    }
+  }
+  return window.__fpaiMusicState
+}
 
 export function Footer() {
   const pathname = usePathname()
   const isMobile = useIsMobile(900)
   const isAppRoute = pathname.startsWith("/app") || pathname.startsWith("/session")
 
-  const [muted, setMuted] = useState(sharedMuted)
+  const [muted, setMuted] = useState(false)
   const [contactHovered, setContactHovered] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
   useEffect(() => {
-    if (!sharedAudio) {
-      sharedAudio = new Audio("/assets/MUSIC.mp3")
-      sharedAudio.loop = false
-    }
-
-    sharedAudio.muted = sharedMuted
-    audioRef.current = sharedAudio
-
-    const audio = sharedAudio
+    const state = getMusicState()
+    if (!state) return
+    const audio = state.audio
+    audioRef.current = audio
+    audio.muted = state.muted
+    setMuted(state.muted)
 
     const tryPlay = () => {
-      if (muted) return
-      if (!audio.paused || audio.ended) return
-      audio.play().then(() => {
-        hasStartedThisSession = true
+      const latest = getMusicState()
+      if (!latest || latest.muted) return
+      if (!latest.audio.paused || latest.audio.ended) return
+      latest.audio.play().then(() => {
+        latest.hasStartedThisSession = true
       }).catch(() => {})
     }
 
@@ -162,44 +183,49 @@ export function Footer() {
     }
 
     if (!isAppRoute) {
-      if (!hasStartedThisSession && !muted) {
+      if (!state.hasStartedThisSession && !state.muted) {
         audio.play().then(() => {
-          hasStartedThisSession = true
+          state.hasStartedThisSession = true
         }).catch(() => {
           document.addEventListener("click", startOnInteraction, { once: true })
           document.addEventListener("keydown", startOnInteraction, { once: true })
           document.addEventListener("touchstart", startOnInteraction, { once: true })
         })
-      } else if (wasPlayingBeforeAppRoute) {
+      } else if (state.wasPlayingBeforeAppRoute) {
         tryPlay()
-        wasPlayingBeforeAppRoute = false
+        state.wasPlayingBeforeAppRoute = false
       }
     }
 
     return () => {
       removeListeners()
     }
-  }, [isAppRoute, muted])
+  }, [isAppRoute])
 
   useEffect(() => {
-    if (!audioRef.current) return
-    if (isAppRoute && !audioRef.current.paused) {
-      wasPlayingBeforeAppRoute = true
-      audioRef.current.pause()
+    const state = getMusicState()
+    if (!state) return
+
+    const audio = state.audio
+    audioRef.current = audio
+
+    if (isAppRoute && !audio.paused) {
+      state.wasPlayingBeforeAppRoute = true
+      audio.pause()
       return
     }
 
-    if (!isAppRoute && wasPlayingBeforeAppRoute && !muted && !audioRef.current.ended) {
-      audioRef.current.play().catch(() => {})
-      wasPlayingBeforeAppRoute = false
+    if (!isAppRoute && state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
+      audio.play().catch(() => {})
+      state.wasPlayingBeforeAppRoute = false
     }
-  }, [isAppRoute, muted])
+  }, [isAppRoute])
 
   useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.muted = muted
-    }
-    sharedMuted = muted
+    const state = getMusicState()
+    if (!state) return
+    state.muted = muted
+    state.audio.muted = muted
   }, [muted])
 
   /* Hide entirely on app-shell routes — these pages render their own chrome */

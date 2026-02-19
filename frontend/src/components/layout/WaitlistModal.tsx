@@ -98,93 +98,229 @@ export function WaitlistModal() {
       role="dialog"
       aria-modal="true"
       aria-label="Waitlist sign up"
-      className="fixed inset-0 z-[120] flex items-center justify-center px-4"
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 120,
+      }}
     >
       <button
         aria-label="Close waitlist modal"
         onClick={closeModal}
-        className="absolute inset-0 bg-black/70 backdrop-blur-md"
+        style={{
+          position: "absolute",
+          inset: 0,
+          border: "none",
+          background: "rgba(0,0,0,0.72)",
+          backdropFilter: "blur(10px)",
+          WebkitBackdropFilter: "blur(10px)",
+          cursor: "pointer",
+        }}
       />
 
       <div
-        className="relative w-full max-w-xl rounded-3xl border border-white/20 bg-black/65 p-6 sm:p-8 shadow-[0_0_32px_rgba(255,255,255,0.2)] backdrop-blur-xl"
+        style={{
+          position: "absolute",
+          left: "50%",
+          top: "50%",
+          transform: "translate(-50%, -50%)",
+          width: "min(560px, calc(100vw - 32px))",
+          borderRadius: "24px",
+          border: "1px solid rgba(255,255,255,0.18)",
+          background: "rgba(0,0,0,0.68)",
+          boxShadow:
+            "0 0 24px rgba(255,255,255,0.22), 0 18px 48px rgba(0,0,0,0.45), inset 0 1px 1px rgba(255,255,255,0.12)",
+          backdropFilter: "blur(16px)",
+          WebkitBackdropFilter: "blur(16px)",
+          padding: "24px",
+          boxSizing: "border-box",
+        }}
       >
         <button
           type="button"
           onClick={closeModal}
           aria-label="Close"
-          className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/20 text-white/80 transition-colors hover:text-white"
+          style={{
+            position: "absolute",
+            right: "14px",
+            top: "14px",
+            width: "30px",
+            height: "30px",
+            borderRadius: "999px",
+            border: "1px solid rgba(255,255,255,0.24)",
+            background: "rgba(255,255,255,0.03)",
+            color: "rgba(255,255,255,0.88)",
+            fontSize: "20px",
+            lineHeight: 1,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "pointer",
+          }}
         >
           ×
         </button>
 
         <h3
-          className="text-white"
           style={{
             fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-            fontSize: "32px",
+            fontSize: "clamp(30px, 4vw, 42px)",
             lineHeight: "1.1",
             fontWeight: 600,
             margin: 0,
+            color: "#FFFFFF",
           }}
         >
           Join the Waitlist
         </h3>
         <p
-          className="mt-3 text-white/70"
-          style={{ fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif", fontSize: "16px" }}
+          style={{
+            fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+            fontSize: "19px",
+            lineHeight: 1.45,
+            margin: "10px 0 0 0",
+            color: "rgba(255,255,255,0.75)",
+          }}
         >
           Early access for builders learning from first principles.
         </p>
 
         {isSubmitted ? (
-          <div className="mt-8 rounded-2xl border border-white/15 bg-white/5 p-4 text-white/85">
+          <div
+            style={{
+              marginTop: "24px",
+              borderRadius: "14px",
+              border: "1px solid rgba(255,255,255,0.2)",
+              background: "rgba(255,255,255,0.05)",
+              padding: "14px 16px",
+              color: "rgba(255,255,255,0.9)",
+            }}
+          >
             You&apos;re on the list. We&apos;ll reach out when access opens.
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-            <div>
-              <label className="mb-1 block text-sm text-white/75">Name</label>
+          <form onSubmit={handleSubmit} style={{ marginTop: "18px" }}>
+            <div style={{ marginBottom: "12px" }}>
+              <label
+                style={{
+                  display: "block",
+                  marginBottom: "4px",
+                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                  fontSize: "18px",
+                  color: "rgba(255,255,255,0.96)",
+                }}
+              >
+                Name
+              </label>
               <input
                 type="text"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="Your name"
-                className="w-full rounded-xl border border-white/20 bg-white/5 px-4 py-3 text-white outline-none placeholder:text-white/35 focus:border-white/40"
+                style={{
+                  width: "100%",
+                  height: "44px",
+                  borderRadius: "12px",
+                  border: "1px solid rgba(255,255,255,0.26)",
+                  background: "rgba(255,255,255,0.06)",
+                  color: "#FFFFFF",
+                  fontSize: "16px",
+                  padding: "0 14px",
+                  boxSizing: "border-box",
+                  outline: "none",
+                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                }}
                 required
               />
             </div>
 
-            <div>
-              <label className="mb-1 block text-sm text-white/75">Email</label>
+            <div style={{ marginBottom: "12px" }}>
+              <label
+                style={{
+                  display: "block",
+                  marginBottom: "4px",
+                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                  fontSize: "18px",
+                  color: "rgba(255,255,255,0.96)",
+                }}
+              >
+                Email
+              </label>
               <input
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder="you@example.com"
-                className="w-full rounded-xl border border-white/20 bg-white/5 px-4 py-3 text-white outline-none placeholder:text-white/35 focus:border-white/40"
+                style={{
+                  width: "100%",
+                  height: "44px",
+                  borderRadius: "12px",
+                  border: "1px solid rgba(255,255,255,0.26)",
+                  background: "rgba(255,255,255,0.06)",
+                  color: "#FFFFFF",
+                  fontSize: "16px",
+                  padding: "0 14px",
+                  boxSizing: "border-box",
+                  outline: "none",
+                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                }}
                 required
               />
             </div>
 
-            <div>
-              <label className="mb-1 block text-sm text-white/75">Field</label>
+            <div style={{ marginBottom: "12px" }}>
+              <label
+                style={{
+                  display: "block",
+                  marginBottom: "4px",
+                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                  fontSize: "18px",
+                  color: "rgba(255,255,255,0.96)",
+                }}
+              >
+                Field
+              </label>
               <input
                 type="text"
                 value={field}
                 onChange={(event) => setField(event.target.value)}
                 placeholder="CS, Math, Biology, Engineering..."
-                className="w-full rounded-xl border border-white/20 bg-white/5 px-4 py-3 text-white outline-none placeholder:text-white/35 focus:border-white/40"
+                style={{
+                  width: "100%",
+                  height: "44px",
+                  borderRadius: "12px",
+                  border: "1px solid rgba(255,255,255,0.26)",
+                  background: "rgba(255,255,255,0.06)",
+                  color: "#FFFFFF",
+                  fontSize: "16px",
+                  padding: "0 14px",
+                  boxSizing: "border-box",
+                  outline: "none",
+                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                }}
                 required
               />
             </div>
 
-            <label className="flex items-center gap-3 rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm text-white/80">
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+                borderRadius: "12px",
+                border: "1px solid rgba(255,255,255,0.18)",
+                background: "rgba(255,255,255,0.05)",
+                padding: "11px 12px",
+                color: "rgba(255,255,255,0.9)",
+                fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                fontSize: "18px",
+              }}
+            >
               <input
                 type="checkbox"
                 checked={isStudent}
                 onChange={(event) => setIsStudent(event.target.checked)}
-                className="h-4 w-4 accent-white"
+                style={{ width: "18px", height: "18px" }}
               />
               I&apos;m a student (optional)
             </label>
@@ -192,7 +328,19 @@ export function WaitlistModal() {
             <button
               type="submit"
               disabled={!canSubmit}
-              className="mt-2 inline-flex h-11 w-full items-center justify-center rounded-full border border-[#BCBCBC] bg-white/85 text-sm font-semibold text-black transition-all hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+              style={{
+                marginTop: "14px",
+                width: "100%",
+                height: "46px",
+                borderRadius: "999px",
+                border: "1px solid #BCBCBC",
+                background: canSubmit ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.28)",
+                color: canSubmit ? "#000000" : "rgba(0,0,0,0.55)",
+                fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
+                fontSize: "15px",
+                fontWeight: 600,
+                cursor: canSubmit ? "pointer" : "not-allowed",
+              }}
             >
               Join Waitlist
             </button>
