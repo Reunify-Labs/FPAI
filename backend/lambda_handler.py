@@ -7,6 +7,8 @@ deployed as an AWS Lambda function with API Gateway.
 Endpoints:
 - POST /chat - Start a new chat session (expects: {"question": "..."})
 - POST /continue - Continue an existing session (expects: {"session_id": "...", "question": "..."})
+- PUT /session?id=... - Update session metadata (currently title)
+- DELETE /session?id=... - Delete a session and its events
 - GET /memory - Read persisted user memory/profile
 - DELETE /memory - Clear persisted user memory/profile
 - GET /health - Health check
@@ -452,7 +454,7 @@ def create_response(status_code, body, cors=True):
     if cors:
         headers.update({
             "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
             "Access-Control-Allow-Headers": "Content-Type, Authorization",
         })
     return {
@@ -815,6 +817,110 @@ def handle_session(event):
     return create_response(200, {
         "success": True,
         "session": session_dict,
+    })
+
+
+def _resolve_session_id(event):
+    params = event.get("queryStringParameters") or {}
+    if isinstance(params, dict):
+        session_id = str(params.get("id") or "").strip()
+        if session_id:
+            return session_id
+
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except (TypeError, json.JSONDecodeError):
+        body = {}
+
+    if isinstance(body, dict):
+        session_id = str(body.get("id") or body.get("session_id") or "").strip()
+        if session_id:
+            return session_id
+
+    return ""
+
+
+def handle_update_session(event):
+    """
+    Update session metadata.
+
+    PUT /session?id=uuid
+    Body: { "title": "New title" }
+    """
+    session_id = _resolve_session_id(event)
+    if not session_id:
+        return create_response(400, {"error": "Missing session id. Provide query parameter 'id' or body field 'id'."})
+
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except (TypeError, json.JSONDecodeError):
+        return create_response(400, {"error": "Invalid JSON body"})
+
+    if not isinstance(body, dict):
+        return create_response(400, {"error": "Invalid JSON body"})
+
+    title = str(body.get("title") or "").strip()
+    if not title:
+        return create_response(400, {"error": "Missing 'title' field"})
+
+    auth_user = _get_authenticated_user(event)
+    session = session_store.get(session_id)
+    if not session:
+        return create_response(404, {
+            "success": False,
+            "error": f"Session not found: {session_id}",
+        })
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
+
+    # Keep title bounded and normalized to avoid oversized metadata.
+    session.title = " ".join(title.split())[:200]
+    session.updated_at = datetime.utcnow().isoformat()
+    session_store.save(session)
+
+    return create_response(200, {
+        "success": True,
+        "session_id": session.id,
+        "title": session.title,
+        "updated_at": session.updated_at,
+    })
+
+
+def handle_delete_session(event):
+    """
+    Delete a session and all its events.
+
+    DELETE /session?id=uuid
+    """
+    session_id = _resolve_session_id(event)
+    if not session_id:
+        return create_response(400, {"error": "Missing session id. Provide query parameter 'id' or body field 'id'."})
+
+    auth_user = _get_authenticated_user(event)
+    session = session_store.get(session_id)
+    if not session:
+        return create_response(404, {
+            "success": False,
+            "error": f"Session not found: {session_id}",
+        })
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
+
+    deleted = session_store.delete(session_id)
+    if not deleted:
+        return create_response(500, {
+            "success": False,
+            "error": "Failed to delete session",
+        })
+
+    return create_response(200, {
+        "success": True,
+        "deleted": True,
+        "session_id": session_id,
     })
 
 
@@ -1336,6 +1442,10 @@ def handler(event, context):
         return handle_list_sessions(event)
     elif path == "/session" and method == "GET":
         return handle_session(event)
+    elif path == "/session" and method == "PUT":
+        return handle_update_session(event)
+    elif path == "/session" and method == "DELETE":
+        return handle_delete_session(event)
     elif path == "/memory" and method == "GET":
         return handle_get_memory(event)
     elif path == "/memory" and method == "DELETE":

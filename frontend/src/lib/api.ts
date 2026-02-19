@@ -83,6 +83,21 @@ interface SessionResponse {
   error?: string
 }
 
+interface UpdateSessionResponse {
+  success?: boolean
+  session_id?: string
+  title?: string
+  updated_at?: string
+  error?: string
+}
+
+interface DeleteSessionResponse {
+  success?: boolean
+  deleted?: boolean
+  session_id?: string
+  error?: string
+}
+
 interface MemoryResponse {
   success?: boolean
   user_id?: string
@@ -409,6 +424,40 @@ export async function fetchBackendSession(sessionId: string, signal?: AbortSigna
   }
 
   return data.session
+}
+
+export async function updateBackendSessionTitle(
+  sessionId: string,
+  title: string,
+  signal?: AbortSignal,
+): Promise<{ sessionId: string; title: string; updatedAt?: string }> {
+  const data = await fetchJson<UpdateSessionResponse>(`/session?id=${encodeURIComponent(sessionId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to update session")
+  }
+
+  return {
+    sessionId: data.session_id || sessionId,
+    title: typeof data.title === "string" && data.title.trim() ? data.title : title,
+    updatedAt: data.updated_at,
+  }
+}
+
+export async function deleteBackendSession(sessionId: string, signal?: AbortSignal): Promise<void> {
+  const data = await fetchJson<DeleteSessionResponse>(`/session?id=${encodeURIComponent(sessionId)}`, {
+    method: "DELETE",
+    signal,
+  })
+
+  if (data.success === false || data.deleted === false) {
+    throw new Error(data.error || "Failed to delete session")
+  }
 }
 
 export interface UserMemory {

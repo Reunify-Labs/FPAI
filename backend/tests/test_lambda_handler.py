@@ -296,6 +296,61 @@ def test_session_endpoint_blocks_cross_user_access(monkeypatch):
     assert response["statusCode"] == 403
 
 
+def test_update_session_title_endpoint(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/session",
+        "headers": {"Authorization": "Bearer test-token"},
+        "queryStringParameters": {"id": "session-1"},
+        "body": json.dumps({"title": "  Updated Session Title  "}),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
+        mock_verify.return_value = {"uid": "user-a"}
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "user-a"
+        mock_session.title = "Old title"
+        mock_store.get.return_value = mock_session
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["session_id"] == "session-1"
+    assert body["title"] == "Updated Session Title"
+    mock_store.save.assert_called_once_with(mock_session)
+
+
+def test_delete_session_endpoint(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "DELETE",
+        "path": "/session",
+        "headers": {"Authorization": "Bearer test-token"},
+        "queryStringParameters": {"id": "session-1"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
+        mock_verify.return_value = {"uid": "user-a"}
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "user-a"
+        mock_store.get.return_value = mock_session
+        mock_store.delete.return_value = True
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["deleted"] is True
+    assert body["session_id"] == "session-1"
+    mock_store.delete.assert_called_once_with("session-1")
+
+
 def test_create_response_cors():
     """Test response creation with CORS headers."""
     response = create_response(200, {"test": "data"})

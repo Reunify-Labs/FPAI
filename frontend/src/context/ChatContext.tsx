@@ -19,7 +19,13 @@ import type {
   InputFeatures,
 } from "@/types/chat"
 import { generateId } from "@/lib/constants"
-import { requestAssistantReply, fetchUserSessions, fetchBackendSession } from "@/lib/api"
+import {
+  requestAssistantReply,
+  fetchUserSessions,
+  fetchBackendSession,
+  updateBackendSessionTitle,
+  deleteBackendSession,
+} from "@/lib/api"
 import { useAuth } from "@/context/AuthContext"
 
 /* ═══════════════════════════════════════════════════════════
@@ -394,13 +400,76 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const deleteConversation = useCallback(
-    (id: string) => dispatch({ type: "DELETE_CONVERSATION", id }),
-    [],
+    (id: string) => {
+      const conversation = state.conversations.find((c) => c.id === id)
+      if (!conversation) return
+
+      if (MOCK_RECENT_IDS.has(id)) {
+        dispatch({ type: "DELETE_CONVERSATION", id })
+        return
+      }
+
+      const backendSessionId =
+        typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
+          ? conversation.backendSessionId
+          : conversation.kind === "block"
+            ? conversation.id
+            : ""
+
+      if (!backendSessionId) {
+        dispatch({ type: "DELETE_CONVERSATION", id })
+        return
+      }
+
+      dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+      void deleteBackendSession(backendSessionId)
+        .then(() => {
+          dispatch({ type: "DELETE_CONVERSATION", id })
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : "Failed to delete session"
+          dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+        })
+    },
+    [state.conversations],
   )
 
   const renameConversation = useCallback(
-    (id: string, title: string) => dispatch({ type: "RENAME_CONVERSATION", id, title }),
-    [],
+    (id: string, title: string) => {
+      const cleanedTitle = sanitizeTitle(title)
+      if (!cleanedTitle) return
+
+      const conversation = state.conversations.find((c) => c.id === id)
+      if (!conversation) return
+
+      if (MOCK_RECENT_IDS.has(id)) {
+        dispatch({ type: "RENAME_CONVERSATION", id, title: cleanedTitle })
+        return
+      }
+
+      const backendSessionId =
+        typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
+          ? conversation.backendSessionId
+          : conversation.kind === "block"
+            ? conversation.id
+            : ""
+
+      if (!backendSessionId) {
+        dispatch({ type: "RENAME_CONVERSATION", id, title: cleanedTitle })
+        return
+      }
+
+      dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+      void updateBackendSessionTitle(backendSessionId, cleanedTitle)
+        .then((result) => {
+          dispatch({ type: "RENAME_CONVERSATION", id, title: result.title })
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : "Failed to rename session"
+          dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+        })
+    },
+    [state.conversations],
   )
 
   const sendMessage = useCallback(

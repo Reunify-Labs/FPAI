@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation"
 import { useChat, MOCK_RECENT_IDS } from "@/context/ChatContext"
 import { useTheme, useThemeColors, useLogoFilter, useIsDark, type ThemePreference } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
+import { useIsMobile } from "@/hooks/useIsMobile"
 import {
   PlusCircleIcon,
   BlocksIcon,
@@ -258,7 +259,14 @@ const RecentItem = memo(function RecentItem({
             <EditIcon />
           </button>
           <button
-            onClick={(e) => { e.stopPropagation(); onDelete(id) }}
+            onClick={(e) => {
+              e.stopPropagation()
+              const firstConfirm = window.confirm(`Delete "${title}"? This cannot be undone.`)
+              if (!firstConfirm) return
+              const secondConfirm = window.confirm("Please confirm again: permanently delete this session?")
+              if (!secondConfirm) return
+              onDelete(id)
+            }}
             style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
             onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.danger)}
             onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
@@ -426,6 +434,7 @@ function ThemeToggle({ expanded }: { expanded: boolean }) {
 export const Sidebar = memo(function Sidebar() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const isMobile = useIsMobile(900)
   const logoFilter = useLogoFilter()
   const router = useRouter()
   const { user, signOutUser, openLoginModal } = useAuth()
@@ -518,23 +527,47 @@ export const Sidebar = memo(function Sidebar() {
   }
 
   return (
-    <aside
-      role="navigation"
-      aria-label="Sidebar"
-      style={{
-        width: expanded ? `${SIDEBAR_WIDTH_EXPANDED}px` : `${SIDEBAR_WIDTH_COLLAPSED}px`,
-        height: "100vh",
-        background: COLORS.sidebarBg,
-        borderRight: `1px solid ${COLORS.border}`,
-        display: "flex",
-        flexDirection: "column",
-        transition: `width 0.25s ${EASE_OUT}`,
-        overflow: "hidden",
-        flexShrink: 0,
-        position: "relative",
-        zIndex: 10,
-      }}
-    >
+    <>
+      {isMobile && expanded && (
+        <button
+          onClick={toggleSidebar}
+          aria-label="Close sidebar"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.35)",
+            border: "none",
+            zIndex: 15,
+            cursor: "pointer",
+          }}
+        />
+      )}
+      <aside
+        role="navigation"
+        aria-label="Sidebar"
+        style={{
+          width: isMobile
+            ? expanded
+              ? "82vw"
+              : `${SIDEBAR_WIDTH_COLLAPSED}px`
+            : expanded
+              ? `${SIDEBAR_WIDTH_EXPANDED}px`
+              : `${SIDEBAR_WIDTH_COLLAPSED}px`,
+          maxWidth: isMobile && expanded ? "320px" : undefined,
+          height: "100dvh",
+          background: COLORS.sidebarBg,
+          borderRight: `1px solid ${COLORS.border}`,
+          display: "flex",
+          flexDirection: "column",
+          transition: `width 0.25s ${EASE_OUT}`,
+          overflow: "hidden",
+          flexShrink: 0,
+          position: isMobile && expanded ? "fixed" : "relative",
+          top: isMobile && expanded ? 0 : undefined,
+          left: isMobile && expanded ? 0 : undefined,
+          zIndex: isMobile && expanded ? 20 : 10,
+        }}
+      >
       {/* Header */}
       <div
         style={{
@@ -891,6 +924,7 @@ export const Sidebar = memo(function Sidebar() {
           )}
         </div>
       </div>
-    </aside>
+      </aside>
+    </>
   )
 })

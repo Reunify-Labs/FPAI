@@ -112,6 +112,7 @@ class Session:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "user_profile": self.user_profile,
+            "title": self.title,
         }
     
     @classmethod
@@ -149,6 +150,7 @@ class Session:
             updated_at=data.get("updated_at", datetime.utcnow().isoformat()),
             user_profile=user_profile,
             user_id=data.get("user_id", "") or data.get("owner_user_id", "") or "",
+            title=data.get("title", "") or "",
         )
 
 
@@ -434,6 +436,7 @@ class SessionStore:
                     user_profile=user_profile if isinstance(user_profile, dict) else {},
                     system_prompt=system_prompt,
                     user_id=item.get("owner_user_id", "") or "",
+                    title=item.get("title", "") or "",
                 )
 
                 # Re-hydrate system prompt as first system message (if present).

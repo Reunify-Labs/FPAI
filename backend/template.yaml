@@ -112,6 +112,18 @@ Resources:
             Path: /session
             Method: GET
             RestApiId: !Ref FPAIApi
+        UpdateSession:
+          Type: Api
+          Properties:
+            Path: /session
+            Method: PUT
+            RestApiId: !Ref FPAIApi
+        DeleteSession:
+          Type: Api
+          Properties:
+            Path: /session
+            Method: DELETE
+            RestApiId: !Ref FPAIApi
         Images:
           Type: Api
           Properties:
@@ -160,7 +172,7 @@ Resources:
       StageName: !Ref Environment
       Cors:
         AllowOrigin: "'*'"
-        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
         AllowHeaders: "'Content-Type,Authorization'"
       EndpointConfiguration:
         Type: REGIONAL
