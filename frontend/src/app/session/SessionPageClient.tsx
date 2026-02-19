@@ -1,9 +1,10 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { SessionView } from "@/components/blocks/SessionView"
+import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { FONTS } from "@/lib/constants"
 import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
@@ -31,6 +32,23 @@ function SessionRouteContent() {
 
   const [session, setSession] = useState<Session | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const hydrateSession = useCallback(async (id: string) => {
+    try {
+      let nextSession: Session | null = null
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const backend = await fetchBackendSession(id)
+        nextSession = toUiSession(backend, { questionFallback: session?.question })
+        if (nextSession.blocks.length > 0 || attempt === 4) break
+        await new Promise((resolve) => setTimeout(resolve, 400))
+      }
+      if (nextSession) setSession(nextSession)
+      setError(null)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Unknown error"
+      setError(message)
+    }
+  }, [session?.question])
 
   const missingSessionId = !sessionId
 
@@ -247,11 +265,36 @@ function SessionRouteContent() {
     )
   }
 
+  let sessionWithPreBlock: Session = session
+  try {
+    const stashed = sessionStorage.getItem(`fp-preblock-${sessionId}`)
+    if (stashed) {
+      const preBlock = JSON.parse(stashed) as Session["preBlockConversation"]
+      sessionStorage.removeItem(`fp-preblock-${sessionId}`)
+      sessionWithPreBlock = {
+        ...session,
+        preBlockConversation: preBlock && preBlock.length > 0 ? preBlock : session.preBlockConversation,
+      }
+    }
+  } catch {
+    /* Ignore */
+  }
+
   return (
     <div style={sessionShellStyle}>
       <Sidebar />
       <main style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
-        <SessionView initialSession={session} backendSessionId={sessionId} />
+        {sessionWithPreBlock.blocks.length === 0 ? (
+          <GuidedSessionView
+            key={`guided-resume-${sessionId}`}
+            resumeSessionId={sessionId}
+            resumePreBlockConversation={sessionWithPreBlock.preBlockConversation}
+            resumeTopic={sessionWithPreBlock.question}
+            onSessionHydrated={hydrateSession}
+          />
+        ) : (
+          <SessionView initialSession={sessionWithPreBlock} backendSessionId={sessionId} />
+        )}
       </main>
     </div>
   )

@@ -551,6 +551,25 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
   const [session, setSession] = useState<Session | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const hydrateSession = useCallback(async (id: string) => {
+    try {
+      let nextSession: Session | null = null
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const backend = await fetchBackendSession(id)
+        nextSession = toUiSession(backend, {
+          questionFallback: conversation?.title,
+        })
+        if (nextSession.blocks.length > 0 || attempt === 4) break
+        await new Promise((resolve) => setTimeout(resolve, 400))
+      }
+      if (nextSession) setSession(nextSession)
+      setError(null)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Unknown error"
+      setError(message)
+    }
+  }, [conversation?.title])
+
   useEffect(() => {
     let cancelled = false
 
@@ -601,17 +620,32 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
     )
   }
 
-  /* Restore pre-block conversation from GuidedSessionView (stored on confirm) */
-  let sessionWithPreBlock = session
+  /* Merge pre-block conversation from backend mapping + latest in-flight stash. */
+  let sessionWithPreBlock: Session = session
   try {
     const stashed = sessionStorage.getItem(`fp-preblock-${sessionId}`)
     if (stashed) {
       const preBlock = JSON.parse(stashed) as Session["preBlockConversation"]
       sessionStorage.removeItem(`fp-preblock-${sessionId}`)
-      sessionWithPreBlock = { ...session, preBlockConversation: preBlock }
+      sessionWithPreBlock = {
+        ...session,
+        preBlockConversation: preBlock && preBlock.length > 0 ? preBlock : session.preBlockConversation,
+      }
     }
   } catch {
     /* Ignore */
+  }
+
+  if (sessionWithPreBlock.blocks.length === 0) {
+    return (
+      <GuidedSessionView
+        key={`guided-resume-${sessionId}`}
+        resumeSessionId={sessionId}
+        resumePreBlockConversation={sessionWithPreBlock.preBlockConversation}
+        resumeTopic={conversation?.title || sessionWithPreBlock.question}
+        onSessionHydrated={hydrateSession}
+      />
+    )
   }
 
   const conversationId = conversation?.id ?? sessionId

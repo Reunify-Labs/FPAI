@@ -36,6 +36,31 @@ function gid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${(++_gidCounter).toString(36)}`
 }
 
+function deriveTopicFromPreBlock(preBlock?: Session["preBlockConversation"]): string {
+  if (!preBlock || preBlock.length === 0) return ""
+  const firstUser = preBlock.find((msg) => msg.role === "user" && msg.text.trim().length > 0)
+  return firstUser?.text.trim() || ""
+}
+
+function toTimelineFromPreBlock(preBlock?: Session["preBlockConversation"]): TimelineItem[] {
+  if (!preBlock || preBlock.length === 0) return []
+  return preBlock.map((msg) =>
+    msg.role === "user"
+      ? {
+          id: gid("u"),
+          type: "user",
+          text: msg.text,
+          ...(msg.attachments ? { attachments: msg.attachments } : {}),
+        }
+      : {
+          id: gid("r"),
+          type: "response",
+          subtype: "clarification",
+          text: msg.text,
+        },
+  )
+}
+
 /* ═══════════════════════════════════════════════════════════
  *  Sub-block content template.
  *  Used by SessionView when creating sub blocks.
@@ -103,25 +128,40 @@ interface GuidedSessionViewProps {
   onPromptConsumed?: () => void
   /** Called when user confirms block — creates session and navigates */
   onSessionComplete?: (session: Session) => void
+  /** Resume an existing backend session that is still in clarification flow */
+  resumeSessionId?: string
+  /** Previously exchanged messages before first block generation */
+  resumePreBlockConversation?: Session["preBlockConversation"]
+  /** Preferred topic/title when resuming */
+  resumeTopic?: string
+  /** Called when a resumed clarification session successfully creates its first block */
+  onSessionHydrated?: (sessionId: string) => void | Promise<void>
 }
 
-export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSessionViewProps) {
+export function GuidedSessionView({
+  initialPrompt,
+  onPromptConsumed,
+  resumeSessionId,
+  resumePreBlockConversation,
+  resumeTopic,
+  onSessionHydrated,
+}: GuidedSessionViewProps) {
   const COLORS = useThemeColors()
   const logoFilter = useLogoFilter()
   const { user, loading, openLoginModal } = useAuth()
   const { dispatch } = useChat()
-  const [step, setStep] = useState<PreBlockStep>("idle")
-  const [timeline, setTimeline] = useState<TimelineItem[]>([])
+  const [step, setStep] = useState<PreBlockStep>(resumeSessionId ? "clarification" : "idle")
+  const [timeline, setTimeline] = useState<TimelineItem[]>(() => toTimelineFromPreBlock(resumePreBlockConversation))
   const [inputValue, setInputValue] = useState("")
 
   /* Collected user inputs for template injection */
-  const [userTopic, setUserTopic] = useState("")
+  const [userTopic, setUserTopic] = useState(() => (resumeTopic || deriveTopicFromPreBlock(resumePreBlockConversation)).trim())
   const [userBackground, setUserBackground] = useState("")
   const [userContext, setUserContext] = useState("")
   const [userObjective, setUserObjective] = useState("")
   const [userConstraints, setUserConstraints] = useState("")
   const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
-  const [backendSessionId, setBackendSessionId] = useState<string | null>(null)
+  const [backendSessionId, setBackendSessionId] = useState<string | null>(resumeSessionId ?? null)
   const [apiError, setApiError] = useState<string | null>(null)
   const [stashedFiles, setStashedFiles] = useState<{ name: string; type: string; content: string }[]>([])
 
@@ -157,15 +197,31 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSes
     setTimeline((p) => [...p, item])
   }, [])
 
+  const upsertBackendConversation = useCallback((
+    sessionId: string,
+    title: string,
+    makeActiveView?: string,
+  ) => {
+    const now = new Date().toISOString()
+    const trimmedTitle = title.length > 78 ? `${title.slice(0, 75)}…` : title
+    const conv: Conversation = {
+      id: sessionId,
+      kind: "block",
+      backendSessionId: sessionId,
+      title: trimmedTitle || "Learning session",
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    }
+    dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, ...(makeActiveView ? { makeActiveView } : {}) })
+  }, [dispatch])
+
   /** Navigate to SessionView after block generation succeeds */
   const navigateToSession = useCallback((
     sessionId: string,
     title: string,
     currentTimeline: TimelineItem[],
   ) => {
-    const now = new Date().toISOString()
-    const trimmedTitle = title.length > 78 ? `${title.slice(0, 75)}…` : title
-
     /* Build pre-block conversation from timeline (user inputs + AI responses) */
     const preBlockConversation: Session["preBlockConversation"] = currentTimeline
       .filter((t): t is TimelineItem & { type: "user" | "response" } => t.type === "user" || t.type === "response")
@@ -175,19 +231,15 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSes
           : { role: "assistant" as const, text: t.text }
       )
 
-    const conv: Conversation = {
-      id: sessionId,
-      kind: "block",
-      backendSessionId: sessionId,
-      title: trimmedTitle,
-      createdAt: now,
-      updatedAt: now,
-      messages: [],
-    }
     /* Store preBlockConversation in sessionStorage for BackendBlockSessionView to pick up */
     sessionStorage.setItem(`fp-preblock-${sessionId}`, JSON.stringify(preBlockConversation))
-    dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, makeActiveView: `block-${sessionId}` })
-  }, [dispatch])
+    upsertBackendConversation(sessionId, title, `block-${sessionId}`)
+    if (onSessionHydrated) {
+      void Promise.resolve(onSessionHydrated(sessionId)).catch(() => {
+        /* Best effort */
+      })
+    }
+  }, [upsertBackendConversation, onSessionHydrated])
 
   const generateMainBlock = useCallback(
     (
@@ -248,11 +300,13 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSes
 
           const responseText = run.blockContent?.trim() || ""
           if (run.responseKind === "clarification") {
+            const blockTopic = (topicForBlock || userTopic || question).trim() || "Learning session"
             setBackendSessionId(run.sessionId)
             addResponse(
               "clarification",
               responseText || "Could you clarify your request a bit more?",
             )
+            upsertBackendConversation(run.sessionId, blockTopic)
             setStep("clarification")
             return
           }
@@ -267,7 +321,7 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSes
         }
       })()
     },
-    [addResponse, stashedFiles, userTopic, navigateToSession],
+    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation],
   )
 
 
@@ -338,20 +392,22 @@ export function GuidedSessionView({ initialPrompt, onPromptConsumed }: GuidedSes
 
   /* Landing-page handoff: ?q= or session storage bootstrap */
   useEffect(() => {
+    if (resumeSessionId) return
     const bootQuestion = consumeLandingBootstrapQuestion()
     if (!bootQuestion) return
     void handleSubmit(bootQuestion)
-  }, [handleSubmit])
+  }, [handleSubmit, resumeSessionId])
 
   /* Auto-submit when arriving from landing page with ?q= */
   useEffect(() => {
+    if (resumeSessionId) return
     if (initialPrompt && !autoSubmittedRef.current) {
       autoSubmittedRef.current = true
       setInputValue(initialPrompt)
       handleSubmit(initialPrompt)
       onPromptConsumed?.()
     }
-  }, [initialPrompt, onPromptConsumed])
+  }, [initialPrompt, onPromptConsumed, resumeSessionId])
 
   const isInputDisabled = step === "generating_block"
   const isDark = useIsDark()

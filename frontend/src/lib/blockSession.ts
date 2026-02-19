@@ -1,4 +1,4 @@
-import type { Block, BlockStatus, MediaItem, Session } from "@/types/block"
+import type { Block, BlockStatus, MediaItem, PreBlockMessage, Session } from "@/types/block"
 import type { BackendBlockNode, BackendSession, BackendToolResult } from "@/lib/api"
 
 interface ToUiSessionOptions {
@@ -12,6 +12,66 @@ function toText(value: unknown): string {
 
 function toRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {}
+}
+
+function normalizeForCompare(input: string): string {
+  return input.replace(/\s+/g, " ").trim().toLowerCase()
+}
+
+function messageContentToText(content: unknown): string {
+  if (typeof content === "string") return content
+
+  if (Array.isArray(content)) {
+    const parts: string[] = []
+    for (const item of content) {
+      if (typeof item === "string") {
+        const text = item.trim()
+        if (text) parts.push(text)
+        continue
+      }
+      const record = toRecord(item)
+      const text = toText(record.text).trim()
+      if (text) {
+        parts.push(text)
+        continue
+      }
+      const nested = messageContentToText(record.content).trim()
+      if (nested) parts.push(nested)
+    }
+    return parts.join("\n\n")
+  }
+
+  const record = toRecord(content)
+  const directText = toText(record.text).trim()
+  if (directText) return directText
+  return messageContentToText(record.content).trim()
+}
+
+function extractMessageAttachments(message: Record<string, unknown>): PreBlockMessage["attachments"] | undefined {
+  const rawList = Array.isArray(message.attachments)
+    ? message.attachments
+    : Array.isArray(message.files)
+      ? message.files
+      : []
+
+  const attachments = rawList
+    .map((raw) => {
+      const record = toRecord(raw)
+      const name = toText(record.name).trim()
+      const url =
+        toText(record.url).trim()
+        || toText(record.data_url).trim()
+        || toText(record.file_url).trim()
+      if (!name || !url) return null
+      return {
+        name,
+        url,
+        type: toText(record.type).trim() || "application/octet-stream",
+      }
+    })
+    .filter((value): value is { name: string; url: string; type: string } => Boolean(value))
+
+  return attachments.length > 0 ? attachments : undefined
 }
 
 function stripMarkdown(input: string): string {
@@ -50,6 +110,17 @@ function deriveSummary(content: string): string | undefined {
 
   const first = clean.split(/[.!?]\s/)[0]?.trim() || clean
   return clamp(first, 150)
+}
+
+function deriveQuestionFromMessages(messages: unknown): string {
+  if (!Array.isArray(messages)) return ""
+  for (const raw of messages) {
+    const record = toRecord(raw)
+    if (toText(record.role).toLowerCase() !== "user") continue
+    const text = messageContentToText(record.content).trim()
+    if (text) return text
+  }
+  return ""
 }
 
 function normalizeToolResults(raw: unknown): BackendToolResult[] {
@@ -142,6 +213,42 @@ function flattenBackendBlocks(
   })
 }
 
+function derivePreBlockConversation(backend: BackendSession, flattened: Block[]): PreBlockMessage[] | undefined {
+  if (!Array.isArray(backend.messages) || backend.messages.length === 0) return undefined
+
+  const rootOriginQuestions = new Set(
+    flattened
+      .filter((block) => block.depth === 0)
+      .map((block) => normalizeForCompare(toText(block.originQuestion)))
+      .filter((value) => value.length > 0),
+  )
+
+  const preBlock: PreBlockMessage[] = []
+  for (const raw of backend.messages) {
+    const record = toRecord(raw)
+    const roleRaw = normalizeForCompare(toText(record.role))
+    if (roleRaw !== "user" && roleRaw !== "assistant") continue
+
+    const text = messageContentToText(record.content).trim()
+    if (!text) continue
+
+    /* Once we hit the first root block question, the pre-block phase is over. */
+    if (roleRaw === "user" && rootOriginQuestions.size > 0 && rootOriginQuestions.has(normalizeForCompare(text))) {
+      break
+    }
+
+    const role = roleRaw as PreBlockMessage["role"]
+    const attachments = role === "user" ? extractMessageAttachments(record) : undefined
+    preBlock.push(
+      attachments
+        ? { role, text, attachments }
+        : { role, text },
+    )
+  }
+
+  return preBlock.length > 0 ? preBlock : undefined
+}
+
 function deriveSessionQuestion(
   backend: BackendSession,
   flattened: Block[],
@@ -151,6 +258,9 @@ function deriveSessionQuestion(
 
   const rootWithMessage = (backend.blocks || []).find((b) => toText(b.metadata?.user_message).trim().length > 0)
   if (rootWithMessage) return clamp(toText(rootWithMessage.metadata?.user_message).trim(), 120)
+
+  const firstUserMessage = deriveQuestionFromMessages(backend.messages)
+  if (firstUserMessage) return clamp(firstUserMessage, 120)
 
   const rootTitle = flattened.find((b) => b.depth === 0)?.title
   if (rootTitle) return rootTitle
@@ -163,11 +273,13 @@ export function toUiSession(backend: BackendSession, options: ToUiSessionOptions
   flattenBackendBlocks(backend.blocks || [], 0, null, blocks)
 
   const fallbackActive = blocks[0]?.id || ""
+  const preBlockConversation = derivePreBlockConversation(backend, blocks)
   return {
     id: toText(backend.id) || `session-${Date.now().toString(36)}`,
     question: deriveSessionQuestion(backend, blocks, options.questionFallback),
     createdAt: toText(backend.created_at) || new Date().toISOString(),
     blocks,
     activeBlockId: options.activeBlockId || fallbackActive,
+    ...(preBlockConversation ? { preBlockConversation } : {}),
   }
 }
