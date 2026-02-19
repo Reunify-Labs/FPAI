@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation"
 import { useState, useEffect, useRef } from "react"
 import Image from "next/image"
 import { useIsMobile } from "@/hooks/useIsMobile"
+import { openWaitlistModal } from "@/components/layout/WaitlistModal"
 
 const navLinks = [
   { href: "/", label: "HOME" },
@@ -111,7 +112,7 @@ export function Navbar() {
 
         {isMobile ? (
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <Link
+            {/* <Link
               href="/app"
               onClick={() => setMenuOpen(false)}
               style={{
@@ -130,7 +131,31 @@ export function Navbar() {
               }}
             >
               EXPLORE
-            </Link>
+            </Link> */}
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false)
+                openWaitlistModal({ source: "navbar-mobile" })
+              }}
+              style={{
+                height: "36px",
+                padding: "0 14px",
+                borderRadius: "999px",
+                background: "rgba(255, 255, 255, 0.88)",
+                border: "1px solid #BCBCBC",
+                fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
+                fontSize: "12px",
+                fontWeight: 600,
+                color: "#000000",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              WAITLIST
+            </button>
             <button
               onClick={() => setMenuOpen((v) => !v)}
               aria-label={menuOpen ? "Close menu" : "Open menu"}
@@ -251,7 +276,7 @@ export function Navbar() {
               </div>
             </nav>
 
-            <Link
+            {/* <Link
               href="/app"
               className="group relative flex items-center justify-center h-[45px] rounded-[55px] transition-all duration-200 ease-out"
               style={{
@@ -294,7 +319,53 @@ export function Navbar() {
               <span className="transition-transform duration-200 group-hover:translate-x-[6px]">
                 EXPLORE
               </span>
-            </Link>
+            </Link> */}
+            <button
+              type="button"
+              className="group relative flex items-center justify-center h-[45px] rounded-[55px] transition-all duration-200 ease-out"
+              style={{
+                width: "105px",
+                background: "rgba(255, 255, 255, 0.8)",
+                border: "1px solid #BCBCBC",
+                fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
+                fontSize: "15px",
+                fontWeight: 600,
+                lineHeight: "20px",
+                color: "#000000",
+                cursor: "pointer",
+              }}
+              onClick={() => openWaitlistModal({ source: "navbar-desktop" })}
+              onMouseEnter={(e) => {
+                const el = e.currentTarget
+                el.style.width = "120px"
+                el.style.background = "#FFFFFF"
+                el.style.boxShadow = "0px 0px 8px 2px rgba(255, 255, 255, 0.25)"
+              }}
+              onMouseLeave={(e) => {
+                const el = e.currentTarget
+                el.style.width = "105px"
+                el.style.background = "rgba(255, 255, 255, 0.8)"
+                el.style.boxShadow = "none"
+              }}
+            >
+              <svg
+                className="absolute opacity-0 group-hover:opacity-100 transition-opacity duration-200"
+                style={{ left: "16px" }}
+                width="9"
+                height="9"
+                viewBox="0 0 10 10"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path
+                  d="M5 0.5L9.33 2.75V7.25L5 9.5L0.67 7.25V2.75L5 0.5Z"
+                  fill="#000000"
+                />
+              </svg>
+              <span className="transition-transform duration-200 group-hover:translate-x-[6px]">
+                WAITLIST
+              </span>
+            </button>
           </div>
         )}
       </div>

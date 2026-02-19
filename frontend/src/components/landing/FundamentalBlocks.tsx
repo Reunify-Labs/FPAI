@@ -1,7 +1,7 @@
 "use client"
 
-import Link from "next/link"
 import { useState, useCallback, useRef, useEffect } from "react"
+import { openWaitlistModal } from "@/components/layout/WaitlistModal"
 
 /* ——— Feature data ——— */
 const FEATURES = [
@@ -383,7 +383,8 @@ export function FundamentalBlocks() {
 
           {/* EXPLORE link — centered on logo */}
           {activeIdx === null && (
-            <Link
+            <>
+            {/* <Link
               href="/app"
               style={{
                 position: "absolute",
@@ -425,7 +426,54 @@ export function FundamentalBlocks() {
                   transition: "opacity 0.3s ease-out",
                 }}
               />
-            </Link>
+            </Link> */}
+            <button
+              type="button"
+              style={{
+                position: "absolute",
+                left: "50%",
+                top: "50%",
+                transform: "translate(-50%, -50%)",
+                fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                fontSize: "50px",
+                fontWeight: 400,
+                lineHeight: "63px",
+                textAlign: "center",
+                color: "#FFFFFF",
+                textShadow: "0px 4px 4px rgba(0, 0, 0, 0.25)",
+                filter: "blur(2px)",
+                transition: "filter 0.3s ease-out",
+                cursor: "pointer",
+                background: "transparent",
+                border: "none",
+                padding: 0,
+              }}
+              onClick={() => openWaitlistModal({ source: "fundamental-blocks" })}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.filter = "blur(0px)"
+                const line = e.currentTarget.querySelector("span") as HTMLElement
+                if (line) line.style.opacity = "1"
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.filter = "blur(2px)"
+                const line = e.currentTarget.querySelector("span") as HTMLElement
+                if (line) line.style.opacity = "0"
+              }}
+            >
+              WAITLIST
+              <span
+                style={{
+                  display: "block",
+                  width: "98%",
+                  height: "3px",
+                  background: "#FFFFFF",
+                  margin: "4px auto 0",
+                  opacity: 0,
+                  transition: "opacity 0.3s ease-out",
+                }}
+              />
+            </button>
+            </>
           )}
         </div>
 

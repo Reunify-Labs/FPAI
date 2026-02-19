@@ -1,8 +1,17 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Source_Sans_3, AR_One_Sans, Overpass_Mono, Merriweather } from "next/font/google";
+import Script from "next/script";
+import {
+  Geist,
+  Geist_Mono,
+  Source_Sans_3,
+  AR_One_Sans,
+  Overpass_Mono,
+  Merriweather,
+} from "next/font/google";
 import { Navbar } from "@/components/layout/Navbar";
 import { PageIndicator } from "@/components/layout/PageIndicator";
 import { Footer } from "@/components/layout/Footer";
+import { WaitlistModal } from "@/components/layout/WaitlistModal";
 import { AuthProvider } from "@/context/AuthContext";
 import "katex/dist/katex.min.css";
 import "./globals.css";
@@ -47,18 +56,21 @@ const arOneSans = AR_One_Sans({
 
 /* metadataBase resolves relative image paths to absolute URLs.
    Update this to your production domain when deployed. */
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://dn8xgw7mpxgwe.cloudfront.net";
+const BASE_URL =
+  process.env.NEXT_PUBLIC_SITE_URL || "https://dn8xgw7mpxgwe.cloudfront.net";
 
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),
   title: "First Principle AI",
-  description: "AI for all builders. Learn anything from the fundamental truth.",
+  description:
+    "AI for all builders. Learn anything from the fundamental truth.",
   icons: {
     icon: "/icon.svg",
   },
   openGraph: {
     title: "First Principle AI",
-    description: "AI for all builders. Learn anything from the fundamental truth.",
+    description:
+      "AI for all builders. Learn anything from the fundamental truth.",
     siteName: "First Principle AI",
     url: BASE_URL,
     images: [
@@ -76,7 +88,8 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "First Principle AI",
-    description: "AI for all builders. Learn anything from the fundamental truth.",
+    description:
+      "AI for all builders. Learn anything from the fundamental truth.",
     images: [
       {
         url: "/assets/Card.png",
@@ -92,6 +105,8 @@ export const metadata: Metadata = {
   },
 };
 
+const GA_MEASUREMENT_ID = "G-JVTBK6ESSP";
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -102,12 +117,23 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${sourceSans.variable} ${overpassMono.variable} ${arOneSans.variable} ${merriweather.variable} antialiased bg-black text-white min-h-screen flex flex-col`}
       >
+        <Script
+          src={`https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`}
+          strategy="afterInteractive"
+        />
+        <Script id="google-analytics" strategy="afterInteractive">
+          {`
+            window.dataLayer = window.dataLayer || [];
+            function gtag(){dataLayer.push(arguments);}
+            gtag('js', new Date());
+            gtag('config', '${GA_MEASUREMENT_ID}');
+          `}
+        </Script>
         <AuthProvider>
+          <WaitlistModal />
           <Navbar />
           <PageIndicator />
-          <main className="flex-1 w-full flex flex-col pt-16">
-            {children}
-          </main>
+          <main className="flex-1 w-full flex flex-col pt-16">{children}</main>
           <Footer />
         </AuthProvider>
       </body>

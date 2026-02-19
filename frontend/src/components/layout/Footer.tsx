@@ -117,22 +117,38 @@ const socials = [
   { label: "I", href: "https://www.instagram.com/reunify_labs/", title: "Instagram" },
 ]
 
+let sharedAudio: HTMLAudioElement | null = null
+let sharedMuted = false
+let hasStartedThisSession = false
+let wasPlayingBeforeAppRoute = false
+
 export function Footer() {
   const pathname = usePathname()
   const isMobile = useIsMobile(900)
   const isAppRoute = pathname.startsWith("/app") || pathname.startsWith("/session")
 
-  const [muted, setMuted] = useState(false)
+  const [muted, setMuted] = useState(sharedMuted)
   const [contactHovered, setContactHovered] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
   useEffect(() => {
-    if (isAppRoute) return
+    if (!sharedAudio) {
+      sharedAudio = new Audio("/assets/MUSIC.mp3")
+      sharedAudio.loop = false
+    }
 
-    const audio = new Audio("/assets/MUSIC.mp3")
-    audio.loop = false
-    audio.muted = false
-    audioRef.current = audio
+    sharedAudio.muted = sharedMuted
+    audioRef.current = sharedAudio
+
+    const audio = sharedAudio
+
+    const tryPlay = () => {
+      if (muted) return
+      if (!audio.paused || audio.ended) return
+      audio.play().then(() => {
+        hasStartedThisSession = true
+      }).catch(() => {})
+    }
 
     const removeListeners = () => {
       document.removeEventListener("click", startOnInteraction)
@@ -141,38 +157,49 @@ export function Footer() {
     }
 
     const startOnInteraction = () => {
-      if (audioRef.current && audioRef.current.paused) {
-        audioRef.current.play().catch(() => {})
-      }
+      tryPlay()
       removeListeners()
     }
 
-    audio.play().catch(() => {
-      document.addEventListener("click", startOnInteraction, { once: true })
-      document.addEventListener("keydown", startOnInteraction, { once: true })
-      document.addEventListener("touchstart", startOnInteraction, { once: true })
-    })
+    if (!isAppRoute) {
+      if (!hasStartedThisSession && !muted) {
+        audio.play().then(() => {
+          hasStartedThisSession = true
+        }).catch(() => {
+          document.addEventListener("click", startOnInteraction, { once: true })
+          document.addEventListener("keydown", startOnInteraction, { once: true })
+          document.addEventListener("touchstart", startOnInteraction, { once: true })
+        })
+      } else if (wasPlayingBeforeAppRoute) {
+        tryPlay()
+        wasPlayingBeforeAppRoute = false
+      }
+    }
 
     return () => {
       removeListeners()
-      audio.pause()
-      audio.src = ""
-      audioRef.current = null
     }
-    /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [])
+  }, [isAppRoute, muted])
 
   useEffect(() => {
     if (!audioRef.current) return
     if (isAppRoute && !audioRef.current.paused) {
+      wasPlayingBeforeAppRoute = true
       audioRef.current.pause()
+      return
     }
-  }, [isAppRoute])
+
+    if (!isAppRoute && wasPlayingBeforeAppRoute && !muted && !audioRef.current.ended) {
+      audioRef.current.play().catch(() => {})
+      wasPlayingBeforeAppRoute = false
+    }
+  }, [isAppRoute, muted])
 
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.muted = muted
     }
+    sharedMuted = muted
   }, [muted])
 
   /* Hide entirely on app-shell routes — these pages render their own chrome */
