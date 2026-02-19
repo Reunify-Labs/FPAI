@@ -100,7 +100,10 @@ const ChatInput = memo(function ChatInput() {
     const msgAttachments = attachments.length > 0 ? attachedToMessageFormat(attachments) : undefined
     setAttachments([])
     const sessionId = await sendMessage(conversationId, messageText, msgAttachments)
-    if (sessionId && sessionId !== existingConversation?.backendSessionId) {
+    if (
+      sessionId &&
+      (sessionId !== existingConversation?.backendSessionId || existingConversation?.kind !== "block")
+    ) {
       router.push(`/session?id=${encodeURIComponent(sessionId)}`)
     }
   }, [
