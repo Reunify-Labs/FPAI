@@ -42,8 +42,8 @@ interface TextbookRendererProps {
 }
 
 /* ── Section parsing patterns ── */
-const SECTION_HEADING_RE = /^(?:##\s+)?Section\s+([A-Z]):\s*(.+)$/i
-const CONCLUSION_RE = /^(?:##\s+)?(Conclusion|Summary|Key Takeaways|Wrapping Up|Recap)\b/i
+const SECTION_HEADING_RE = /^##\s+Section\s+([A-Z]):\s*(.+)$/i
+const CONCLUSION_RE = /^##\s+(Conclusion|Summary|Key Takeaways|Wrapping Up|Recap)/i
 const H1_TITLE_RE = /^#\s+(.+)$/
 const GENERIC_H2_RE = /^##\s+(.+)$/
 
