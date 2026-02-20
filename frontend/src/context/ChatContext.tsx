@@ -20,6 +20,7 @@ import type {
 } from "@/types/chat"
 import { generateId } from "@/lib/constants"
 import {
+  ApiError,
   requestAssistantReply,
   fetchUserSessions,
   fetchBackendSession,
@@ -105,6 +106,17 @@ function extractFirstUserMessageTitle(messages: unknown): string {
     if (text) return text
   }
   return ""
+}
+
+function isBetaAccessRequiredError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  const code = (error.code || error.reasonCode || "").trim().toUpperCase()
+  return code === "BETA_ACCESS_REQUIRED"
+}
+
+function getSessionsErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message.trim()) return error.message
+  return fallback
 }
 
 function chatReducer(state: ChatState, action: ChatAction): ChatState {
@@ -275,7 +287,33 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(chatReducer, initialState)
   const sendingRef = useRef(false)
   const hydratedSessionTitlesRef = useRef<Map<string, string>>(new Map())
-  const { user } = useAuth()
+  const { user, betaAccess, betaLoading, getIdToken, refreshAccess } = useAuth()
+
+  const runWithBetaAccessRetry = useCallback(
+    async <T,>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+      try {
+        return await operation()
+      } catch (error) {
+        if (!user || !isBetaAccessRequiredError(error) || signal?.aborted) {
+          throw error
+        }
+
+        try {
+          await getIdToken(true)
+        } catch {
+          // Continue with backend access refresh even if token refresh fails.
+        }
+        await refreshAccess()
+
+        if (signal?.aborted) {
+          throw error
+        }
+
+        return operation()
+      }
+    },
+    [getIdToken, refreshAccess, user],
+  )
 
   const buildConversationsFromSessions = useCallback(
     async (
@@ -330,12 +368,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   /* Load sessions from the backend when the user logs in */
   useEffect(() => {
     if (!user) return
+    if (betaLoading || !betaAccess) {
+      dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
+      dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+      return
+    }
     const controller = new AbortController()
 
     dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
     dispatch({ type: "SET_SESSIONS_ERROR", error: null })
 
-    fetchUserSessions({ limit: 20, signal: controller.signal })
+    runWithBetaAccessRetry(
+      () => fetchUserSessions({ limit: 20, signal: controller.signal }),
+      controller.signal,
+    )
       .then(async ({ sessions, nextCursor }) => {
         if (controller.signal.aborted) return
 
@@ -348,7 +394,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        const message = err instanceof Error ? err.message : "Failed to load sessions"
+        const message = getSessionsErrorMessage(err, "Failed to load sessions")
         dispatch({ type: "SET_SESSIONS_ERROR", error: message })
       })
       .finally(() => {
@@ -358,7 +404,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       })
 
     return () => controller.abort()
-  }, [user, buildConversationsFromSessions])
+  }, [user, betaLoading, betaAccess, buildConversationsFromSessions, runWithBetaAccessRetry])
 
   const setActiveView = useCallback(
     (view: SidebarView) => {
@@ -561,28 +607,38 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const loadMoreSessions = useCallback(async () => {
-    if (state.sessionsLoading || !state.sessionsNextCursor || !user) return
+    if (state.sessionsLoading || !state.sessionsNextCursor || !user || betaLoading || !betaAccess) return
 
     dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
     dispatch({ type: "SET_SESSIONS_ERROR", error: null })
 
     try {
-      const { sessions, nextCursor } = await fetchUserSessions({
-        limit: 20,
-        cursor: state.sessionsNextCursor,
-      })
+      const { sessions, nextCursor } = await runWithBetaAccessRetry(() =>
+        fetchUserSessions({
+          limit: 20,
+          cursor: state.sessionsNextCursor || undefined,
+        }),
+      )
 
       const loaded = await buildConversationsFromSessions(sessions)
 
       dispatch({ type: "APPEND_CONVERSATIONS", conversations: loaded })
       dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to load more sessions"
+      const message = getSessionsErrorMessage(err, "Failed to load more sessions")
       dispatch({ type: "SET_SESSIONS_ERROR", error: message })
     } finally {
       dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
     }
-  }, [state.sessionsLoading, state.sessionsNextCursor, user, buildConversationsFromSessions])
+  }, [
+    state.sessionsLoading,
+    state.sessionsNextCursor,
+    user,
+    betaLoading,
+    betaAccess,
+    buildConversationsFromSessions,
+    runWithBetaAccessRetry,
+  ])
 
   return (
     <ChatContext.Provider
