@@ -228,18 +228,18 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         conversations: state.conversations.map((c) =>
           c.id === action.conversationId
             ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === action.messageId
-                    ? {
-                        ...m,
-                        content: action.content,
-                        streamStatus: action.streamStatus ?? m.streamStatus,
-                        thinking: action.thinking ?? m.thinking,
-                      }
-                    : m,
-                ),
-              }
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === action.messageId
+                  ? {
+                    ...m,
+                    content: action.content,
+                    streamStatus: action.streamStatus ?? m.streamStatus,
+                    thinking: action.thinking ?? m.thinking,
+                  }
+                  : m,
+              ),
+            }
             : c,
         ),
       }
@@ -555,6 +555,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           question: trimmed,
           sessionId: existingConversation?.backendSessionId,
           webSearch: state.inputFeatures.webSearch,
+          explanationDepth: state.inputFeatures.lengthPreset
+            ? (state.inputFeatures.lengthPreset.charAt(0).toUpperCase() + state.inputFeatures.lengthPreset.slice(1)) as "Short" | "Medium" | "Long"
+            : undefined,
           files: filesForApi?.length ? filesForApi : undefined,
         })
 

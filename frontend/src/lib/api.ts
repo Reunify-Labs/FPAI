@@ -168,6 +168,7 @@ interface RequestAssistantReplyInput {
   question: string
   sessionId?: string
   webSearch?: boolean
+  explanationDepth?: "Short" | "Medium" | "Long"
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
   signal?: AbortSignal
@@ -177,6 +178,7 @@ interface StartBackendSessionInput {
   question: string
   learnerContext?: string
   webSearch?: boolean
+  explanationDepth?: "Short" | "Medium" | "Long"
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
   signal?: AbortSignal
@@ -188,6 +190,7 @@ interface ContinueBackendSessionInput {
   parentBlockId?: string
   highlightContext?: string
   webSearch?: boolean
+  explanationDepth?: "Short" | "Medium" | "Long"
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
   signal?: AbortSignal
@@ -440,11 +443,13 @@ export async function requestAssistantReply({
   question,
   sessionId,
   webSearch,
+  explanationDepth,
   files,
   signal,
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
   const body: Record<string, unknown> = sessionId ? { session_id: sessionId, question } : { question }
   if (webSearch) body.web_search = true
+  if (explanationDepth) body.user_profile = { explanation_depth: explanationDepth }
   if (files?.length) body.files = files
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
@@ -458,14 +463,24 @@ export async function startBackendSession({
   question,
   learnerContext,
   webSearch,
+  explanationDepth,
   files,
   signal,
 }: StartBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = { question }
   if (webSearch) payload.web_search = true
+
+  const userProfile: Record<string, unknown> = {}
   if (learnerContext?.trim()) {
-    payload.user_profile = { other_context: learnerContext.trim() }
+    userProfile.other_context = learnerContext.trim()
   }
+  if (explanationDepth) {
+    userProfile.explanation_depth = explanationDepth
+  }
+  if (Object.keys(userProfile).length > 0) {
+    payload.user_profile = userProfile
+  }
+
   if (files?.length) payload.files = files
 
   const result = await requestJobResult("/chat", payload, signal)
@@ -492,6 +507,7 @@ export async function continueBackendSession({
   parentBlockId,
   highlightContext,
   webSearch,
+  explanationDepth,
   files,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
@@ -502,6 +518,11 @@ export async function continueBackendSession({
   if (webSearch) payload.web_search = true
   if (parentBlockId) payload.parent_block_id = parentBlockId
   if (highlightContext) payload.highlight_context = highlightContext
+
+  if (explanationDepth) {
+    payload.user_profile = { explanation_depth: explanationDepth }
+  }
+
   if (files?.length) payload.files = files
 
   const result = await requestJobResult("/continue", payload, signal)

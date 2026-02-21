@@ -511,6 +511,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       if (!sessionId) {
         const startRun = await startBackendSession({
           question: parent.title || parent.originQuestion || `Exploring "${highlightedText}"`,
+          explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
         })
         sessionId = startRun.sessionId
         parentBlockIdForApi = startRun.blockId ?? activeBlock.id
@@ -522,6 +523,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         question: originQuestion,
         parentBlockId: parentBlockIdForApi,
         highlightContext: highlightedText,
+        explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
       })
       if (run.sessionId !== backendId) setBackendId(run.sessionId)
       await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id, {
@@ -582,6 +584,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           question: messageText,
           parentBlockId,
           webSearch: webSearchEnabled,
+          explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
           files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)

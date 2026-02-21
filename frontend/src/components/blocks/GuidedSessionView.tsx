@@ -47,17 +47,17 @@ function toTimelineFromPreBlock(preBlock?: Session["preBlockConversation"]): Tim
   return preBlock.map((msg) =>
     msg.role === "user"
       ? {
-          id: gid("u"),
-          type: "user",
-          text: msg.text,
-          ...(msg.attachments ? { attachments: msg.attachments } : {}),
-        }
+        id: gid("u"),
+        type: "user",
+        text: msg.text,
+        ...(msg.attachments ? { attachments: msg.attachments } : {}),
+      }
       : {
-          id: gid("r"),
-          type: "response",
-          subtype: "clarification",
-          text: msg.text,
-        },
+        id: gid("r"),
+        type: "response",
+        subtype: "clarification",
+        text: msg.text,
+      },
   )
 }
 
@@ -286,17 +286,19 @@ export function GuidedSessionView({
         try {
           const run = existingSessionId
             ? await continueBackendSession({
-                sessionId: existingSessionId,
-                question,
-                webSearch: webSearchEnabled,
-                files: filesForApi,
-              })
+              sessionId: existingSessionId,
+              question,
+              webSearch: webSearchEnabled,
+              explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
+              files: filesForApi,
+            })
             : await startBackendSession({
-                question,
-                learnerContext,
-                webSearch: webSearchEnabled,
-                files: filesForApi,
-              })
+              question,
+              learnerContext,
+              webSearch: webSearchEnabled,
+              explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
+              files: filesForApi,
+            })
 
           const responseText = run.blockContent?.trim() || ""
           if (run.responseKind === "clarification") {
