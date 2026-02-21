@@ -536,9 +536,9 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
     
     if missing and session.clarification_attempts < 2 and "?" in content[-20:]:
         session.clarification_attempts += 1
-        return False, content, bool(tool_calls), response
+        return False, content
         
-    return True, content, bool(tool_calls), response
+    return True, content
 
 def execute_tool(name, arguments, session=None):
     """Execute a tool by name with the given arguments.
