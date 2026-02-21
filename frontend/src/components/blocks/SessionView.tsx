@@ -568,6 +568,14 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
   const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false) => {
     const trimmed = text.trim()
+
+    // Intercept short or meaningless messages to avoid creating unnecessary threads
+    const meaninglessRegex = /^(?:(?:hi|hello|hey|yo|hola|thanks|thank you|got it|ok|okay|wow|oh wow|i see|cool|nice)[\s\?!\.]*|[\?!\.]+)$/i
+    if (meaninglessRegex.test(trimmed) && files.length === 0) {
+      setChatInput("")
+      return
+    }
+
     if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return
     const messageText = trimmed || "See attached files."
     setChatInput("")

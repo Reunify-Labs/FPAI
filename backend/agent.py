@@ -499,11 +499,11 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
     if clean_msg in greetings:
         vibe = (session.user_profile or {}).get("chosen_vibe", "Friendly")
         if "sarcastic" in vibe.lower():
-            return True, "Oh look, a human. Greetings. What do you want to break today?"
-        return True, f"Hi Manish — what would you like to work on right now?"
+            return False, "Oh look, a human. Greetings. What do you want to break today?"
+        return False, f"Hi Manish — what would you like to work on right now?"
     
     if clean_msg in gratitude:
-        return True, "You're welcome! What else should we dive into?"
+        return False, "You're welcome! What else should we dive into?"
 
     system_prompt = get_system_prompt_from_profile(session.user_profile or {})
     
