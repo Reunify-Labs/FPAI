@@ -9,7 +9,7 @@ def test_run_agent_with_session_does_not_persist_root_block_when_disabled():
     session = Session()
 
     with patch("agent.openai_chat") as mock_chat:
-        mock_chat.side_effect = [{"content": "READY", "tool_calls": None}, {"content": "hello", "tool_calls": None}]
+        mock_chat.return_value = {"content": "hello", "tool_calls": None}
         block = run_agent_with_session(
             session=session,
             user_message="hi",
@@ -33,11 +33,11 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
     session = Session()
 
     with patch("agent.openai_chat") as mock_chat:
-        mock_chat.side_effect = [{"content": "READY", "tool_calls": None}, {
+        mock_chat.return_value = {
             "content": "hello",
             "tool_calls": None,
             "reasoning": "I checked two approaches and picked the simpler one.",
-        }]
+        }
         block = run_agent_with_session(
             session=session,
             user_message="hi",
@@ -59,7 +59,7 @@ def test_run_agent_with_session_marks_clarification_responses():
     session = Session()
 
     with patch("agent.openai_chat") as mock_chat:
-        mock_chat.side_effect = [{"content": "Could you share your background and goal?", "tool_calls": None}]
+        mock_chat.return_value = {"content": "Could you share your background and goal?", "tool_calls": None}
         block = run_agent_with_session(
             session=session,
             user_message="Help",
@@ -81,7 +81,6 @@ def test_run_agent_with_session_uses_create_main_block_tool_output():
 
     with patch("agent.openai_chat") as mock_chat:
         mock_chat.side_effect = [
-            {"content": "READY", "tool_calls": None}, 
             {
                 "content": "",
                 "tool_calls": [
@@ -113,7 +112,7 @@ def test_run_agent_with_session_uses_create_main_block_tool_output():
 
 
 def test_run_agent_with_session_blocks_main_block_until_goal_context_captured():
-    """Missing context should result in a clarification response from the pre-flight check."""
+    """create_main_block should fail until both required context slots are present."""
     from agent import run_agent_with_session
     from models import Session
 
@@ -121,11 +120,24 @@ def test_run_agent_with_session_blocks_main_block_until_goal_context_captured():
 
     with patch("agent.openai_chat") as mock_chat:
         mock_chat.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {
+                            "name": "create_main_block",
+                            "arguments": '{"title":"How Computers Work","content":"# How Computers Work\\n\\nBody"}',
+                        },
+                    }
+                ],
+            },
             {"content": "What are you learning this for (exam, project, or curiosity)?", "tool_calls": None},
         ]
         block = run_agent_with_session(
             session=session,
-            user_message="Explain cars",
+            user_message="No, I am a total beginner",
             model="test-model",
             max_turns=2,
             verbose=False,
@@ -134,6 +146,11 @@ def test_run_agent_with_session_blocks_main_block_until_goal_context_captured():
 
     assert block.metadata.get("response_kind") == "clarification"
     assert "What are you learning this for" in block.content
+    assert "tool_results" in block.metadata
+    first_tool = block.metadata["tool_results"][0]
+    assert first_tool.get("tool_name") == "create_main_block"
+    assert first_tool.get("success") is False
+    assert first_tool.get("result", {}).get("missing_context") == ["goal_or_constraint"]
 
 
 def test_update_learner_profile_marks_familiarity_slot_even_when_level_unchanged():
