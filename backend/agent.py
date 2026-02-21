@@ -218,7 +218,10 @@ _MEMORY_UPDATE_INSTRUCTION = (
 
 _ANIMATION_POLICY_INSTRUCTION = (
     "Animation policy: for eligible math/physics/CS process-centric topics, prefer calling generate_math_animation "
-    "once unless the user requests text-only/no animation. Also include at least one static reference image when visuals are allowed."
+    "once unless the user requests text-only/no animation. "
+    "CRITICAL: Do not generate the exact same video more than once. If you MUST generate multiple videos, "
+    "you MUST tune the prompt for each video so that it is highly specific to the content of the section it falls under. "
+    "Also include at least one static reference image when visuals are allowed."
 )
 
 _CLARIFICATION_HARD_RULE_INSTRUCTION = (
@@ -394,7 +397,8 @@ def _apply_runtime_policy_instructions(messages, user_message, web_search=False)
             messages,
             (
                 "This user query appears animation-eligible (math/physics/CS dynamics). "
-                "Prefer calling generate_math_animation once in this response unless the user asked for text-only/no animation."
+                "Prefer calling generate_math_animation once in this response unless the user asked for text-only/no animation. "
+                "Never generate the same exact video twice. If generating multiple videos, explicitly tune the prompt text for each to match the specific section context."
             ),
         )
 
@@ -705,6 +709,7 @@ def run_agent(
         "For eligible math/physics/CS process-centric topics, prefer generate_math_animation once by default "
         "(unless the user explicitly requests text-only/no animation); "
         "do not use it for non-math/non-science topics. "
+        "Never generate the same video more than once. If you need multiple math animations, tune the prompt for each so they visually depict the specific section content uniquely. "
         "If you use generate_math_animation, also include at least one static image via search_wiki_images. "
         "After tool use, integrate the outputs clearly into your response."
     )
