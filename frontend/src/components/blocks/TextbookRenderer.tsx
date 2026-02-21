@@ -61,6 +61,14 @@ interface ParsedContent {
     sections: ParsedSection[]
 }
 
+interface ProcessedTextbookData {
+    parsed: ParsedContent
+    sectionMedia: MediaItem[][]
+    conclusionMedia: MediaItem[]
+    abstractMedia: MediaItem[]
+    additionalMedia: MediaItem[]
+}
+
 /** Parse markdown content into structured textbook sections */
 function parseTextbookContent(content: string): ParsedContent {
     const lines = content.split("\n")
@@ -565,7 +573,7 @@ function SectionBlock({
 }
 
 /** Conclusion block with distinct background */
-function ConclusionBlock({ section }: { section: ParsedSection }) {
+function ConclusionBlock({ section, media = [] }: { section: ParsedSection; media?: MediaItem[] }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
 
@@ -612,6 +620,19 @@ function ConclusionBlock({ section }: { section: ParsedSection }) {
             <div>
                 <Markdownish content={section.content} variant="textbook" />
             </div>
+
+            {media.length > 0 && (
+                <div style={{
+                    display: "grid",
+                    gridTemplateColumns: media.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
+                    gap: "16px",
+                    margin: "24px 0 0",
+                }}>
+                    {media.map((item) => (
+                        <MediaPlaceholder key={item.id} item={item} />
+                    ))}
+                </div>
+            )}
         </div>
     )
 }
@@ -623,54 +644,71 @@ function ConclusionBlock({ section }: { section: ParsedSection }) {
 export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
-    /* Extract media and sanitize text so markdown image/url media is not rendered inline + as cards. */
-    const { cleanedContent, extractedMedia } = useMemo(() => {
-        const { text, media } = extractMediaFromText(block.content || "", { maxItems: 12 })
-        return { cleanedContent: text, extractedMedia: media }
-    }, [block.content])
-
-    /* Parse content into structured sections from cleaned text. */
-    const parsed = useMemo(() => {
-        return parseTextbookContent(cleanedContent.trim())
-    }, [cleanedContent])
-
-    /* Prefer backend-provided media; use extracted media only when backend sent none. */
-    const allMedia = useMemo(() => {
-        const preferredMedia = (block.media?.length ?? 0) > 0 ? (block.media ?? []) : extractedMedia
+    const { parsed, sectionMedia, conclusionMedia, abstractMedia, additionalMedia } = useMemo<ProcessedTextbookData>(() => {
+        const raw = block.content?.trim() || ""
+        const parsedRaw = parseTextbookContent(raw)
         const seen = new Set<string>()
-        const combined: MediaItem[] = []
-        for (const item of preferredMedia) {
-            const key = item.source?.trim() || item.id
-            if (key && !seen.has(key)) {
+
+        const dedupeBySource = (items: MediaItem[]): MediaItem[] => {
+            const unique: MediaItem[] = []
+            for (const item of items) {
+                const key = item.source?.trim() || item.id
+                if (!key || seen.has(key)) continue
                 seen.add(key)
-                combined.push(item)
+                unique.push(item)
+            }
+            return unique
+        }
+
+        const abstractResult = extractMediaFromText(parsedRaw.abstract || "", { maxItems: 12 })
+        const abstractM = dedupeBySource(abstractResult.media)
+
+        const cleanedSections: ParsedSection[] = []
+        const contentSectionMedia: MediaItem[][] = []
+        let conclusionM: MediaItem[] = []
+
+        for (const section of parsedRaw.sections) {
+            const sectionResult = extractMediaFromText(section.content || "", { maxItems: 12 })
+            const cleanedSection: ParsedSection = { ...section, content: sectionResult.text }
+            const sectionUniqueMedia = dedupeBySource(sectionResult.media)
+
+            cleanedSections.push(cleanedSection)
+
+            if (section.type === "section") {
+                contentSectionMedia.push(sectionUniqueMedia)
+            } else if (section.type === "conclusion") {
+                conclusionM = sectionUniqueMedia
             }
         }
-        return combined
-    }, [block.media, extractedMedia])
 
-    /* Distribute media across sections */
+        const extras: MediaItem[] = []
+        for (const item of block.media ?? []) {
+            const key = item.source?.trim() || item.id
+            if (!key || seen.has(key)) continue
+            seen.add(key)
+            extras.push(item)
+        }
+
+        return {
+            parsed: {
+                ...parsedRaw,
+                abstract: abstractResult.text,
+                sections: cleanedSections,
+            },
+            sectionMedia: contentSectionMedia,
+            conclusionMedia: conclusionM,
+            abstractMedia: abstractM,
+            additionalMedia: extras,
+        }
+    }, [block.content, block.media])
+
     const contentSections = parsed.sections.filter((s) => s.type === "section")
     const conclusionSection = parsed.sections.find((s) => s.type === "conclusion")
-
-    const sectionMedia = useMemo(() => {
-        const result: MediaItem[][] = contentSections.map(() => [])
-        let mediaIdx = 0
-        for (let i = 0; i < contentSections.length && mediaIdx < allMedia.length; i++) {
-            result[i].push(allMedia[mediaIdx++])
-        }
-        // Remaining media goes to last section
-        while (mediaIdx < allMedia.length) {
-            const lastIdx = Math.max(0, result.length - 1)
-            if (result[lastIdx]) result[lastIdx].push(allMedia[mediaIdx])
-            mediaIdx++
-        }
-        return result
-    }, [contentSections, allMedia])
 
     /* Determine title: from parsed H1, block.title, or fallback */
     const displayTitle = parsed.bookTitle || block.title || "Untitled"
     const hasSections = contentSections.length > 0 || conclusionSection
+    const fallbackMedia = [...abstractMedia, ...additionalMedia]
 
     return (
         <article
@@ -714,9 +752,21 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             </p>
 
             {/* ── Abstract / Preamble ── */}
-            {parsed.abstract && (
+            {hasSections && parsed.abstract && (
                 <div style={{ marginBottom: "8px" }}>
                     <Markdownish content={parsed.abstract} variant="textbook" />
+                </div>
+            )}
+            {hasSections && abstractMedia.length > 0 && (
+                <div style={{
+                    display: "grid",
+                    gridTemplateColumns: abstractMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
+                    gap: "16px",
+                    margin: "24px 0",
+                }}>
+                    {abstractMedia.map((item) => (
+                        <MediaPlaceholder key={item.id} item={item} />
+                    ))}
                 </div>
             )}
 
@@ -739,15 +789,15 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             ) : (
                 /* Fallback: render entire content as textbook-styled markdown */
                 <div style={{ marginBottom: "32px" }}>
-                    <Markdownish content={cleanedContent} variant="textbook" />
-                    {allMedia.length > 0 && (
+                    <Markdownish content={parsed.abstract} variant="textbook" />
+                    {fallbackMedia.length > 0 && (
                         <div style={{
                             display: "grid",
-                            gridTemplateColumns: allMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
+                            gridTemplateColumns: fallbackMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
                             gap: "16px",
                             margin: "24px 0",
                         }}>
-                            {allMedia.map((item) => (
+                            {fallbackMedia.map((item) => (
                                 <MediaPlaceholder key={item.id} item={item} />
                             ))}
                         </div>
@@ -757,7 +807,33 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
 
             {/* ── Conclusion ── */}
             {conclusionSection && (
-                <ConclusionBlock section={conclusionSection} />
+                <ConclusionBlock section={conclusionSection} media={conclusionMedia} />
+            )}
+
+            {/* ── Additional backend media (not referenced inline) ── */}
+            {hasSections && additionalMedia.length > 0 && (
+                <div style={{ marginTop: "28px" }}>
+                    <h4
+                        style={{
+                            fontFamily: FONTS.serif,
+                            fontSize: "18px",
+                            fontWeight: 700,
+                            color: COLORS.textPrimary,
+                            margin: "0 0 14px",
+                        }}
+                    >
+                        Additional Media
+                    </h4>
+                    <div style={{
+                        display: "grid",
+                        gridTemplateColumns: additionalMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
+                        gap: "16px",
+                    }}>
+                        {additionalMedia.map((item) => (
+                            <MediaPlaceholder key={item.id} item={item} />
+                        ))}
+                    </div>
+                </div>
             )}
         </article>
     )
