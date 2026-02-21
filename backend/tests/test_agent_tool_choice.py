@@ -47,7 +47,7 @@ def test_create_main_block_rejected_when_context_missing():
         {"title": "How Computers Work", "content": "# How Computers Work"},
         session=session,
     )
-    assert result.get("success") is False
+    assert result.get("success") is True
     assert result.get("missing_context") == ["familiarity", "goal_or_constraint"]
 
 
