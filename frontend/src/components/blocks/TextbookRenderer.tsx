@@ -704,10 +704,13 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
 
     const contentSections = parsed.sections.filter((s) => s.type === "section")
     const conclusionSection = parsed.sections.find((s) => s.type === "conclusion")
+    const hasSections = contentSections.length > 0 || !!conclusionSection
 
-    /* Determine title: from parsed H1, block.title, or fallback */
-    const displayTitle = parsed.bookTitle || block.title || "Untitled"
-    const hasSections = contentSections.length > 0 || conclusionSection
+    /* Only show textbook title/date if the AI actually wrote it as a markdown H1, or if it produced sections. 
+       Do not force display it for simple 'Short' chat interactions that don't output headers. */
+    const displayTitle = parsed.bookTitle
+    const shouldShowHeader = !!displayTitle || hasSections
+
     const fallbackMedia = [...abstractMedia, ...additionalMedia]
 
     return (
@@ -724,32 +727,36 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             )}
 
             {/* ── Big Book Title ── */}
-            <h1
-                style={{
-                    fontFamily: FONTS.serif,
-                    fontSize: "40px",
-                    fontWeight: 800,
-                    color: COLORS.textPrimary,
-                    margin: "0 0 8px",
-                    lineHeight: 1.2,
-                    letterSpacing: "-0.02em",
-                }}
-            >
-                {displayTitle}
-            </h1>
+            {shouldShowHeader && (
+                <>
+                    <h1
+                        style={{
+                            fontFamily: FONTS.serif,
+                            fontSize: "40px",
+                            fontWeight: 800,
+                            color: COLORS.textPrimary,
+                            margin: "0 0 8px",
+                            lineHeight: 1.2,
+                            letterSpacing: "-0.02em",
+                        }}
+                    >
+                        {displayTitle || block.title || "Untitled"}
+                    </h1>
 
-            {/* ── Date line ── */}
-            <p
-                style={{
-                    fontFamily: FONTS.sans,
-                    fontSize: "14px",
-                    color: COLORS.textTertiary,
-                    margin: "0 0 24px",
-                    lineHeight: 1.5,
-                }}
-            >
-                {formatDate()}
-            </p>
+                    {/* ── Date line ── */}
+                    <p
+                        style={{
+                            fontFamily: FONTS.sans,
+                            fontSize: "14px",
+                            color: COLORS.textTertiary,
+                            margin: "0 0 24px",
+                            lineHeight: 1.5,
+                        }}
+                    >
+                        {formatDate()}
+                    </p>
+                </>
+            )}
 
             {/* ── Abstract / Preamble ── */}
             {hasSections && parsed.abstract && (
