@@ -12,7 +12,7 @@ def test_run_agent_with_session_does_not_persist_root_block_when_disabled():
         mock_chat.side_effect = [{"content": "READY", "tool_calls": None}, {"content": "hello", "tool_calls": None}]
         block = run_agent_with_session(
             session=session,
-            user_message="hi",
+            user_message="Explain physics",
             model="test-model",
             max_turns=1,
             verbose=False,
@@ -40,7 +40,7 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
         }]
         block = run_agent_with_session(
             session=session,
-            user_message="hi",
+            user_message="Explain physics",
             model="test-model",
             max_turns=1,
             verbose=False,

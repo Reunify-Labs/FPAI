@@ -10,7 +10,7 @@ import os
 import re
 
 from llm_client import LLMError, openai_chat
-from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt
+from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt, get_system_prompt_from_profile
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url
 
 
