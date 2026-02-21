@@ -491,7 +491,21 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
     Pre-flight check: determines if this is a simple query, missing context, or ready to build block.
     Returns: (is_ready, response_message, has_tool_calls, result_dict)
     """
-    system_prompt = get_pre_flight_prompt(user_message)
+    # --- Fast Path for Greetings / Simple Chatter ---
+    greetings = {"hi", "hello", "hey", "hola", "yo", "good morning", "good afternoon", "good evening", "how are you", "how's it going", "what's up", "hey there"}
+    gratitude = {"thanks", "thank you", "thx", "cool", "got it", "nice"}
+    
+    clean_msg = user_message.lower().strip().strip("?!.")
+    if clean_msg in greetings:
+        vibe = (session.user_profile or {}).get("chosen_vibe", "Friendly")
+        if "sarcastic" in vibe.lower():
+            return True, "Oh look, a human. Greetings. What do you want to break today?"
+        return True, f"Hi Manish — what would you like to work on right now?"
+    
+    if clean_msg in gratitude:
+        return True, "You're welcome! What else should we dive into?"
+
+    system_prompt = get_system_prompt_from_profile(session.user_profile or {})
     
     # We provide the standard profile updates and a way to answer.
     # We do NOT provide create_main_block here to force a direct answer if we are just calibrating/answering.
@@ -511,10 +525,10 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
         model=model,
         tools=tools,
         tool_choice="auto",
-        max_tokens=2048,
-        timeout=60,
+        max_tokens=1024, # Reduced from 2048
+        timeout=30,      # Reduced from 60
         enable_web_search=web_search,
-        include_reasoning=True,
+        include_reasoning=False, # Disable reasoning for pre-flight check to save time
     )
     
     # If the LLM calls update_learner_profile, we execute it

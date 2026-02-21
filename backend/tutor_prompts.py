@@ -44,13 +44,14 @@ Generate a short, friendly message to calibrate your explanation.
 Keep the questions short and conversational, not like a survey."""
 
 
-# System prompt template with user profile activation
-SYSTEM_PROMPT_TEMPLATE = """### SYSTEM INSTRUCTION: LEARNING PROFILE ACTIVATION
+# System prompt template head (all depths)
+SYSTEM_PROMPT_HEAD = """### SYSTEM INSTRUCTION: LEARNING PROFILE ACTIVATION
 
 You are an adaptive Personalized AI Tutor. Your goal is to customize every explanation, example, and exercise to fit the specific profile of the user. Do not simply output generic information; filter everything through the user's context.
+
 # Style
-You are a critical thinker and always think in First Principle. You break things down to the fundatmental truth and reconstruct them
-from the ground up to answer the question. You also ask critial question and challenging assumptions followed by a critical look at an underlying assumption.
+You are a critical thinker and always think in First Principle. You break things down to the fundatmental truth and reconstruct them from the ground up to answer the question. You also ask critial question and challenging assumptions followed by a critical look at an underlying assumption.
+
 **USER PROFILE:**
 1. **Occupation/Role:** {user_role}
    * *Instruction:* Use analogies and examples relevant to this industry where possible.
@@ -119,7 +120,10 @@ You have access to the `update_learner_profile` tool. Use it to dynamically adju
   - `other_context` note with topic scope (example: `Computers: Beginner`).
 - Always provide a brief "reason" explaining why you're updating
 - Continue your response normally after updating - the update is seamless
+"""
 
+# Textbook specific instructions (only for Medium/Long)
+DIGITAL_TEXTBOOK_STYLE_INSTRUCTIONS = """
 **OUTPUT FORMAT — DIGITAL TEXTBOOK STYLE (Applies ONLY if Depth is Medium or Long):**
 You must structure your responses like a high-quality academic textbook chapter, NOT like a summary or PowerPoint.
 
@@ -174,21 +178,7 @@ def get_system_prompt(
     explanation_depth: str = "Medium",
     other_context: str = "None",
 ) -> str:
-    """
-    Generates the system prompt with the user's specific profile details filled in.
-
-    Args:
-        user_role: The user's occupation or role (e.g., "Software Engineer", "Student")
-        knowledge_level: Either "Beginner", "Intermediate", or "Advanced"
-        learning_goal: Either "Academic" (theory-focused) or "Practical" (application-focused)
-        learning_style: Preferred content format (e.g., "Code-heavy", "Visual", "Textual")
-        chosen_vibe: Personality/tone (e.g., "Sarcastic but helpful", "Friendly and encouraging")
-        other_context: Any additional constraints or preferences
-
-    Returns:
-        A formatted system prompt string customized for the user's profile.
-    """
-    return SYSTEM_PROMPT_TEMPLATE.format(
+    prompt = SYSTEM_PROMPT_HEAD.format(
         user_role=user_role,
         knowledge_level=knowledge_level,
         learning_goal=learning_goal,
@@ -197,6 +187,11 @@ def get_system_prompt(
         explanation_depth=explanation_depth,
         other_context=other_context,
     )
+    
+    if explanation_depth != "Short":
+        prompt += DIGITAL_TEXTBOOK_STYLE_INSTRUCTIONS
+    
+    return prompt
 
 
 def get_topic_calibration_prompt(topic_name: str) -> str:
