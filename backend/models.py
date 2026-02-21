@@ -68,6 +68,7 @@ class Session:
     blocks: List[Block] = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    clarification_attempts: int = 0
     # User profile for personalized tutoring
     user_profile: Dict[str, Any] = field(default_factory=dict)
     # Stored separately in DynamoDB metadata, but surfaced as the first system message on load.
