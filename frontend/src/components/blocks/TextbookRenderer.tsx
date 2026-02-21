@@ -623,24 +623,23 @@ function ConclusionBlock({ section }: { section: ParsedSection }) {
 export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
-    /* Parse content into structured sections */
-    const parsed = useMemo(() => {
-        const raw = block.content?.trim() || ""
-        return parseTextbookContent(raw)
+    /* Extract media and sanitize text so markdown image/url media is not rendered inline + as cards. */
+    const { cleanedContent, extractedMedia } = useMemo(() => {
+        const { text, media } = extractMediaFromText(block.content || "", { maxItems: 12 })
+        return { cleanedContent: text, extractedMedia: media }
     }, [block.content])
 
-    /* Extract media from block content and block.media */
-    const { extractedMedia, blockMedia } = useMemo(() => {
-        const { media: extracted } = extractMediaFromText(block.content || "", { maxItems: 12 })
-        const blockM = block.media ?? []
-        return { extractedMedia: extracted, blockMedia: blockM }
-    }, [block.content, block.media])
+    /* Parse content into structured sections from cleaned text. */
+    const parsed = useMemo(() => {
+        return parseTextbookContent(cleanedContent.trim())
+    }, [cleanedContent])
 
-    /* Combine all media */
+    /* Prefer backend-provided media; use extracted media only when backend sent none. */
     const allMedia = useMemo(() => {
+        const preferredMedia = (block.media?.length ?? 0) > 0 ? (block.media ?? []) : extractedMedia
         const seen = new Set<string>()
         const combined: MediaItem[] = []
-        for (const item of [...blockMedia, ...extractedMedia]) {
+        for (const item of preferredMedia) {
             const key = item.source?.trim() || item.id
             if (key && !seen.has(key)) {
                 seen.add(key)
@@ -648,7 +647,7 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             }
         }
         return combined
-    }, [blockMedia, extractedMedia])
+    }, [block.media, extractedMedia])
 
     /* Distribute media across sections */
     const contentSections = parsed.sections.filter((s) => s.type === "section")
@@ -740,7 +739,7 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             ) : (
                 /* Fallback: render entire content as textbook-styled markdown */
                 <div style={{ marginBottom: "32px" }}>
-                    <Markdownish content={block.content || ""} variant="textbook" />
+                    <Markdownish content={cleanedContent} variant="textbook" />
                     {allMedia.length > 0 && (
                         <div style={{
                             display: "grid",
