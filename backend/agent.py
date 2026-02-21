@@ -10,7 +10,7 @@ import os
 import re
 
 from llm_client import LLMError, openai_chat
-from tutor_prompts import DEFAULT_USER_PROFILE
+from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url
 
 
@@ -475,6 +475,71 @@ def _append_reasoning_summary(block, reasoning):
     block.metadata["thinking"] = cleaned
 
 
+
+
+def assess_context_or_answer_simple(session, user_message, model, web_search=False):
+    """
+    Pre-flight check: determines if this is a simple query, missing context, or ready to build block.
+    Returns: (is_ready, response_message, has_tool_calls, result_dict)
+    """
+    system_prompt = get_pre_flight_prompt(user_message)
+    
+    # We provide the standard profile updates and a way to answer.
+    # We do NOT provide create_main_block here to force a direct answer if we are just calibrating/answering.
+    # However, if it decides we are ready to teach, it will just not call any tool and say "READY" or similar.
+    # Let's give it the profile update tool so it can save context.
+    tools = [t for t in TOOLS if t["function"]["name"] == "update_learner_profile"]
+    
+    # Append current profile context
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "system", "content": f"Current Learner knowledge: {session.user_profile.get('knowledge_level')}. Goal: {session.user_profile.get('learning_goal')}. Other: {session.user_profile.get('other_context')}"},
+        {"role": "user", "content": user_message}
+    ]
+    
+    response = openai_chat(
+        messages,
+        model=model,
+        tools=tools,
+        tool_choice="auto",
+        max_tokens=2048,
+        timeout=60,
+        enable_web_search=web_search,
+        include_reasoning=True,
+    )
+    
+    # If the LLM calls update_learner_profile, we execute it
+    tool_calls = response.get("tool_calls")
+    content = response.get("content") or ""
+    
+    if tool_calls:
+        # Execute profile updates
+        for tool_call in tool_calls:
+            function = tool_call.get("function", {})
+            if function.get("name") == "update_learner_profile":
+                import json
+                try:
+                    args = json.loads(function.get("arguments", "{}"))
+                    from agent import execute_tool
+                    execute_tool("update_learner_profile", args, session=session)
+                except Exception:
+                    pass
+    
+    # Check if context is sufficient.
+    # Criteria for "ready": It didn't ask a question back (heuristic: no question mark at end) 
+    # OR we have asked twice already.
+    # OR it's a simple query (it just answered it directly).
+    
+    missing = _context_missing_fields(session.user_profile or {})
+    
+    is_educational = "weather" not in user_message.lower() and "how are you" not in user_message.lower() # basic heuristic, LLM handles rest
+    
+    if missing and session.clarification_attempts < 2 and "?" in content[-20:]:
+        session.clarification_attempts += 1
+        return False, content, bool(tool_calls), response
+        
+    return True, content, bool(tool_calls), response
+
 def execute_tool(name, arguments, session=None):
     """Execute a tool by name with the given arguments.
     
@@ -588,19 +653,6 @@ def execute_tool(name, arguments, session=None):
         }
 
     elif name == "create_main_block":
-        if session is not None:
-            missing = _context_missing_fields(session.user_profile or {})
-            if missing:
-                return {
-                    "success": False,
-                    "error": "Insufficient learner context before creating main block",
-                    "missing_context": missing,
-                    "action": (
-                        "Ask a follow-up question for missing context and call update_learner_profile "
-                        "before calling create_main_block again."
-                    ),
-                }
-
         title = str(arguments.get("title") or "").strip()
         summary = str(arguments.get("summary") or "").strip()
         content = str(arguments.get("content") or "").strip()
@@ -663,6 +715,33 @@ def run_agent(
     ]
     _apply_runtime_policy_instructions(messages, user_message, web_search=web_search)
 
+
+    # --- Pre-Flight Check ---
+    # Only if this is a main block generation (depth 0)
+    import models
+    is_main_block = False
+    if hasattr(session, 'blocks') and session.blocks:
+        if block_id:
+            for b in session.blocks:
+                if b.id == block_id and b.depth == 0:
+                    is_main_block = True
+                    break
+        else:
+             # Assume new block is main if block_id is none and no persist_block?
+             is_main_block = True
+    else:
+        is_main_block = True
+
+    if is_main_block:
+        is_ready, pre_flight_content = assess_context_or_answer_simple(session, user_message, model, web_search)
+        if not is_ready:
+            response_block.content = pre_flight_content
+            response_block.metadata["response_kind"] = "clarification"
+            session.add_assistant_message(pre_flight_content)
+            if persist_block:
+                session.add_block(response_block)
+            return response_block
+    # ------------------------
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
     
@@ -786,6 +865,11 @@ def run_agent_with_session(
             messages.insert(0, {"role": "system", "content": extra_system_message})
     _apply_runtime_policy_instructions(messages, user_message, web_search=web_search)
 
+
+    # ---------------------------------------------------------
+    # Pre-Flight Context check (only for root blocks, i.e., new requests)
+    # ---------------------------------------------------------
+
     # Create a block for this response
     block_kwargs = {
         "block_type": "text",
@@ -799,6 +883,33 @@ def run_agent_with_session(
 
     response_block = Block(**block_kwargs)
 
+
+    # --- Pre-Flight Check ---
+    # Only if this is a main block generation (depth 0)
+    import models
+    is_main_block = False
+    if hasattr(session, 'blocks') and session.blocks:
+        if block_id:
+            for b in session.blocks:
+                if b.id == block_id and b.depth == 0:
+                    is_main_block = True
+                    break
+        else:
+             # Assume new block is main if block_id is none and no persist_block?
+             is_main_block = True
+    else:
+        is_main_block = True
+
+    if is_main_block:
+        is_ready, pre_flight_content = assess_context_or_answer_simple(session, user_message, model, web_search)
+        if not is_ready:
+            response_block.content = pre_flight_content
+            response_block.metadata["response_kind"] = "clarification"
+            session.add_assistant_message(pre_flight_content)
+            if persist_block:
+                session.add_block(response_block)
+            return response_block
+    # ------------------------
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
     created_main_block = None
