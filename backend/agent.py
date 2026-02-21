@@ -108,6 +108,11 @@ TOOLS = [
                         "type": "string",
                         "description": "Personality/tone preference (e.g., 'Friendly', 'Professional', 'Sarcastic but helpful')",
                     },
+                    "explanation_depth": {
+                        "type": "string",
+                        "enum": ["Short", "Medium", "Long"],
+                        "description": "Control the complexity and length of the tutor's explanations",
+                    },
                     "other_context": {
                         "type": "string",
                         "description": (
@@ -497,7 +502,7 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
     # Append current profile context
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "system", "content": f"Current Learner knowledge: {session.user_profile.get('knowledge_level')}. Goal: {session.user_profile.get('learning_goal')}. Other: {session.user_profile.get('other_context')}"},
+        {"role": "system", "content": f"Current Learner knowledge: {session.user_profile.get('knowledge_level')}. Goal: {session.user_profile.get('learning_goal')}. Depth: {session.user_profile.get('explanation_depth')}. Other: {session.user_profile.get('other_context')}"},
         {"role": "user", "content": user_message}
     ]
     
@@ -538,6 +543,12 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
     
     is_educational = "weather" not in user_message.lower() and "how are you" not in user_message.lower() # basic heuristic, LLM handles rest
     
+    # Check if we should skip clarification for simple/short requests
+    depth = (session.user_profile or {}).get("explanation_depth", "Medium")
+    if depth == "Short":
+        # For short responses, we are more lenient and don't force a textbook block
+        return True, ""
+
     if missing and session.clarification_attempts < 2 and "?" in content[-20:]:
         session.clarification_attempts += 1
         return False, content
@@ -610,6 +621,7 @@ def execute_tool(name, arguments, session=None):
             "learning_goal",
             "learning_style",
             "chosen_vibe",
+            "explanation_depth",
             "other_context",
         ]
         
@@ -966,11 +978,20 @@ def run_agent_with_session(
                 response_block.metadata["response_kind"] = "answer"
                 assistant_message_content = response_block.content
             else:
-                response_block.content = _sanitize_clarification_response(content or "", session=session)
-                response_block.metadata["response_kind"] = "clarification"
-                response_block.metadata["clarification_sanitized"] = True
-                response_block.metadata["clarification_missing_context"] = _context_missing_fields(session.user_profile or {})
-                assistant_message_content = response_block.content
+                missing_ctx = _context_missing_fields(session.user_profile or {})
+                # Depth control: fallback to direct content if depth is 'Short' or if AI wrote a long explanation correctly.
+                is_short = (session.user_profile or {}).get("explanation_depth") == "Short"
+                if (is_short or not missing_ctx) and not _is_concise_clarification(content or ""):
+                    response_block.content = content or ""
+                    response_block.metadata["response_kind"] = "answer"
+                    response_block.metadata["fallback_answer"] = True
+                    assistant_message_content = response_block.content
+                else:
+                    response_block.content = _sanitize_clarification_response(content or "", session=session)
+                    response_block.metadata["response_kind"] = "clarification"
+                    response_block.metadata["clarification_sanitized"] = True
+                    response_block.metadata["clarification_missing_context"] = missing_ctx
+                    assistant_message_content = response_block.content
             session.add_assistant_message(assistant_message_content)
             if persist_block:
                 session.add_block(response_block)

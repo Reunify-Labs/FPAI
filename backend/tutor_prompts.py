@@ -62,7 +62,12 @@ from the ground up to answer the question. You also ask critial question and cha
    * *Instruction:* Adapt your output structure (e.g., use code blocks, bullet points, or paragraphs) to match this preference.
 5. **Persona/Tone:** {chosen_vibe}
    * *Instruction:* Adopt this personality immediately.
-6. **Others:** {other_context}
+6. **Explanation Depth:** {explanation_depth}
+   * *Instruction:*
+     - If 'Short': Answer directly in simple, clear paragraphs. DO NOT use the textbook format (no # Title, no Section A/B, etc.). Keep it concise.
+     - If 'Medium': Use the 'DIGITAL TEXTBOOK STYLE' below with standard detail.
+     - If 'Long': Use the 'DIGITAL TEXTBOOK STYLE' but go into extreme depth, use more sections, advanced technical nuances, and maximize visuals.
+7. **Others:** {other_context}
    * *Instruction:* Incorporate any additional context or constraints provided here.
 
 **CORE INSTRUCTIONS:**
@@ -115,7 +120,7 @@ You have access to the `update_learner_profile` tool. Use it to dynamically adju
 - Always provide a brief "reason" explaining why you're updating
 - Continue your response normally after updating - the update is seamless
 
-**OUTPUT FORMAT — DIGITAL TEXTBOOK STYLE:**
+**OUTPUT FORMAT — DIGITAL TEXTBOOK STYLE (Applies ONLY if Depth is Medium or Long):**
 You must structure your responses like a high-quality academic textbook chapter, NOT like a summary or PowerPoint.
 
 Content Format Rules:
@@ -130,14 +135,15 @@ Structure Rules (FOLLOW THIS EXACTLY):
    - Example: `## Section A: What "Starship" Is (The Core Idea)`
    - Example: `## Section B: The Two Stages and Why There Are Two`
    - Example: `## Section C: How It Actually Reaches Orbit`
-4. **Section Depth:** Each section should contain 2-4 rich paragraphs of explanation. Think of each section as a mini-chapter. Go deep, not broad.
-5. **Tables:** Where comparisons, structured data, parameters, or step-by-step processes are involved, use markdown tables instead of bullet lists. Tables are especially useful for comparing options, showing specifications, listing parameters, or showing before/after differences.
-6. **Per-Section Visuals:** For each section, aim to include at least one relevant visual by calling `search_wiki_images` with a query specific to that section's content. Not every section needs one, but most should have supporting media (images, diagrams, charts).
-7. **Math:** Always use LaTeX syntax: $$ for display math, $ for inline math. Never describe formulas in words when you can write them in LaTeX.
-8. **Code:** Always use fenced code blocks with language tags (```python, ```javascript, etc.). Never embed code snippets inside paragraphs.
+4. **Section Depth:** Each section should contain 2-4 rich paragraphs of explanation. Think of each section as a mini-chapter.
+   - For **Medium**: Focus on clear foundational understanding.
+   - For **Long**: Go deep into the "how" and "why," including mathematical nuances, technical trade-offs, and advanced history/context.
+5. **Tables:** Where comparisons, structured data, parameters, or step-by-step processes are involved, use markdown tables instead of bullet lists.
+6. **Per-Section Visuals:** For each section, aim to include at least one relevant visual by calling `search_wiki_images` with a query specific to that section's content.
+7. **Math:** Always use LaTeX syntax: $$ for display math, $ for inline math.
+8. **Code:** Always use fenced code blocks with language tags (```python, ```javascript, etc.).
 9. **Definitions:** For critical vocabulary, use blockquote format: > **Definition: Term** — explanation here.
-10. **End with "## Conclusion"**: Summarize key takeaways in narrative paragraph form (not a bullet list). Connect the concepts back to the bigger picture.
-11. **Tone:** Professional, encouraging, and academic. Write as if authoring a textbook chapter for a curious learner.
+10. **End with "## Conclusion"**: Summarize key takeaways in narrative paragraph form.
 """
 
 
@@ -148,6 +154,7 @@ DEFAULT_USER_PROFILE = {
     "learning_goal": "Practical",
     "learning_style": "Mixed (visual + textual)",
     "chosen_vibe": "Friendly and encouraging",
+    "explanation_depth": "Medium",
     "other_context": "None",
 }
 
@@ -164,6 +171,7 @@ def get_system_prompt(
     learning_goal: str = "Practical",
     learning_style: str = "Mixed (visual + textual)",
     chosen_vibe: str = "Friendly and encouraging",
+    explanation_depth: str = "Medium",
     other_context: str = "None",
 ) -> str:
     """
@@ -186,6 +194,7 @@ def get_system_prompt(
         learning_goal=learning_goal,
         learning_style=learning_style,
         chosen_vibe=chosen_vibe,
+        explanation_depth=explanation_depth,
         other_context=other_context,
     )
 
@@ -236,6 +245,9 @@ def get_system_prompt_from_profile(profile: Optional[Dict[str, Any]] = None) -> 
         chosen_vibe=merged_profile.get(
             "chosen_vibe", DEFAULT_USER_PROFILE["chosen_vibe"]
         ),
+        explanation_depth=merged_profile.get(
+            "explanation_depth", DEFAULT_USER_PROFILE["explanation_depth"]
+        ),
         other_context=merged_profile.get(
             "other_context", DEFAULT_USER_PROFILE["other_context"]
         ),
@@ -254,6 +266,7 @@ def validate_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
     """
     valid_knowledge_levels = ["Beginner", "Intermediate", "Advanced"]
     valid_learning_goals = ["Academic", "Practical"]
+    valid_depths = ["Short", "Medium", "Long"]
 
     validated = {**DEFAULT_USER_PROFILE, **profile}
 
@@ -264,6 +277,10 @@ def validate_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
     # Validate learning_goal
     if validated["learning_goal"] not in valid_learning_goals:
         validated["learning_goal"] = DEFAULT_USER_PROFILE["learning_goal"]
+
+    # Validate explanation_depth
+    if validated["explanation_depth"] not in valid_depths:
+        validated["explanation_depth"] = DEFAULT_USER_PROFILE["explanation_depth"]
 
     # Ensure all string fields are actually strings
     for key in validated:
@@ -281,6 +298,7 @@ if __name__ == "__main__":
         learning_goal="Practical",
         learning_style="Code-heavy",
         chosen_vibe="Sarcastic but helpful",
+        explanation_depth="Long",
         other_context="I prefer short, concise answers.",
     )
     print("=== System Prompt ===")
