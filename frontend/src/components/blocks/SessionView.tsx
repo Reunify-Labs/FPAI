@@ -585,13 +585,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false) => {
     const trimmed = text.trim()
 
-    // Intercept short or meaningless messages to avoid creating unnecessary threads
-    const meaninglessRegex = /^(?:(?:hi|hello|hey|yo|hola|thanks|thank you|got it|ok|okay|wow|oh wow|i see|cool|nice)[\s\?!\.]*|[\?!\.]+)$/i
-    if (meaninglessRegex.test(trimmed) && files.length === 0) {
-      setChatInput("")
-      return
-    }
-
     if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return
     const messageText = trimmed || "See attached files."
     setChatInput("")
@@ -1164,7 +1157,21 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
       {/* ══════════ Chat input — anchored at bottom ══════════ */}
       <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: "6px", pointerEvents: "none", zIndex: 10 }}>
-        <div style={{ pointerEvents: "auto" }}>
+        <div style={{ pointerEvents: "auto", display: "flex", flexDirection: "column", gap: "6px", alignItems: "stretch" }}>
+          {backendError && (
+            <p
+              style={{
+                margin: 0,
+                padding: "0 8px",
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                color: COLORS.danger,
+                textAlign: "left",
+              }}
+            >
+              Backend error: {backendError}
+            </p>
+          )}
           <BlockChatInputBar
             value={chatInput}
             onChange={setChatInput}
