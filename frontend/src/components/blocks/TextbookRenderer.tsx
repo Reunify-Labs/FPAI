@@ -4,7 +4,6 @@ import React, { useMemo, useCallback, useState, useRef, useEffect } from "react"
 import type { Block, ContentNode, MediaItem } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
-import { useStreamingText } from "@/hooks/useStreamingText"
 import { Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
@@ -645,14 +644,8 @@ function ConclusionBlock({ section, media = [] }: { section: ParsedSection; medi
 export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
-    const contentToRender = useStreamingText(block.content, {
-        enabled: block.status === "learning",
-        speed: 40,
-        blockId: block.id,
-    })
-
     const { parsed, sectionMedia, conclusionMedia, abstractMedia, additionalMedia } = useMemo<ProcessedTextbookData>(() => {
-        const raw = contentToRender?.trim() || ""
+        const raw = block.content?.trim() || ""
         const parsedRaw = parseTextbookContent(raw)
         const seen = new Set<string>()
 
@@ -818,6 +811,7 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                     )}
                 </div>
             )}
+
             {/* ── Conclusion ── */}
             {conclusionSection && (
                 <ConclusionBlock section={conclusionSection} media={conclusionMedia} />
@@ -848,7 +842,6 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                     </div>
                 </div>
             )}
-            <div id={`streaming-anchor-${block.id}`} style={{ height: "1px" }} aria-hidden />
         </article>
     )
 }
