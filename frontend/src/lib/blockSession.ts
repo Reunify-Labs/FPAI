@@ -171,9 +171,17 @@ function extractMedia(node: BackendBlockNode): MediaItem[] {
 
 function deriveStatus(node: BackendBlockNode, depth: number): BlockStatus {
   const hasChildren = (node.subblocks?.length || 0) > 0
-  if (depth === 0) return "confirmed"
   if (hasChildren) return "confirmed"
-  if (extractMedia(node).length > 0) return "learning"
+
+  // Only stream ("learning") if the block was generated in the last 2 minutes
+  if (node.created_at) {
+    const ageMs = Date.now() - new Date(node.created_at).getTime()
+    if (ageMs > 120000) return "confirmed"
+  } else {
+    // If no timestamp, default to confirmed to prevent annoying re-streams on every load
+    return "confirmed"
+  }
+
   return "learning"
 }
 
