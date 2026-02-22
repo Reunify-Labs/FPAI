@@ -551,6 +551,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }).filter((f) => f.content)
 
       try {
+        let streamedContent = ""
+        let streamedThinking = ""
         const reply = await requestAssistantReply({
           question: trimmed,
           sessionId: existingConversation?.backendSessionId,
@@ -559,6 +561,32 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             ? (state.inputFeatures.lengthPreset.charAt(0).toUpperCase() + state.inputFeatures.lengthPreset.slice(1)) as "Short" | "Medium" | "Long"
             : undefined,
           files: filesForApi?.length ? filesForApi : undefined,
+          stream: {
+            onAnswerDelta: (delta) => {
+              if (!delta) return
+              streamedContent += delta
+              dispatch({
+                type: "UPDATE_MESSAGE",
+                conversationId,
+                messageId: assistantMessageId,
+                content: streamedContent,
+                thinking: streamedThinking || undefined,
+                streamStatus: "streaming",
+              })
+            },
+            onReasoningDelta: (delta) => {
+              if (!delta) return
+              streamedThinking += delta
+              dispatch({
+                type: "UPDATE_MESSAGE",
+                conversationId,
+                messageId: assistantMessageId,
+                content: streamedContent,
+                thinking: streamedThinking,
+                streamStatus: "streaming",
+              })
+            },
+          },
         })
 
         if (
@@ -596,7 +624,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "SET_IS_SENDING", isSending: false })
       }
     },
-    [state.conversations, state.inputFeatures.webSearch],
+    [state.conversations, state.inputFeatures.webSearch, state.inputFeatures.lengthPreset],
   )
 
   const setInputValue = useCallback(

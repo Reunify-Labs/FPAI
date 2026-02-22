@@ -163,6 +163,8 @@ export function GuidedSessionView({
   const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
   const [backendSessionId, setBackendSessionId] = useState<string | null>(resumeSessionId ?? null)
   const [apiError, setApiError] = useState<string | null>(null)
+  const [liveAnswer, setLiveAnswer] = useState("")
+  const [liveThinking, setLiveThinking] = useState("")
   const [stashedFiles, setStashedFiles] = useState<{ name: string; type: string; content: string }[]>([])
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -260,6 +262,8 @@ export function GuidedSessionView({
       setUserConstraints(constraints)
       setStep("generating_block")
       setApiError(null)
+      setLiveAnswer("")
+      setLiveThinking("")
 
       const learnerContext = persistLearnerContext
         ? `Background: ${background}\nWhy learning: ${context}\nObjective: ${objective}\nConstraints: ${constraints}`
@@ -291,6 +295,10 @@ export function GuidedSessionView({
               webSearch: webSearchEnabled,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
               files: filesForApi,
+              stream: {
+                onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
+                onReasoningDelta: (delta) => setLiveThinking((prev) => prev + delta),
+              },
             })
             : await startBackendSession({
               question,
@@ -298,6 +306,10 @@ export function GuidedSessionView({
               webSearch: webSearchEnabled,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
               files: filesForApi,
+              stream: {
+                onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
+                onReasoningDelta: (delta) => setLiveThinking((prev) => prev + delta),
+              },
             })
 
           const responseText = run.blockContent?.trim() || ""
@@ -310,6 +322,8 @@ export function GuidedSessionView({
             )
             upsertBackendConversation(run.sessionId, blockTopic)
             setStep("clarification")
+            setLiveAnswer("")
+            setLiveThinking("")
             return
           }
 
@@ -319,11 +333,13 @@ export function GuidedSessionView({
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Request failed"
           setApiError(msg)
+          setLiveAnswer("")
+          setLiveThinking("")
           setStep("idle")
         }
       })()
     },
-    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation],
+    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset],
   )
 
 
@@ -435,11 +451,32 @@ export function GuidedSessionView({
               <TimelineItemRenderer key={item.id} item={item} sessionId={backendSessionId ?? undefined} />
             ))}
             {step === "generating_block" && (
-              <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "8px 0" }}>
-                <Spinner />
-                <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, fontStyle: "italic" }}>
-                  Building your Main Block…
-                </span>
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px", padding: "8px 0" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <Spinner />
+                  <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, fontStyle: "italic" }}>
+                    Building your Main Block…
+                  </span>
+                </div>
+                {(liveAnswer || liveThinking) && (
+                  <div style={{ border: `1px solid ${COLORS.border}`, borderRadius: "10px", padding: "12px 14px", background: "rgba(255,255,255,0.02)" }}>
+                    {liveAnswer && (
+                      <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
+                        <Markdownish content={liveAnswer} variant="chat" />
+                      </div>
+                    )}
+                    {liveThinking && (
+                      <details style={{ marginTop: liveAnswer ? "10px" : 0 }}>
+                        <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
+                          Show thinking (live)
+                        </summary>
+                        <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
+                          {liveThinking}
+                        </p>
+                      </details>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

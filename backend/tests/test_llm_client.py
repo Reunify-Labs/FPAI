@@ -7,6 +7,7 @@ from llm_client import (
     _extract_reasoning_summary,
     gemini_chat,
     openai_chat,
+    openai_chat_stream,
 )
 
 
@@ -191,3 +192,75 @@ def test_gemini_chat_uses_google_genai_sdk(monkeypatch):
     payload = FakeClient.instances[-1].models.payload
     assert payload["model"] == "gemini-3-flash-preview"
     assert payload["config"]["max_output_tokens"] == 123
+
+
+def test_openai_chat_stream_emits_text_and_reasoning_deltas(monkeypatch):
+    class FakeStream:
+        def __init__(self, events, final_response):
+            self._events = events
+            self._final_response = final_response
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def __iter__(self):
+            return iter(self._events)
+
+        def get_final_response(self):
+            return self._final_response
+
+    class FakeResponses:
+        def __init__(self):
+            self.payload = None
+
+        def stream(self, **kwargs):
+            self.payload = kwargs
+            events = [
+                SimpleNamespace(type="response.output_text.delta", delta="Hello "),
+                SimpleNamespace(type="response.reasoning_summary_text.delta", delta="Compare options. "),
+                SimpleNamespace(type="response.output_text.delta", delta="world"),
+                SimpleNamespace(type="response.reasoning_summary_text.delta", delta="Pick simplest."),
+            ]
+            final_response = SimpleNamespace(
+                output_text="Hello world",
+                output=[],
+                model="gpt-5.2",
+                usage={
+                    "input_tokens": 20,
+                    "output_tokens": 8,
+                    "total_tokens": 28,
+                    "input_tokens_details": {"cached_tokens": 2},
+                    "output_tokens_details": {"reasoning_tokens": 3},
+                },
+            )
+            return FakeStream(events, final_response)
+
+    class FakeOpenAI:
+        instances = []
+
+        def __init__(self, **_kwargs):
+            self.responses = FakeResponses()
+            FakeOpenAI.instances.append(self)
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    text_chunks = []
+    reasoning_chunks = []
+    result = openai_chat_stream(
+        messages=[{"role": "user", "content": "hello"}],
+        model="gpt-5.2",
+        api_key="test-key",
+        include_reasoning=True,
+        on_text_delta=text_chunks.append,
+        on_reasoning_delta=reasoning_chunks.append,
+    )
+
+    assert result["content"] == "Hello world"
+    assert "".join(text_chunks) == "Hello world"
+    assert "".join(reasoning_chunks) == "Compare options. Pick simplest."
+    payload = FakeOpenAI.instances[-1].responses.payload
+    assert payload["reasoning"] == {"summary": "auto"}

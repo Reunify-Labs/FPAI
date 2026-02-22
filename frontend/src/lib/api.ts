@@ -2,6 +2,10 @@ import { firebaseAuth } from "@/lib/firebaseClient"
 
 const DEFAULT_API_BASE = "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
 const POLL_TIMEOUT_MS = 15 * 60 * 1000
+const STREAM_WAIT_MS = 25_000
+const STREAM_PAGE_LIMIT = 200
+const ENABLE_JOB_EVENT_STREAMING =
+  String(process.env.NEXT_PUBLIC_ENABLE_JOB_EVENT_STREAMING || "").trim().toLowerCase() === "true"
 
 function pollIntervalMs(elapsedMs: number): number {
   if (elapsedMs < 30_000) return 1200
@@ -81,6 +85,8 @@ interface StartRequestResponse {
   session_id?: string
   job_id?: string
   status?: string
+  stream_supported?: boolean
+  stream_protocol?: string
   block?: BackendBlockNode
   parent_block_id?: string
   error?: string
@@ -89,6 +95,23 @@ interface StartRequestResponse {
 interface JobStatusResponse {
   status?: string
   result?: BackendResult | string
+  error?: string
+}
+
+interface JobEvent {
+  id?: string
+  type?: string
+  delta?: string
+  created_at?: string
+}
+
+interface JobEventsResponse {
+  success?: boolean
+  job_id?: string
+  events?: JobEvent[]
+  next_cursor?: string | null
+  done?: boolean
+  status?: string
   error?: string
 }
 
@@ -164,6 +187,13 @@ export interface AssistantReply {
   thinking?: string
 }
 
+export interface JobStreamHandlers {
+  onAnswerDelta?: (delta: string) => void
+  onReasoningDelta?: (delta: string) => void
+  onDone?: () => void
+  onError?: (message: string) => void
+}
+
 interface RequestAssistantReplyInput {
   question: string
   sessionId?: string
@@ -171,6 +201,7 @@ interface RequestAssistantReplyInput {
   explanationDepth?: "Short" | "Medium" | "Long"
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
+  stream?: JobStreamHandlers
   signal?: AbortSignal
 }
 
@@ -181,6 +212,7 @@ interface StartBackendSessionInput {
   explanationDepth?: "Short" | "Medium" | "Long"
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
+  stream?: JobStreamHandlers
   signal?: AbortSignal
 }
 
@@ -193,6 +225,7 @@ interface ContinueBackendSessionInput {
   explanationDepth?: "Short" | "Medium" | "Long"
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
+  stream?: JobStreamHandlers
   signal?: AbortSignal
 }
 
@@ -412,9 +445,85 @@ async function pollJobResult(jobId: string, signal?: AbortSignal): Promise<Backe
   throw new Error("Timed out waiting for backend response")
 }
 
+async function fetchJobStatus(jobId: string, signal?: AbortSignal): Promise<JobStatusResponse> {
+  return fetchJson<JobStatusResponse>(`/jobs/${encodeURIComponent(jobId)}`, {
+    method: "GET",
+    signal,
+  })
+}
+
+async function streamJobEvents(
+  jobId: string,
+  handlers: JobStreamHandlers | undefined,
+  signal?: AbortSignal,
+): Promise<void> {
+  let cursor: string | undefined
+  const seen = new Set<string>()
+  const startedAt = Date.now()
+
+  while (Date.now() - startedAt < POLL_TIMEOUT_MS) {
+    const params = new URLSearchParams()
+    if (cursor) params.set("after", cursor)
+    params.set("limit", String(STREAM_PAGE_LIMIT))
+    params.set("wait_ms", String(STREAM_WAIT_MS))
+
+    const payload = await fetchJson<JobEventsResponse>(
+      `/jobs/${encodeURIComponent(jobId)}/events?${params.toString()}`,
+      {
+        method: "GET",
+        signal,
+      },
+    )
+
+    const events = Array.isArray(payload.events) ? payload.events : []
+    let sawDoneEvent = false
+    for (const event of events) {
+      const eventId = typeof event.id === "string" ? event.id : ""
+      if (eventId && seen.has(eventId)) continue
+      if (eventId) seen.add(eventId)
+      if (eventId) cursor = eventId
+
+      const eventType = typeof event.type === "string" ? event.type : ""
+      const delta = typeof event.delta === "string" ? event.delta : ""
+      if (eventType === "answer_delta" && delta) {
+        handlers?.onAnswerDelta?.(delta)
+      } else if (eventType === "reasoning_delta" && delta) {
+        handlers?.onReasoningDelta?.(delta)
+      } else if (eventType === "error") {
+        handlers?.onError?.(delta || "Backend job failed")
+        throw new Error(delta || "Backend job failed")
+      } else if (eventType === "done") {
+        handlers?.onDone?.()
+        sawDoneEvent = true
+      }
+    }
+
+    if (typeof payload.next_cursor === "string" && payload.next_cursor.trim()) {
+      cursor = payload.next_cursor
+    }
+
+    if (sawDoneEvent) {
+      return
+    }
+
+    const status = String(payload.status || "").toUpperCase()
+    if (payload.done || status === "COMPLETED") {
+      handlers?.onDone?.()
+      return
+    }
+    if (status === "FAILED") {
+      handlers?.onError?.(payload.error || "Backend job failed")
+      throw new Error(payload.error || "Backend job failed")
+    }
+  }
+
+  throw new Error("Timed out waiting for backend stream events")
+}
+
 async function requestJobResult(
   endpoint: "/chat" | "/continue",
   body: Record<string, unknown>,
+  streamHandlers?: JobStreamHandlers,
   signal?: AbortSignal,
 ): Promise<BackendResult> {
   const started = await fetchJson<StartRequestResponse>(endpoint, {
@@ -429,7 +538,39 @@ async function requestJobResult(
   }
 
   if (started.job_id) {
-    const result = await pollJobResult(started.job_id, signal)
+    const streamEligible =
+      ENABLE_JOB_EVENT_STREAMING &&
+      started.stream_supported === true &&
+      started.stream_protocol === "job-events-v1"
+
+    let streamCompleted = false
+    if (streamEligible) {
+      try {
+        await streamJobEvents(started.job_id, streamHandlers, signal)
+        streamCompleted = true
+      } catch (error) {
+        if (signal?.aborted) {
+          throw (error instanceof Error ? error : new Error("Request cancelled"))
+        }
+        // Auto-fallback to canonical polling path.
+      }
+    }
+
+    let result: BackendResult
+    if (streamCompleted) {
+      const finalStatus = await fetchJobStatus(started.job_id, signal)
+      const status = String(finalStatus.status || "").toUpperCase()
+      if (status === "COMPLETED" && finalStatus.result && typeof finalStatus.result === "object") {
+        result = finalStatus.result as BackendResult
+      } else if (status === "FAILED") {
+        throw new Error(finalStatus.error || "Backend job failed")
+      } else {
+        result = await pollJobResult(started.job_id, signal)
+      }
+    } else {
+      result = await pollJobResult(started.job_id, signal)
+    }
+
     if (!result.session_id && started.session_id) {
       return { ...result, session_id: started.session_id }
     }
@@ -445,6 +586,7 @@ export async function requestAssistantReply({
   webSearch,
   explanationDepth,
   files,
+  stream,
   signal,
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
   const body: Record<string, unknown> = sessionId ? { session_id: sessionId, question } : { question }
@@ -454,6 +596,7 @@ export async function requestAssistantReply({
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
     body,
+    stream,
     signal,
   )
   return toAssistantReply(result, sessionId)
@@ -465,6 +608,7 @@ export async function startBackendSession({
   webSearch,
   explanationDepth,
   files,
+  stream,
   signal,
 }: StartBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = { question }
@@ -483,7 +627,7 @@ export async function startBackendSession({
 
   if (files?.length) payload.files = files
 
-  const result = await requestJobResult("/chat", payload, signal)
+  const result = await requestJobResult("/chat", payload, stream, signal)
   if (!result.session_id) {
     throw new Error("Backend did not return a session id")
   }
@@ -509,6 +653,7 @@ export async function continueBackendSession({
   webSearch,
   explanationDepth,
   files,
+  stream,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = {
@@ -525,7 +670,7 @@ export async function continueBackendSession({
 
   if (files?.length) payload.files = files
 
-  const result = await requestJobResult("/continue", payload, signal)
+  const result = await requestJobResult("/continue", payload, stream, signal)
   if (!result.session_id) {
     throw new Error("Backend did not return a session id")
   }

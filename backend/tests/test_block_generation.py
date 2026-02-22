@@ -120,6 +120,56 @@ def test_run_agent_with_session_records_usage_in_session_and_block():
     assert usage["totals"]["total_tokens"] == 240
 
 
+def test_run_agent_with_session_stream_callbacks_receive_deltas():
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session()
+    seen_text = []
+    seen_reasoning = []
+
+    def fake_stream_call(*args, **kwargs):
+        on_text_delta = kwargs.get("on_text_delta")
+        on_reasoning_delta = kwargs.get("on_reasoning_delta")
+        if callable(on_text_delta):
+            on_text_delta("Hello ")
+            on_text_delta("world")
+        if callable(on_reasoning_delta):
+            on_reasoning_delta("Compare options. ")
+            on_reasoning_delta("Pick simplest.")
+        return {
+            "content": "Hello world",
+            "tool_calls": None,
+            "reasoning": "Compare options.\n\nPick simplest.",
+            "usage": {
+                "input_tokens": 40,
+                "output_tokens": 12,
+                "total_tokens": 52,
+                "input_tokens_details": {"cached_tokens": 0},
+                "output_tokens_details": {"reasoning_tokens": 3},
+            },
+        }
+
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat_stream") as mock_stream:
+        mock_preflight.return_value = (True, "")
+        mock_stream.side_effect = fake_stream_call
+        block = run_agent_with_session(
+            session=session,
+            user_message="Explain entropy",
+            model="test-model",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+            stream_text_callback=seen_text.append,
+            stream_reasoning_callback=seen_reasoning.append,
+        )
+
+    assert block.content == "Hello world"
+    assert "".join(seen_text) == "Hello world"
+    assert "".join(seen_reasoning) == "Compare options. Pick simplest."
+    assert block.metadata.get("thinking")
+
+
 def test_run_agent_with_session_uses_create_main_block_tool_output():
     """When create_main_block is called, response content should come from tool payload."""
     from agent import run_agent_with_session

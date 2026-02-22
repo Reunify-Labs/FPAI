@@ -219,6 +219,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const [isMutating, setIsMutating] = useState(false)
   const [isSendingMessage, setIsSendingMessage] = useState(false)
   const [backendError, setBackendError] = useState<string | null>(null)
+  const [liveBlockAnswer, setLiveBlockAnswer] = useState("")
+  const [liveBlockThinking, setLiveBlockThinking] = useState("")
   const scrollRef = useRef<HTMLDivElement>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
   const programmaticScrollRef = useRef(false)
@@ -504,6 +506,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
     setIsMutating(true)
     setBackendError(null)
+    setLiveBlockAnswer("")
+    setLiveBlockThinking("")
     try {
       let sessionId = backendId
       let parentBlockIdForApi = activeBlock.id
@@ -512,6 +516,10 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         const startRun = await startBackendSession({
           question: parent.title || parent.originQuestion || `Exploring "${highlightedText}"`,
           explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
+          stream: {
+            onAnswerDelta: (delta) => setLiveBlockAnswer((prev) => prev + delta),
+            onReasoningDelta: (delta) => setLiveBlockThinking((prev) => prev + delta),
+          },
         })
         sessionId = startRun.sessionId
         parentBlockIdForApi = startRun.blockId ?? activeBlock.id
@@ -524,15 +532,23 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         parentBlockId: parentBlockIdForApi,
         highlightContext: highlightedText,
         explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
+        stream: {
+          onAnswerDelta: (delta) => setLiveBlockAnswer((prev) => prev + delta),
+          onReasoningDelta: (delta) => setLiveBlockThinking((prev) => prev + delta),
+        },
       })
       if (run.sessionId !== backendId) setBackendId(run.sessionId)
       await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id, {
         blockId: run.blockId,
         patch: { highlightContext: highlightedText, sourceBlockId: activeBlock.id },
       })
+      setLiveBlockAnswer("")
+      setLiveBlockThinking("")
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error"
       setBackendError(message)
+      setLiveBlockAnswer("")
+      setLiveBlockThinking("")
     } finally {
       setIsMutating(false)
     }
@@ -580,6 +596,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const messageText = trimmed || "See attached files."
     setChatInput("")
     setBackendError(null)
+    setLiveBlockAnswer("")
+    setLiveBlockThinking("")
     setIsSendingMessage(true)
 
     /* ── Backend mode: create via API ── */
@@ -594,12 +612,20 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           webSearch: webSearchEnabled,
           explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
           files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
+          stream: {
+            onAnswerDelta: (delta) => setLiveBlockAnswer((prev) => prev + delta),
+            onReasoningDelta: (delta) => setLiveBlockThinking((prev) => prev + delta),
+          },
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
         await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
+        setLiveBlockAnswer("")
+        setLiveBlockThinking("")
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
         setBackendError(message)
+        setLiveBlockAnswer("")
+        setLiveBlockThinking("")
       } finally {
         setIsSendingMessage(false)
       }
@@ -890,6 +916,26 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                 <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
                   Backend error: {backendError}
                 </p>
+              </div>
+            )}
+
+            {(isSendingMessage || isMutating) && (liveBlockAnswer || liveBlockThinking) && (
+              <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid ${COLORS.border}`, background: "rgba(255,255,255,0.02)", padding: "10px 12px" }}>
+                {liveBlockAnswer && (
+                  <div style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, lineHeight: 1.6 }}>
+                    <Markdownish content={liveBlockAnswer} variant="chat" />
+                  </div>
+                )}
+                {liveBlockThinking && (
+                  <details style={{ marginTop: liveBlockAnswer ? "10px" : 0 }}>
+                    <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
+                      Show thinking (live)
+                    </summary>
+                    <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
+                      {liveBlockThinking}
+                    </p>
+                  </details>
+                )}
               </div>
             )}
 

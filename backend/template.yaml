@@ -35,6 +35,14 @@ Parameters:
       - "false"
     Description: Enables invite-based beta access gate
 
+  EnableJobEventStreaming:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Enables incremental job event streaming endpoints
+
 Globals:
   Function:
     Timeout: 900
@@ -66,6 +74,8 @@ Resources:
           SESSIONS_TABLE: !Ref SessionsTable
           SESSION_ITEMS_TABLE: !Ref SessionItemsTable
           JOBS_TABLE: !Ref JobsTable
+          JOB_EVENTS_TABLE: !Ref JobEventsTable
+          ENABLE_JOB_EVENT_STREAMING: !Ref EnableJobEventStreaming
           USERS_TABLE: !Ref UsersTable
           INVITES_TABLE: !Ref InvitesTable
           FEEDBACK_TABLE: !Ref FeedbackTable
@@ -78,6 +88,8 @@ Resources:
             TableName: !Ref SessionItemsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref JobsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JobEventsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref UsersTable
         - DynamoDBCrudPolicy:
@@ -158,6 +170,12 @@ Resources:
           Type: Api
           Properties:
             Path: /jobs/{job_id}
+            Method: GET
+            RestApiId: !Ref FPAIApi
+        GetJobEvents:
+          Type: Api
+          Properties:
+            Path: /jobs/{job_id}/events
             Method: GET
             RestApiId: !Ref FPAIApi
         GetMemory:
@@ -279,6 +297,26 @@ Resources:
       KeySchema:
         - AttributeName: id
           KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: expiration_time
+        Enabled: true
+
+  # DynamoDB Table for Incremental Job Stream Events
+  JobEventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-job-events-${Environment}
+      AttributeDefinitions:
+        - AttributeName: job_id
+          AttributeType: S
+        - AttributeName: event_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: job_id
+          KeyType: HASH
+        - AttributeName: event_id
+          KeyType: RANGE
       BillingMode: PAY_PER_REQUEST
       TimeToLiveSpecification:
         AttributeName: expiration_time

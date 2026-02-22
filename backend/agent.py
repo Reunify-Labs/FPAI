@@ -10,7 +10,7 @@ import os
 import re
 from datetime import datetime
 
-from llm_client import LLMError, openai_chat
+from llm_client import LLMError, openai_chat, openai_chat_stream
 from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt, get_system_prompt_from_profile
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url
 
@@ -918,6 +918,8 @@ def run_agent_with_session(
     block_id=None,
     files=None,
     web_search=False,
+    stream_text_callback=None,
+    stream_reasoning_callback=None,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -1014,22 +1016,37 @@ def run_agent_with_session(
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
     created_main_block = None
+    should_stream = callable(stream_text_callback) or callable(stream_reasoning_callback)
     
     for turn in range(max_turns):
         if verbose:
             print(f"\n--- Turn {turn + 1} ---")
         
         try:
-            response = openai_chat(
-                messages,
-                model=model,
-                tools=active_tools,
-                tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
-                max_tokens=16192,
-                timeout=120,
-                enable_web_search=web_search,
-                include_reasoning=True,
-            )
+            if should_stream:
+                response = openai_chat_stream(
+                    messages,
+                    model=model,
+                    tools=active_tools,
+                    tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
+                    max_tokens=16192,
+                    timeout=120,
+                    enable_web_search=web_search,
+                    include_reasoning=True,
+                    on_text_delta=stream_text_callback,
+                    on_reasoning_delta=stream_reasoning_callback,
+                )
+            else:
+                response = openai_chat(
+                    messages,
+                    model=model,
+                    tools=active_tools,
+                    tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
+                    max_tokens=16192,
+                    timeout=120,
+                    enable_web_search=web_search,
+                    include_reasoning=True,
+                )
             _record_generation_usage(generation_tracker, response)
         except LLMError as e:
             if verbose:
@@ -1109,11 +1126,26 @@ def run_agent_with_session(
             
             if verbose:
                 print(f"  Calling {name}({arguments})")
+
+            if callable(stream_reasoning_callback) and name == "generate_math_animation":
+                try:
+                    stream_reasoning_callback("Generating math animation. This step can take around 20 seconds.\n")
+                except Exception:
+                    pass
             
             result = execute_tool(name, arguments, session=session)
             
             if verbose:
                 print(f"  Result: {json.dumps(result, indent=2)[:300]}...")
+
+            if callable(stream_reasoning_callback) and name == "generate_math_animation":
+                try:
+                    if isinstance(result, dict) and result.get("success"):
+                        stream_reasoning_callback("Math animation generated. Continuing response composition.\n")
+                    else:
+                        stream_reasoning_callback("Math animation step finished with an issue. Continuing with available context.\n")
+                except Exception:
+                    pass
             
             # Store tool result in metadata instead of subblock
             tool_result_entry = {

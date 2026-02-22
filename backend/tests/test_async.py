@@ -1,5 +1,6 @@
 import json
 import base64
+import time
 import pytest
 from unittest.mock import patch, MagicMock
 from lambda_handler import handler
@@ -66,6 +67,75 @@ def test_get_job_success():
     assert body["status"] == "COMPLETED"
     assert body["result"] == result_data
 
+
+def test_get_job_events_success():
+    """Test streaming events endpoint with done event."""
+    event = {
+        "httpMethod": "GET",
+        "path": "/jobs/job-123/events",
+        "resource": "/jobs/{job_id}/events",
+        "pathParameters": {"job_id": "job-123"},
+        "queryStringParameters": {"after": "", "limit": "100", "wait_ms": "1"},
+    }
+
+    with patch.dict("os.environ", {"ENABLE_JOB_EVENT_STREAMING": "true"}), patch(
+        "lambda_handler.get_jobs_table"
+    ) as mock_get_jobs_table, patch("lambda_handler.get_job_events_table") as mock_get_events_table:
+        jobs_table = MagicMock()
+        jobs_table.get_item.return_value = {
+            "Item": {
+                "id": "job-123",
+                "owner_user_id": "auth-bypass-user",
+                "status": "PROCESSING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_jobs_table.return_value = jobs_table
+
+        events_table = MagicMock()
+        events_table.query.return_value = {
+            "Items": [
+                {
+                    "job_id": "job-123",
+                    "event_id": "EVT#1730000000123#000001",
+                    "type": "answer_delta",
+                    "delta": "Hello ",
+                    "created_at": "2026-02-22T12:00:00.000Z",
+                },
+                {
+                    "job_id": "job-123",
+                    "event_id": "EVT#1730000000456#000002",
+                    "type": "done",
+                    "created_at": "2026-02-22T12:00:01.000Z",
+                },
+            ]
+        }
+        mock_get_events_table.return_value = events_table
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["job_id"] == "job-123"
+    assert body["done"] is True
+    assert body["events"][0]["type"] == "answer_delta"
+    assert body["events"][-1]["type"] == "done"
+
+
+def test_get_job_events_disabled():
+    event = {
+        "httpMethod": "GET",
+        "path": "/jobs/job-123/events",
+        "resource": "/jobs/{job_id}/events",
+        "pathParameters": {"job_id": "job-123"},
+    }
+
+    with patch.dict("os.environ", {"ENABLE_JOB_EVENT_STREAMING": "false"}):
+        response = handler(event, None)
+
+    assert response["statusCode"] == 503
+
 def test_process_async_job_logic():
     """Test the process_async_job worker function."""
     from lambda_handler import process_async_job
@@ -117,6 +187,52 @@ def test_process_async_job_logic():
             ExpressionAttributeNames={"#s": "status"},
             ExpressionAttributeValues={":s": "PROCESSING"}
         )
+
+
+def test_process_async_job_emits_done_event_when_streaming_enabled():
+    from lambda_handler import process_async_job
+
+    event = {
+        "job_id": "job-stream-1",
+        "session_id": "sess-456",
+        "user_message": "test",
+        "model": "test-model",
+    }
+
+    with patch.dict("os.environ", {"ENABLE_JOB_EVENT_STREAMING": "true"}), patch(
+        "lambda_handler.get_jobs_table"
+    ) as mock_get_table, patch("lambda_handler.get_job_events_table") as mock_get_events_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_session_store, patch("lambda_handler.run_agent_with_session") as mock_run_agent:
+        mock_jobs_table = MagicMock()
+        mock_jobs_table.get_item.return_value = {
+            "Item": {
+                "id": "job-stream-1",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+                "expiration_time": int(time.time()) + 3600,
+            }
+        }
+        mock_get_table.return_value = mock_jobs_table
+
+        mock_events_table = MagicMock()
+        mock_get_events_table.return_value = mock_events_table
+
+        mock_session = MagicMock()
+        mock_session.id = "sess-456"
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_session_store.items_table = None
+        mock_session_store.table = None
+
+        mock_block = MagicMock()
+        mock_block.to_dict.return_value = {"content": "response"}
+        mock_run_agent.return_value = mock_block
+
+        process_async_job(event)
+
+    emitted_types = [call.kwargs["Item"]["type"] for call in mock_events_table.put_item.call_args_list]
+    assert "done" in emitted_types
 
 
 def test_process_async_job_forwards_image_files_to_agent():

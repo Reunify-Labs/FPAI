@@ -32,6 +32,7 @@ import time
 import uuid
 import boto3
 from datetime import datetime
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from agent import run_agent_with_session, execute_tool, TOOLS
@@ -46,6 +47,7 @@ from tutor_prompts import (
 # Internal globals for lazy initialization
 _lambda_client = None
 _jobs_table = None
+_job_events_table = None
 _firebase_app = None
 _invites_table = None
 _waitlist_table = None
@@ -159,8 +161,26 @@ def get_jobs_table():
                 print(f"Warning: Failed to initialize DynamoDB table: {e}")
     return _jobs_table
 
+
+def get_job_events_table():
+    global _job_events_table
+    if _job_events_table is None:
+        table_name = os.getenv("JOB_EVENTS_TABLE")
+        if table_name:
+            try:
+                _dynamodb = boto3.resource("dynamodb")
+                _job_events_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize job events table: {e}")
+    return _job_events_table
+
 _feedback_table = None
 _FALSEY_ENV_VALUES = {"0", "false", "no", "off"}
+_DEFAULT_JOB_EVENT_LIMIT = 100
+_MAX_JOB_EVENT_LIMIT = 500
+_MAX_JOB_EVENT_WAIT_MS = 25000
+_DEFAULT_JOB_EVENT_WAIT_MS = 25000
+_JOB_EVENT_POLL_SLEEP_SECONDS = 0.25
 
 def get_feedback_table():
     global _feedback_table
@@ -173,6 +193,10 @@ def get_feedback_table():
             except Exception as e:
                 print(f"Warning: Failed to initialize feedback table: {e}")
     return _feedback_table
+
+
+def _is_job_event_streaming_enabled() -> bool:
+    return str(os.getenv("ENABLE_JOB_EVENT_STREAMING", "false")).strip().lower() not in _FALSEY_ENV_VALUES
 
 
 def get_waitlist_table():
@@ -677,6 +701,65 @@ def create_response(status_code, body, cors=True):
     }
 
 
+def _utc_now_iso() -> str:
+    return datetime.utcnow().isoformat(timespec="milliseconds") + "Z"
+
+
+class StreamEventWriter:
+    def __init__(self, job_id: str, expiration_time: int | None = None):
+        self.job_id = str(job_id or "").strip()
+        self.expiration_time = int(expiration_time) if expiration_time else int(time.time()) + 3600
+        self._table = get_job_events_table()
+        self._ordinal = 0
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.job_id and self._table and _is_job_event_streaming_enabled())
+
+    def emit(self, event_type: str, delta: str | None = None) -> str | None:
+        if not self.enabled:
+            return None
+
+        self._ordinal += 1
+        event_id = f"EVT#{int(time.time() * 1000):013d}#{self._ordinal:06d}"
+        item = {
+            "job_id": self.job_id,
+            "event_id": event_id,
+            "type": str(event_type or "").strip() or "unknown",
+            "created_at": _utc_now_iso(),
+            "expiration_time": self.expiration_time,
+        }
+        if isinstance(delta, str) and delta:
+            item["delta"] = delta
+
+        try:
+            self._table.put_item(Item=item)
+            return event_id
+        except Exception as e:
+            print(f"Failed to persist stream event for job {self.job_id}: {e}")
+            return None
+
+
+def _parse_bounded_int(
+    raw_value: Any,
+    *,
+    default: int,
+    minimum: int,
+    maximum: int,
+) -> int:
+    if raw_value is None or str(raw_value).strip() == "":
+        return default
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError):
+        return default
+    if value < minimum:
+        return minimum
+    if value > maximum:
+        return maximum
+    return value
+
+
 def _validate_email(value: str) -> bool:
     return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", value))
 
@@ -910,12 +993,16 @@ def handle_chat(event):
         owner_user_id=auth_user.user_id,
     )
     
+    stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
+
     return create_response(202, {
         "success": True,
         "session_id": session.id,
         "job_id": job_id,
         "message": "Request accepted for processing",
-        "status": "pending"
+        "status": "pending",
+        "stream_supported": stream_supported,
+        "stream_protocol": "job-events-v1" if stream_supported else None,
     })
 
 
@@ -1026,12 +1113,16 @@ def handle_continue(event):
         owner_user_id=auth_user.user_id,
     )
     
+    stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
+
     return create_response(202, {
         "success": True,
         "session_id": session.id,
         "job_id": job_id,
         "message": "Request accepted for processing",
-        "status": "pending"
+        "status": "pending",
+        "stream_supported": stream_supported,
+        "stream_protocol": "job-events-v1" if stream_supported else None,
     })
 
 
@@ -1708,6 +1799,8 @@ def process_async_job(event):
         user_message = "".join(parts)
     
     table = get_jobs_table()
+    job_expiration = int(time.time()) + 3600
+    stream_writer = StreamEventWriter(str(job_id or ""), expiration_time=job_expiration)
 
     job_created_at = None
     # Idempotency: if this job already wrote its session event, don't rerun the agent.
@@ -1715,6 +1808,11 @@ def process_async_job(event):
         if table and job_id:
             job_item = table.get_item(Key={"id": job_id}).get("Item") or {}
             job_created_at = job_item.get("created_at")
+            try:
+                job_expiration = int(job_item.get("expiration_time"))
+                stream_writer.expiration_time = job_expiration
+            except Exception:
+                pass
             if job_item.get("status") == "COMPLETED":
                 print(f"Job {job_id} already COMPLETED; skipping.")
                 return
@@ -1759,6 +1857,7 @@ def process_async_job(event):
                             ":u": datetime.utcnow().isoformat(),
                         },
                     )
+                    stream_writer.emit("done")
                     print(f"Job {job_id} completed via existing session event.")
                     return
     except Exception as e:
@@ -1808,6 +1907,12 @@ def process_async_job(event):
                 )
         
         # Run Agent
+        stream_text_callback = None
+        stream_reasoning_callback = None
+        if stream_writer.enabled:
+            stream_text_callback = lambda delta: stream_writer.emit("answer_delta", delta)
+            stream_reasoning_callback = lambda delta: stream_writer.emit("reasoning_delta", delta)
+
         block = run_agent_with_session(
             session=session,
             user_message=user_message,
@@ -1817,6 +1922,8 @@ def process_async_job(event):
             verbose=True,
             extra_system_message=extra_system_message,
             block_id=job_id,
+            stream_text_callback=stream_text_callback,
+            stream_reasoning_callback=stream_reasoning_callback,
             # When drilling down, the new block should live only under the parent (tree),
             # not duplicated as a new root-level block.
             persist_block=not bool(parent_block_id),
@@ -1871,10 +1978,12 @@ def process_async_job(event):
                     ":u": datetime.utcnow().isoformat()
                 }
             )
+        stream_writer.emit("done")
             
     except Exception as e:
         traceback.print_exc()
         error_msg = str(e)
+        stream_writer.emit("error", error_msg)
         if table:
             table.update_item(
                 Key={"id": job_id},
@@ -1888,6 +1997,61 @@ def process_async_job(event):
             )
 
 
+def _load_authorized_job_item(job_id: str, auth_user: AuthenticatedUser):
+    if not job_id:
+        return None, create_response(400, {"error": "Missing job_id"})
+
+    table = get_jobs_table()
+    if not table:
+        return None, create_response(500, {"error": "Jobs table not configured"})
+
+    try:
+        item = table.get_item(Key={"id": job_id}).get("Item")
+    except Exception as e:
+        return None, create_response(500, {"error": str(e)})
+
+    if not item:
+        return None, create_response(404, {"error": "Job not found"})
+
+    owner_user_id = str(item.get("owner_user_id") or "").strip()
+    if owner_user_id and owner_user_id != auth_user.user_id:
+        return None, create_response(403, {"error": "Forbidden: Job does not belong to user"})
+
+    # Backward compatibility with older rows that predate owner_user_id.
+    if not owner_user_id:
+        session_id = str(item.get("session_id") or "").strip()
+        if session_id:
+            session = session_store.get(session_id)
+            if not session:
+                return None, create_response(404, {"error": "Session not found for job"})
+            ownership_error = _enforce_session_owner(session, auth_user)
+            if ownership_error:
+                return None, ownership_error
+
+    return item, None
+
+
+def _query_job_events(job_id: str, after: str | None, limit: int):
+    events_table = get_job_events_table()
+    if not events_table:
+        return []
+
+    key_expr = Key("job_id").eq(job_id)
+    normalized_after = str(after or "").strip()
+    if normalized_after:
+        key_expr = key_expr & Key("event_id").gt(normalized_after)
+
+    response = events_table.query(
+        KeyConditionExpression=key_expr,
+        ScanIndexForward=True,
+        Limit=limit,
+    )
+    items = response.get("Items") or []
+    if isinstance(items, list):
+        return items
+    return []
+
+
 def handle_get_job(event):
     """
     Get job status and result.
@@ -1896,54 +2060,126 @@ def handle_get_job(event):
     path_params = event.get("pathParameters") or {}
     job_id = path_params.get("job_id")
     auth_user = _get_authenticated_user(event)
-    
-    if not job_id:
-        return create_response(400, {"error": "Missing job_id"})
-        
-    table = get_jobs_table()
-    if not table:
-        return create_response(500, {"error": "Jobs table not configured"})
-        
-    try:
-        response = table.get_item(Key={"id": job_id})
-        item = response.get("Item")
-        
-        if not item:
-            return create_response(404, {"error": "Job not found"})
+    item, error_response = _load_authorized_job_item(job_id, auth_user)
+    if error_response:
+        return error_response
 
-        owner_user_id = str(item.get("owner_user_id") or "").strip()
-        if owner_user_id and owner_user_id != auth_user.user_id:
-            return create_response(403, {"error": "Forbidden: Job does not belong to user"})
+    # Parse result if it's a string
+    result = item.get("result")
+    if result and isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except Exception:
+            pass
 
-        # Backward compatibility with older job rows that predate owner_user_id.
-        if not owner_user_id:
-            session_id = str(item.get("session_id") or "").strip()
-            if session_id:
-                session = session_store.get(session_id)
-                if not session:
-                    return create_response(404, {"error": "Session not found for job"})
-                ownership_error = _enforce_session_owner(session, auth_user)
-                if ownership_error:
-                    return ownership_error
-            
-        # Parse result if it's a string
-        result = item.get("result")
-        if result and isinstance(result, str):
-            try:
-                result = json.loads(result)
-            except:
-                pass
-        
-        return create_response(200, {
-            "job_id": job_id,
-            "status": item.get("status"),
+    return create_response(200, {
+        "job_id": job_id,
+        "status": item.get("status"),
+        "created_at": item.get("created_at"),
+        "updated_at": item.get("updated_at"),
+        "result": result,
+        "error": item.get("error")
+    })
+
+
+def handle_get_job_events(event):
+    """
+    Incremental event stream endpoint for async jobs.
+
+    GET /jobs/{job_id}/events?after=<cursor>&limit=100&wait_ms=25000
+    """
+    if not _is_job_event_streaming_enabled():
+        return create_response(503, {"error": "Job event streaming is disabled"})
+
+    if not get_job_events_table():
+        return create_response(503, {"error": "Job events table not configured"})
+
+    path_params = event.get("pathParameters") or {}
+    job_id = path_params.get("job_id")
+    auth_user = _get_authenticated_user(event)
+    job_item, error_response = _load_authorized_job_item(job_id, auth_user)
+    if error_response:
+        return error_response
+
+    params = event.get("queryStringParameters") or {}
+    after = str(params.get("after") or "").strip() or None
+    limit = _parse_bounded_int(
+        params.get("limit"),
+        default=_DEFAULT_JOB_EVENT_LIMIT,
+        minimum=1,
+        maximum=_MAX_JOB_EVENT_LIMIT,
+    )
+    wait_ms = _parse_bounded_int(
+        params.get("wait_ms"),
+        default=_DEFAULT_JOB_EVENT_WAIT_MS,
+        minimum=0,
+        maximum=_MAX_JOB_EVENT_WAIT_MS,
+    )
+
+    started = time.time()
+    events = []
+    status = str(job_item.get("status") or "")
+
+    while True:
+        events = _query_job_events(job_id, after, limit)
+        if events:
+            break
+
+        status = str(job_item.get("status") or "")
+        if status.upper() in {"COMPLETED", "FAILED"}:
+            break
+
+        elapsed_ms = int((time.time() - started) * 1000)
+        if elapsed_ms >= wait_ms:
+            break
+
+        sleep_seconds = min(
+            _JOB_EVENT_POLL_SLEEP_SECONDS,
+            max(0.01, (wait_ms - elapsed_ms) / 1000.0),
+        )
+        time.sleep(sleep_seconds)
+
+        refreshed_item, error_response = _load_authorized_job_item(job_id, auth_user)
+        if error_response:
+            return error_response
+        job_item = refreshed_item
+
+    # Refresh status once more so "done" reflects final job state even with no events.
+    refreshed_item, error_response = _load_authorized_job_item(job_id, auth_user)
+    if error_response:
+        return error_response
+    job_item = refreshed_item
+    status = str(job_item.get("status") or "")
+
+    normalized_events = []
+    next_cursor = after
+    done_by_event = False
+    for item in events:
+        event_id = str(item.get("event_id") or "")
+        event_type = str(item.get("type") or "")
+        entry = {
+            "id": event_id,
+            "type": event_type,
             "created_at": item.get("created_at"),
-            "updated_at": item.get("updated_at"),
-            "result": result,
-            "error": item.get("error")
-        })
-    except Exception as e:
-        return create_response(500, {"error": str(e)})
+        }
+        if isinstance(item.get("delta"), str):
+            entry["delta"] = item.get("delta")
+        normalized_events.append(entry)
+        if event_id:
+            next_cursor = event_id
+        if event_type in {"done", "error"}:
+            done_by_event = True
+
+    done = status.upper() in {"COMPLETED", "FAILED"} or done_by_event
+
+    return create_response(200, {
+        "success": True,
+        "job_id": job_id,
+        "events": normalized_events,
+        "next_cursor": next_cursor,
+        "done": done,
+        "status": status,
+    })
 
 
 def handle_feedback(event):
@@ -2033,6 +2269,8 @@ def handler(event, context):
         return handle_chat(event)
     elif path == "/continue" and method == "POST":
         return handle_continue(event)
+    elif resource == "/jobs/{job_id}/events" and method == "GET":
+        return handle_get_job_events(event)
     elif resource == "/jobs/{job_id}" and method == "GET":
         return handle_get_job(event)
     elif path == "/sessions" and method == "GET":

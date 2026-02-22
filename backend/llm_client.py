@@ -3,7 +3,7 @@ import os
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 
 class LLMError(Exception):
@@ -425,6 +425,36 @@ def _extract_openai_usage(response: Any) -> Dict[str, Any] | None:
     return normalized
 
 
+def _read_event_field(event: Any, field: str, default: Any = None) -> Any:
+    if isinstance(event, dict):
+        return event.get(field, default)
+    return getattr(event, field, default)
+
+
+def _extract_stream_text_delta(event: Any) -> str:
+    event_type = str(_read_event_field(event, "type", "") or "")
+    if event_type == "response.output_text.delta":
+        delta = _read_event_field(event, "delta", "")
+        if isinstance(delta, str):
+            return delta
+        if delta is None:
+            return ""
+        return str(delta)
+    return ""
+
+
+def _extract_stream_reasoning_delta(event: Any) -> str:
+    event_type = str(_read_event_field(event, "type", "") or "")
+    if event_type in {"response.reasoning_summary_text.delta", "response.reasoning_text.delta"}:
+        delta = _read_event_field(event, "delta", "")
+        if isinstance(delta, str):
+            return delta
+        if delta is None:
+            return ""
+        return str(delta)
+    return ""
+
+
 def _convert_messages_for_gemini(messages: List[Dict[str, Any]]) -> tuple[str | None, str]:
     """
     Convert chat-style messages into a Gemini-compatible system instruction + prompt text.
@@ -630,6 +660,127 @@ def openai_chat(
         "content": _extract_response_content(response),
         "tool_calls": _extract_tool_calls(response) or None,
         "reasoning": _extract_reasoning_summary(response),
+        "usage": usage,
+        "model": model_used,
+    }
+
+
+def openai_chat_stream(
+    messages,
+    model="gpt-5.2",
+    temperature=0.7,
+    max_tokens=16192,
+    timeout=30,
+    api_key=None,
+    base_url=None,
+    tools=None,
+    tool_choice=None,
+    enable_web_search=False,
+    include_reasoning=True,
+    on_text_delta: Optional[Callable[[str], None]] = None,
+    on_reasoning_delta: Optional[Callable[[str], None]] = None,
+):
+    """
+    Send a streamed request using the OpenAI Responses API and return a
+    normalized final payload compatible with openai_chat().
+    """
+    raw_base_url = base_url or os.getenv("OPENAI_BASE_URL")
+    normalized_base_url = _normalize_openai_base_url(raw_base_url)
+    api_key = api_key or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise LLMError("Missing OPENAI_API_KEY")
+
+    try:
+        from openai import OpenAI
+    except Exception as exc:
+        raise LLMError(f"OpenAI SDK import failed: {exc}") from exc
+
+    request_payload: Dict[str, Any] = {
+        "model": model,
+        "input": _convert_messages_to_responses_input(messages),
+        "temperature": temperature,
+        "max_output_tokens": max_tokens,
+    }
+    if include_reasoning:
+        request_payload["reasoning"] = {"summary": "auto"}
+
+    converted_tools = _convert_tools_for_responses(tools) or []
+    if enable_web_search and not any(
+        isinstance(tool, dict) and tool.get("type") in {"web_search", "web_search_preview"}
+        for tool in converted_tools
+    ):
+        converted_tools.append({"type": "web_search"})
+    if converted_tools:
+        request_payload["tools"] = converted_tools
+    if tool_choice:
+        request_payload["tool_choice"] = tool_choice
+
+    def _run_stream(openai_client):
+        text_deltas: List[str] = []
+        reasoning_deltas: List[str] = []
+
+        with openai_client.responses.stream(**request_payload) as stream:
+            for stream_event in stream:
+                text_delta = _extract_stream_text_delta(stream_event)
+                if text_delta:
+                    text_deltas.append(text_delta)
+                    if callable(on_text_delta):
+                        try:
+                            on_text_delta(text_delta)
+                        except Exception:
+                            pass
+
+                reasoning_delta = _extract_stream_reasoning_delta(stream_event)
+                if reasoning_delta:
+                    reasoning_deltas.append(reasoning_delta)
+                    if callable(on_reasoning_delta):
+                        try:
+                            on_reasoning_delta(reasoning_delta)
+                        except Exception:
+                            pass
+
+            final_response = stream.get_final_response()
+
+        return final_response, "".join(text_deltas), "".join(reasoning_deltas)
+
+    primary_client = OpenAI(api_key=api_key, base_url=normalized_base_url, timeout=timeout)
+
+    try:
+        response, buffered_text, buffered_reasoning = _run_stream(primary_client)
+    except Exception as exc:
+        message = str(exc)
+        should_retry_default_base = (
+            normalized_base_url != DEFAULT_OPENAI_BASE_URL
+            and "404" in message
+        )
+        if should_retry_default_base:
+            try:
+                fallback_client = OpenAI(
+                    api_key=api_key,
+                    base_url=DEFAULT_OPENAI_BASE_URL,
+                    timeout=timeout,
+                )
+                response, buffered_text, buffered_reasoning = _run_stream(fallback_client)
+            except Exception as retry_exc:
+                raise LLMError(f"OpenAI Responses streaming error: {retry_exc}") from retry_exc
+        else:
+            raise LLMError(f"OpenAI Responses streaming error: {exc}") from exc
+
+    content = _extract_response_content(response)
+    if not content and buffered_text:
+        content = buffered_text
+
+    reasoning = _extract_reasoning_summary(response)
+    if not reasoning and buffered_reasoning.strip():
+        reasoning = buffered_reasoning.strip()
+
+    model_used = getattr(response, "model", None) or model
+    usage = _extract_openai_usage(response)
+
+    return {
+        "content": content,
+        "tool_calls": _extract_tool_calls(response) or None,
+        "reasoning": reasoning,
         "usage": usage,
         "model": model_used,
     }

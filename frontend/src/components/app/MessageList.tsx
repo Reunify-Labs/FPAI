@@ -126,8 +126,8 @@ const MessageBubble = memo(
               </div>
             )}
 
-            {/* Model reasoning summary (when available from backend) */}
-            {message.role === "assistant" && message.thinking && !isStreaming && (
+            {/* Model reasoning summary (displayable during and after stream) */}
+            {message.role === "assistant" && message.thinking && (
               <details style={{ marginTop: "10px" }}>
                 <summary
                   style={{
@@ -138,7 +138,7 @@ const MessageBubble = memo(
                     userSelect: "none",
                   }}
                 >
-                  Show thinking
+                  {isStreaming ? "Show thinking (live)" : "Show thinking"}
                 </summary>
                 <p
                   style={{
@@ -174,6 +174,7 @@ const MessageBubble = memo(
   /* Custom comparison — only re-render when content, status, or attachments change */
   (prev, next) =>
     prev.message.content === next.message.content &&
+    prev.message.thinking === next.message.thinking &&
     prev.message.streamStatus === next.message.streamStatus &&
     (prev.message.attachments?.length ?? 0) === (next.message.attachments?.length ?? 0),
 )
