@@ -402,7 +402,7 @@ jobs:
             --resolve-s3 \
             --resolve-image-repos \
             --capabilities CAPABILITY_IAM \
-            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=gpt-5.2 FirebaseProjectId=fpai-cbcb2 BetaGateEnabled=${BETA_GATE_ENABLED}"
+            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=gpt-5.2 FirebaseProjectId=fpai-cbcb2 BetaGateEnabled=${BETA_GATE_ENABLED} EnableJobEventStreaming=true"
 
       - name: Get API Endpoint
         id: get-endpoint
