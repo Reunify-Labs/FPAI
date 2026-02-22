@@ -124,12 +124,25 @@ interface BlockContentRendererProps {
   onNavigateToChild?: (blockId: string) => void
 }
 
+import { useStreamingText } from "@/hooks/useStreamingText"
+
 /**
  * Renders block content as interleaved text + media (inline).
  * When children have highlightContext, the matching text is rendered as a clickable, highlighted span.
  */
 export function BlockContentRenderer({ block, variant = "view", style, childBlocks = [], onNavigateToChild }: BlockContentRendererProps) {
-  const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
+  const contentToRender = useStreamingText(block.content, {
+    enabled: block.status === "learning",
+    speed: 40,
+    blockId: block.id,
+  })
+
+  const blockWithStreamingContent = useMemo(() => ({
+    ...block,
+    content: contentToRender
+  }), [block, contentToRender])
+
+  const nodes = useMemo(() => adaptBlockToContentNodes(blockWithStreamingContent), [blockWithStreamingContent])
 
   const blockHasMedia = (block.media?.length ?? 0) > 0
   return (
@@ -144,6 +157,7 @@ export function BlockContentRenderer({ block, variant = "view", style, childBloc
           blockHasMedia={blockHasMedia}
         />
       ))}
+      <div id={`streaming-anchor-${block.id}`} style={{ height: "1px" }} aria-hidden />
     </div>
   )
 }
