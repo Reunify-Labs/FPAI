@@ -8,6 +8,7 @@ to invoke tools like Wikipedia image search.
 import json
 import os
 import re
+from datetime import datetime
 
 from llm_client import LLMError, openai_chat
 from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt, get_system_prompt_from_profile
@@ -484,9 +485,69 @@ def _append_reasoning_summary(block, reasoning):
     block.metadata["thinking"] = cleaned
 
 
+def _new_generation_tracker():
+    return {
+        "llm_calls": 0,
+        "input_tokens": 0,
+        "cached_input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "total_tokens": 0,
+    }
 
 
-def assess_context_or_answer_simple(session, user_message, model, web_search=False):
+def _to_int(value):
+    try:
+        return int(value)
+    except Exception:
+        return 0
+
+
+def _record_generation_usage(tracker, response):
+    if not isinstance(tracker, dict) or not isinstance(response, dict):
+        return
+
+    tracker["llm_calls"] = _to_int(tracker.get("llm_calls")) + 1
+
+    usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
+    input_details = usage.get("input_tokens_details") if isinstance(usage.get("input_tokens_details"), dict) else {}
+    output_details = usage.get("output_tokens_details") if isinstance(usage.get("output_tokens_details"), dict) else {}
+
+    tracker["input_tokens"] = _to_int(tracker.get("input_tokens")) + _to_int(usage.get("input_tokens"))
+    tracker["cached_input_tokens"] = _to_int(tracker.get("cached_input_tokens")) + _to_int(input_details.get("cached_tokens"))
+    tracker["output_tokens"] = _to_int(tracker.get("output_tokens")) + _to_int(usage.get("output_tokens"))
+    tracker["reasoning_tokens"] = _to_int(tracker.get("reasoning_tokens")) + _to_int(output_details.get("reasoning_tokens"))
+    tracker["total_tokens"] = _to_int(tracker.get("total_tokens")) + _to_int(usage.get("total_tokens"))
+
+
+def _build_generation_usage_record(tracker, request_id, model):
+    safe_tracker = tracker if isinstance(tracker, dict) else {}
+    return {
+        "request_id": str(request_id or ""),
+        "created_at": datetime.utcnow().isoformat(),
+        "model": str(model or ""),
+        "llm_calls": _to_int(safe_tracker.get("llm_calls")),
+        "usage": {
+            "input_tokens": _to_int(safe_tracker.get("input_tokens")),
+            "cached_input_tokens": _to_int(safe_tracker.get("cached_input_tokens")),
+            "output_tokens": _to_int(safe_tracker.get("output_tokens")),
+            "reasoning_tokens": _to_int(safe_tracker.get("reasoning_tokens")),
+            "total_tokens": _to_int(safe_tracker.get("total_tokens")),
+        },
+    }
+
+
+def _finalize_generation_usage(session, response_block, tracker, model):
+    request_usage = _build_generation_usage_record(tracker, response_block.id, model)
+    response_block.metadata["generation_usage"] = request_usage.get("usage", {})
+    response_block.metadata["generation_llm_calls"] = request_usage.get("llm_calls", 0)
+    if hasattr(session, "record_generation_usage"):
+        session.record_generation_usage(request_usage)
+
+
+
+
+def assess_context_or_answer_simple(session, user_message, model, web_search=False, usage_tracker=None):
     """
     Pre-flight check: determines if this is a simple query, missing context, or ready to build block.
     Returns: (is_ready, response_message, has_tool_calls, result_dict)
@@ -530,6 +591,7 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
         enable_web_search=web_search,
         include_reasoning=False, # Disable reasoning for pre-flight check to save time
     )
+    _record_generation_usage(usage_tracker, response)
     
     # If the LLM calls update_learner_profile, we execute it
     tool_calls = response.get("tool_calls")
@@ -913,6 +975,7 @@ def run_agent_with_session(
         block_kwargs["id"] = block_id.strip()
 
     response_block = Block(**block_kwargs)
+    generation_tracker = _new_generation_tracker()
 
 
     # --- Pre-Flight Check ---
@@ -932,10 +995,17 @@ def run_agent_with_session(
         is_main_block = True
 
     if is_main_block:
-        is_ready, pre_flight_content = assess_context_or_answer_simple(session, user_message, model, web_search)
+        is_ready, pre_flight_content = assess_context_or_answer_simple(
+            session,
+            user_message,
+            model,
+            web_search,
+            usage_tracker=generation_tracker,
+        )
         if not is_ready:
             response_block.content = pre_flight_content
             response_block.metadata["response_kind"] = "clarification"
+            _finalize_generation_usage(session, response_block, generation_tracker, model)
             session.add_assistant_message(pre_flight_content)
             if persist_block:
                 session.add_block(response_block)
@@ -960,11 +1030,13 @@ def run_agent_with_session(
                 enable_web_search=web_search,
                 include_reasoning=True,
             )
+            _record_generation_usage(generation_tracker, response)
         except LLMError as e:
             if verbose:
                 print(f"Error: {e}")
             response_block.content = f"Error: {e}"
             response_block.metadata["error"] = str(e)
+            _finalize_generation_usage(session, response_block, generation_tracker, model)
             if persist_block:
                 session.add_block(response_block)
             return response_block
@@ -1006,6 +1078,7 @@ def run_agent_with_session(
                     response_block.metadata["clarification_sanitized"] = True
                     response_block.metadata["clarification_missing_context"] = missing_ctx
                     assistant_message_content = response_block.content
+            _finalize_generation_usage(session, response_block, generation_tracker, model)
             session.add_assistant_message(assistant_message_content)
             if persist_block:
                 session.add_block(response_block)
@@ -1083,6 +1156,7 @@ def run_agent_with_session(
     
     response_block.content = "Max turns reached without final response"
     response_block.metadata["max_turns_reached"] = True
+    _finalize_generation_usage(session, response_block, generation_tracker, model)
     if persist_block:
         session.add_block(response_block)
     return response_block

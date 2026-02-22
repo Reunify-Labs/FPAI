@@ -72,6 +72,54 @@ def test_run_agent_with_session_marks_clarification_responses():
     assert block.metadata.get("response_kind") == "clarification"
 
 
+def test_run_agent_with_session_records_usage_in_session_and_block():
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session()
+
+    with patch("agent.openai_chat") as mock_chat:
+        mock_chat.side_effect = [
+            {
+                "content": "READY",
+                "tool_calls": None,
+                "usage": {
+                    "input_tokens": 80,
+                    "output_tokens": 10,
+                    "total_tokens": 90,
+                    "input_tokens_details": {"cached_tokens": 5},
+                    "output_tokens_details": {"reasoning_tokens": 2},
+                },
+            },
+            {
+                "content": "hello",
+                "tool_calls": None,
+                "usage": {
+                    "input_tokens": 120,
+                    "output_tokens": 30,
+                    "total_tokens": 150,
+                    "input_tokens_details": {"cached_tokens": 15},
+                    "output_tokens_details": {"reasoning_tokens": 4},
+                },
+            },
+        ]
+        block = run_agent_with_session(
+            session=session,
+            user_message="Explain entropy in simple terms",
+            model="gpt-5.2",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert block.metadata["generation_usage"]["input_tokens"] == 200
+    assert block.metadata["generation_usage"]["total_tokens"] == 240
+    usage = session.to_dict()["usage"]
+    assert usage["totals"]["generation_requests"] == 1
+    assert usage["totals"]["input_tokens"] == 200
+    assert usage["totals"]["total_tokens"] == 240
+
+
 def test_run_agent_with_session_uses_create_main_block_tool_output():
     """When create_main_block is called, response content should come from tool payload."""
     from agent import run_agent_with_session

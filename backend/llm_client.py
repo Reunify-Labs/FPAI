@@ -367,6 +367,64 @@ def _extract_reasoning_summary(response: Any) -> str | None:
     return "\n\n".join(summaries)
 
 
+def _to_plain_dict(value: Any) -> Dict[str, Any]:
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return value
+    model_dump = getattr(value, "model_dump", None)
+    if callable(model_dump):
+        dumped = model_dump()
+        if isinstance(dumped, dict):
+            return dumped
+    to_dict = getattr(value, "to_dict", None)
+    if callable(to_dict):
+        dumped = to_dict()
+        if isinstance(dumped, dict):
+            return dumped
+    if hasattr(value, "__dict__"):
+        raw = dict(getattr(value, "__dict__", {}) or {})
+        return {k: v for k, v in raw.items() if not k.startswith("_")}
+    return {}
+
+
+def _to_int(value: Any) -> int:
+    try:
+        return int(value)
+    except Exception:
+        return 0
+
+
+def _extract_openai_usage(response: Any) -> Dict[str, Any] | None:
+    usage_obj = getattr(response, "usage", None)
+    usage = _to_plain_dict(usage_obj)
+    if not usage:
+        return None
+
+    input_tokens = _to_int(usage.get("input_tokens"))
+    output_tokens = _to_int(usage.get("output_tokens"))
+    total_tokens = _to_int(usage.get("total_tokens")) or (input_tokens + output_tokens)
+
+    input_details = _to_plain_dict(usage.get("input_tokens_details"))
+    output_details = _to_plain_dict(usage.get("output_tokens_details"))
+
+    cached_tokens = _to_int(input_details.get("cached_tokens"))
+    reasoning_tokens = _to_int(output_details.get("reasoning_tokens"))
+
+    normalized: Dict[str, Any] = {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+        "input_tokens_details": {
+            "cached_tokens": cached_tokens,
+        },
+        "output_tokens_details": {
+            "reasoning_tokens": reasoning_tokens,
+        },
+    }
+    return normalized
+
+
 def _convert_messages_for_gemini(messages: List[Dict[str, Any]]) -> tuple[str | None, str]:
     """
     Convert chat-style messages into a Gemini-compatible system instruction + prompt text.
@@ -565,10 +623,15 @@ def openai_chat(
         else:
             raise LLMError(f"OpenAI Responses API error: {exc}") from exc
 
+    model_used = getattr(response, "model", None) or model
+    usage = _extract_openai_usage(response)
+
     return {
         "content": _extract_response_content(response),
         "tool_calls": _extract_tool_calls(response) or None,
         "reasoning": _extract_reasoning_summary(response),
+        "usage": usage,
+        "model": model_used,
     }
 
 

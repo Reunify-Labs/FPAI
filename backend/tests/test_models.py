@@ -127,3 +127,57 @@ def test_session_store(monkeypatch):
     assert store.delete(session.id) is True
     assert store.get(session.id) is None
     assert store.delete("nonexistent") is False
+
+
+def test_session_usage_tracking_aggregates_and_upserts_by_request_id():
+    session = Session()
+
+    session.record_generation_usage(
+        {
+            "request_id": "req-1",
+            "llm_calls": 2,
+            "usage": {
+                "input_tokens": 100,
+                "cached_input_tokens": 10,
+                "output_tokens": 20,
+                "reasoning_tokens": 5,
+                "total_tokens": 120,
+            },
+        }
+    )
+
+    session.record_generation_usage(
+        {
+            "request_id": "req-2",
+            "llm_calls": 1,
+            "usage": {
+                "input_tokens": 50,
+                "cached_input_tokens": 0,
+                "output_tokens": 10,
+                "reasoning_tokens": 2,
+                "total_tokens": 60,
+            },
+        }
+    )
+
+    # Upsert req-1 with a corrected value.
+    session.record_generation_usage(
+        {
+            "request_id": "req-1",
+            "llm_calls": 3,
+            "usage": {
+                "input_tokens": 120,
+                "cached_input_tokens": 12,
+                "output_tokens": 25,
+                "reasoning_tokens": 6,
+                "total_tokens": 145,
+            },
+        }
+    )
+
+    usage = session.to_dict()["usage"]
+    assert len(usage["requests"]) == 2
+    assert usage["totals"]["generation_requests"] == 2
+    assert usage["totals"]["llm_calls"] == 4
+    assert usage["totals"]["input_tokens"] == 170
+    assert usage["totals"]["total_tokens"] == 205

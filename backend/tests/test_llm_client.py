@@ -102,7 +102,18 @@ def test_openai_chat_includes_web_search_tool_and_reasoning_payload(monkeypatch)
 
         def create(self, **kwargs):
             self.payload = kwargs
-            return SimpleNamespace(output_text="ok", output=[])
+            return SimpleNamespace(
+                output_text="ok",
+                output=[],
+                model="gpt-5.2",
+                usage={
+                    "input_tokens": 120,
+                    "output_tokens": 30,
+                    "total_tokens": 150,
+                    "input_tokens_details": {"cached_tokens": 20},
+                    "output_tokens_details": {"reasoning_tokens": 10},
+                },
+            )
 
     class FakeOpenAI:
         instances = []
@@ -136,6 +147,9 @@ def test_openai_chat_includes_web_search_tool_and_reasoning_payload(monkeypatch)
     payload = FakeOpenAI.instances[-1].responses.payload
     assert payload["reasoning"] == {"summary": "auto"}
     assert any(tool.get("type") == "web_search" for tool in payload["tools"])
+    assert result["usage"]["input_tokens"] == 120
+    assert result["usage"]["output_tokens"] == 30
+    assert result["usage"]["total_tokens"] == 150
 
 
 def test_gemini_chat_uses_google_genai_sdk(monkeypatch):

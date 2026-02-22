@@ -23,6 +23,21 @@ from botocore.exceptions import ClientError
 logger = logging.getLogger(__name__)
 
 
+def _default_usage_payload() -> Dict[str, Any]:
+    return {
+        "requests": [],
+        "totals": {
+            "generation_requests": 0,
+            "llm_calls": 0,
+            "input_tokens": 0,
+            "cached_input_tokens": 0,
+            "output_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+        },
+    }
+
+
 @dataclass
 class Block:
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -77,6 +92,8 @@ class Session:
     user_id: str = ""
     # Human-readable title derived from the first user question.
     title: str = ""
+    # Usage tracking for generation requests.
+    usage: Dict[str, Any] = field(default_factory=_default_usage_payload)
     
     def add_user_message(self, content: str) -> None:
         self.messages.append({"role": "user", "content": content})
@@ -101,6 +118,65 @@ class Session:
         self.blocks.append(block)
         self.updated_at = datetime.utcnow().isoformat()
         return block
+
+    def record_generation_usage(self, request_usage: Dict[str, Any]) -> None:
+        """
+        Upsert a per-request usage entry and recompute session totals.
+        """
+        if not isinstance(request_usage, dict):
+            return
+
+        request_id = str(request_usage.get("request_id") or "").strip()
+        if not request_id:
+            return
+
+        payload = self.usage if isinstance(self.usage, dict) else _default_usage_payload()
+        requests = payload.get("requests")
+        if not isinstance(requests, list):
+            requests = []
+
+        replaced = False
+        for idx, existing in enumerate(requests):
+            if isinstance(existing, dict) and str(existing.get("request_id") or "").strip() == request_id:
+                requests[idx] = request_usage
+                replaced = True
+                break
+        if not replaced:
+            requests.append(request_usage)
+
+        totals = {
+            "generation_requests": 0,
+            "llm_calls": 0,
+            "input_tokens": 0,
+            "cached_input_tokens": 0,
+            "output_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+        }
+
+        def _as_int(value: Any) -> int:
+            try:
+                return int(value)
+            except Exception:
+                return 0
+
+        for req in requests:
+            if not isinstance(req, dict):
+                continue
+            totals["generation_requests"] += 1
+
+            usage = req.get("usage") if isinstance(req.get("usage"), dict) else {}
+
+            totals["llm_calls"] += _as_int(req.get("llm_calls"))
+            totals["input_tokens"] += _as_int(usage.get("input_tokens"))
+            totals["cached_input_tokens"] += _as_int(usage.get("cached_input_tokens"))
+            totals["output_tokens"] += _as_int(usage.get("output_tokens"))
+            totals["reasoning_tokens"] += _as_int(usage.get("reasoning_tokens"))
+            totals["total_tokens"] += _as_int(usage.get("total_tokens"))
+        payload["requests"] = requests
+        payload["totals"] = totals
+        self.usage = payload
+        self.updated_at = datetime.utcnow().isoformat()
     
     def get_context_messages(self) -> List[Dict[str, Any]]:
         return self.messages.copy()
@@ -114,6 +190,7 @@ class Session:
             "updated_at": self.updated_at,
             "user_profile": self.user_profile,
             "title": self.title,
+            "usage": self.usage if isinstance(self.usage, dict) else _default_usage_payload(),
         }
     
     @classmethod
@@ -143,6 +220,15 @@ class Session:
             except Exception:
                 user_profile = {}
 
+        usage = data.get("usage", _default_usage_payload())
+        if isinstance(usage, str):
+            try:
+                usage = json.loads(usage)
+            except Exception:
+                usage = _default_usage_payload()
+        if not isinstance(usage, dict):
+            usage = _default_usage_payload()
+
         return cls(
             id=data.get("id", str(uuid.uuid4())),
             messages=messages,
@@ -152,6 +238,7 @@ class Session:
             user_profile=user_profile,
             user_id=data.get("user_id", "") or data.get("owner_user_id", "") or "",
             title=data.get("title", "") or "",
+            usage=usage,
         )
 
 
@@ -428,6 +515,9 @@ class SessionStore:
                 # Metadata
                 user_profile = self._json_loads_or_default(item.get("user_profile"), {})
                 system_prompt = item.get("system_prompt") or ""
+                usage_payload = self._json_loads_or_default(item.get("usage"), _default_usage_payload())
+                if not isinstance(usage_payload, dict):
+                    usage_payload = _default_usage_payload()
                 session = Session(
                     id=item.get("id", session_id),
                     messages=[],
@@ -438,6 +528,7 @@ class SessionStore:
                     system_prompt=system_prompt,
                     user_id=item.get("owner_user_id", "") or "",
                     title=item.get("title", "") or "",
+                    usage=usage_payload,
                 )
 
                 # Re-hydrate system prompt as first system message (if present).
@@ -518,6 +609,7 @@ class SessionStore:
                     "user_profile": json.dumps(session.user_profile or {}),
                     "owner_user_id": (session.user_id or "").strip(),
                     "title": (session.title or "").strip(),
+                    "usage": json.dumps(session.usage if isinstance(session.usage, dict) else _default_usage_payload()),
                 }
 
                 self.table.put_item(Item=db_item)
