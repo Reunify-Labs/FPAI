@@ -547,7 +547,6 @@ class SessionStore:
                     query_kwargs = {
                         "KeyConditionExpression": Key("session_id").eq(session_id),
                         "ScanIndexForward": True,
-                        "ConsistentRead": True,
                     }
                     if start_key:
                         query_kwargs["ExclusiveStartKey"] = start_key

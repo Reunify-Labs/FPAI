@@ -2045,7 +2045,6 @@ def process_async_job(event):
             # not duplicated as a new root-level block.
             persist_block=not bool(parent_block_id),
             topic_name=topic_name,
-            is_main_block=not bool(parent_block_id),
         )
         
         # Handle subblock attachment metadata after agent response
