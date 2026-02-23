@@ -919,6 +919,7 @@ def run_agent_with_session(
     web_search=False,
     stream_text_callback=None,
     stream_reasoning_callback=None,
+    topic_name=None,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -1011,6 +1012,18 @@ def run_agent_with_session(
             if persist_block:
                 session.add_block(response_block)
             return response_block
+            
+    # --- Topic Calibration Injection ---
+    if topic_name:
+        from tutor_prompts import get_topic_calibration_prompt
+        calibration_prompt = get_topic_calibration_prompt(topic_name)
+        # Find the user's message in the current context and prepend the instruction to it.
+        # This guarantees the LLM prioritizes it for THIS turn without confusing context checks.
+        for msg in reversed(messages):
+            if msg.get("role") == "user":
+                msg["content"] = f"{calibration_prompt}\n\nUser's question: " + str(msg.get("content", ""))
+                break
+
     # ------------------------
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)

@@ -860,11 +860,6 @@ def handle_chat(event):
         # Always use the adaptive tutor prompt so profile updates/context capture work from turn one.
         final_system_prompt = get_system_prompt_from_profile(validated_profile or {})
     
-    # If topic_name is provided, prepend calibration prompt
-    if topic_name:
-        calibration_prompt = get_topic_calibration_prompt(topic_name)
-        question = f"{calibration_prompt}\n\nUser's initial question: {question}"
-
     question_with_attachments = _merge_question_with_attachments(question, attachments)
     
     # Create session with user profile; store raw question as the human-readable title.
@@ -892,6 +887,7 @@ def handle_chat(event):
         files=files,
         web_search=web_search,
         owner_user_id=auth_user.user_id,
+        topic_name=topic_name,
     )
     
     stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
@@ -989,11 +985,6 @@ def handle_continue(event):
         session_store.save(session)
         _persist_user_profile(auth_user.user_id, session.user_profile, email=auth_user.email)
     
-    # If topic_name is provided, prepend calibration prompt for the new topic
-    if topic_name:
-        calibration_prompt = get_topic_calibration_prompt(topic_name)
-        question = f"{calibration_prompt}\n\nUser's question: {question}"
-
     question_with_attachments = _merge_question_with_attachments(question, attachments)
     
     files = body.get("files")  # Optional: [{name, type, content: base64}]
@@ -1012,6 +1003,7 @@ def handle_continue(event):
         highlight_context=highlight_context,
         web_search=web_search,
         owner_user_id=auth_user.user_id,
+        topic_name=topic_name,
     )
     
     stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
@@ -1572,6 +1564,7 @@ def create_async_job(
     highlight_context=None,
     web_search=False,
     owner_user_id="",
+    topic_name=None,
 ):
     """Create a job record and trigger async processing."""
     job_id = str(uuid.uuid4())
@@ -1606,6 +1599,8 @@ def create_async_job(
     if highlight_context:
         payload["highlight_context"] = highlight_context
     payload["web_search"] = bool(web_search)
+    if topic_name:
+        payload["topic_name"] = topic_name
     
     try:
         get_lambda_client().invoke(
@@ -1645,6 +1640,7 @@ def process_async_job(event):
     files = event.get("files")  # Optional: [{name, type, content: base64}]
     highlight_context = event.get("highlight_context")  # Text user highlighted
     web_search = bool(event.get("web_search"))
+    topic_name = event.get("topic_name")
     
     print(f"Processing job {job_id} for session {session_id}")
     
@@ -1806,6 +1802,7 @@ def process_async_job(event):
             # When drilling down, the new block should live only under the parent (tree),
             # not duplicated as a new root-level block.
             persist_block=not bool(parent_block_id),
+            topic_name=topic_name,
         )
         
         # Handle subblock attachment metadata after agent response
