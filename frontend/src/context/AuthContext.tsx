@@ -10,16 +10,11 @@ import {
   type User,
 } from "firebase/auth"
 import { firebaseAuth, firebaseConfigured, googleAuthProvider } from "@/lib/firebaseClient"
-import { ApiError, fetchAccessStatus, redeemInviteToken } from "@/lib/api"
-import { captureInviteFromHash, clearInviteToken, getInviteToken } from "@/lib/inviteToken"
 
 interface AuthContextValue {
   user: User | null
   loading: boolean
   isConfigured: boolean
-  betaAccess: boolean
-  betaLoading: boolean
-  betaReason: string | null
   openLoginModal: (reason?: string) => void
   closeLoginModal: () => void
   getIdToken: (forceRefresh?: boolean) => Promise<string | null>
@@ -71,34 +66,13 @@ function GoogleIcon() {
   )
 }
 
-function formatAccessMessage(reasonCode: string | null): string | null {
-  if (!reasonCode) return null
-  const code = reasonCode.trim().toUpperCase()
-  if (!code) return null
-  if (code === "BETA_ACCESS_REQUIRED") return "Invite required for beta access."
-  if (code === "INVITE_INVALID") return "This invite link is invalid."
-  if (code === "INVITE_EXPIRED") return "This invite link has expired."
-  if (code === "INVITE_ALREADY_USED") return "This invite link has already been used."
-  return reasonCode
-}
-
-function getErrorReasonCode(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.code || error.reasonCode || "ACCESS_CHECK_FAILED"
-  }
-  if (error instanceof Error && error.message.trim()) return error.message.trim()
-  return "ACCESS_CHECK_FAILED"
-}
-
 function AuthModal({
   open,
   reason,
-  hasInviteToken,
   onClose,
 }: {
   open: boolean
   reason: string
-  hasInviteToken: boolean
   onClose: () => void
 }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin")
@@ -111,7 +85,7 @@ function AuthModal({
     if (!open) return
     setPassword("")
     setError(null)
-  }, [open, mode, hasInviteToken])
+  }, [open, mode])
 
   if (!open) return null
 
@@ -124,11 +98,6 @@ function AuthModal({
       setError("Email and password are required.")
       return
     }
-    if (mode === "signup" && !hasInviteToken) {
-      setError("A valid invite link is required to create a beta account.")
-      return
-    }
-
     setBusy(true)
     setError(null)
     try {
@@ -293,12 +262,6 @@ function AuthModal({
           style={{ ...inputStyle, marginBottom: 0 }}
         />
 
-        {mode === "signup" && !hasInviteToken ? (
-          <p style={{ margin: "0 0 10px", color: "#ffcf9a", fontSize: "12px", lineHeight: 1.4 }}>
-            Invite link required to create a beta account.
-          </p>
-        ) : null}
-
         {error ? (
           <p style={{ margin: "12px 0 0 0", color: "#ff8d8d", fontSize: "13px", lineHeight: 1.4 }}>{error}</p>
         ) : null}
@@ -351,62 +314,8 @@ function AuthModal({
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(() => Boolean(firebaseAuth && firebaseConfigured))
-  const [betaAccess, setBetaAccess] = useState(false)
-  const [betaLoading, setBetaLoading] = useState(false)
-  const [betaReason, setBetaReason] = useState<string | null>(null)
-  const [inviteTokenPresent, setInviteTokenPresent] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const [loginReason, setLoginReason] = useState("Please sign in to continue.")
-
-  const syncAccessForCurrentUser = useCallback(async () => {
-    const currentUser = firebaseAuth?.currentUser
-    if (!currentUser) {
-      setBetaAccess(false)
-      setBetaReason(null)
-      setBetaLoading(false)
-      setInviteTokenPresent(Boolean(getInviteToken()))
-      return
-    }
-
-    const tokenFromHash = captureInviteFromHash()
-    const storedInviteToken = tokenFromHash || getInviteToken()
-    setInviteTokenPresent(Boolean(storedInviteToken))
-    setBetaLoading(true)
-
-    try {
-      const access = await fetchAccessStatus()
-      if (access.betaAccess) {
-        setBetaAccess(true)
-        setBetaReason(access.reasonCode)
-        return
-      }
-
-      if (storedInviteToken) {
-        await redeemInviteToken(storedInviteToken)
-        await currentUser.getIdToken(true)
-        clearInviteToken()
-        setInviteTokenPresent(false)
-
-        const refreshed = await fetchAccessStatus()
-        setBetaAccess(refreshed.betaAccess)
-        setBetaReason(refreshed.reasonCode)
-        return
-      }
-
-      setBetaAccess(false)
-      setBetaReason(access.reasonCode || "BETA_ACCESS_REQUIRED")
-    } catch (error) {
-      setBetaAccess(false)
-      setBetaReason(getErrorReasonCode(error))
-    } finally {
-      setBetaLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    const token = captureInviteFromHash() || getInviteToken()
-    setInviteTokenPresent(Boolean(token))
-  }, [])
 
   useEffect(() => {
     if (!firebaseAuth || !firebaseConfigured) return
@@ -414,34 +323,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsub = onAuthStateChanged(firebaseAuth, (nextUser) => {
       setUser(nextUser)
       setLoading(false)
-      if (!nextUser) {
-        setBetaAccess(false)
-        setBetaReason(null)
-        setBetaLoading(false)
-        setInviteTokenPresent(Boolean(getInviteToken()))
-        return
-      }
-      void syncAccessForCurrentUser()
     })
 
     return () => unsub()
-  }, [syncAccessForCurrentUser])
+  }, [])
 
   const refreshAccess = useCallback(async () => {
-    await syncAccessForCurrentUser()
-  }, [syncAccessForCurrentUser])
+    // Beta access gates are disabled; keep this method for existing callers.
+  }, [])
 
   const openLoginModal = useCallback((reason?: string) => {
-    const betaMessage = formatAccessMessage(betaReason)
-    if (reason) {
-      setLoginReason(reason)
-    } else if (betaMessage) {
-      setLoginReason(betaMessage)
-    } else {
-      setLoginReason("Please sign in to continue.")
-    }
+    setLoginReason(reason || "Please sign in to continue.")
     setLoginOpen(true)
-  }, [betaReason])
+  }, [])
 
   const closeLoginModal = useCallback(() => setLoginOpen(false), [])
 
@@ -460,22 +354,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       loading,
       isConfigured: firebaseConfigured,
-      betaAccess,
-      betaLoading,
-      betaReason,
       openLoginModal,
       closeLoginModal,
       getIdToken,
       signOutUser,
       refreshAccess,
     }),
-    [user, loading, betaAccess, betaLoading, betaReason, openLoginModal, closeLoginModal, getIdToken, signOutUser, refreshAccess],
+    [user, loading, openLoginModal, closeLoginModal, getIdToken, signOutUser, refreshAccess],
   )
 
   return (
     <AuthContext.Provider value={value}>
       {children}
-      <AuthModal open={loginOpen} reason={loginReason} hasInviteToken={inviteTokenPresent} onClose={closeLoginModal} />
+      <AuthModal open={loginOpen} reason={loginReason} onClose={closeLoginModal} />
     </AuthContext.Provider>
   )
 }

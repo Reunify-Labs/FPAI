@@ -276,7 +276,11 @@ interface ChatContextValue {
   upsertConversation: (conversation: Conversation, makeActiveView?: SidebarView) => void
   deleteConversation: (id: string) => void
   renameConversation: (id: string, title: string) => void
-  sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => Promise<string | undefined>
+  sendMessage: (
+    conversationId: string,
+    content: string,
+    attachments?: Message["attachments"],
+  ) => Promise<{ started: boolean; sessionId?: string }>
   setInputValue: (value: string) => void
   setInputFeatures: (features: Partial<InputFeatures>) => void
   /** Fetches the next page of sessions and appends them to the sidebar recents list. */
@@ -289,7 +293,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(chatReducer, initialState)
   const sendingRef = useRef(false)
   const hydratedSessionTitlesRef = useRef<Map<string, string>>(new Map())
-  const { user, betaAccess, betaLoading, getIdToken, refreshAccess } = useAuth()
+  const { user, getIdToken, refreshAccess } = useAuth()
 
   const runWithBetaAccessRetry = useCallback(
     async <T,>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
@@ -370,11 +374,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   /* Load sessions from the backend when the user logs in */
   useEffect(() => {
     if (!user) return
-    if (betaLoading || !betaAccess) {
-      dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
-      dispatch({ type: "SET_SESSIONS_ERROR", error: null })
-      return
-    }
     const controller = new AbortController()
 
     dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
@@ -406,7 +405,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       })
 
     return () => controller.abort()
-  }, [user, betaLoading, betaAccess, buildConversationsFromSessions, runWithBetaAccessRetry])
+  }, [user, buildConversationsFromSessions, runWithBetaAccessRetry])
 
   const setActiveView = useCallback(
     (view: SidebarView) => {
@@ -523,7 +522,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const sendMessage = useCallback(
     async (conversationId: string, content: string, attachments?: Message["attachments"]) => {
       const trimmed = content.trim()
-      if (!trimmed || sendingRef.current) return undefined
+      if (!trimmed || sendingRef.current) return { started: false }
 
       const existingConversation = state.conversations.find((c) => c.id === conversationId)
       const userMessage: Message = {
@@ -610,7 +609,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           thinking: reply.thinking,
           streamStatus: "complete",
         })
-        return reply.sessionId
+        return { started: true, sessionId: reply.sessionId }
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
         dispatch({
@@ -620,7 +619,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           content: `Backend error: ${message}`,
           streamStatus: "error",
         })
-        return undefined
+        return { started: true }
       } finally {
         sendingRef.current = false
         dispatch({ type: "SET_IS_SENDING", isSending: false })
@@ -640,7 +639,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const loadMoreSessions = useCallback(async () => {
-    if (state.sessionsLoading || !state.sessionsNextCursor || !user || betaLoading || !betaAccess) return
+    if (state.sessionsLoading || !state.sessionsNextCursor || !user) return
 
     dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
     dispatch({ type: "SET_SESSIONS_ERROR", error: null })
@@ -667,8 +666,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     state.sessionsLoading,
     state.sessionsNextCursor,
     user,
-    betaLoading,
-    betaAccess,
     buildConversationsFromSessions,
     runWithBetaAccessRetry,
   ])

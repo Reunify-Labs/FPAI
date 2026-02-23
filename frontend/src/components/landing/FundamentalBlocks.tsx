@@ -1,7 +1,7 @@
 "use client"
 
+import Link from "next/link"
 import { useState, useCallback, useRef, useEffect } from "react"
-import { openWaitlistModal } from "@/components/layout/WaitlistModal"
 
 /* ——— Feature data ——— */
 const FEATURES = [
@@ -427,8 +427,8 @@ export function FundamentalBlocks() {
                 }}
               />
             </Link> */}
-            <button
-              type="button"
+            <Link
+              href="/app"
               style={{
                 position: "absolute",
                 left: "50%",
@@ -447,8 +447,8 @@ export function FundamentalBlocks() {
                 background: "transparent",
                 border: "none",
                 padding: 0,
+                textDecoration: "none",
               }}
-              onClick={() => openWaitlistModal({ source: "fundamental-blocks" })}
               onMouseEnter={(e) => {
                 e.currentTarget.style.filter = "blur(0px)"
                 const line = e.currentTarget.querySelector("span") as HTMLElement
@@ -460,7 +460,7 @@ export function FundamentalBlocks() {
                 if (line) line.style.opacity = "0"
               }}
             >
-              WAITLIST
+              TRY NOW
               <span
                 style={{
                   display: "block",
@@ -472,7 +472,7 @@ export function FundamentalBlocks() {
                   transition: "opacity 0.3s ease-out",
                 }}
               />
-            </button>
+            </Link>
             </>
           )}
         </div>

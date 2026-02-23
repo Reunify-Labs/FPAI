@@ -241,10 +241,8 @@ def _auth_required() -> bool:
 
 
 def _beta_gate_enabled() -> bool:
-    # If auth is disabled (local/tests), also disable beta gating.
-    if not _auth_required():
-        return False
-    return str(os.getenv("BETA_GATE_ENABLED", "false")).strip().lower() not in _FALSEY_ENV_VALUES
+    # Beta access requirements are disabled globally.
+    return False
 
 
 def _get_header(event: Dict[str, Any], header_name: str) -> str:
@@ -498,30 +496,8 @@ def _beta_gate_bypassed(path: str, method: str) -> bool:
 
 
 def _enforce_beta_access(event: Dict[str, Any]):
-    if not _beta_gate_enabled():
-        return None
-
-    path = str(event.get("path", "/") or "/")
-    method = str(event.get("httpMethod", "GET") or "GET").upper()
-    if _beta_gate_bypassed(path, method):
-        return None
-
-    auth_user = _get_authenticated_user(event)
-    if user_has_beta_access(auth_user.user_id, auth_user.claims):
-        return None
-    if auto_grandfather_if_existing_user(auth_user.user_id, auth_user.email):
-        return None
-
-    return create_response(
-        403,
-        {
-            "success": False,
-            "code": "BETA_ACCESS_REQUIRED",
-            "error": "Invite redemption required for beta access.",
-            "beta_access": False,
-            "reason_code": "BETA_ACCESS_REQUIRED",
-        },
-    )
+    # Beta gate is intentionally disabled; authenticated users can access all routes.
+    return None
 
 
 def _load_saved_user_profile(user_id: str) -> Dict[str, Any]:
@@ -798,92 +774,14 @@ def _get_client_ip(event: Dict[str, Any]) -> str:
 
 def handle_waitlist_signup(event):
     """
-    Public waitlist signup endpoint.
-
-    POST /waitlist
-    Body: {
-      "name": "...",
-      "email": "...",
-      "field": "...",
-      "is_student": true|false,
-      "source": "optional",
-      "page_path": "optional"
-    }
+    Deprecated waitlist endpoint.
     """
-    try:
-        body = json.loads(event.get("body", "{}"))
-    except json.JSONDecodeError:
-        return create_response(400, {"success": False, "code": "WAITLIST_INVALID_BODY", "error": "Invalid JSON body"})
-
-    if not isinstance(body, dict):
-        return create_response(400, {"success": False, "code": "WAITLIST_INVALID_BODY", "error": "Invalid JSON body"})
-
-    name = _normalize_text(body.get("name"), 120)
-    email = _normalize_text(body.get("email"), 255).lower()
-    field_value = _normalize_text(body.get("field"), 160)
-    source = _normalize_text(body.get("source"), 120)
-    page_path = _normalize_text(body.get("page_path"), 180)
-    is_student = bool(body.get("is_student"))
-
-    if not name:
-        return create_response(400, {"success": False, "code": "WAITLIST_NAME_REQUIRED", "error": "Name is required"})
-    if not email:
-        return create_response(400, {"success": False, "code": "WAITLIST_EMAIL_REQUIRED", "error": "Email is required"})
-    if not _validate_email(email):
-        return create_response(400, {"success": False, "code": "WAITLIST_EMAIL_INVALID", "error": "Email is invalid"})
-    if not field_value:
-        return create_response(400, {"success": False, "code": "WAITLIST_FIELD_REQUIRED", "error": "Field is required"})
-
-    table = get_waitlist_table()
-    if not table:
-        return create_response(500, {"success": False, "code": "WAITLIST_STORAGE_UNAVAILABLE", "error": "Waitlist storage is not configured"})
-
-    now_epoch = int(time.time())
-    now_iso = datetime.utcnow().isoformat()
-    entry_id = str(uuid.uuid4())
-    request_context = event.get("requestContext") or {}
-    request_id = str(request_context.get("requestId") or request_context.get("request-id") or "").strip()
-    user_agent = _normalize_text(_get_header(event, "User-Agent"), 320)
-    referer = _normalize_text(_get_header(event, "Referer"), 300)
-    origin = _normalize_text(_get_header(event, "Origin"), 200)
-    country = _normalize_text(_get_header(event, "CloudFront-Viewer-Country"), 8)
-    ip_address = _get_client_ip(event)
-
-    item = {
-        "id": entry_id,
-        "email": email,
-        "email_lower": email,
-        "name": name,
-        "field": field_value,
-        "is_student": is_student,
-        "status": "NEW",
-        "created_at": now_iso,
-        "created_at_epoch": now_epoch,
-        "ip_address": ip_address,
-        "user_agent": user_agent,
-        "referer": referer,
-        "origin": origin,
-        "request_id": request_id,
-    }
-    if source:
-        item["source"] = source
-    if page_path:
-        item["page_path"] = page_path
-    if country:
-        item["country"] = country
-
-    try:
-        table.put_item(Item=item)
-    except Exception as e:
-        logger.exception("Failed to save waitlist entry")
-        return create_response(500, {"success": False, "code": "WAITLIST_SAVE_FAILED", "error": str(e)})
-
     return create_response(
-        200,
+        410,
         {
-            "success": True,
-            "entry_id": entry_id,
-            "created_at": now_iso,
+            "success": False,
+            "code": "WAITLIST_CLOSED",
+            "error": "Waitlist signup is no longer available.",
         },
     )
 
@@ -1402,35 +1300,13 @@ def handle_get_access(event):
     """
     auth_user = _get_authenticated_user(event)
 
-    if user_has_beta_access(auth_user.user_id, auth_user.claims):
-        return create_response(
-            200,
-            {
-                "success": True,
-                "beta_access": True,
-                "reason_code": "BETA_ACCESS_GRANTED",
-                "source": "user_metadata_or_claim",
-            },
-        )
-
-    if auto_grandfather_if_existing_user(auth_user.user_id, auth_user.email):
-        return create_response(
-            200,
-            {
-                "success": True,
-                "beta_access": True,
-                "reason_code": "BETA_ACCESS_GRANTED",
-                "source": "grandfather_existing_sessions",
-            },
-        )
-
     return create_response(
         200,
         {
             "success": True,
-            "beta_access": False,
-            "reason_code": "BETA_ACCESS_REQUIRED",
-            "source": "none",
+            "beta_access": True,
+            "reason_code": "BETA_ACCESS_DISABLED",
+            "source": "global",
         },
     )
 
