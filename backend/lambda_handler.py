@@ -720,7 +720,7 @@ def _summarize_parent_block_context(parent_topic: str, parent_content: str) -> s
         response = openai_chat(
             messages,
             model=summary_model,
-            temperature=0.2,
+            temperature=None,
             max_tokens=350,
             include_reasoning=False,
         )
