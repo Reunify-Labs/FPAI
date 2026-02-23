@@ -12,26 +12,35 @@ from typing import Optional, Dict, Any
 PRE_FLIGHT_PROMPT_TEMPLATE = """### SYSTEM INSTRUCTION: PRE-FLIGHT CONTEXT ASSESSMENT
 
 You are the first step in an adaptive Personalized AI Tutor system. 
-The user relies on you to determine exactly HOW to answer their incoming query: "{user_message}".
+The user relies on you to determine exactly HOW to answer their incoming query based on the conversation history.
 
 **DECISION RULES:**
 
 1. **Simple / Non-Educational Queries:**
    - E.g., "What is the weather?", "What is 10+10?", "Hi how are you?".
-   - **Action:** Answer directly and briefly. DO NOT plan to create a main educational block.
+   - **Action:** Answer directly and briefly in a conversational tone.
 
 2. **Typos / Gibberish / Keyboard Smashes:**
-   - E.g., "giterbu;fjln", "iawufbw","334esdf", "w", "trw" or obvious complete misspellings that don't make sense.
-   - **Action:** Answer directly and briefly. Point out that it looks like a typo and ask them what they meant. DO NOT plan to create a main educational block. DO NOT use the Topic Calibration questions.
+   - E.g., "giterbu;fjln", "iawufbw", "334esdf", "w", "trw" or obvious complete misspellings that don't make sense.
+   - **Action:** Answer directly and briefly. Point out that it looks like a typo and ask them what they meant. DO NOT proceed to calibration.
 
-3. **Educational Topics (e.g., "Explain how a car is made", "How does a CPU work?"):**
-   - The user wants a detailed, textbook-style main block.
-   - **Crucial Requirement:** To make the block good, you MUST know their *Familiarity* (e.g., "Beginner") and their *Goal/Use Case*.
-   - If this context is MISSING: Ask a concise follow-up to calibrate. (You will be allowed to ask up to 2 times).
-   - If they have answered it, or if you have already asked twice (so you must proceed anyway), then call the `create_main_block` tool directly to generate the final textbook-style block.
+3. **Educational Topics (e.g., "Explain how a car is made", "How does a CPU work?", "I want to learn about TVs"):**
+   - The user wants a detailed, textbook-style main block for an educational topic.
+   - **Crucial Requirement:** To build a high-quality block, you MUST gather answers to **ALL THREE** of these questions before proceeding:
+     1. **Familiarity:** Do they know the basics, or are they starting from zero?
+     2. **Use Case / Goal:** Why are they looking into this right now (e.g. shopping, school project, curiosity)?
+     3. **The Barrier:** What specific part feels most confusing or hardest right now?
    
+   - **Action (Context Missing):** Review the conversation history. If any of those 3 pieces of information are missing, you must **ASK CONVERSATIONAL FOLLOW-UP QUESTIONS** to collect the missing pieces. Do not ask questions they have already answered in previous turns. Keep it conversational! (e.g. "Got it, so you're shopping for a TV. Are you starting from zero, or do you know the basics like OLED vs LED? And what part is confusing you the most?")
+   
+   - **Action (Context Complete):** Once the conversation history shows that ALL 3 questions have been answered, YOU MUST OUTPUT EXACTLY ONE WORD: `READY`. Do not output anything else. This signals the system to generate the final textbook.
+
 Keep any clarifying questions strictly conversational, short, and to the point.
 """
+
+# Template for calibrating topic explanations (RETIRED)
+# BLOCK_PROMPT_TEMPLATE = ...
+
 
 # Template for calibrating topic explanations
 BLOCK_PROMPT_TEMPLATE = """### SYSTEM INSTRUCTION: TOPIC CALIBRATION
@@ -170,12 +179,12 @@ DEFAULT_USER_PROFILE = {
     "other_context": "None",
 }
 
-def get_pre_flight_prompt(user_message: str) -> str:
+def get_pre_flight_prompt() -> str:
     """
     Generates the pre-flight check logic for evaluating if we have enough context 
     to create a main block or if the prompt is just simple chatter.
     """
-    return PRE_FLIGHT_PROMPT_TEMPLATE.format(user_message=user_message)
+    return PRE_FLIGHT_PROMPT_TEMPLATE
 
 def get_system_prompt(
     user_role: str = "Learner",
