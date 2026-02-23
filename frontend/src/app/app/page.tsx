@@ -14,7 +14,7 @@ import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { CLAWDBOT_SESSION } from "@/data/clawdbot-session"
 import { FONTS } from "@/lib/constants"
 import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
-import { fetchBackendSession, fetchUserMemory, clearUserMemory } from "@/lib/api"
+import { fetchBackendSession, fetchUserMemory, clearUserMemory, updateUserMemory, fetchUserStatus, type UserStatus } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import type { Session } from "@/types/block"
 import { useAuth } from "@/context/AuthContext"
@@ -89,8 +89,8 @@ function BlocksView() {
                   isDemo
                     ? "5 blocks · 3 depths"
                     : isBlockSession
-                    ? "Block session"
-                    : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`
+                      ? "Block session"
+                      : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`
                 }
                 isBlockSession={isDemo || isBlockSession}
                 onSelect={() => {
@@ -298,6 +298,8 @@ function SettingsView() {
   const [memoryError, setMemoryError] = useState<string | null>(null)
   const [memoryData, setMemoryData] = useState<Record<string, unknown>>({})
   const [memoryHasData, setMemoryHasData] = useState(false)
+  const [tokenUsage, setTokenUsage] = useState<UserStatus["usage"] | null>(null)
+  const [statusLoading, setStatusLoading] = useState(false)
 
   const loadMemory = useCallback(async () => {
     setMemoryLoading(true)
@@ -313,9 +315,22 @@ function SettingsView() {
     }
   }, [])
 
+  const loadStatus = useCallback(async () => {
+    setStatusLoading(true)
+    try {
+      const result = await fetchUserStatus()
+      setTokenUsage(result.usage)
+    } catch {
+      // Intentionally swallow error so it doesn't distract the UI, we just don't show the bar
+    } finally {
+      setStatusLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     void loadMemory()
-  }, [loadMemory])
+    void loadStatus()
+  }, [loadMemory, loadStatus])
 
   const handleClearMemory = useCallback(async () => {
     setMemoryClearing(true)
@@ -339,8 +354,56 @@ function SettingsView() {
         Settings
       </h2>
       <p style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary, lineHeight: 1.5, flexShrink: 0 }}>
-        Manage your saved profile memory used for personalized responses.
+        Manage your saved profile memory used for personalized responses and view platform limits.
       </p>
+
+      {/* Usage Dashboard */}
+      {tokenUsage !== null && (
+        <section
+          style={{
+            border: `1px solid ${COLORS.border}`,
+            borderRadius: "12px",
+            background: COLORS.bg,
+            padding: "16px",
+            display: "flex",
+            flexDirection: "column",
+            marginBottom: "24px",
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+            <h3 style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600, color: COLORS.textPrimary }}>
+              Token Usage
+            </h3>
+            {statusLoading && (
+              <span style={{ fontSize: "12px", color: COLORS.textTertiary, fontFamily: FONTS.sans }}>
+                Refreshing…
+              </span>
+            )}
+          </div>
+
+          <div style={{ marginBottom: "12px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", fontFamily: FONTS.sans, color: COLORS.textSecondary, marginBottom: "6px" }}>
+              <span>{tokenUsage.total_tokens_used.toLocaleString()} tokens used</span>
+              <span>{tokenUsage.limit.toLocaleString()} limit</span>
+            </div>
+            <div style={{ height: "6px", width: "100%", background: COLORS.hover, borderRadius: "3px", overflow: "hidden" }}>
+              <div
+                style={{
+                  height: "100%",
+                  background: tokenUsage.total_tokens_used >= tokenUsage.limit ? COLORS.danger : COLORS.accent,
+                  width: `${Math.min(100, (tokenUsage.total_tokens_used / (tokenUsage.limit || 1)) * 100)}%`,
+                  transition: "width 0.3s ease-out"
+                }}
+              />
+            </div>
+          </div>
+
+          <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+            Resets daily at 12 AM Eastern Time (EST). Last reset: {tokenUsage.reset_date || "N/A"}
+          </p>
+        </section>
+      )}
 
       <section
         style={{

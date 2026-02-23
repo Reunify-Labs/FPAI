@@ -830,6 +830,39 @@ export async function fetchUserMemory(signal?: AbortSignal): Promise<UserMemory>
   }
 }
 
+export interface UserStatus {
+  usage: {
+    total_tokens_used: number
+    limit: number
+    reset_date: string
+  }
+}
+
+interface StatusResponse {
+  success: boolean
+  usage?: UserStatus["usage"]
+  error?: string
+}
+
+export async function fetchUserStatus(signal?: AbortSignal): Promise<UserStatus> {
+  const data = await fetchJson<StatusResponse>("/status", {
+    method: "GET",
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to load status")
+  }
+
+  return {
+    usage: data.usage || {
+      total_tokens_used: 0,
+      limit: 5000000,
+      reset_date: "",
+    },
+  }
+}
+
 export async function updateUserMemory(input: UpdateUserMemoryInput, signal?: AbortSignal): Promise<UserMemory> {
   const data = await fetchJson<MemoryResponse>("/memory", {
     method: "PUT",

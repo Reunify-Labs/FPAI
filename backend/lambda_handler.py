@@ -29,19 +29,38 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-import time
+import os
+import io
+import json
 import uuid
-import boto3
-from datetime import datetime
-from botocore.exceptions import ClientError
+import time
+import base64
+import random
+import traceback
+import hashlib
+import logging
+from typing import Dict, Any, Tuple, Optional, List
+from datetime import datetime, timezone, timedelta
+
 try:
-    from boto3.dynamodb.conditions import Key
-except Exception:  # pragma: no cover - import fallback for mocked boto3 in CI route checks
-    Key = None
+    import zoneinfo
+    def _now_us_eastern():
+        return datetime.now(zoneinfo.ZoneInfo("US/Eastern"))
+except ImportError:
+    # Fallback to simple offset if zoneinfo not available (Python < 3.9)
+    # EST is UTC-5, EDT is UTC-4. For simplicity without a tz library, use fixed offset or just UTC.
+    # But since it's standard recent Python in Lambda, zoneinfo should work.
+    def _now_us_eastern():
+        return datetime.now(timezone(timedelta(hours=-5)))
+
+import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 from agent import run_agent_with_session, execute_tool, TOOLS
 from llm_client import LLMError, openai_chat
 from models import session_store, user_store
+
 from tutor_prompts import (
     get_system_prompt_from_profile,
     get_subblock_system_prompt,
@@ -52,73 +71,62 @@ from tutor_prompts import (
 # Internal globals for lazy initialization
 _lambda_client = None
 _jobs_table = None
-_job_events_table = None
-_firebase_app = None
-_invites_table = None
-_waitlist_table = None
+
+logger = logging.getLogger(__name__)
+if not logger.handlers:
+    # Set up basic stream handler for standalone testing
+    import sys
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    logger.addHandler(handler)
+logger.setLevel(logging.INFO)
+
+# Allowed CORS origins
+ALLOWED_ORIGINS = {
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "https://*.vercel.app",
+    "https://*.amplifyapp.com",
+    "https://fpai.io",
+}
 
 _TEXT_ATTACHMENT_EXTENSIONS = {
     "txt",
     "md",
-    "markdown",
-    "rst",
     "json",
-    "jsonl",
-    "yaml",
-    "yml",
-    "toml",
-    "ini",
-    "cfg",
-    "conf",
-    "env",
-    "csv",
-    "tsv",
-    "xml",
-    "html",
-    "htm",
-    "css",
-    "scss",
-    "sass",
-    "less",
     "js",
-    "jsx",
-    "mjs",
-    "cjs",
     "ts",
+    "jsx",
     "tsx",
     "py",
     "python",
+    "html",
+    "css",
+    "java",
     "c",
-    "cc",
     "cpp",
-    "cxx",
     "h",
     "hpp",
-    "java",
-    "kt",
-    "kts",
-    "go",
-    "rs",
-    "php",
-    "rb",
-    "swift",
-    "scala",
-    "r",
+    "xml",
+    "yaml",
+    "yml",
+    "toml",
+    "csv",
     "sql",
     "sh",
-    "bash",
-    "zsh",
-    "ps1",
-    "bat",
-    "lua",
-    "pl",
-    "ipynb",
-    "log",
 }
 
 _TEXT_ATTACHMENT_MIME_TYPES = {
+    "text/plain",
+    "text/markdown",
     "application/json",
-    "application/ld+json",
+    "text/javascript",
+    "text/html",
+    "text/css",
+    "text/x-python",
+    "text/x-java-source",
+    "text/x-c",
     "application/xml",
     "application/javascript",
     "application/x-javascript",
@@ -503,6 +511,54 @@ def _beta_gate_bypassed(path: str, method: str) -> bool:
 
 def _enforce_beta_access(event: Dict[str, Any]):
     # Beta gate is intentionally disabled; authenticated users can access all routes.
+    return None
+
+
+def _check_and_reset_token_usage(user) -> int:
+    # Helper to calculate and optionally reset the daily token tally
+    now_est = _now_us_eastern()
+    current_date_str = now_est.strftime("%Y-%m-%d")
+    
+    last_reset_date = user.metadata.get("token_reset_date", "")
+    tokens_used = int(user.metadata.get("total_tokens_used", 0))
+    
+    # If the day has changed (it's a new 12am EST cycle), reset
+    if last_reset_date != current_date_str:
+        tokens_used = 0
+        user.metadata["total_tokens_used"] = 0
+        user.metadata["token_reset_date"] = current_date_str
+        # Note: the caller should save `user` if they want the reset to persist immediately
+        
+    return tokens_used
+
+def _enforce_token_quota(event: Dict[str, Any], auth_user: AuthenticatedUser):
+    path = event.get("path", "/")
+    method = event.get("httpMethod", "GET")
+    
+    # Only check quota on generation endpoints
+    if path not in {"/chat", "/continue"} or method != "POST":
+        return None
+        
+    user = user_store.get(auth_user.user_id)
+    if not user:
+        return None
+    
+    tokens_used = _check_and_reset_token_usage(user)
+    limit = int(os.environ.get("MAX_USER_TOKENS", "5000000"))
+    
+    # If a reset just happened but isn't saved yet, it'll get saved next time they successfully generate
+    
+    if limit > 0 and tokens_used >= limit:
+        return create_response(429, {
+            "success": False,
+            "error": "Usage limit exceeded", 
+            "message": "You have reached your token quota for this period. Please try again later.",
+            "usage": {
+                "total_tokens_used": tokens_used,
+                "limit": limit,
+                "reset_date": user.metadata.get("token_reset_date", "")
+            }
+        })
     return None
 
 
@@ -1700,6 +1756,38 @@ def handle_health(event):
         "version": "1.1.0-async",
     })
 
+def handle_get_status(event):
+    """
+    Get user token usage status.
+    
+    GET /status
+    """
+    auth_user = _get_authenticated_user(event)
+    user = user_store.get(auth_user.user_id)
+    
+    limit = int(os.environ.get("MAX_USER_TOKENS", "5000000"))
+    if not user:
+        return create_response(200, {
+            "success": True,
+            "usage": {
+                "total_tokens_used": 0,
+                "limit": limit,
+                "reset_date": _now_us_eastern().strftime("%Y-%m-%d")
+            }
+        })
+        
+    # Apply time-based reset checks before returning the total
+    tokens_used = _check_and_reset_token_usage(user)
+    
+    return create_response(200, {
+        "success": True,
+        "usage": {
+            "total_tokens_used": tokens_used,
+            "limit": limit,
+            "reset_date": user.metadata.get("token_reset_date", "")
+        }
+    })
+
 
 def create_async_job(
     session_id,
@@ -1978,6 +2066,21 @@ def process_async_job(event):
             owner_user_id = str(getattr(session, "user_id", "") or "").strip()
         _persist_user_profile(owner_user_id, session.user_profile)
         
+        # Track total tokens used by the user
+        generation_usage = block.metadata.get("generation_usage", {})
+        tokens_used = int(generation_usage.get("total_tokens", 0) or 0)
+        
+        if owner_user_id:
+            try:
+                user = user_store.get(owner_user_id)
+                if user:
+                    # Enforce the daily reset boundary before adding new tokens
+                    current_total = _check_and_reset_token_usage(user)
+                    user.metadata["total_tokens_used"] = current_total + tokens_used
+                    user_store.save(user)
+            except Exception as e:
+                logger.error("Failed to update token usage for user %s: %s", owner_user_id, e)
+                
         # Prepare result
         result_data = {
             "success": True,
@@ -2286,6 +2389,10 @@ def handler(event, context):
     if beta_error:
         return beta_error
 
+    quota_error = _enforce_token_quota(event, auth_user)
+    if quota_error:
+        return quota_error
+
     # Handle path parameters for /jobs/{job_id}
     resource = event.get("resource", path)  # API Gateway uses resource pattern like /jobs/{job_id}
     
@@ -2324,6 +2431,8 @@ def handler(event, context):
         return handle_search_images(event)
     elif path == "/tools" and method == "GET":
         return handle_tools(event)
+    elif path == "/status" and method == "GET":
+        return handle_get_status(event)
     else:
         return create_response(404, {
             "error": f"Not found: {method} {path}",
