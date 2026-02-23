@@ -595,10 +595,16 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     /* ── Backend mode: create via API ── */
     if (isBackendMode && backendId) {
       try {
-        // Chat bar always starts a new thread block. Subblock creation is handled by the dive-deeper flow.
+        // Chat bar creates a sibling thread at the current depth.
+        // Depth 0 => root thread; depth > 0 => sibling under same parent.
+        const targetParentBlockId =
+          activeBlock.depth > 0
+            ? (activeBlock.parentId || undefined)
+            : undefined
         const run = await continueBackendSession({
           sessionId: backendId,
           question: messageText,
+          parentBlockId: targetParentBlockId,
           webSearch: webSearchEnabled,
           explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
           files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
@@ -623,12 +629,15 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
     }
 
-    /* ── Frontend-only mode: chat bar also creates thread blocks only ── */
+    /* ── Frontend-only mode: chat bar creates sibling threads at current depth ── */
     setSession((prev) => {
       const current = prev.blocks.find((b) => b.id === prev.activeBlockId)
       if (!current) return prev
 
-      // Resolve to the root block of the currently focused thread.
+      const targetDepth = current.depth
+      const targetParentId = targetDepth > 0 ? current.parentId : null
+
+      // Resolve to the root block to preserve root thread behavior at depth 0.
       let threadRoot = current
       let hops = 0
       while (threadRoot.parentId && hops < prev.blocks.length) {
@@ -638,27 +647,37 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         hops += 1
       }
 
-      /* Create thread block at depth 0 */
-      const threadId = threadRoot.threadId || current.threadId || `thread-${nextId("t")}`
-      const threadSiblings = prev.blocks.filter(
-        (b) => b.threadId === threadId && b.depth === 0,
-      )
+      const threadId =
+        targetDepth === 0
+          ? (threadRoot.threadId || current.threadId || `thread-${nextId("t")}`)
+          : (current.threadId || (targetParentId ? `thread-${targetParentId}` : `thread-${nextId("t")}`))
+
+      const threadSiblings = targetDepth === 0
+        ? prev.blocks.filter((b) => b.threadId === threadId && b.depth === 0)
+        : prev.blocks.filter((b) => b.parentId === targetParentId && b.depth === targetDepth)
+
       const firstInThread = threadSiblings[0]
-      const baseTitle = firstInThread?.title ?? threadRoot.title ?? current.title
+      const baseTitle = firstInThread?.title ?? current.title
       const threadIdx = threadSiblings.length
+      const contextParent = targetParentId ? prev.blocks.find((b) => b.id === targetParentId) : null
 
       const questionTitle = messageText.length > 60 ? messageText.slice(0, 57) + "…" : messageText
       const blockTitle = threadIdx === 0
         ? questionTitle
         : `${baseTitle.replace(/\.\d+$/, "")}.${threadIdx}`
 
-      const contentText = buildSubBlockContent(messageText, threadRoot.title || current.title, 0, inputLength)
+      const contentText = buildSubBlockContent(
+        messageText,
+        contextParent?.title || threadRoot.title || current.title,
+        targetDepth,
+        inputLength,
+      )
 
       const newBlock: Block = {
         id: nextId("block"),
         title: blockTitle,
-        depth: 0,
-        parentId: null,
+        depth: targetDepth,
+        parentId: targetParentId,
         threadId,
         status: "learning",
         originQuestion: messageText,
@@ -671,10 +690,12 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         messages: [],
       }
 
-      const lastIdx = prev.blocks.reduce(
-        (max, b, i) => (b.threadId === threadId && b.depth === 0 ? i : max),
-        -1,
-      )
+      const lastIdx = prev.blocks.reduce((max, b, i) => {
+        if (targetDepth === 0) {
+          return b.threadId === threadId && b.depth === 0 ? i : max
+        }
+        return b.parentId === targetParentId && b.depth === targetDepth ? i : max
+      }, -1)
       const newBlocks = [...prev.blocks]
       newBlocks.splice(lastIdx + 1, 0, newBlock)
       return { ...prev, blocks: newBlocks, activeBlockId: newBlock.id }
@@ -682,7 +703,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
     setIsSendingMessage(false)
     return true
-  }, [activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, inputLength])
+  }, [activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, inputLength, inputModel])
 
   if (!activeBlock) return null
 
@@ -903,34 +924,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                 <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
                   Backend error: {backendError}
                 </p>
-              </div>
-            )}
-
-            {(isSendingMessage || isMutating) && (liveBlockAnswer || liveBlockThinking) && (
-              <div
-                style={{
-                  marginBottom: "16px",
-                  borderRadius: "10px",
-                  border: `1px solid ${COLORS.border}`,
-                  background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
-                  padding: "10px 12px",
-                }}
-              >
-                {liveBlockAnswer && (
-                  <div style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, lineHeight: 1.6 }}>
-                    <Markdownish content={liveBlockAnswer} variant="chat" />
-                  </div>
-                )}
-                {liveBlockThinking && (
-                  <details style={{ marginTop: liveBlockAnswer ? "10px" : 0 }}>
-                    <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
-                      Show thinking (live)
-                    </summary>
-                    <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
-                      {liveBlockThinking}
-                    </p>
-                  </details>
-                )}
               </div>
             )}
 
@@ -1204,6 +1197,34 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
             >
               Backend error: {backendError}
             </p>
+          )}
+          {(isSendingMessage || isMutating) && (liveBlockAnswer || liveBlockThinking) && (
+            <div
+              style={{
+                margin: 0,
+                borderRadius: "10px",
+                border: `1px solid ${COLORS.border}`,
+                background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
+                padding: "10px 12px",
+                maxWidth: "min(720px, 85vw)",
+              }}
+            >
+              {liveBlockAnswer && (
+                <div style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, lineHeight: 1.6 }}>
+                  <Markdownish content={liveBlockAnswer} variant="chat" />
+                </div>
+              )}
+              {liveBlockThinking && (
+                <details style={{ marginTop: liveBlockAnswer ? "10px" : 0 }}>
+                  <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
+                    Show thinking (live)
+                  </summary>
+                  <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
+                    {liveBlockThinking}
+                  </p>
+                </details>
+              )}
+            </div>
           )}
           <BlockChatInputBar
             value={chatInput}
