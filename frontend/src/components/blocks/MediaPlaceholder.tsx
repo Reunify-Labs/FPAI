@@ -2,7 +2,8 @@
 
 import React, { useMemo, useState } from "react"
 import type { MediaItem } from "@/types/block"
-import { COLORS, FONTS } from "@/lib/constants"
+import { FONTS } from "@/lib/constants"
+import { useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
 
 function toYouTubeEmbed(url: string): string | null {
   try {
@@ -33,18 +34,22 @@ function MediaShell({
   typeLabel,
   label,
   source,
+  COLORS,
+  isDark,
   children,
 }: {
   typeLabel: string
   label?: string
   source?: string
+  COLORS: ThemeColors
+  isDark: boolean
   children: React.ReactNode
 }) {
   return (
     <div
       style={{
         borderRadius: "12px",
-        background: "rgba(255,255,255,0.02)",
+        background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
         border: `1px solid ${COLORS.border}`,
         overflow: "hidden",
       }}
@@ -56,7 +61,7 @@ function MediaShell({
           gap: "8px",
           padding: "10px 12px",
           borderBottom: `1px solid ${COLORS.border}`,
-          background: "rgba(255,255,255,0.02)",
+          background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
         }}
       >
         <span
@@ -106,9 +111,9 @@ function MediaShell({
   )
 }
 
-function FallbackCard({ item }: { item: MediaItem }) {
+function FallbackCard({ item, COLORS, isDark }: { item: MediaItem; COLORS: ThemeColors; isDark: boolean }) {
   return (
-    <MediaShell typeLabel={item.type} label={item.label} source={item.source}>
+    <MediaShell typeLabel={item.type} label={item.label} source={item.source} COLORS={COLORS} isDark={isDark}>
       <p
         style={{
           margin: 0,
@@ -125,6 +130,8 @@ function FallbackCard({ item }: { item: MediaItem }) {
 }
 
 export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: { item: MediaItem }) {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [failed, setFailed] = useState(false)
   const source = item.source?.trim() || ""
 
@@ -138,11 +145,11 @@ export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: {
     !!source &&
     (item.type === "video" || item.type === "animation" || isLikelyVideoUrl(source))
 
-  if (!source) return <FallbackCard item={item} />
+  if (!source) return <FallbackCard item={item} COLORS={COLORS} isDark={isDark} />
 
   if (shouldRenderImage) {
     return (
-      <MediaShell typeLabel={item.type} label={item.label} source={source}>
+      <MediaShell typeLabel={item.type} label={item.label} source={source} COLORS={COLORS} isDark={isDark}>
         <img
           src={source}
           alt={item.label || "Generated image"}
@@ -152,7 +159,7 @@ export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: {
             maxHeight: "420px",
             objectFit: "contain",
             borderRadius: "8px",
-            background: "rgba(0,0,0,0.2)",
+            background: isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.05)",
           }}
           loading="lazy"
         />
@@ -162,7 +169,7 @@ export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: {
 
   if (embedUrl) {
     return (
-      <MediaShell typeLabel={item.type} label={item.label} source={source}>
+      <MediaShell typeLabel={item.type} label={item.label} source={source} COLORS={COLORS} isDark={isDark}>
         <div
           style={{
             position: "relative",
@@ -170,7 +177,7 @@ export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: {
             paddingTop: "56.25%",
             borderRadius: "8px",
             overflow: "hidden",
-            background: "rgba(0,0,0,0.2)",
+            background: isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.05)",
           }}
         >
           <iframe
@@ -193,7 +200,7 @@ export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: {
 
   if (shouldRenderVideo) {
     return (
-      <MediaShell typeLabel={item.type} label={item.label} source={source}>
+      <MediaShell typeLabel={item.type} label={item.label} source={source} COLORS={COLORS} isDark={isDark}>
         <video
           src={source}
           controls
@@ -203,12 +210,12 @@ export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: {
             width: "100%",
             maxHeight: "420px",
             borderRadius: "8px",
-            background: "rgba(0,0,0,0.3)",
+            background: isDark ? "rgba(0,0,0,0.3)" : "rgba(0,0,0,0.08)",
           }}
         />
       </MediaShell>
     )
   }
 
-  return <FallbackCard item={item} />
+  return <FallbackCard item={item} COLORS={COLORS} isDark={isDark} />
 })

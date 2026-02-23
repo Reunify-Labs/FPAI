@@ -459,7 +459,14 @@ export function GuidedSessionView({
                   </span>
                 </div>
                 {(liveAnswer || liveThinking) && (
-                  <div style={{ border: `1px solid ${COLORS.border}`, borderRadius: "10px", padding: "12px 14px", background: "rgba(255,255,255,0.02)" }}>
+                  <div
+                    style={{
+                      border: `1px solid ${COLORS.border}`,
+                      borderRadius: "10px",
+                      padding: "12px 14px",
+                      background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
+                    }}
+                  >
                     {liveAnswer && (
                       <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
                         <Markdownish content={liveAnswer} variant="chat" />
@@ -547,7 +554,18 @@ function TimelineItemRenderer({ item, sessionId }: { item: TimelineItem; session
   if (item.type === "user") {
     return (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
-        <div style={{ maxWidth: "80%", background: "rgba(255,255,255,0.08)", borderRadius: "18px 18px 4px 18px", padding: "10px 16px", display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
+        <div
+          style={{
+            maxWidth: "80%",
+            background: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
+            borderRadius: "18px 18px 4px 18px",
+            padding: "10px 16px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "10px",
+            alignItems: "flex-end",
+          }}
+        >
           {/* File attachments on top (image 2 style) */}
           {item.attachments && item.attachments.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end" }}>
@@ -617,10 +635,8 @@ function Spinner() {
         borderBottomColor: COLORS.border,
         borderLeftColor: COLORS.border,
         borderRadius: "50%",
-        animation: "guidedSpin 0.8s linear infinite",
+        animation: "spin 0.8s linear infinite",
       }}
-    >
-      <style>{`@keyframes guidedSpin { to { transform: rotate(360deg) } }`}</style>
-    </div>
+    />
   )
 }

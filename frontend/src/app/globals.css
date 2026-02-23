@@ -38,3 +38,15 @@ a:visited {
 [data-fpai-modal] input::placeholder {
   color: rgba(255, 255, 255, 0.4);
 }
+
+/* Shared keyframes — used across /app and /session routes */
+@keyframes cursorBlink {
+  50% { opacity: 0 }
+}
+@keyframes polygonBlink {
+  0%, 100% { opacity: 1 }
+  50% { opacity: 0.2 }
+}
+@keyframes spin {
+  to { transform: rotate(360deg) }
+}

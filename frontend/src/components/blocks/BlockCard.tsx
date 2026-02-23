@@ -2,7 +2,8 @@
 
 import React, { useState, useCallback, useRef, useEffect, useMemo } from "react"
 import type { Block } from "@/types/block"
-import { COLORS, FONTS, EASE_OUT } from "@/lib/constants"
+import { FONTS, EASE_OUT } from "@/lib/constants"
+import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { BlockContentRenderer } from "./BlockContentRenderer"
 
 /* ═══════════════════════════════════════════════════════════
@@ -33,13 +34,6 @@ import { BlockContentRenderer } from "./BlockContentRenderer"
  *  - Chat: Enter sends user msg + auto-generates fake assistant reply
  * ═══════════════════════════════════════════════════════════ */
 
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  draft: { bg: "rgba(255,255,255,0.06)", text: COLORS.textTertiary },
-  confirmed: { bg: "rgba(76,175,80,0.12)", text: "#81C784" },
-  learning: { bg: "rgba(196,117,0,0.12)", text: "#E0A030" },
-  completed: { bg: "rgba(100,181,246,0.12)", text: "#90CAF9" },
-}
-
 export interface ThreadInfo {
   hasPrev: boolean
   hasNext: boolean
@@ -68,6 +62,8 @@ export const BlockCard = React.memo(function BlockCard({
   onAddToThread,
   onSendMessage,
 }: BlockCardProps) {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [hovered, setHovered] = useState(false)
   const [chatInput, setChatInput] = useState("")
   const [subBlockFormOpen, setSubBlockFormOpen] = useState(false)
@@ -149,7 +145,16 @@ export const BlockCard = React.memo(function BlockCard({
     if (threadInfo.nextId) onSelect(threadInfo.nextId)
   }, [threadInfo.nextId, onSelect])
 
-  const statusStyle = STATUS_COLORS[block.status] ?? STATUS_COLORS.draft
+  const statusColors = useMemo<Record<string, { bg: string; text: string }>>(
+    () => ({
+      draft: { bg: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)", text: COLORS.textTertiary },
+      confirmed: { bg: "rgba(76,175,80,0.12)", text: "#81C784" },
+      learning: { bg: "rgba(196,117,0,0.12)", text: "#E0A030" },
+      completed: { bg: "rgba(100,181,246,0.12)", text: "#90CAF9" },
+    }),
+    [COLORS.textTertiary, isDark],
+  )
+  const statusStyle = statusColors[block.status] ?? statusColors.draft
 
   return (
     <article
@@ -170,8 +175,8 @@ export const BlockCard = React.memo(function BlockCard({
         background: isActive
           ? "rgba(196,117,0,0.04)"
           : hovered
-            ? "rgba(255,255,255,0.02)"
-            : "rgba(255,255,255,0.01)",
+            ? (isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)")
+            : (isDark ? "rgba(255,255,255,0.01)" : "rgba(0,0,0,0.01)"),
         boxShadow: isActive
           ? "0 0 20px rgba(196,117,0,0.08), 0 4px 12px rgba(0,0,0,0.3)"
           : hovered
@@ -213,7 +218,7 @@ export const BlockCard = React.memo(function BlockCard({
               fontSize: "10px",
               fontWeight: 600,
               color: COLORS.textSecondary,
-              background: "rgba(255,255,255,0.06)",
+              background: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)",
               padding: "2px 8px",
               borderRadius: "4px",
               letterSpacing: "0.03em",
@@ -347,7 +352,7 @@ export const BlockCard = React.memo(function BlockCard({
               onKeyDown={handleSubBlockKeyDown}
               style={{
                 flex: 1,
-                background: "rgba(255,255,255,0.04)",
+                background: isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)",
                 border: `1px solid rgba(196,117,0,0.2)`,
                 borderRadius: "7px",
                 padding: "7px 10px",
@@ -368,7 +373,7 @@ export const BlockCard = React.memo(function BlockCard({
                 fontSize: "11px",
                 fontWeight: 600,
                 color: subBlockInput.trim() ? "#000" : COLORS.textTertiary,
-                background: subBlockInput.trim() ? COLORS.accent : "rgba(255,255,255,0.04)",
+                background: subBlockInput.trim() ? COLORS.accent : (isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"),
                 border: "none",
                 borderRadius: "7px",
                 padding: "7px 12px",
@@ -420,7 +425,7 @@ export const BlockCard = React.memo(function BlockCard({
                     fontSize: "9px",
                     fontWeight: 600,
                     color: msg.role === "user" ? COLORS.textSecondary : COLORS.accent,
-                    background: msg.role === "user" ? "rgba(255,255,255,0.06)" : COLORS.accentDim,
+                    background: msg.role === "user" ? (isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)") : COLORS.accentDim,
                     padding: "2px 5px",
                     borderRadius: "3px",
                     flexShrink: 0,
@@ -458,7 +463,7 @@ export const BlockCard = React.memo(function BlockCard({
             onKeyDown={handleChatKeyDown}
             style={{
               flex: 1,
-              background: "rgba(255,255,255,0.03)",
+              background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)",
               border: `1px solid ${COLORS.border}`,
               borderRadius: "8px",
               padding: "8px 10px",
@@ -468,7 +473,7 @@ export const BlockCard = React.memo(function BlockCard({
               outline: "none",
               transition: "border-color 0.15s",
             }}
-            onFocus={(e) => (e.currentTarget.style.borderColor = "rgba(255,255,255,0.15)")}
+            onFocus={(e) => (e.currentTarget.style.borderColor = isDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.15)")}
             onBlur={(e) => (e.currentTarget.style.borderColor = COLORS.border)}
           />
           {/* Send button */}
@@ -480,7 +485,7 @@ export const BlockCard = React.memo(function BlockCard({
               height: "28px",
               borderRadius: "7px",
               border: "none",
-              background: chatInput.trim() ? COLORS.textPrimary : "rgba(255,255,255,0.04)",
+              background: chatInput.trim() ? COLORS.textPrimary : (isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"),
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -536,6 +541,8 @@ function ActionButton({
   onClick: (e: React.MouseEvent) => void
   active?: boolean
 }) {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [hovered, setHovered] = useState(false)
 
   return (
@@ -552,8 +559,8 @@ function ActionButton({
         background: active
           ? COLORS.accentDim
           : hovered
-            ? "rgba(255,255,255,0.06)"
-            : "rgba(255,255,255,0.02)",
+            ? (isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)")
+            : (isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)"),
         border: `1px solid ${active ? "rgba(196,117,0,0.25)" : hovered ? COLORS.borderLight : COLORS.border}`,
         borderRadius: "7px",
         padding: "5px 10px",
@@ -581,6 +588,8 @@ function MiniNavBtn({
   disabled: boolean
   onClick: () => void
 }) {
+  const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [hovered, setHovered] = useState(false)
 
   return (
@@ -598,7 +607,7 @@ function MiniNavBtn({
         height: "20px",
         borderRadius: "4px",
         border: `1px solid ${disabled ? "transparent" : hovered ? COLORS.borderLight : COLORS.border}`,
-        background: disabled ? "transparent" : hovered ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.02)",
+        background: disabled ? "transparent" : hovered ? (isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)") : (isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)"),
         color: disabled ? COLORS.textTertiary : hovered ? COLORS.textPrimary : COLORS.textSecondary,
         fontSize: "10px",
         display: "flex",

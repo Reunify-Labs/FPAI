@@ -172,6 +172,7 @@ const RecentItem = memo(function RecentItem({
   onDelete: (id: string) => void
 }) {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [hovered, setHovered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
@@ -204,7 +205,7 @@ const RecentItem = memo(function RecentItem({
         padding: "9px 10px",
         borderRadius: "6px",
         cursor: "pointer",
-        background: isActive ? COLORS.hover : hovered ? "rgba(255,255,255,0.03)" : "transparent",
+        background: isActive ? COLORS.hover : hovered ? (isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)") : "transparent",
         transition: "background 0.15s",
       }}
     >
@@ -222,7 +223,7 @@ const RecentItem = memo(function RecentItem({
           style={{
             flex: 1,
             background: COLORS.hover,
-            border: `1px solid rgba(255,255,255,0.15)`,
+            border: `1px solid ${isDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.15)"}`,
             borderRadius: "4px",
             color: COLORS.textPrimary,
             fontSize: "13px",
@@ -827,7 +828,7 @@ export const Sidebar = memo(function Sidebar() {
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
-                background: "rgba(255,255,255,0.12)",
+                background: isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)",
                 color: COLORS.textPrimary,
                 fontFamily: FONTS.sans,
                 fontSize: "12px",

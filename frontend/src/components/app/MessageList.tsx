@@ -46,7 +46,7 @@ const MessageBubble = memo(
             width: "32px",
             height: "32px",
             borderRadius: "50%",
-            background: isUser ? "rgba(255,255,255,0.08)" : COLORS.accentDim,
+            background: isUser ? (isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)") : COLORS.accentDim,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",

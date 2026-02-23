@@ -280,8 +280,8 @@ const ChatInput = memo(function ChatInput() {
               width: "30px",
               height: "30px",
               borderRadius: "25px",
-              background: inputFeatures.webSearch ? "rgba(255, 255, 255, 0.7)" : "transparent",
-              border: inputFeatures.webSearch ? "1px solid #FFFFFF" : "1px solid transparent",
+              background: inputFeatures.webSearch ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)") : "transparent",
+              border: inputFeatures.webSearch ? `1px solid ${COLORS.textPrimary}` : "1px solid transparent",
               padding: 0,
               cursor: "pointer",
               display: "flex",
@@ -292,7 +292,7 @@ const ChatInput = memo(function ChatInput() {
             aria-label="Toggle web search"
             aria-pressed={inputFeatures.webSearch}
           >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={inputFeatures.webSearch ? "#000000" : globeHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={inputFeatures.webSearch ? (isDark ? "#000" : "#FFF") : globeHover ? COLORS.iconActive : COLORS.iconDefault} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "stroke 0.2s" }}>
               <circle cx="12" cy="12" r="10" />
               <line x1="2" y1="12" x2="22" y2="12" />
               <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />

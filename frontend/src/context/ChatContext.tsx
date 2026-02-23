@@ -181,10 +181,12 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
 
     case "DELETE_CONVERSATION": {
+      const target = state.conversations.find((c) => c.id === action.id)
       const filtered = state.conversations.filter((c) => c.id !== action.id)
       const wasActive =
         state.activeView === `chat-${action.id}` ||
         state.activeView === `block-${action.id}` ||
+        (target?.backendSessionId && state.activeView === `block-${target.backendSessionId}`) ||
         (state.activeView === "block-session-demo" && action.id === "demo-clawdbot") ||
         (state.activeView.startsWith("block-demo-") && action.id === state.activeView.replace("block-demo-", ""))
       return {

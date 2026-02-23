@@ -12,7 +12,7 @@ import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { CLAWDBOT_SESSION } from "@/data/clawdbot-session"
 import { FONTS } from "@/lib/constants"
-import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
+import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
 import { fetchBackendSession, fetchUserMemory, clearUserMemory } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import type { Session } from "@/types/block"
@@ -138,6 +138,7 @@ function BlockRow({
   onDelete: () => void
 }) {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [hovered, setHovered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
@@ -203,7 +204,7 @@ function BlockRow({
             style={{
               width: "100%",
               background: COLORS.hover,
-              border: `1px solid rgba(255,255,255,0.15)`,
+              border: `1px solid ${isDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.12)"}`,
               borderRadius: "4px",
               color: COLORS.textPrimary,
               fontSize: "14px",
@@ -762,20 +763,6 @@ function AppContent() {
         background: COLORS.bg,
       }}
     >
-      {/* Global keyframes */}
-      <style>{`
-        @keyframes cursorBlink {
-          50% { opacity: 0 }
-        }
-        @keyframes polygonBlink {
-          0%, 100% { opacity: 1 }
-          50% { opacity: 0.2 }
-        }
-        @keyframes spin {
-          to { transform: rotate(360deg) }
-        }
-      `}</style>
-
       {/* Lazy-loaded modals — pass COLORS so they use theme (Portal ensures correct centering) */}
       <Suspense fallback={null}>
         {guideOpen && <GoldenGuideModal COLORS={COLORS} />}

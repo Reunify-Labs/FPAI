@@ -747,7 +747,17 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       />
 
       {/* ══════════ Breadcrumb + Nav ══════════ */}
-      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: "12px", padding: "4px 20px", borderBottom: `1px solid ${COLORS.border}`, background: "rgba(255,255,255,0.02)" }}>
+      <div
+        style={{
+          flexShrink: 0,
+          display: "flex",
+          alignItems: "center",
+          gap: "12px",
+          padding: "4px 20px",
+          borderBottom: `1px solid ${COLORS.border}`,
+          background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
+        }}
+      >
         <nav style={{ display: "flex", alignItems: "center", gap: "6px", flex: 1, minWidth: 0 }} aria-label="Breadcrumb">
           {breadcrumbPath.map((crumb, i) => (
             <span key={crumb.id} style={{ display: "flex", alignItems: "center", gap: "6px" }}>
@@ -913,7 +923,15 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
             )}
 
             {(isSendingMessage || isMutating) && (liveBlockAnswer || liveBlockThinking) && (
-              <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid ${COLORS.border}`, background: "rgba(255,255,255,0.02)", padding: "10px 12px" }}>
+              <div
+                style={{
+                  marginBottom: "16px",
+                  borderRadius: "10px",
+                  border: `1px solid ${COLORS.border}`,
+                  background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
+                  padding: "10px 12px",
+                }}
+              >
                 {liveBlockAnswer && (
                   <div style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, lineHeight: 1.6 }}>
                     <Markdownish content={liveBlockAnswer} variant="chat" />
@@ -1058,11 +1076,31 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     <div style={{ marginBottom: "16px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
                         {!isSingleBlockView && displayedBlocks.length > 1 && (
-                          <span style={{ fontFamily: FONTS.mono, fontSize: "10px", fontWeight: 600, color: isActive ? COLORS.accent : COLORS.textTertiary, background: isActive ? COLORS.accentDim : "rgba(255,255,255,0.04)", padding: "2px 8px", borderRadius: "4px" }}>
+                          <span
+                            style={{
+                              fontFamily: FONTS.mono,
+                              fontSize: "10px",
+                              fontWeight: 600,
+                              color: isActive ? COLORS.accent : COLORS.textTertiary,
+                              background: isActive ? COLORS.accentDim : (isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"),
+                              padding: "2px 8px",
+                              borderRadius: "4px",
+                            }}
+                          >
                             {idx + 1}/{displayedBlocks.length}
                           </span>
                         )}
-                        <span style={{ fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 600, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", padding: "3px 10px", borderRadius: "5px" }}>
+                        <span
+                          style={{
+                            fontFamily: FONTS.mono,
+                            fontSize: "11px",
+                            fontWeight: 600,
+                            color: COLORS.textSecondary,
+                            background: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)",
+                            padding: "3px 10px",
+                            borderRadius: "5px",
+                          }}
+                        >
                           D{block.depth}
                         </span>
                         {block.model && (
@@ -1122,7 +1160,18 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                         </button>
                         <button
                           onClick={() => handleEditBlock(block.id)}
-                          style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500, color: COLORS.textSecondary, background: "rgba(255,255,255,0.06)", border: `1px solid ${COLORS.border}`, borderRadius: "8px", padding: "7px 16px", cursor: "pointer", transition: "all 0.15s" }}
+                          style={{
+                            fontFamily: FONTS.sans,
+                            fontSize: "12px",
+                            fontWeight: 500,
+                            color: COLORS.textSecondary,
+                            background: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)",
+                            border: `1px solid ${COLORS.border}`,
+                            borderRadius: "8px",
+                            padding: "7px 16px",
+                            cursor: "pointer",
+                            transition: "all 0.15s",
+                          }}
                         >
                           Edit
                         </button>
@@ -1554,6 +1603,7 @@ function ShareButton({ onClick, COLORS }: { onClick: () => void; COLORS: import(
 /* ── Edge navigation button (Parent) ── */
 function EdgeNavBtn({ label, sublabel, onClick, disabled }: { label: string; sublabel: string; onClick: () => void; disabled: boolean }) {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [h, setH] = useState(false)
   return (
     <button
@@ -1562,7 +1612,7 @@ function EdgeNavBtn({ label, sublabel, onClick, disabled }: { label: string; sub
       title={sublabel}
       style={{
         display: "flex", flexDirection: "column", alignItems: "center", gap: "2px",
-        background: disabled ? "transparent" : h ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.02)",
+        background: disabled ? "transparent" : h ? (isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)") : (isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)"),
         border: `1px solid ${disabled ? "transparent" : h ? COLORS.borderLight : COLORS.border}`,
         borderRadius: "8px", padding: "10px 6px",
         cursor: disabled ? "default" : "pointer",
@@ -1979,6 +2029,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
 
 export function ThinkingDropdown({ thinking, model }: { thinking: string; model?: string }) {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [open, setOpen] = useState(false)
 
   return (
@@ -2014,7 +2065,7 @@ export function ThinkingDropdown({ thinking, model }: { thinking: string; model?
           marginTop: "4px",
           padding: "12px 16px",
           borderRadius: "10px",
-          background: "rgba(255,255,255,0.02)",
+          background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
           borderLeft: `2px solid ${COLORS.border}`,
         }}>
           <p style={{
@@ -2038,6 +2089,7 @@ const MODELS = ["Polaris Union", "GPT-5.2", "Claude Sonnet 4.5", "Gemini 3 Pro",
 
 export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "long"; onChange: (v: "short" | "medium" | "long") => void }) {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -2059,7 +2111,7 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
         style={{
           fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 500,
           color: hover ? COLORS.textPrimary : COLORS.textSecondary,
-          background: hover ? "rgba(255,255,255,0.06)" : "transparent",
+          background: hover ? (isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)") : "transparent",
           border: `1px solid ${hover ? COLORS.borderLight : "transparent"}`,
           borderRadius: "6px", padding: "4px 10px",
           cursor: "pointer", transition: "all 0.15s", outline: "none",
@@ -2087,7 +2139,7 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
                 border: "none", borderRadius: "6px", padding: "7px 12px",
                 cursor: "pointer", transition: "background 0.1s", outline: "none",
               }}
-              onMouseEnter={(e) => { if (o.id !== value) e.currentTarget.style.background = "rgba(255,255,255,0.04)" }}
+              onMouseEnter={(e) => { if (o.id !== value) e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
               onMouseLeave={(e) => { if (o.id !== value) e.currentTarget.style.background = "transparent" }}
             >
               {o.label}
@@ -2101,6 +2153,7 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
 
 function ModelBadge() {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState(MODELS[0])
   const [hover, setHover] = useState(false)
@@ -2114,7 +2167,7 @@ function ModelBadge() {
         style={{
           fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 500,
           color: hover ? COLORS.textPrimary : COLORS.textSecondary,
-          background: hover ? "rgba(255,255,255,0.06)" : "transparent",
+          background: hover ? (isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)") : "transparent",
           border: `1px solid ${hover ? COLORS.borderLight : "transparent"}`,
           borderRadius: "6px", padding: "4px 10px",
           cursor: "pointer", transition: "all 0.15s", outline: "none",
@@ -2143,7 +2196,7 @@ function ModelBadge() {
                 border: "none", borderRadius: "6px", padding: "7px 12px",
                 cursor: "pointer", transition: "background 0.1s", outline: "none",
               }}
-              onMouseEnter={(e) => { if (m !== selected) e.currentTarget.style.background = "rgba(255,255,255,0.04)" }}
+              onMouseEnter={(e) => { if (m !== selected) e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
               onMouseLeave={(e) => { if (m !== selected) e.currentTarget.style.background = "transparent" }}
             >
               {m}
