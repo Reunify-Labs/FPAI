@@ -44,6 +44,7 @@ from llm_client import LLMError, openai_chat
 from models import session_store, user_store
 from tutor_prompts import (
     get_system_prompt_from_profile,
+    get_subblock_system_prompt,
     get_topic_calibration_prompt,
     validate_profile,
 )
@@ -150,6 +151,7 @@ _SUBBLOCK_CONTEXT_SUMMARY_INPUT_MAX_CHARS = 8000
 _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS = 1200
 _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS = 800
 _SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
+_SUBBLOCK_AGENT_MODEL = "gpt-5-mini"
 
 def get_lambda_client():
     global _lambda_client
@@ -1900,12 +1902,12 @@ def process_async_job(event):
             raise ValueError(f"Session {session_id} not found")
 
         base_message_count = len(session.messages)
+        agent_model = model
 
         extra_system_message = None
         parent_context_summary = None
         if parent_block_id:
-            # When drilling down into a parent block, give the model a small amount of
-            # non-persistent context so it answers directly (no calibration templates).
+            # Dedicated sub-block prompt: provide focused, non-persistent context.
             parent_block = find_block_by_id(session.blocks, parent_block_id)
             if parent_block:
                 parent_topic = parent_block.metadata.get("topic_name", "")
@@ -1921,15 +1923,15 @@ def process_async_job(event):
                     parent_summary = "No additional parent context available."
                 parent_context_summary = parent_summary
 
-                extra_system_message = (
-                    "SUB-BLOCK CONTEXT:\n"
-                    f"- Parent block topic: {parent_topic}\n"
-                    "- Answer the user's question directly.\n"
-                    "- Do NOT ask onboarding/calibration questions.\n"
-                    "- If something is unclear, ask at most one clarifying question.\n"
-                    "\n"
-                    f"Parent block summary (for context):\n{parent_summary}"
+                extra_system_message = get_subblock_system_prompt(
+                    parent_topic=parent_topic,
+                    parent_summary=parent_summary,
+                    highlight_context=highlight_context or "",
                 )
+                # Sub-block runs use a dedicated faster model by default.
+                agent_model = str(
+                    os.getenv("SUBBLOCK_AGENT_MODEL", _SUBBLOCK_AGENT_MODEL)
+                ).strip() or _SUBBLOCK_AGENT_MODEL
         
         # Run Agent
         stream_text_callback = None
@@ -1941,7 +1943,7 @@ def process_async_job(event):
         block = run_agent_with_session(
             session=session,
             user_message=user_message,
-            model=model,
+            model=agent_model,
             files=image_files,
             web_search=web_search,
             verbose=True,
@@ -1973,7 +1975,7 @@ def process_async_job(event):
             block=block,
             parent_block_id=parent_block_id,
             action=action,
-            model=model,
+            model=agent_model,
         )
 
         # Save session metadata (updated_at, user_profile, system_prompt).
