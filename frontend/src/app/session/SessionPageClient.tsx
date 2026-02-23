@@ -8,6 +8,7 @@ import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
+import { normalizeSessionFacingText } from "@/lib/sessionText"
 import type { Session } from "@/types/block"
 import { ThemeProvider, useThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
@@ -16,7 +17,7 @@ import { ChatProvider, useChat } from "@/context/ChatContext"
 function SessionRouteContent() {
   const COLORS = useThemeColors()
   const router = useRouter()
-  const { state, setActiveView } = useChat()
+  const { state, setActiveView, upsertConversation, renameConversation, deleteConversation } = useChat()
   const { user, loading, openLoginModal, isConfigured } = useAuth()
   const searchParams = useSearchParams()
   const sessionShellStyle = {
@@ -43,22 +44,60 @@ function SessionRouteContent() {
   const [session, setSession] = useState<Session | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const upsertSidebarSession = useCallback(
+    (
+      id: string,
+      uiSession: Session,
+      backendMeta?: { title?: string; created_at?: string; updated_at?: string },
+    ) => {
+      const derivedTitle =
+        normalizeSessionFacingText(uiSession.question)
+        || normalizeSessionFacingText(backendMeta?.title)
+        || "Untitled session"
+
+      upsertConversation({
+        id,
+        kind: "block",
+        backendSessionId: id,
+        title: derivedTitle,
+        createdAt: backendMeta?.created_at || uiSession.createdAt || new Date().toISOString(),
+        updatedAt: backendMeta?.updated_at || new Date().toISOString(),
+        messages: [],
+      })
+    },
+    [upsertConversation],
+  )
+
   const hydrateSession = useCallback(async (id: string) => {
     try {
       let nextSession: Session | null = null
+      let latestBackend: Awaited<ReturnType<typeof fetchBackendSession>> | null = null
       for (let attempt = 0; attempt < 5; attempt += 1) {
         const backend = await fetchBackendSession(id)
+        latestBackend = backend
         nextSession = toUiSession(backend, { questionFallback: session?.question })
         if (nextSession.blocks.length > 0 || attempt === 4) break
         await new Promise((resolve) => setTimeout(resolve, 400))
       }
-      if (nextSession) setSession(nextSession)
+      if (nextSession) {
+        setSession(nextSession)
+        upsertSidebarSession(
+          id,
+          nextSession,
+          latestBackend
+            ? {
+                created_at: latestBackend.created_at,
+                updated_at: latestBackend.updated_at,
+              }
+            : undefined,
+        )
+      }
       setError(null)
     } catch (e) {
       const message = e instanceof Error ? e.message : "Unknown error"
       setError(message)
     }
-  }, [session?.question])
+  }, [session?.question, upsertSidebarSession])
 
   const missingSessionId = !sessionId
 
@@ -114,7 +153,12 @@ function SessionRouteContent() {
       try {
         const backend = await fetchBackendSession(sessionId)
         if (cancelled) return
-        setSession(toUiSession(backend))
+        const uiSession = toUiSession(backend)
+        setSession(uiSession)
+        upsertSidebarSession(sessionId, uiSession, {
+          created_at: backend.created_at,
+          updated_at: backend.updated_at,
+        })
       } catch (e) {
         if (cancelled) return
         const message = e instanceof Error ? e.message : "Unknown error"
@@ -125,7 +169,7 @@ function SessionRouteContent() {
     return () => {
       cancelled = true
     }
-  }, [sessionId, user])
+  }, [sessionId, user, upsertSidebarSession])
 
   if (loading) {
     return (
@@ -219,7 +263,13 @@ function SessionRouteContent() {
             onSessionHydrated={hydrateSession}
           />
         ) : (
-          <SessionView initialSession={sessionWithPreBlock} backendSessionId={sessionId} />
+          <SessionView
+            initialSession={sessionWithPreBlock}
+            backendSessionId={sessionId}
+            conversationId={sessionId}
+            onRenameToSidebar={renameConversation}
+            onDeleteToSidebar={deleteConversation}
+          />
         )}
       </main>
     </div>

@@ -27,6 +27,7 @@ import {
   updateBackendSessionTitle,
   deleteBackendSession,
 } from "@/lib/api"
+import { normalizeSessionFacingText } from "@/lib/sessionText"
 import { useAuth } from "@/context/AuthContext"
 
 /* ═══════════════════════════════════════════════════════════
@@ -58,7 +59,8 @@ const initialState: ChatState = {
 }
 
 function sanitizeTitle(value: string): string {
-  return value.replace(/\s+/g, " ").trim().slice(0, 200)
+  const normalized = normalizeSessionFacingText(value)
+  return normalized.replace(/\s+/g, " ").trim().slice(0, 200)
 }
 
 function isLikelyUuid(value: string): boolean {
