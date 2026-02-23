@@ -54,8 +54,13 @@ except ImportError:
         return datetime.now(timezone(timedelta(hours=-5)))
 
 import boto3
-from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
+
+try:
+    from boto3.dynamodb.conditions import Key
+except ImportError:
+    # fallback for mocked boto3 in CI route checks
+    Key = None
 
 from agent import run_agent_with_session, execute_tool, TOOLS
 from llm_client import LLMError, openai_chat
@@ -71,6 +76,10 @@ from tutor_prompts import (
 # Internal globals for lazy initialization
 _lambda_client = None
 _jobs_table = None
+_job_events_table = None
+_firebase_app = None
+_invites_table = None
+_waitlist_table = None
 
 logger = logging.getLogger(__name__)
 if not logger.handlers:
