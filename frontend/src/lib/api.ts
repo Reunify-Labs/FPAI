@@ -1,6 +1,5 @@
 import { firebaseAuth } from "@/lib/firebaseClient"
 
-const DEFAULT_API_BASE = "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
 const POLL_TIMEOUT_MS = 15 * 60 * 1000
 const STREAM_WAIT_MS = 25_000
 const STREAM_PAGE_LIMIT = 200
@@ -15,7 +14,14 @@ function pollIntervalMs(elapsedMs: number): number {
 }
 
 const API_BASE =
-  (process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || DEFAULT_API_BASE).replace(/\/+$/, "")
+  (process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "")
+
+function getApiBase(): string {
+  if (!API_BASE) {
+    throw new Error("Frontend API endpoint is not configured. Set NEXT_PUBLIC_API_URL.")
+  }
+  return API_BASE
+}
 
 export class ApiError extends Error {
   status: number
@@ -257,7 +263,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await (firebaseAuth?.currentUser?.getIdToken().catch(() => null) ?? null)
   if (token) headers.set("Authorization", `Bearer ${token}`)
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(`${getApiBase()}${path}`, {
     ...init,
     headers,
   })

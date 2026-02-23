@@ -617,9 +617,7 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
     # OR it's a simple query (it just answered it directly).
     
     missing = _context_missing_fields(session.user_profile or {})
-    
-    is_educational = "weather" not in user_message.lower() and "how are you" not in user_message.lower() # basic heuristic, LLM handles rest
-    
+
     # Check if we should skip clarification for simple/short requests
     depth = (session.user_profile or {}).get("explanation_depth", "Medium")
     if depth == "Short":
