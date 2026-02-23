@@ -103,6 +103,12 @@ function SessionRouteContent() {
   const missingSessionId = !sessionId
 
   useEffect(() => {
+    // Reset bootstrap state before route-sync effect runs, so a session switch
+    // doesn't redirect back to the previous block route.
+    sessionViewReadyRef.current = false
+  }, [sessionId])
+
+  useEffect(() => {
     if (!sessionId) return
     const view = state.activeView
     const targetView = `block-${sessionId}`
@@ -130,10 +136,6 @@ function SessionRouteContent() {
       }
     }
   }, [state.activeView, sessionId, router, setActiveView])
-
-  useEffect(() => {
-    sessionViewReadyRef.current = false
-  }, [sessionId])
 
   useEffect(() => {
     if (!loading && !user) {
