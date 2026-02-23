@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
+import { SessionLoadingShell } from "@/components/app/RouteLoadingSkeleton"
 import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { fetchBackendSession } from "@/lib/api"
@@ -172,15 +173,7 @@ function SessionRouteContent() {
   }, [sessionId, user, upsertSidebarSession])
 
   if (loading) {
-    return (
-      <RouteStatusSurface
-        colors={COLORS}
-        title="Checking authentication"
-        message="Preparing this session and validating account access."
-        tone="loading"
-        shellStyle={gateShellStyle}
-      />
-    )
+    return <SessionLoadingShell />
   }
 
   if (!user) {
@@ -224,15 +217,7 @@ function SessionRouteContent() {
   }
 
   if (!session) {
-    return (
-      <RouteStatusSurface
-        colors={COLORS}
-        title="Loading session"
-        message="Fetching session data and syncing your latest state."
-        tone="loading"
-        shellStyle={gateShellStyle}
-      />
-    )
+    return <SessionLoadingShell />
   }
 
   let sessionWithPreBlock: Session = session
