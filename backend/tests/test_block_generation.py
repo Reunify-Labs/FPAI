@@ -337,11 +337,11 @@ def test_process_async_job_drilldown_persists_event_with_parent_block_id():
         process_async_job(event)
 
     run_kwargs = mock_run.call_args.kwargs
-    assert run_kwargs.get("model") == "gpt-5-mini"
+    assert run_kwargs.get("model") == "test-model"
     mock_store.append_event.assert_called_once()
     _, kwargs = mock_store.append_event.call_args
     assert kwargs.get("parent_block_id") == parent.id
-    assert kwargs.get("model") == "gpt-5-mini"
+    assert kwargs.get("model") == "test-model"
     assert kwargs.get("job_id") == "job-123"
     assert isinstance(kwargs.get("block"), Block)
     assert kwargs["block"].metadata.get("parent_block_id") == parent.id
@@ -403,7 +403,7 @@ def test_process_async_job_drilldown_uses_parent_summary_for_context():
     assert "pipelines improve throughput" in extra_system_message
     assert mock_openai_chat.call_count == 1
     assert mock_openai_chat.call_args.kwargs.get("model") == "gpt-5-mini"
-    assert run_kwargs.get("model") == "gpt-5-mini"
+    assert run_kwargs.get("model") == "test-model"
     _, append_kwargs = mock_store.append_event.call_args
     saved_block = append_kwargs.get("block")
     assert isinstance(saved_block, Block)
@@ -454,7 +454,7 @@ def test_process_async_job_drilldown_parent_summary_falls_back_to_excerpt():
         process_async_job(event)
 
     extra_system_message = mock_run.call_args.kwargs.get("extra_system_message", "")
-    assert mock_run.call_args.kwargs.get("model") == "gpt-5-mini"
+    assert mock_run.call_args.kwargs.get("model") == "test-model"
     assert "Parent block summary (for context):" in extra_system_message
     assert "cache coherency" in extra_system_message
     assert "..." in extra_system_message

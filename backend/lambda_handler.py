@@ -151,7 +151,6 @@ _SUBBLOCK_CONTEXT_SUMMARY_INPUT_MAX_CHARS = 8000
 _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS = 1200
 _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS = 800
 _SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
-_SUBBLOCK_AGENT_MODEL = "gpt-5-mini"
 
 def get_lambda_client():
     global _lambda_client
@@ -1902,8 +1901,6 @@ def process_async_job(event):
             raise ValueError(f"Session {session_id} not found")
 
         base_message_count = len(session.messages)
-        agent_model = model
-
         extra_system_message = None
         parent_context_summary = None
         if parent_block_id:
@@ -1928,10 +1925,6 @@ def process_async_job(event):
                     parent_summary=parent_summary,
                     highlight_context=highlight_context or "",
                 )
-                # Sub-block runs use a dedicated faster model by default.
-                agent_model = str(
-                    os.getenv("SUBBLOCK_AGENT_MODEL", _SUBBLOCK_AGENT_MODEL)
-                ).strip() or _SUBBLOCK_AGENT_MODEL
         
         # Run Agent
         stream_text_callback = None
@@ -1943,7 +1936,7 @@ def process_async_job(event):
         block = run_agent_with_session(
             session=session,
             user_message=user_message,
-            model=agent_model,
+            model=model,
             files=image_files,
             web_search=web_search,
             verbose=True,
@@ -1975,7 +1968,7 @@ def process_async_job(event):
             block=block,
             parent_block_id=parent_block_id,
             action=action,
-            model=agent_model,
+            model=model,
         )
 
         # Save session metadata (updated_at, user_profile, system_prompt).
