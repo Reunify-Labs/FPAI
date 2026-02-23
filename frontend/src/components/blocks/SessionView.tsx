@@ -602,6 +602,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           question: messageText,
           parentBlockId,
           webSearch: webSearchEnabled,
+          topicName: activeBlock.depth === 0 ? messageText : undefined,
           explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
           files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
           stream: {
