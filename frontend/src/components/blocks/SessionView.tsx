@@ -281,18 +281,21 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const effectiveExplanationDepth = (effectiveLengthPreset.charAt(0).toUpperCase() + effectiveLengthPreset.slice(1)) as "Short" | "Medium" | "Long"
 
   /* Sibling blocks: main = same threadId; subblocks = same parentId + depth */
+  const parentId = activeBlock?.parentId
+  const depth = activeBlock?.depth
+  const threadId = activeBlock?.threadId
+
   const siblingBlocks = useMemo(() => {
     if (!activeBlock) return []
     return getSiblings(session.blocks, activeBlock)
-  }, [activeBlock, session.blocks])
+  }, [session.blocks, parentId, depth, threadId])
 
   /* At main blocks (depth 0): show full thread (all sibling blocks).
      At subblocks (depth > 0): show full thread too — threaded responses from input box
      appear as siblings (same parent), like main block. Navigate via Parent/Child or Map. */
   const displayedBlocks = useMemo(() => {
-    if (!activeBlock) return []
     return siblingBlocks
-  }, [activeBlock, siblingBlocks])
+  }, [siblingBlocks])
 
   const breadcrumbPath = useMemo(
     () => buildBreadcrumbPath(session.blocks, session.activeBlockId),
@@ -446,7 +449,15 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   /* ════════════ Auto-scroll on block change ════════════ */
 
   useEffect(() => {
-    setSession(initialSession)
+    setSession((prev) => {
+      if (prev.id === initialSession.id) {
+        return {
+          ...initialSession,
+          activeBlockId: prev.activeBlockId,
+        }
+      }
+      return initialSession
+    })
   }, [initialSession])
 
   useEffect(() => {
@@ -1359,11 +1370,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     onClick={() => { if (!isSingleBlockView && !isActive) navigate(block.id) }}
                     style={{
                       cursor: isSingleBlockView ? "default" : (isActive ? "default" : "pointer"),
-                      opacity: isSingleBlockView ? 1 : (isActive ? 1 : 0.65),
-                      transition: "opacity 0.2s",
+                      opacity: 1,
                     }}
-                    onMouseEnter={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.85" }}
-                    onMouseLeave={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.65" }}
                   >
                     {/* ── 1. Originating user input (ChatGPT-style): highlighted part ↳ then user input bubble ── */}
                     {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (

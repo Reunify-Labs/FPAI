@@ -601,7 +601,7 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
     [state.conversations, sessionId],
   )
 
-  const [session, setSession] = useState<Session | null>(null)
+  const [session, setSession] = useState<Session | null>(() => conversation?.cachedSession ?? null)
   const [error, setError] = useState<string | null>(null)
 
   const hydrateSession = useCallback(async (id: string) => {
@@ -626,16 +626,7 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     let cancelled = false
 
-    // 1. Instant cache hit
-    if (conversation?.cachedSession) {
-      setSession(conversation.cachedSession)
-      setError(null)
-    } else {
-      setSession(null)
-      setError(null)
-    }
-
-    // 2. Background refresh
+    // Background refresh
     void (async () => {
       try {
         const backend = await fetchBackendSession(sessionId)
@@ -844,7 +835,7 @@ function AppContent() {
       const demoSession = demoSessions[demoId] ?? (demoId === "demo-structure" ? DUMMY_BLOCK_SESSION : undefined)
       if (demoSession) return <SessionView initialSession={demoSession} conversationId={demoSession.id} onRenameToSidebar={renameConversation} onDeleteToSidebar={deleteConversation} />
     }
-    if (activeView.startsWith("block-")) return <BackendBlockSessionView sessionId={activeView.replace("block-", "")} />
+    if (activeView.startsWith("block-")) return <BackendBlockSessionView key={activeView} sessionId={activeView.replace("block-", "")} />
     if (activeView.startsWith("chat-")) return <ChatSessionView chatId={activeView.replace("chat-", "")} />
     return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} />
   }, [activeView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions])
