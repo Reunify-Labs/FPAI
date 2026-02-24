@@ -808,7 +808,7 @@ def run_agent(
 
 
     # Extract base settings
-    max_tokens_limit = 16192
+    max_tokens_limit = 22000
     
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
@@ -943,7 +943,12 @@ def run_agent_with_session(
 
     # Determine max tokens based on explanation depth
     depth = (session.user_profile or {}).get("explanation_depth", "Medium")
-    max_tokens_limit = 30000 if depth == "Long" else 16192
+    if depth == "Long":
+        max_tokens_limit = 30000
+    elif depth == "Medium":
+        max_tokens_limit = 22000
+    else:
+        max_tokens_limit = 8192
 
     # Create a block for this response
     block_kwargs = {

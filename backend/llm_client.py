@@ -566,8 +566,8 @@ def gemini_chat(
 def openai_chat(
     messages,
     model="gpt-5.2",
-    temperature=0.7,
-    max_tokens=16192,
+    temperature=0.8,
+    max_tokens=22000,
     timeout=30,
     api_key=None,
     base_url=None,
@@ -669,8 +669,8 @@ def openai_chat(
 def openai_chat_stream(
     messages,
     model="gpt-5.2",
-    temperature=0.7,
-    max_tokens=16192,
+    temperature=0.8,
+    max_tokens=22000,
     timeout=30,
     api_key=None,
     base_url=None,
