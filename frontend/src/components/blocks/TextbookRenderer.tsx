@@ -66,7 +66,6 @@ interface ProcessedTextbookData {
     sectionMedia: MediaItem[][]
     conclusionMedia: MediaItem[]
     abstractMedia: MediaItem[]
-    additionalMedia: MediaItem[]
 }
 
 /** Parse markdown content into structured textbook sections */
@@ -644,7 +643,7 @@ function ConclusionBlock({ section, media = [] }: { section: ParsedSection; medi
 export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
-    const { parsed, sectionMedia, conclusionMedia, abstractMedia, additionalMedia } = useMemo<ProcessedTextbookData>(() => {
+    const { parsed, sectionMedia, conclusionMedia, abstractMedia } = useMemo<ProcessedTextbookData>(() => {
         const raw = block.content?.trim() || ""
         const parsedRaw = parseTextbookContent(raw)
         const seen = new Set<string>()
@@ -689,16 +688,43 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             extras.push(item)
         }
 
+        /* Distribute extras inline by content length (proportional) — no "Additional Media" section */
+        const abstractLen = (parsedRaw.abstract || "").length
+        const sectionSections = parsedRaw.sections.filter((s) => s.type === "section")
+        const sectionLens = sectionSections.map((s) => (s.content || "").length)
+        const conclusionLen = parsedRaw.sections.find((s) => s.type === "conclusion")?.content?.length ?? 0
+        const slotWeights = [abstractLen, ...sectionLens, conclusionLen]
+        const totalLen = slotWeights.reduce((a, b) => a + b, 0) || 1
+
+        const fracs = slotWeights.map((w) => (w / totalLen) * extras.length)
+        const slotCounts = fracs.map((f) => Math.floor(f))
+        let assigned = slotCounts.reduce((a, b) => a + b, 0)
+        const byRemainder = fracs
+            .map((f, i) => ({ i, r: f - Math.floor(f) }))
+            .sort((a, b) => b.r - a.r)
+        for (let k = 0; assigned < extras.length && k < byRemainder.length; k++) {
+            slotCounts[byRemainder[k].i]++
+            assigned++
+        }
+
+        let extraIdx = 0
+        const take = (n: number) => extras.slice(extraIdx, (extraIdx += n))
+        const abstractFinal = [...abstractM, ...take(slotCounts[0] ?? 0)]
+        const sectionMediaFinal = contentSectionMedia.map((arr, i) => [
+            ...arr,
+            ...take(slotCounts[i + 1] ?? 0),
+        ])
+        const conclusionFinal = [...conclusionM, ...take(slotCounts[slotCounts.length - 1] ?? 0)]
+
         return {
             parsed: {
                 ...parsedRaw,
                 abstract: abstractResult.text,
                 sections: cleanedSections,
             },
-            sectionMedia: contentSectionMedia,
-            conclusionMedia: conclusionM,
-            abstractMedia: abstractM,
-            additionalMedia: extras,
+            sectionMedia: sectionMediaFinal,
+            conclusionMedia: conclusionFinal,
+            abstractMedia: abstractFinal,
         }
     }, [block.content, block.media])
 
@@ -711,7 +737,7 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
     const displayTitle = parsed.bookTitle
     const shouldShowHeader = !!displayTitle || hasSections
 
-    const fallbackMedia = [...abstractMedia, ...additionalMedia]
+    const fallbackMedia = abstractMedia
 
     return (
         <article
@@ -817,31 +843,6 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                 <ConclusionBlock section={conclusionSection} media={conclusionMedia} />
             )}
 
-            {/* ── Additional backend media (not referenced inline) ── */}
-            {hasSections && additionalMedia.length > 0 && (
-                <div style={{ marginTop: "28px" }}>
-                    <h4
-                        style={{
-                            fontFamily: FONTS.serif,
-                            fontSize: "18px",
-                            fontWeight: 700,
-                            color: COLORS.textPrimary,
-                            margin: "0 0 14px",
-                        }}
-                    >
-                        Additional Media
-                    </h4>
-                    <div style={{
-                        display: "grid",
-                        gridTemplateColumns: additionalMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                        gap: "16px",
-                    }}>
-                        {additionalMedia.map((item) => (
-                            <MediaPlaceholder key={item.id} item={item} />
-                        ))}
-                    </div>
-                </div>
-            )}
         </article>
     )
 }
