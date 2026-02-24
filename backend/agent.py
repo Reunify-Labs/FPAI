@@ -807,10 +807,6 @@ def run_agent(
     _apply_runtime_policy_instructions(messages, user_message, web_search=web_search)
 
 
-    # Determine max tokens based on explanation depth
-    depth = (session.user_profile or {}).get("explanation_depth", "Medium")
-    max_tokens_limit = 30000 if depth == "Long" else 16192
-
     # --- Pre-Flight Check ---
     # Only if this is a main block generation (depth 0)
     import models
@@ -856,7 +852,7 @@ def run_agent(
                 model=model,
                 tools=active_tools,
                 tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
-                max_tokens=max_tokens_limit,
+                max_tokens=16192,
                 timeout=120,
                 enable_web_search=web_search,
                 include_reasoning=True,
@@ -974,10 +970,6 @@ def run_agent_with_session(
     # Pre-Flight Context check (only for root blocks, i.e., new requests)
     # ---------------------------------------------------------
 
-    # Determine max tokens based on explanation depth
-    depth = (session.user_profile or {}).get("explanation_depth", "Medium")
-    max_tokens_limit = 30000 if depth == "Long" else 16192
-
     # Create a block for this response
     block_kwargs = {
         "block_type": "text",
@@ -1044,7 +1036,7 @@ def run_agent_with_session(
                     model=model,
                     tools=active_tools,
                     tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
-                    max_tokens=max_tokens_limit,
+                    max_tokens=16192,
                     timeout=120,
                     enable_web_search=web_search,
                     include_reasoning=True,
@@ -1057,7 +1049,7 @@ def run_agent_with_session(
                     model=model,
                     tools=active_tools,
                     tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
-                    max_tokens=max_tokens_limit,
+                    max_tokens=16192,
                     timeout=120,
                     enable_web_search=web_search,
                     include_reasoning=True,
