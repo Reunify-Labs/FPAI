@@ -219,8 +219,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const [isMutating, setIsMutating] = useState(false)
   const [isSendingMessage, setIsSendingMessage] = useState(false)
   const [backendError, setBackendError] = useState<string | null>(null)
-  const [liveBlockAnswer, setLiveBlockAnswer] = useState("")
-  const [liveBlockThinking, setLiveBlockThinking] = useState("")
   const scrollRef = useRef<HTMLDivElement>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
   const programmaticScrollRef = useRef(false)
@@ -509,19 +507,45 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
     setIsMutating(true)
     setBackendError(null)
-    setLiveBlockAnswer("")
-    setLiveBlockThinking("")
     try {
       let sessionId = backendId
       let parentBlockIdForApi = activeBlock.id
+
+      const tempBlockId = nextId("temp-dive")
+      const newBlock: Block = {
+        id: tempBlockId,
+        title: originQuestion,
+        depth: activeBlock.depth + 1,
+        parentId: activeBlock.id,
+        threadId: activeBlock.threadId || `thread-${activeBlock.id}`,
+        status: "learning",
+        originQuestion: originQuestion,
+        highlightContext: highlightedText,
+        sourceBlockId: activeBlock.id,
+        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
+        isEditable: false,
+        summary: "Generating response…",
+        content: "",
+        thinking: "",
+        media: [],
+        messages: [],
+      }
+      setSession(prev => ({ ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: tempBlockId }))
+      shouldScrollToBlockRef.current = true
 
       if (!sessionId) {
         const startRun = await startBackendSession({
           question: parent.title || parent.originQuestion || `Exploring "${highlightedText}"`,
           explanationDepth: effectiveExplanationDepth,
           stream: {
-            onAnswerDelta: (delta) => setLiveBlockAnswer((prev) => prev + delta),
-            onReasoningDelta: (delta) => setLiveBlockThinking((prev) => prev + delta),
+            onAnswerDelta: (delta) => setSession(prev => ({
+              ...prev,
+              blocks: prev.blocks.map(b => b.id === tempBlockId ? { ...b, content: (b.content || "") + delta } : b)
+            })),
+            onReasoningDelta: (delta) => setSession(prev => ({
+              ...prev,
+              blocks: prev.blocks.map(b => b.id === tempBlockId ? { ...b, thinking: (b.thinking || "") + delta } : b)
+            })),
           },
         })
         sessionId = startRun.sessionId
@@ -536,27 +560,29 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         highlightContext: highlightedText,
         explanationDepth: effectiveExplanationDepth,
         stream: {
-          onAnswerDelta: (delta) => setLiveBlockAnswer((prev) => prev + delta),
-          onReasoningDelta: (delta) => setLiveBlockThinking((prev) => prev + delta),
+          onAnswerDelta: (delta) => setSession(prev => ({
+            ...prev,
+            blocks: prev.blocks.map(b => b.id === tempBlockId ? { ...b, content: (b.content || "") + delta } : b)
+          })),
+          onReasoningDelta: (delta) => setSession(prev => ({
+            ...prev,
+            blocks: prev.blocks.map(b => b.id === tempBlockId ? { ...b, thinking: (b.thinking || "") + delta } : b)
+          })),
         },
       })
       if (run.sessionId !== backendId) setBackendId(run.sessionId)
-      await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id, {
+      await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, {
         blockId: run.blockId,
         patch: { highlightContext: highlightedText, sourceBlockId: activeBlock.id },
       })
-      setLiveBlockAnswer("")
-      setLiveBlockThinking("")
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error"
       setBackendError(message)
-      setLiveBlockAnswer("")
-      setLiveBlockThinking("")
     } finally {
       setIsMutating(false)
     }
     return
-  }, [selectionPopup, activeBlock, diveDeeperInput, session.blocks, session.activeBlockId, backendId, refreshFromBackend, effectiveExplanationDepth])
+  }, [selectionPopup, activeBlock, diveDeeperInput, session.blocks, session.activeBlockId, backendId, refreshFromBackend, effectiveExplanationDepth, inputModel])
 
   /* Dismiss popup when clicking elsewhere */
   useEffect(() => {
@@ -591,19 +617,65 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return false
     const messageText = trimmed || "See attached files."
     setBackendError(null)
-    setLiveBlockAnswer("")
-    setLiveBlockThinking("")
     setIsSendingMessage(true)
 
     /* ── Backend mode: create via API ── */
     if (isBackendMode && backendId) {
       try {
-        // Chat bar creates a new thread at the current level:
-        // Depth 0 => root thread; depth > 0 => continue under the active block.
-        const targetParentBlockId =
-          activeBlock.depth > 0
-            ? activeBlock.id
-            : undefined
+        const targetDepth = activeBlock.depth > 0 ? activeBlock.depth + 1 : 0
+        const targetParentId = activeBlock.depth > 0 ? activeBlock.id : null
+
+        // Resolve to the root block to preserve root thread behavior at depth 0.
+        let threadRoot = activeBlock
+        let hops = 0
+        while (threadRoot.parentId && hops < session.blocks.length) {
+          const parent = session.blocks.find((b) => b.id === threadRoot.parentId)
+          if (!parent) break
+          threadRoot = parent
+          hops += 1
+        }
+
+        const threadId =
+          activeBlock.depth === 0
+            ? (threadRoot.threadId || activeBlock.threadId || `thread-${nextId("t")}`)
+            : (activeBlock.threadId || (targetParentId ? `thread-${targetParentId}` : `thread-${nextId("t")}`))
+
+        const tempBlockId = nextId("temp-msg")
+        const newBlock: Block = {
+          id: tempBlockId,
+          title: messageText.length > 60 ? messageText.slice(0, 57) + "…" : messageText,
+          depth: targetDepth,
+          parentId: targetParentId,
+          threadId,
+          status: "learning",
+          originQuestion: messageText,
+          originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
+          model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
+          isEditable: false,
+          summary: "Generating response…",
+          content: "",
+          thinking: "",
+          media: [],
+          messages: [],
+        }
+
+        setSession(prev => {
+          const lastIdx = prev.blocks.reduce((max, b, i) => {
+            if (activeBlock.depth === 0) {
+              return b.threadId === threadId && b.depth === 0 ? i : max
+            }
+            return b.parentId === targetParentId && b.depth === targetDepth ? i : max
+          }, -1)
+          const newBlocks = [...prev.blocks]
+          if (lastIdx > -1) {
+            newBlocks.splice(lastIdx + 1, 0, newBlock)
+          } else {
+            newBlocks.push(newBlock)
+          }
+          return { ...prev, blocks: newBlocks, activeBlockId: tempBlockId }
+        })
+        shouldScrollToBlockRef.current = true
+        const targetParentBlockId = activeBlock.depth > 0 ? activeBlock.id : undefined
         const run = await continueBackendSession({
           sessionId: backendId,
           question: messageText,
@@ -612,20 +684,22 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           explanationDepth: effectiveExplanationDepth,
           files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
           stream: {
-            onAnswerDelta: (delta) => setLiveBlockAnswer((prev) => prev + delta),
-            onReasoningDelta: (delta) => setLiveBlockThinking((prev) => prev + delta),
+            onAnswerDelta: (delta) => setSession((prev) => ({
+              ...prev,
+              blocks: prev.blocks.map(b => b.id === tempBlockId ? { ...b, content: (b.content || "") + delta } : b)
+            })),
+            onReasoningDelta: (delta) => setSession((prev) => ({
+              ...prev,
+              blocks: prev.blocks.map(b => b.id === tempBlockId ? { ...b, thinking: (b.thinking || "") + delta } : b)
+            })),
           },
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
-        await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
-        setLiveBlockAnswer("")
-        setLiveBlockThinking("")
+        await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId)
         return true
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
         setBackendError(message)
-        setLiveBlockAnswer("")
-        setLiveBlockThinking("")
         return true
       } finally {
         setIsSendingMessage(false)
@@ -1201,34 +1275,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
               Backend error: {backendError}
             </p>
           )}
-          {(isSendingMessage || isMutating) && (liveBlockAnswer || liveBlockThinking) && (
-            <div
-              style={{
-                margin: 0,
-                borderRadius: "10px",
-                border: `1px solid ${COLORS.border}`,
-                background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
-                padding: "10px 12px",
-                maxWidth: "min(720px, 85vw)",
-              }}
-            >
-              {liveBlockAnswer && (
-                <div style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, lineHeight: 1.6 }}>
-                  <Markdownish content={liveBlockAnswer} variant="chat" />
-                </div>
-              )}
-              {liveBlockThinking && (
-                <details style={{ marginTop: liveBlockAnswer ? "10px" : 0 }}>
-                  <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
-                    Show thinking (live)
-                  </summary>
-                  <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
-                    {liveBlockThinking}
-                  </p>
-                </details>
-              )}
-            </div>
-          )}
+
           <BlockChatInputBar
             value={chatInput}
             onChange={setChatInput}
