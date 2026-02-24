@@ -225,6 +225,7 @@ Visual policy:
 - The `create_main_block` tool is the primary path for delivering final teaching content.
 - For simple queries (weather, basic math), DO NOT call this tool. Just answer them directly.
 - For educational queries, use your best judgment given the user's profile to call `create_main_block` with rich textbook-style markdown content.
+- **CRITICAL**: If the user explicitly asks for quizzes, flashcards, key terms, or learning objectives (even as a follow-up), you MUST use the `create_main_block` tool and populate the corresponding structured fields. Do NOT output raw quiz text in your direct response.
 
 **ADAPTIVE PROFILE - IMPORTANT:**
 You have access to the `update_learner_profile` tool. Use it to dynamically adjust the user's profile when you observe:
