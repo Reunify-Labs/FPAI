@@ -528,6 +528,9 @@ def _check_and_reset_token_usage(user) -> int:
     now_est = _now_us_eastern()
     current_date_str = now_est.strftime("%Y-%m-%d")
     
+    if getattr(user, "metadata", None) is None:
+        user.metadata = {}
+        
     last_reset_date = user.metadata.get("token_reset_date", "")
     tokens_used = int(user.metadata.get("total_tokens_used", 0))
     
@@ -548,7 +551,11 @@ def _enforce_token_quota(event: Dict[str, Any], auth_user: AuthenticatedUser):
     if path not in {"/chat", "/continue"} or method != "POST":
         return None
         
-    user = user_store.get(auth_user.user_id)
+    try:
+        user = user_store.get(auth_user.user_id)
+    except Exception:
+        return None
+        
     if not user:
         return None
     
@@ -1772,7 +1779,10 @@ def handle_get_status(event):
     GET /status
     """
     auth_user = _get_authenticated_user(event)
-    user = user_store.get(auth_user.user_id)
+    try:
+        user = user_store.get(auth_user.user_id)
+    except Exception:
+        user = None
     
     limit = int(os.environ.get("MAX_USER_TOKENS", "5000000"))
     if not user:
