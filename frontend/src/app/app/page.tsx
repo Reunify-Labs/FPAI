@@ -1,7 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react"
-import { useSearchParams, useRouter } from "next/navigation"
+import { useSearchParams, useRouter, usePathname } from "next/navigation"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
@@ -13,6 +13,7 @@ import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { FONTS } from "@/lib/constants"
 import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
+import { ThemeToggle } from "@/components/app/ThemeToggle"
 import { fetchBackendSession, fetchUserMemory, clearUserMemory, updateUserMemory, fetchUserStatus, type UserStatus } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { DUMMY_BLOCK_SESSION, DUMMY_CONVERSATION } from "@/data/dummy-block-session"
@@ -22,6 +23,7 @@ import { useAuth } from "@/context/AuthContext"
 /* ——— Lazy-loaded modals — only pulled in when opened ——— */
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
+const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModal").then((m) => ({ default: m.DeleteConfirmModal }))) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 
 /* ——— Utility: relative time display ——— */
 function formatTimeAgo(updatedAt: string): string {
@@ -51,7 +53,9 @@ function formatMemoryValue(value: unknown): string {
 function BlocksView() {
   const COLORS = useThemeColors()
   const router = useRouter()
-  const { state, setActiveView, deleteConversation, renameConversation } = useChat()
+  const pathname = usePathname()
+  const isOnAppPage = pathname === "/app" || pathname?.startsWith("/app?")
+  const { state, setActiveView, openDeleteConfirm, renameConversation } = useChat()
   const { conversations } = state
 
   return (
@@ -90,13 +94,17 @@ function BlocksView() {
                     return
                   }
                   if (isBlockSession) {
+                    if (isOnAppPage) {
+                      setActiveView(`block-${blockSessionId}`)
+                      return
+                    }
                     router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
                     return
                   }
                   setActiveView(`chat-${c.id}`)
                 }}
                 onRename={(title) => renameConversation(c.id, title)}
-                onDelete={() => deleteConversation(c.id)}
+                onDelete={() => openDeleteConfirm(c.id, c.title)}
               />
             )
           })}
@@ -358,6 +366,29 @@ function SettingsView() {
       <p style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary, lineHeight: 1.5, flexShrink: 0 }}>
         Manage your saved profile memory used for personalized responses and view platform limits.
       </p>
+
+      {/* Theme */}
+      <section
+        style={{
+          border: `1px solid ${COLORS.border}`,
+          borderRadius: "12px",
+          background: COLORS.bg,
+          padding: "16px",
+          display: "flex",
+          flexDirection: "column",
+          gap: "12px",
+          marginBottom: "24px",
+          flexShrink: 0,
+        }}
+      >
+        <h3 style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600, color: COLORS.textPrimary }}>
+          Theme
+        </h3>
+        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary, lineHeight: 1.5 }}>
+          Choose Dark, Light, or System to match your device. Saved automatically.
+        </p>
+        <ThemeToggle />
+      </section>
 
       {/* Usage Dashboard */}
       {tokenUsage !== null && (
@@ -689,6 +720,7 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
       initialSession={sessionWithPreBlock}
       backendSessionId={sessionId}
       conversationId={conversationId}
+      sidebarTitle={conversation?.title}
       onRenameToSidebar={renameConversation}
       onDeleteToSidebar={deleteConversation}
       onSessionRefreshed={(meta) => {
@@ -832,6 +864,7 @@ function AppContent() {
       <Suspense fallback={null}>
         {guideOpen && <GoldenGuideModal COLORS={COLORS} />}
         {searchOpen && <SearchModal COLORS={COLORS} />}
+        <DeleteConfirmModal COLORS={COLORS} />
       </Suspense>
 
       <Sidebar />

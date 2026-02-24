@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
   type ReactNode,
   type Dispatch,
 } from "react"
@@ -263,6 +264,11 @@ interface ChatContextValue {
   addConversation: (title: string) => Conversation
   upsertConversation: (conversation: Conversation, makeActiveView?: SidebarView) => void
   deleteConversation: (id: string) => void
+  /** Pending delete target when modal is open. Null when closed. */
+  deleteConfirmTarget: { id: string; title: string } | null
+  /** Opens the delete confirmation modal. Call this instead of deleteConversation from UI. */
+  openDeleteConfirm: (id: string, title: string) => void
+  closeDeleteConfirm: () => void
   renameConversation: (id: string, title: string) => void
   sendMessage: (
     conversationId: string,
@@ -279,6 +285,7 @@ const ChatContext = createContext<ChatContextValue | null>(null)
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(chatReducer, initialState)
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{ id: string; title: string } | null>(null)
   const sendingRef = useRef(false)
   const hydratedSessionTitlesRef = useRef<Map<string, string>>(new Map())
   const { user, getIdToken, refreshAccess } = useAuth()
@@ -432,6 +439,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "UPSERT_CONVERSATION", conversation, makeActiveView }),
     [],
   )
+
+  const openDeleteConfirm = useCallback((id: string, title: string) => {
+    setDeleteConfirmTarget({ id, title })
+  }, [])
+  const closeDeleteConfirm = useCallback(() => setDeleteConfirmTarget(null), [])
 
   const deleteConversation = useCallback(
     (id: string) => {
@@ -661,6 +673,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         addConversation,
         upsertConversation,
         deleteConversation,
+        deleteConfirmTarget,
+        openDeleteConfirm,
+        closeDeleteConfirm,
         renameConversation,
         sendMessage,
         setInputValue,

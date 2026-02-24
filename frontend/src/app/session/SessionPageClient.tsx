@@ -18,11 +18,12 @@ import { ChatProvider, useChat } from "@/context/ChatContext"
 /* ——— Lazy-loaded modals (same pattern as /app/page.tsx) ——— */
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
+const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModal").then((m) => ({ default: m.DeleteConfirmModal }))) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 
 function SessionRouteContent() {
   const COLORS = useThemeColors()
   const router = useRouter()
-  const { state, setActiveView, upsertConversation, renameConversation, deleteConversation } = useChat()
+  const { state, setActiveView, upsertConversation, renameConversation } = useChat()
   const { guideOpen, searchOpen } = state
   const { user, loading, openLoginModal, isConfigured } = useAuth()
   const searchParams = useSearchParams()
@@ -46,6 +47,13 @@ function SessionRouteContent() {
 
   const sessionId = useMemo(() => searchParams.get("id")?.trim() || "", [searchParams])
   const sessionViewReadyRef = useRef(false)
+
+  /* Navigate away when current session is deleted (e.g. from modal) */
+  useEffect(() => {
+    if (!sessionId) return
+    const exists = state.conversations.some((c) => c.id === sessionId || c.backendSessionId === sessionId)
+    if (!exists) router.push("/app")
+  }, [sessionId, state.conversations, router])
 
   const [session, setSession] = useState<Session | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -248,6 +256,7 @@ function SessionRouteContent() {
       <Suspense fallback={null}>
         {guideOpen && <GoldenGuideModal COLORS={COLORS} />}
         {searchOpen && <SearchModal COLORS={COLORS} />}
+        <DeleteConfirmModal COLORS={COLORS} />
       </Suspense>
 
       <Sidebar />
@@ -265,11 +274,9 @@ function SessionRouteContent() {
             initialSession={sessionWithPreBlock}
             backendSessionId={sessionId}
             conversationId={sessionId}
+            sidebarTitle={state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title}
             onRenameToSidebar={renameConversation}
-            onDeleteToSidebar={(id) => {
-              deleteConversation(id)
-              router.push("/app")
-            }}
+            onDeleteToSidebar={() => {}}
             onSessionRefreshed={(meta) =>
               upsertSidebarSession(sessionId, sessionWithPreBlock, {
                 created_at: meta.created_at,

@@ -16,7 +16,7 @@ import type { CSSProperties } from "react"
  *  page — landing / about / team etc. stay dark always.
  * ═══════════════════════════════════════════════════════════ */
 
-export type ThemePreference = "dark" | "light"
+export type ThemePreference = "dark" | "light" | "system"
 export type ResolvedTheme = "dark" | "light"
 
 interface ThemeContextValue {
@@ -124,8 +124,13 @@ export function useLogoFilter(): CSSProperties {
 
 /* ── Helpers ── */
 
+function getSystemTheme(): ResolvedTheme {
+  if (typeof window === "undefined") return "dark"
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
+}
+
 function resolve(pref: ThemePreference): ResolvedTheme {
-  return pref
+  return pref === "system" ? getSystemTheme() : pref
 }
 
 /* ── Provider ── */
@@ -139,16 +144,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   /* Hydrate from localStorage after first render (client-only) */
   useEffect(() => {
     const stored = localStorage.getItem(STORAGE_KEY)
-    /* Migrate legacy "system" to "dark" */
-    const pref: ThemePreference = stored === "dark" || stored === "light" ? stored : "dark"
+    const pref: ThemePreference = stored === "dark" || stored === "light" || stored === "system" ? stored : "dark"
     setPreferenceState(pref)
-    setResolved(pref)
-    if (stored === "system") localStorage.setItem(STORAGE_KEY, "dark")
+    setResolved(resolve(pref))
   }, [])
 
-  /* React to preference changes */
+  /* React to preference changes and system theme changes */
   useEffect(() => {
     setResolved(resolve(preference))
+    if (preference !== "system") return
+    const mq = window.matchMedia("(prefers-color-scheme: dark)")
+    const handler = () => setResolved(getSystemTheme())
+    mq.addEventListener("change", handler)
+    return () => mq.removeEventListener("change", handler)
   }, [preference])
 
   const setPreference = useCallback((pref: ThemePreference) => {

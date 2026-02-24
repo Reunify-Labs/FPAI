@@ -234,9 +234,11 @@ export function SessionFloatingTOC({
 
     const handleNavigate = (entry: TocEntry) => {
         const el = document.getElementById(entry.id)
-        const target = el ?? (entry.parentId ? document.getElementById(entry.parentId) : null)
-        if (target) {
-            target.scrollIntoView({ behavior: "smooth", block: "start" })
+        if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "start" })
+        } else if (entry.parentId) {
+            const parent = document.getElementById(entry.parentId)
+            if (parent) parent.scrollIntoView({ behavior: "smooth", block: "start" })
         }
     }
 
@@ -251,19 +253,18 @@ export function SessionFloatingTOC({
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "flex-end",
-                gap: "6px",
                 minWidth: "56px",
             }}
         >
             {entries.map((entry, idx) => {
                 const isSection = entry.isSection
-                const baseW = isSection ? 44 : 32
+                const baseW = isSection ? 40 : 28
                 const isHovered = hoveredIdx === idx
                 const isActive = activeEntryId === entry.id
                 const isEmphasized = isHovered || isActive
-                const scale = isEmphasized ? 1.6 : 0.9
+                const scale = isEmphasized ? 1.35 : 0.9
                 const w = Math.round(baseW * scale)
-                const height = isEmphasized ? 5 : 2.5
+                const height = isEmphasized ? 4 : 2.5
                 const opacity = isEmphasized ? 1 : 0.45
                 return (
                     <div
@@ -274,6 +275,8 @@ export function SessionFloatingTOC({
                             alignItems: "center",
                             justifyContent: "flex-end",
                             width: "100%",
+                            paddingTop: "6px",
+                            paddingBottom: "6px",
                             transition: "all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)",
                         }}
                         onMouseEnter={() => setHoveredIdx(idx)}
@@ -300,16 +303,19 @@ export function SessionFloatingTOC({
                                     position: "absolute",
                                     right: "100%",
                                     marginRight: "12px",
-                                    padding: "8px 12px",
+                                    padding: "10px 14px",
+                                    minWidth: "220px",
+                                    maxWidth: "360px",
                                     background: isDark ? "rgba(22,22,24,0.96)" : "rgba(255,255,255,0.97)",
                                     border: `1px solid ${COLORS.border}`,
                                     borderRadius: "8px",
                                     boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
                                     fontFamily: FONTS.sans,
                                     fontSize: "13px",
+                                    lineHeight: 1.45,
                                     color: COLORS.textPrimary,
-                                    maxWidth: "280px",
                                     whiteSpace: "normal",
+                                    wordBreak: "break-word",
                                     pointerEvents: "none",
                                     zIndex: 101,
                                 }}
@@ -593,12 +599,48 @@ function SectionBlock({
 
             {/* Section content — split by ### to add subsection ids for TOC scroll; child highlights as clickable spans */}
             <div style={{ maxWidth: "100%" }}>
-                <MarkdownWithChildLinks
-                    content={section.content}
-                    childBlocks={childBlocks}
-                    onNavigateToChild={onNavigateToChild}
-                    variant="textbook"
-                />
+                {(() => {
+                    const subs = section.subsections ?? []
+                    if (subs.length === 0) {
+                        return (
+                            <MarkdownWithChildLinks
+                                content={section.content}
+                                childBlocks={childBlocks}
+                                onNavigateToChild={onNavigateToChild}
+                                variant="textbook"
+                            />
+                        )
+                    }
+                    const parts = section.content.split(/(?=^### .+$)/m)
+                    const intro = parts[0]?.trim()
+                    const elements: React.ReactNode[] = []
+                    if (intro) {
+                        elements.push(
+                            <MarkdownWithChildLinks
+                                key="intro"
+                                content={intro}
+                                childBlocks={childBlocks}
+                                onNavigateToChild={onNavigateToChild}
+                                variant="textbook"
+                            />,
+                        )
+                    }
+                    for (let i = 0; i < subs.length && i + 1 < parts.length; i++) {
+                        const sub = subs[i]
+                        const subScopeId = blockId && sub.id ? `${blockId}-${sub.id}` : sub.id
+                        elements.push(
+                            <div key={sub.id} id={subScopeId} style={{ scrollMarginTop: "24px" }}>
+                                <MarkdownWithChildLinks
+                                    content={parts[i + 1]!.trim()}
+                                    childBlocks={childBlocks}
+                                    onNavigateToChild={onNavigateToChild}
+                                    variant="textbook"
+                                />
+                            </div>,
+                        )
+                    }
+                    return <>{elements}</>
+                })()}
                 {media.length > 0 && (
                     <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                         {media.map((item) => (

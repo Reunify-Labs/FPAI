@@ -56,6 +56,24 @@ a:visited {
   100% { background-position: -200% 0; }
 }
 
+/* Delete confirmation modal — backdrop fade in */
+@keyframes fpDeleteBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Delete confirmation modal — dialog scale + fade in */
+@keyframes fpDeleteDialogIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-fp-skeleton="true"] {
     animation: none !important;

@@ -40,6 +40,8 @@ const MessageBubble = memo(
         role="article"
         aria-label={`${isUser ? "You" : "Assistant"} said`}
       >
+        {/* Spacer — pushes user messages to the right */}
+        {isUser && <div style={{ flex: 1, minWidth: 0 }} />}
         {/* Avatar */}
         <div
           style={{
@@ -68,11 +70,11 @@ const MessageBubble = memo(
         </div>
 
         {/* Content — attachments on top (image 2 style), then text */}
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
-          <div>
+        <div style={{ flex: 1, minWidth: 0, maxWidth: isUser ? "85%" : undefined, display: "flex", flexDirection: "column", gap: "4px", alignItems: isUser ? "flex-end" : "flex-start" }}>
+          <div style={{ width: "100%" }}>
             {/* Attachments first (file box on top of input/message) */}
             {message.attachments && message.attachments.length > 0 && (
-              <div style={{ display: "flex", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: "8px", marginBottom: "8px", flexWrap: "wrap", justifyContent: isUser ? "flex-end" : "flex-start" }}>
                 {message.attachments.map((a, i) => (
                   <FileAttachmentCard
                     key={i}
@@ -84,7 +86,7 @@ const MessageBubble = memo(
               </div>
             )}
 
-            <div style={{ wordBreak: "break-word" }}>
+            <div style={{ wordBreak: "break-word", textAlign: isUser ? "right" : "left" }}>
               {message.role === "assistant" && !isStreaming ? (
                 <Markdownish content={displayText} variant="chat" />
               ) : (
@@ -96,6 +98,7 @@ const MessageBubble = memo(
                     margin: 0,
                     lineHeight: 1.65,
                     whiteSpace: "pre-wrap",
+                    textAlign: isUser ? "right" : "left",
                   }}
                 >
                   <InlineRich text={displayText} variant="chat" />
@@ -162,7 +165,7 @@ const MessageBubble = memo(
             <MessageActionsBar
               textToCopy={message.content ?? displayText}
               showThumbs={!isUser}
-              align="left"
+              align={isUser ? "right" : "left"}
               sessionId={sessionId}
               messageId={message.id}
             />

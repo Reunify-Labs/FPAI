@@ -2,9 +2,9 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react"
 import Image from "next/image"
-import { useRouter } from "next/navigation"
+import { useRouter, usePathname } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
-import { useTheme, useThemeColors, useLogoFilter, useIsDark, type ThemePreference } from "@/context/ThemeContext"
+import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { useIsMobile } from "@/hooks/useIsMobile"
 import {
@@ -171,7 +171,7 @@ const RecentItem = memo(function RecentItem({
   isActive: boolean
   onSelect: () => void
   onRename: (id: string, title: string) => void
-  onDelete: (id: string) => void
+  onDelete: (id: string, title: string) => void
   readOnly?: boolean
 }) {
   const COLORS = useThemeColors()
@@ -265,11 +265,7 @@ const RecentItem = memo(function RecentItem({
           <button
             onClick={(e) => {
               e.stopPropagation()
-              const firstConfirm = window.confirm(`Delete "${title}"? This cannot be undone.`)
-              if (!firstConfirm) return
-              const secondConfirm = window.confirm("Please confirm again: permanently delete this session?")
-              if (!secondConfirm) return
-              onDelete(id)
+              onDelete(id, title)
             }}
             style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
             onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.danger)}
@@ -285,142 +281,6 @@ const RecentItem = memo(function RecentItem({
 })
 
 /* ═══════════════════════════════════════════════════════════
- *  ThemeToggle — 2-way segmented pill: Dark / Light.
- *  Active segment has a sliding highlight pill.
- * ═══════════════════════════════════════════════════════════ */
-const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNode }[] = [
-  {
-    key: "dark",
-    label: "Dark",
-    icon: (
-      /* Moon icon */
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-      </svg>
-    ),
-  },
-  {
-    key: "light",
-    label: "Light",
-    icon: (
-      /* Sun icon */
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="5" />
-        <line x1="12" y1="1" x2="12" y2="3" />
-        <line x1="12" y1="21" x2="12" y2="23" />
-        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-        <line x1="1" y1="12" x2="3" y2="12" />
-        <line x1="21" y1="12" x2="23" y2="12" />
-        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-      </svg>
-    ),
-  },
-]
-
-function ThemeToggle({ expanded }: { expanded: boolean }) {
-  const COLORS = useThemeColors()
-  const isDark = useIsDark()
-  const { preference, setPreference } = useTheme()
-  const activeIdx = THEME_OPTIONS.findIndex((o) => o.key === preference)
-
-  /* Pill dimensions — each segment is equal width inside the track */
-  const SEGMENT_W = expanded ? 64 : 28
-  const TRACK_H = 32
-  const PILL_PAD = 3
-
-  const trackBg = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"
-  const pillBg = isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)"
-
-  return (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "center",
-        width: "100%",
-        padding: expanded ? "0 12px" : "0",
-        boxSizing: "border-box",
-      }}
-    >
-      <div
-        style={{
-          position: "relative",
-          display: "inline-flex",
-          background: trackBg,
-          borderRadius: "10px",
-          padding: `${PILL_PAD}px`,
-          gap: "0px",
-          border: `1px solid ${COLORS.border}`,
-        }}
-        role="radiogroup"
-        aria-label="Theme"
-      >
-        {/* Sliding highlight pill */}
-        <div
-          style={{
-            position: "absolute",
-            top: `${PILL_PAD}px`,
-            left: `${PILL_PAD + activeIdx * SEGMENT_W}px`,
-            width: `${SEGMENT_W}px`,
-            height: `${TRACK_H - PILL_PAD * 2}px`,
-            borderRadius: "7px",
-            background: pillBg,
-            transition: `left 0.25s ${EASE_OUT}`,
-            pointerEvents: "none",
-          }}
-        />
-
-        {THEME_OPTIONS.map((opt) => {
-          const isActive = preference === opt.key
-          return (
-            <button
-              key={opt.key}
-              role="radio"
-              aria-checked={isActive}
-              aria-label={opt.label}
-              onClick={() => setPreference(opt.key)}
-              style={{
-                position: "relative",
-                zIndex: 1,
-                width: `${SEGMENT_W}px`,
-                height: `${TRACK_H - PILL_PAD * 2}px`,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "6px",
-                background: "transparent",
-                border: "none",
-                borderRadius: "7px",
-                color: isActive ? COLORS.textPrimary : COLORS.textTertiary,
-                cursor: "pointer",
-                transition: "color 0.2s",
-                padding: 0,
-              }}
-            >
-              <span style={{ display: "flex", flexShrink: 0 }}>{opt.icon}</span>
-              {expanded && (
-                <span
-                  style={{
-                    fontFamily: FONTS.sans,
-                    fontSize: "11px",
-                    fontWeight: isActive ? 500 : 400,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {opt.label}
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-/* ═══════════════════════════════════════════════════════════
  *  Sidebar — reads all state from ChatContext.
  * ═══════════════════════════════════════════════════════════ */
 export const Sidebar = memo(function Sidebar() {
@@ -429,6 +289,8 @@ export const Sidebar = memo(function Sidebar() {
   const isMobile = useIsMobile(900)
   const logoFilter = useLogoFilter()
   const router = useRouter()
+  const pathname = usePathname()
+  const isOnAppPage = pathname === "/app" || pathname?.startsWith("/app?")
   const { user, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
@@ -437,7 +299,7 @@ export const Sidebar = memo(function Sidebar() {
     toggleSidebar,
     setActiveView,
     openSearch,
-    deleteConversation,
+    openDeleteConfirm,
     renameConversation,
     loadMoreSessions,
   } = useChat()
@@ -699,10 +561,14 @@ export const Sidebar = memo(function Sidebar() {
                               setActiveView(viewKey)
                               return
                             }
+                            if (isOnAppPage) {
+                              setActiveView(viewKey)
+                              return
+                            }
                             router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
                           }}
                           onRename={renameConversation}
-                          onDelete={deleteConversation}
+                          onDelete={openDeleteConfirm}
                         />
                       )
                     })}
@@ -730,10 +596,14 @@ export const Sidebar = memo(function Sidebar() {
                         setActiveView(viewKey)
                         return
                       }
+                      if (isOnAppPage) {
+                        setActiveView(viewKey)
+                        return
+                      }
                       router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
                     }}
                     onRename={renameConversation}
-                    onDelete={deleteConversation}
+                    onDelete={openDeleteConfirm}
                   />
                 )
               })}
@@ -820,26 +690,13 @@ export const Sidebar = memo(function Sidebar() {
           </div>
         )}
 
-        {/* Theme toggle + profile menu */}
+        {/* Profile menu */}
         <div
           style={{
             flexShrink: 0,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            gap: "10px",
-            borderTop: `1px solid ${COLORS.border}`,
             marginTop: "auto",
-            padding: "14px 0 0",
-            width: "100%",
-          }}
-        >
-          {expanded && <ThemeToggle expanded={expanded} />}
-        </div>
-        <div
-          style={{
-            flexShrink: 0,
-            padding: expanded ? "8px 12px 14px" : "8px 0 14px",
+            borderTop: `1px solid ${COLORS.border}`,
+            padding: expanded ? "14px 12px 14px" : "14px 0 14px",
             display: "flex",
             justifyContent: expanded ? "flex-start" : "center",
             position: "relative",

@@ -4,7 +4,7 @@ import React, { useMemo } from "react"
 import type { Block, ContentNode } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
-import { Markdownish } from "@/components/ui/RichText"
+import { Markdownish, InlineRich } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import {
   LearningObjectivesBlock,
@@ -232,6 +232,7 @@ function ContentNodeView({
               text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
               onClick={() => onNavigateToChild(seg.child.id)}
               COLORS={COLORS}
+              variant={variant}
             />
           ),
         )}
@@ -354,7 +355,20 @@ function MarkdownContentWithMedia({
   )
 }
 
-export function ChildLinkSpan({ text, onClick, COLORS, id }: { text: string; onClick: () => void; COLORS: { accent: string; accentDim: string }; id?: string }) {
+/** Paper-like highlight overlay — preserves original text formatting, only adds background. */
+export function ChildLinkSpan({
+  text,
+  onClick,
+  COLORS,
+  id,
+  variant = "view",
+}: {
+  text: string
+  onClick: () => void
+  COLORS: { accent: string; accentDim: string }
+  id?: string
+  variant?: "textbook" | "view" | "card"
+}) {
   return (
     <button
       type="button"
@@ -363,22 +377,21 @@ export function ChildLinkSpan({ text, onClick, COLORS, id }: { text: string; onC
       style={{
         fontFamily: "inherit",
         fontSize: "inherit",
-        fontWeight: 600,
-        color: COLORS.accent,
-        background: "rgba(196,117,0,0.25)",
+        fontWeight: "inherit",
+        color: "inherit",
+        background: "rgba(196,117,0,0.2)",
         border: "none",
-        borderRadius: "3px",
-        padding: "1px 4px",
+        borderRadius: "2px",
+        padding: "0 2px",
         cursor: "pointer",
         display: "inline",
         margin: 0,
         lineHeight: "inherit",
-        textDecoration: "underline",
-        textUnderlineOffset: "2px",
+        textDecoration: "none",
       }}
       title="Jump to sub-block"
     >
-      {text}
+      <InlineRich text={text} variant={variant} />
     </button>
   )
 }
@@ -418,6 +431,7 @@ export function MarkdownWithChildLinks({
             text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
             onClick={() => onNavigateToChild(seg.child.id)}
             COLORS={COLORS}
+            variant={variant}
           />
         ),
       )}

@@ -8,6 +8,7 @@ import { BlockMap } from "./BlockMap"
 import { buildSubBlockContent } from "./GuidedSessionView"
 import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useChat } from "@/context/ChatContext"
 import { continueBackendSession, fetchBackendSession, startBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNavigation"
@@ -68,6 +69,8 @@ interface SessionViewProps {
   backendSessionId?: string
   /** Conversation ID in sidebar for rename sync */
   conversationId?: string
+  /** Title from sidebar/conversation — used when renamed from sidebar so TopBar stays in sync */
+  sidebarTitle?: string
   /** Callback to sync rename to sidebar recents */
   onRenameToSidebar?: (id: string, title: string) => void
   /** Callback to delete session from sidebar (navigates away) */
@@ -209,7 +212,8 @@ function BreadcrumbHoverReveal({
   )
 }
 
-export function SessionView({ initialSession, backendSessionId, conversationId, onRenameToSidebar, onDeleteToSidebar, onSessionRefreshed }: SessionViewProps) {
+export function SessionView({ initialSession, backendSessionId, conversationId, sidebarTitle, onRenameToSidebar, onDeleteToSidebar, onSessionRefreshed }: SessionViewProps) {
+  const { openDeleteConfirm } = useChat()
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [session, setSession] = useState<Session>(initialSession)
@@ -260,11 +264,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     return getSiblings(session.blocks, activeBlock)
   }, [activeBlock, session.blocks])
 
-  /* At subblocks (depth > 0): show ONLY the active block. Navigate via Parent/Child or Map.
-     At main blocks (depth 0): show full thread (all sibling blocks). */
+  /* At main blocks (depth 0): show full thread (all sibling blocks).
+     At subblocks (depth > 0): show full thread too — threaded responses from input box
+     appear as siblings (same parent), like main block. Navigate via Parent/Child or Map. */
   const displayedBlocks = useMemo(() => {
     if (!activeBlock) return []
-    if (activeBlock.depth > 0) return [activeBlock]
     return siblingBlocks
   }, [activeBlock, siblingBlocks])
 
@@ -282,6 +286,13 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     : -1
   const hasMainThreadPrev = mainThreadIdx > 0
   const hasMainThreadNext = mainThreadIdx >= 0 && mainThreadIdx < mainThreadSiblings.length - 1
+
+  /* Subblock thread nav: when in subblock with multiple siblings */
+  const subblockThreadIdx = activeBlock && activeBlock.depth > 0
+    ? siblingBlocks.findIndex((b) => b.id === activeBlock.id)
+    : -1
+  const hasSubblockThreadPrev = subblockThreadIdx > 0
+  const hasSubblockThreadNext = subblockThreadIdx >= 0 && subblockThreadIdx < siblingBlocks.length - 1
 
   const rootOriginQuestions = useMemo(() => {
     const values = new Set<string>()
@@ -373,13 +384,23 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           const id = e.target.id
           if (id) ratios.set(id, e.intersectionRatio)
         }
-        const best = [...ratios.entries()].sort((a, b) => b[1] - a[1])[0]
-        setActiveTocEntryId(best?.[0] ?? null)
+        const visible = [...ratios.entries()].filter(([, r]) => r > 0)
+        const entryMap = new Map(tocEntries.map((e) => [e.id, e]))
+        const visibleIds = new Set(visible.map(([id]) => id))
+        const subsections = visible.filter(([id]) => {
+          const entry = entryMap.get(id)
+          return entry?.parentId && visibleIds.has(entry.parentId)
+        })
+        const sorted = visible.sort((a, b) => b[1] - a[1])
+        const bestId = subsections.length > 0
+          ? subsections.sort((a, b) => b[1] - a[1])[0][0]
+          : sorted[0]?.[0] ?? null
+        setActiveTocEntryId(bestId)
       },
       { root: container, rootMargin: "-15% 0px -50% 0px", threshold: [0, 0.1, 0.3, 0.5, 0.7, 1] },
     )
     for (const entry of tocEntries) {
-      const el = document.getElementById(entry.id) ?? (entry.parentId ? document.getElementById(entry.parentId) : null)
+      const el = document.getElementById(entry.id)
       if (el) observer.observe(el)
     }
     return () => observer.disconnect()
@@ -416,7 +437,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   /* Scroll-based active block: when user scrolls, update activeBlockId to the block in view */
   useEffect(() => {
     const container = scrollRef.current
-    if (!container || (activeBlock?.depth ?? 0) > 0 || displayedBlocks.length <= 1) return
+    if (!container || displayedBlocks.length <= 1) return
 
     let rafId: number
     const checkScroll = () => {
@@ -845,6 +866,10 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
             if (activeBlock.depth === 0) {
               return b.threadId === threadId && b.depth === 0 ? i : max
             }
+            // Threaded from subblock: insert right after current block (same thread)
+            if (isThreadedFromSubblock) {
+              return b.id === activeBlock.id ? i : max
+            }
             return b.parentId === targetParentId && b.depth === targetDepth ? i : max
           }, -1)
           const newBlocks = [...prev.blocks]
@@ -954,6 +979,10 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         if (current.depth === 0) {
           return b.threadId === threadId && b.depth === 0 ? i : max
         }
+        // Threaded from subblock: insert right after current block (same thread)
+        if (isThreadedFromSubblock) {
+          return b.id === current.id ? i : max
+        }
         return b.parentId === targetParentId && b.depth === targetDepth ? i : max
       }, -1)
       const newBlocks = [...prev.blocks]
@@ -996,7 +1025,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
       {/* ══════════ Header ══════════ */}
       <TopBar
-        title={session.question}
+        title={sidebarTitle ?? session.question}
         session={session}
         backendSessionId={backendId}
         isMainBlockActive={activeBlock?.depth === 0}
@@ -1005,7 +1034,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           setSession((prev) => ({ ...prev, question: t }))
           if (conversationId && onRenameToSidebar) onRenameToSidebar(conversationId, t)
         }}
-        onDelete={() => { if (conversationId && onDeleteToSidebar) onDeleteToSidebar(conversationId) }}
+        onDelete={() => {
+          if (conversationId) {
+            openDeleteConfirm(conversationId, sidebarTitle ?? session.question)
+          }
+        }}
         onOpenMap={() => setMapOpen(true)}
         isSyncing={isBackendMode && (isMutating || isSendingMessage)}
         COLORS={COLORS}
@@ -1039,7 +1072,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           ))}
         </nav>
         <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-          {/* Thread nav: only for MAIN blocks (depth 0). Subblocks: use Map or Parent/Child only. */}
+          {/* Thread nav: main blocks and subblocks when multiple siblings */}
           {activeBlock.depth === 0 && mainThreadSiblings.length > 1 && (
             <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
               <button
@@ -1069,6 +1102,41 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                   border: `1px solid ${COLORS.border}`, borderRadius: "6px",
                   padding: "4px 8px", cursor: hasMainThreadNext ? "pointer" : "default",
                   opacity: hasMainThreadNext ? 1 : 0.4,
+                }}
+              >
+                ▶
+              </button>
+            </div>
+          )}
+          {activeBlock.depth > 0 && siblingBlocks.length > 1 && (
+            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+              <button
+                onClick={() => hasSubblockThreadPrev && navigate(siblingBlocks[subblockThreadIdx - 1].id)}
+                disabled={!hasSubblockThreadPrev}
+                title="Previous in thread"
+                style={{
+                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
+                  color: COLORS.textSecondary, background: COLORS.hover,
+                  border: `1px solid ${COLORS.border}`, borderRadius: "6px",
+                  padding: "4px 8px", cursor: hasSubblockThreadPrev ? "pointer" : "default",
+                  opacity: hasSubblockThreadPrev ? 1 : 0.4,
+                }}
+              >
+                ◀
+              </button>
+              <span style={{ fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 500, color: COLORS.textSecondary, minWidth: "32px", textAlign: "center" }}>
+                {subblockThreadIdx + 1}/{siblingBlocks.length}
+              </span>
+              <button
+                onClick={() => hasSubblockThreadNext && navigate(siblingBlocks[subblockThreadIdx + 1].id)}
+                disabled={!hasSubblockThreadNext}
+                title="Next in thread"
+                style={{
+                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
+                  color: COLORS.textSecondary, background: COLORS.hover,
+                  border: `1px solid ${COLORS.border}`, borderRadius: "6px",
+                  padding: "4px 8px", cursor: hasSubblockThreadNext ? "pointer" : "default",
+                  opacity: hasSubblockThreadNext ? 1 : 0.4,
                 }}
               >
                 ▶
@@ -1192,20 +1260,20 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
               <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginBottom: "32px" }}>
                 {preBlockConversationForRender.map((msg, i) =>
                   msg.role === "user" ? (
-                    <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "4px" }}>
-                      <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 18px 4px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-start" }}>
+                    <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
+                      <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 4px 18px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
                         {msg.attachments && msg.attachments.length > 0 && (
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-start", width: "100%" }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
                             {msg.attachments.map((a, j) => (
                               <FileAttachmentCard key={j} file={{ id: `pre-${i}-${j}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }} COLORS={COLORS} removable={false} />
                             ))}
                           </div>
                         )}
-                        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "left", width: "100%" }}>
+                        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "right", width: "100%" }}>
                           <Markdownish content={msg.text} variant="chat" />
                         </div>
                       </div>
-                      <MessageActionsBar textToCopy={msg.text} showThumbs={false} align="left" />
+                      <MessageActionsBar textToCopy={msg.text} showThumbs={false} align="right" />
                     </div>
                   ) : (
                     <div key={i} style={{ display: "flex", gap: "12px" }}>
@@ -1224,11 +1292,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
               </div>
             )}
 
-            {/* ── Main blocks: scrollable thread. Subblocks: single block only. ── */}
+            {/* ── Main and subblock threads: scrollable list. Single block = no click nav. ── */}
             {displayedBlocks.map((block, idx) => {
               const isActive = block.id === activeBlock.id
               const isLast = idx === displayedBlocks.length - 1
-              const isSingleBlockView = activeBlock.depth > 0
+              const isSingleBlockView = displayedBlocks.length <= 1
               const showDivider = !isLast && displayedBlocks.length > 1
 
               return (
@@ -1265,42 +1333,42 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                       </div>
                     )}
 
-                    {/* ── 1. Originating user input (left-aligned bubble): file on top, then highlight + question ── */}
+                    {/* ── 1. Originating user input (right-aligned bubble): file on top, then highlight + question ── */}
                     {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", marginBottom: "16px", gap: "4px" }}>
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "4px" }}>
                         <div style={{
                           maxWidth: "80%",
                           background: COLORS.hover,
-                          borderRadius: "18px 18px 18px 4px",
+                          borderRadius: "18px 18px 4px 18px",
                           padding: "10px 16px",
                           border: `1px solid ${COLORS.border}`,
                           display: "flex",
                           flexDirection: "column",
                           gap: "10px",
-                          alignItems: "flex-start",
+                          alignItems: "flex-end",
                         }}>
                           {/* File attachments on top */}
                           {block.originAttachments && block.originAttachments.length > 0 && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-start", width: "100%" }}>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
                               {block.originAttachments.map((f) => (
                                 <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
                               ))}
                             </div>
                           )}
                           {block.highlightContext && (
-                            <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.accent, margin: 0, lineHeight: 1.4, width: "100%" }}>
+                            <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.accent, margin: 0, lineHeight: 1.4, width: "100%", textAlign: "right" }}>
                               <span style={{ fontWeight: 600, background: "rgba(196,117,0,0.25)", padding: "1px 4px", borderRadius: "3px" }}>
                                 Highlighted: &ldquo;{block.highlightContext.length > 80 ? block.highlightContext.slice(0, 80) + "…" : block.highlightContext}&rdquo;
                               </span>
                             </p>
                           )}
                           {block.originQuestion && (
-                            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%" }}>
+                            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%", textAlign: "right" }}>
                               {block.originQuestion}
                             </p>
                           )}
                         </div>
-                        <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="left" />
+                        <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="right" />
                       </div>
                     )}
 
@@ -1470,7 +1538,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
             onChange={setChatInput}
             onSend={handleSendMessage}
             disabled={isSendingMessage || isMutating}
-            placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Dive deeper… (type + Enter)"}
+            placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Add to thread… (type + Enter)"}
             model={inputModel}
             onModelChange={setInputModel}
             lengthPreset={effectiveLengthPreset}
