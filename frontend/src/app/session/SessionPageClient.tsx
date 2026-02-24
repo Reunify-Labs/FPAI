@@ -87,9 +87,9 @@ function SessionRouteContent() {
           nextSession,
           latestBackend
             ? {
-                created_at: latestBackend.created_at,
-                updated_at: latestBackend.updated_at,
-              }
+              created_at: latestBackend.created_at,
+              updated_at: latestBackend.updated_at,
+            }
             : undefined,
         )
       }
@@ -126,7 +126,7 @@ function SessionRouteContent() {
     if (view === targetView) return
 
     if (view === "new" || view === "blocks" || view === "feedback" || view === "settings" || view === "guide" || view === "block-session-demo" || view.startsWith("block-demo-") || view.startsWith("chat-")) {
-      router.push("/app")
+      router.push(`/app?view=${view}`)
       return
     }
     if (view.startsWith("block-")) {

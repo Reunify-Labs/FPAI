@@ -713,12 +713,33 @@ function AppContent() {
   useEffect(() => {
     if (consumedRef.current) return
     const q = searchParams.get("q")
+    const v = searchParams.get("view")
+
+    if (!q && !v) return
+
+    consumedRef.current = true
+
     if (q) {
-      consumedRef.current = true
       setInitialPrompt(q)
-      router.replace("/app", { scroll: false })
     }
-  }, [searchParams, router])
+
+    if (v) {
+      if (
+        ["new", "blocks", "feedback", "settings", "guide", "block-session-demo"].includes(v) ||
+        v.startsWith("block-demo-") ||
+        v.startsWith("chat-") ||
+        v.startsWith("block-")
+      ) {
+        setActiveView(v as any)
+      }
+    }
+
+    const newParams = new URLSearchParams(searchParams.toString())
+    newParams.delete("q")
+    newParams.delete("view")
+    const qs = newParams.toString()
+    router.replace(qs ? `/app?${qs}` : "/app", { scroll: false })
+  }, [searchParams, router, setActiveView])
 
   /* Called by GuidedSessionView once it consumes the prompt */
   const clearInitialPrompt = useCallback(() => {
