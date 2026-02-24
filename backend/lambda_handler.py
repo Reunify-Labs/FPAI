@@ -40,7 +40,7 @@ except Exception:  # pragma: no cover - import fallback for mocked boto3 in CI r
     Key = None
 
 from agent import run_agent_with_session, execute_tool, TOOLS
-from llm_client import LLMError, openai_chat
+from llm_client import LLMError
 from models import session_store, user_store
 from tutor_prompts import (
     get_system_prompt_from_profile,
@@ -146,10 +146,6 @@ _IMAGE_ATTACHMENT_EXTENSIONS = {
 _MAX_ATTACHMENTS_PER_REQUEST = 8
 _MAX_ATTACHMENT_CHARS = 12000
 _MAX_TOTAL_ATTACHMENT_CHARS = 50000
-_SUBBLOCK_CONTEXT_SUMMARY_INPUT_MAX_CHARS = 8000
-_SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS = 1200
-_SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS = 800
-_SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
 
 def get_lambda_client():
     global _lambda_client
@@ -665,71 +661,6 @@ def _merge_question_with_attachments(question, attachments):
         "The user attached text files. Use them as additional context:\n\n"
         + "\n\n".join(chunks)
     )
-
-
-def _trim_to_word_boundary(text: str, max_len: int) -> str:
-    value = (text or "").strip()
-    if len(value) <= max_len:
-        return value
-    clipped = value[:max_len]
-    if " " in clipped:
-        clipped = clipped.rsplit(" ", 1)[0]
-    return clipped.rstrip() + "..."
-
-
-def _build_parent_context_fallback(parent_content: str) -> str:
-    return _trim_to_word_boundary(parent_content or "", _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS)
-
-
-def _summarize_parent_block_context(parent_topic: str, parent_content: str) -> str:
-    content = (parent_content or "").strip()
-    if not content:
-        return ""
-
-    fallback = _build_parent_context_fallback(content)
-    summary_model = str(
-        os.getenv("SUBBLOCK_CONTEXT_SUMMARY_MODEL", _SUBBLOCK_CONTEXT_SUMMARY_MODEL)
-    ).strip() or _SUBBLOCK_CONTEXT_SUMMARY_MODEL
-
-    # Keep summarization context bounded in case parent blocks are very large.
-    content_for_summary = content[:_SUBBLOCK_CONTEXT_SUMMARY_INPUT_MAX_CHARS]
-
-    messages = [
-        {
-            "role": "system",
-            "content": (
-                "You summarize parent learning material for downstream tutoring context.\n"
-                "Return plain text only.\n"
-                "Focus on core ideas, assumptions, and unresolved points that matter for answering follow-up questions.\n"
-                "Keep it concise."
-            ),
-        },
-        {
-            "role": "user",
-            "content": (
-                f"Parent topic: {parent_topic or 'Unknown topic'}\n\n"
-                "Parent block content:\n"
-                f"{content_for_summary}\n\n"
-                "Write a concise context summary (max 6 bullet points)."
-            ),
-        },
-    ]
-
-    try:
-        response = openai_chat(
-            messages,
-            model=summary_model,
-            temperature=0.2,
-            max_tokens=350,
-            include_reasoning=False,
-        )
-        summary = str((response or {}).get("content") or "").strip()
-        if summary:
-            return _trim_to_word_boundary(summary, _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS)
-    except Exception as e:
-        logger.warning("Parent context summarization failed, falling back to excerpt: %s", e)
-
-    return fallback
 
 
 def create_response(status_code, body, cors=True):
@@ -1902,7 +1833,6 @@ def process_async_job(event):
         base_message_count = len(session.messages)
 
         extra_system_message = None
-        parent_context_summary = None
         if parent_block_id:
             # When drilling down into a parent block, give the model a small amount of
             # non-persistent context so it answers directly (no calibration templates).
@@ -1913,13 +1843,10 @@ def process_async_job(event):
                     content_preview = (parent_block.content or "")[:100].strip()
                     parent_topic = content_preview if content_preview else "the current topic"
 
-                parent_summary = _summarize_parent_block_context(
-                    parent_topic=parent_topic,
-                    parent_content=parent_block.content or "",
-                )
-                if not parent_summary:
-                    parent_summary = "No additional parent context available."
-                parent_context_summary = parent_summary
+                # Keep excerpt small to avoid bloating context.
+                parent_excerpt = (parent_block.content or "").strip()
+                if len(parent_excerpt) > 800:
+                    parent_excerpt = parent_excerpt[:800].rsplit(" ", 1)[0] + "..."
 
                 extra_system_message = (
                     "SUB-BLOCK CONTEXT:\n"
@@ -1928,7 +1855,7 @@ def process_async_job(event):
                     "- Do NOT ask onboarding/calibration questions.\n"
                     "- If something is unclear, ask at most one clarifying question.\n"
                     "\n"
-                    f"Parent block summary (for context):\n{parent_summary}"
+                    f"Parent block excerpt (for context):\n{parent_excerpt}"
                 )
         
         # Run Agent
@@ -1958,8 +1885,6 @@ def process_async_job(event):
         # Handle subblock attachment metadata after agent response
         if parent_block_id:
             block.metadata["parent_block_id"] = parent_block_id
-            if parent_context_summary:
-                block.metadata["parent_context_summary"] = parent_context_summary
         if highlight_context:
             block.metadata["highlight_context"] = highlight_context
 
