@@ -320,8 +320,7 @@ function SettingsView() {
     try {
       const result = await fetchUserStatus()
       setTokenUsage(result.usage)
-    } catch (err) {
-      console.error("Failed to load user status:", err)
+    } catch {
       // Intentionally swallow error so it doesn't distract the UI, we just don't show the bar
     } finally {
       setStatusLoading(false)
