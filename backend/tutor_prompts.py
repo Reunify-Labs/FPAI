@@ -143,11 +143,12 @@ def get_threaded_response_system_prompt(
     """
     safe_topic = (parent_topic or "the current topic").strip() or "the current topic"
     safe_content = (parent_content or "").strip() or "No parent content available."
-    depth_guidance = {
+    depth_guidance_map = {
         "Short": "Keep your response concise (1-3 paragraphs).",
         "Medium": "Use standard detail; 2-5 paragraphs as needed.",
         "Long": "Go in-depth; use multiple paragraphs, examples, and nuance.",
-    }.get(explanation_depth, depth_guidance["Medium"])
+    }
+    depth_guidance = depth_guidance_map.get(explanation_depth, depth_guidance_map["Medium"])
 
     return "\n".join([
         "THREADED RESPONSE PROMPT (Full Context Mode)",

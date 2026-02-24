@@ -1150,7 +1150,8 @@ def handle_continue(event):
     
     files = body.get("files")  # Optional: [{name, type, content: base64}]
     highlight_context = body.get("highlight_context")  # Text user highlighted for subblock
-    
+    context_block_id = body.get("context_block_id")  # For threaded: block whose context to use (parent_block_id = tree attach)
+
     web_search = bool(body.get("web_search"))
 
     # Start async job
@@ -1160,6 +1161,7 @@ def handle_continue(event):
         model=model,
         action="continue",
         parent_block_id=parent_block_id,
+        context_block_id=context_block_id,
         files=files,
         highlight_context=highlight_context,
         web_search=web_search,
@@ -1842,6 +1844,7 @@ def create_async_job(
     model,
     action,
     parent_block_id=None,
+    context_block_id=None,
     files=None,
     highlight_context=None,
     web_search=False,
@@ -1874,6 +1877,7 @@ def create_async_job(
         "model": model,
         "action": action,
         "parent_block_id": parent_block_id,
+        "context_block_id": context_block_id,
         "owner_user_id": owner_user_id or "",
     }
     if files:
@@ -1918,6 +1922,7 @@ def process_async_job(event):
     user_message = event.get("user_message")
     model = event.get("model")
     parent_block_id = event.get("parent_block_id")
+    context_block_id = event.get("context_block_id")  # For threaded: block for context (parent_block_id = tree attach)
     action = event.get("action")
     files = event.get("files")  # Optional: [{name, type, content: base64}]
     highlight_context = event.get("highlight_context")  # Text user highlighted
@@ -2039,8 +2044,10 @@ def process_async_job(event):
         extra_system_message = None
         parent_context_summary = None
         summary_tokens = 0
-        if parent_block_id:
-            parent_block = find_block_by_id(session.blocks, parent_block_id)
+        if parent_block_id or context_block_id:
+            # For threaded from sub-block: context_block_id = block we're continuing from, parent_block_id = tree attach (grandparent)
+            block_for_context_id = (context_block_id or parent_block_id)
+            parent_block = find_block_by_id(session.blocks, block_for_context_id)
             if parent_block:
                 parent_topic = parent_block.metadata.get("topic_name", "")
                 if not parent_topic:
@@ -2121,6 +2128,8 @@ def process_async_job(event):
             block.metadata["highlight_context"] = highlight_context
 
         # Persist the new content as an append-only event.
+        # parent_block_id = where to attach in tree. For threaded: grandparent; for drill-down: current block.
+        tree_parent_id = parent_block_id
         new_messages = session.messages[base_message_count:]
         session_store.append_event(
             session_id=session.id,
@@ -2128,7 +2137,7 @@ def process_async_job(event):
             event_created_at=job_created_at,
             messages=new_messages,
             block=block,
-            parent_block_id=parent_block_id,
+            parent_block_id=tree_parent_id,
             action=action,
             model=model,
         )

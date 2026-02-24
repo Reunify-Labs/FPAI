@@ -228,6 +228,8 @@ interface ContinueBackendSessionInput {
   sessionId: string
   question: string
   parentBlockId?: string
+  /** For threaded response from sub-block: block whose context to use (parent_block_id = tree attach point) */
+  contextBlockId?: string
   highlightContext?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
@@ -668,6 +670,7 @@ export async function continueBackendSession({
   sessionId,
   question,
   parentBlockId,
+  contextBlockId,
   highlightContext,
   webSearch,
   explanationDepth,
@@ -683,6 +686,7 @@ export async function continueBackendSession({
   if (webSearch) payload.web_search = true
   if (topicName) payload.topic_name = topicName
   if (parentBlockId) payload.parent_block_id = parentBlockId
+  if (contextBlockId) payload.context_block_id = contextBlockId
   if (highlightContext) payload.highlight_context = highlightContext
 
   if (explanationDepth) payload.update_profile = { explanation_depth: explanationDepth }

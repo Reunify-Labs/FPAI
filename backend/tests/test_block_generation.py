@@ -309,6 +309,7 @@ def test_process_async_job_drilldown_persists_event_with_parent_block_id():
         "user_message": "child question",
         "model": "test-model",
         "parent_block_id": parent.id,
+        "highlight_context": "Parent",  # Drill-down requires highlight (threaded = no highlight)
     }
 
     def fake_run_agent_with_session(**kwargs):
@@ -365,6 +366,7 @@ def test_process_async_job_drilldown_uses_parent_summary_for_context():
         "user_message": "Why does branch prediction matter?",
         "model": "test-model",
         "parent_block_id": parent.id,
+        "highlight_context": "branch prediction",  # Drill-down requires highlight
     }
 
     def fake_run_agent_with_session(**kwargs):
@@ -426,6 +428,7 @@ def test_process_async_job_drilldown_parent_summary_falls_back_to_excerpt():
         "user_message": "Explain coherency bottlenecks",
         "model": "test-model",
         "parent_block_id": parent.id,
+        "highlight_context": "cache coherency",  # Drill-down requires highlight
     }
 
     def fake_run_agent_with_session(**kwargs):

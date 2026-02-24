@@ -768,8 +768,13 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     /* ── Backend mode: create via API ── */
     if (isBackendMode && backendId) {
       try {
-        const targetDepth = activeBlock.depth > 0 ? activeBlock.depth + 1 : 0
-        const targetParentId = activeBlock.depth > 0 ? activeBlock.id : null
+        // Flowchart: threaded (no highlight) = sibling; drill-down (highlight) = child
+        // When on sub-block without highlight: create SIBLING (same depth, same parent) = threaded response
+        // When on sub-block with highlight: create CHILD (depth+1) = sub-sub-block
+        const isThreadedFromSubblock = activeBlock.depth > 0
+        const targetDepth = isThreadedFromSubblock ? activeBlock.depth : (activeBlock.depth > 0 ? activeBlock.depth + 1 : 0)
+        const targetParentId = isThreadedFromSubblock ? activeBlock.parentId : (activeBlock.depth > 0 ? activeBlock.id : null)
+        const contextBlockId = isThreadedFromSubblock ? activeBlock.id : undefined
 
         // Resolve to the root block to preserve root thread behavior at depth 0.
         let threadRoot = activeBlock
@@ -821,11 +826,12 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           return { ...prev, blocks: newBlocks, activeBlockId: tempBlockId }
         })
         shouldScrollToBlockRef.current = true
-        const targetParentBlockId = activeBlock.depth > 0 ? activeBlock.id : undefined
+        const treeParentId = targetParentId
         const run = await continueBackendSession({
           sessionId: backendId,
           question: messageText,
-          parentBlockId: targetParentBlockId,
+          parentBlockId: treeParentId ?? undefined,
+          contextBlockId,
           webSearch: webSearchEnabled,
           explanationDepth: effectiveExplanationDepth,
           files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
@@ -852,13 +858,14 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
     }
 
-    /* ── Frontend-only mode: chat bar creates a new thread under active subblocks ── */
+    /* ── Frontend-only mode: chat bar creates threaded (sibling) or drill-down (child) ── */
     setSession((prev) => {
       const current = prev.blocks.find((b) => b.id === prev.activeBlockId)
       if (!current) return prev
 
-      const targetDepth = current.depth > 0 ? current.depth + 1 : 0
-      const targetParentId = current.depth > 0 ? current.id : null
+      const isThreadedFromSubblock = current.depth > 0
+      const targetDepth = isThreadedFromSubblock ? current.depth : (current.depth > 0 ? current.depth + 1 : 0)
+      const targetParentId = isThreadedFromSubblock ? current.parentId : (current.depth > 0 ? current.id : null)
 
       // Resolve to the root block to preserve root thread behavior at depth 0.
       let threadRoot = current
