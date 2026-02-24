@@ -64,6 +64,17 @@ function normalizeUserText(value: string | undefined): string {
   return (value || "").replace(/\s+/g, " ").trim().toLowerCase()
 }
 
+/** Format originQuestion for display: strip [Focus: "..."] and show as input: "highlighted" */
+function formatOriginQuestionForDisplay(originQuestion: string): string {
+  const focusMatch = originQuestion.match(/^(.*?)\s*\[Focus:\s*"([^"]*)"\]\s*$/i)
+  if (focusMatch) {
+    const prefix = focusMatch[1].trim()
+    const quoted = focusMatch[2]
+    return prefix ? `${prefix}: "${quoted}"` : `"${quoted}"`
+  }
+  return originQuestion
+}
+
 interface SessionViewProps {
   initialSession: Session
   backendSessionId?: string
@@ -308,14 +319,29 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const source = session.preBlockConversation ?? []
     if (source.length === 0) return source
 
+    const firstBlockContent = (() => {
+      const first = session.blocks.find((b) => b.depth === 0)
+      return first?.content?.trim() ?? ""
+    })()
+
     return source.filter((msg) => {
-      if (msg.role !== "user") return true
-      if (msg.attachments && msg.attachments.length > 0) return true
-      const normalized = normalizeUserText(msg.text)
-      if (!normalized) return false
-      return !rootOriginQuestions.has(normalized)
+      if (msg.role === "user") {
+        if (msg.attachments && msg.attachments.length > 0) return true
+        const normalized = normalizeUserText(msg.text)
+        if (!normalized) return false
+        return !rootOriginQuestions.has(normalized)
+      }
+      /* Assistant: skip if this message duplicates the first block's content (avoids showing clarification twice) */
+      if (firstBlockContent && msg.text?.trim()) {
+        const msgNorm = msg.text.trim().replace(/\s+/g, " ")
+        const blockNorm = firstBlockContent.replace(/\s+/g, " ")
+        if (blockNorm.startsWith(msgNorm) || (msgNorm.length > 15 && blockNorm.includes(msgNorm))) {
+          return false
+        }
+      }
+      return true
     })
-  }, [session.preBlockConversation, rootOriginQuestions])
+  }, [session.preBlockConversation, rootOriginQuestions, session.blocks])
 
   /* TOC for block in view: only textbook blocks (depth 0, no contentNodes) */
   const tocBlockId = blockInViewId ?? activeBlock?.id
@@ -631,7 +657,10 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const highlightedText = selectionPopup.text
     const userInput = diveDeeperInput.trim()
     const originQuestion = userInput
-      ? `${userInput.trim()} [Focus: "${highlightedText}"]`
+      ? `${userInput}: "${highlightedText}"`
+      : `"${highlightedText}"`
+    const apiQuestion = userInput
+      ? originQuestion
       : `Explain "${highlightedText}" in more detail`
     setSelectionPopup(null)
     setDiveDeeperInput("")
@@ -690,7 +719,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
       const run = await continueBackendSession({
         sessionId,
-        question: originQuestion,
+        question: apiQuestion,
         parentBlockId: parentBlockIdForApi,
         highlightContext: highlightedText,
         explanationDepth: effectiveExplanationDepth,
@@ -1312,63 +1341,35 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     onMouseEnter={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.85" }}
                     onMouseLeave={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.65" }}
                   >
-                    {/* ── 0. From source (when created from highlight) — matches ChildLinkSpan ── */}
-                    {block.highlightContext && block.sourceBlockId && (
-                      <div style={{ marginBottom: "12px" }}>
-                        <button
-                          onClick={() => navigate(block.sourceBlockId!, { scrollToChildId: block.id })}
-                          style={{
-                            fontFamily: FONTS.sans, fontSize: "inherit", fontWeight: 600,
-                            color: COLORS.accent,
-                            background: "rgba(196,117,0,0.25)",
-                            border: "none", borderRadius: "3px",
-                            padding: "2px 6px", cursor: "pointer",
-                            textDecoration: "underline",
-                            textUnderlineOffset: "2px",
-                          }}
-                          title="Jump to source block"
-                        >
-                          From: &ldquo;{block.highlightContext.length > 60 ? block.highlightContext.slice(0, 57) + "…" : block.highlightContext}&rdquo;
-                        </button>
-                      </div>
-                    )}
-
-                    {/* ── 1. Originating user input (right-aligned bubble): file on top, then highlight + question ── */}
-                    {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
+                    {/* ── 1. Originating user input (bubble): input_text: "highlighted portion" — left-aligned, no [Focus:] ── */}
+                    {(block.originQuestion || (block.originAttachments && block.originAttachments.length > 0)) && (
                       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "4px" }}>
                         <div style={{
                           maxWidth: "80%",
                           background: COLORS.hover,
-                          borderRadius: "18px 18px 4px 18px",
+                          borderRadius: "18px 18px 18px 4px",
                           padding: "10px 16px",
                           border: `1px solid ${COLORS.border}`,
                           display: "flex",
                           flexDirection: "column",
                           gap: "10px",
-                          alignItems: "flex-end",
+                          alignItems: "flex-start",
                         }}>
                           {/* File attachments on top */}
                           {block.originAttachments && block.originAttachments.length > 0 && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", width: "100%" }}>
                               {block.originAttachments.map((f) => (
                                 <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
                               ))}
                             </div>
                           )}
-                          {block.highlightContext && (
-                            <p style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.accent, margin: 0, lineHeight: 1.4, width: "100%", textAlign: "right" }}>
-                              <span style={{ fontWeight: 600, background: "rgba(196,117,0,0.25)", padding: "1px 4px", borderRadius: "3px" }}>
-                                Highlighted: &ldquo;{block.highlightContext.length > 80 ? block.highlightContext.slice(0, 80) + "…" : block.highlightContext}&rdquo;
-                              </span>
-                            </p>
-                          )}
                           {block.originQuestion && (
-                            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%", textAlign: "right" }}>
-                              {block.originQuestion}
+                            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%", textAlign: "left" }}>
+                              {formatOriginQuestionForDisplay(block.originQuestion)}
                             </p>
                           )}
                         </div>
-                        <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="right" />
+                        <MessageActionsBar textToCopy={block.originQuestion ?? ""} showThumbs={false} align="right" />
                       </div>
                     )}
 
@@ -1380,6 +1381,21 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     {/* ── 3. Block header with badges ── */}
                     <div style={{ marginBottom: "16px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
+                        {block.depth === 0 && (
+                          <span
+                            style={{
+                              fontFamily: FONTS.sans,
+                              fontSize: "10px",
+                              fontWeight: 600,
+                              color: COLORS.accent,
+                              background: COLORS.accentDim,
+                              padding: "2px 8px",
+                              borderRadius: "4px",
+                            }}
+                          >
+                            Main block
+                          </span>
+                        )}
                         {!isSingleBlockView && displayedBlocks.length > 1 && (
                           <span
                             style={{
@@ -2086,10 +2102,11 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
       style={{
         width: "720px",
         maxWidth: "85vw",
+        minWidth: 0,
+        boxSizing: "border-box",
         background: focused ? bgHover : bg,
         border: `1px solid ${effectiveBorder}`,
         borderRadius: "24px",
-        boxSizing: "border-box",
         display: "flex",
         flexDirection: "column",
         padding: "18px 24px",
@@ -2136,8 +2153,8 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
         </div>
       )}
 
-      {/* Row 1: text input + typewriter placeholder */}
-      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${INPUT_ROW}px` }}>
+      {/* Row 1: text input + typewriter placeholder — fixed width, text wraps within box */}
+      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${INPUT_ROW}px`, width: "100%", minWidth: 0, overflow: "hidden" }}>
         <textarea
           ref={textareaRef}
           value={value}
@@ -2150,6 +2167,8 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
           aria-label="Message input"
           style={{
             width: "100%",
+            maxWidth: "100%",
+            boxSizing: "border-box",
             background: "transparent",
             border: "none",
             outline: "none",
@@ -2161,7 +2180,11 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
             lineHeight: `${INPUT_ROW}px`,
             height: `${inputHeight}px`,
             maxHeight: `${INPUT_ROW * 2}px`,
+            overflowX: "hidden",
             overflowY: "hidden",
+            overflowWrap: "break-word",
+            wordBreak: "break-word",
+            whiteSpace: "pre-wrap",
             padding: 0,
             margin: 0,
             position: "relative",

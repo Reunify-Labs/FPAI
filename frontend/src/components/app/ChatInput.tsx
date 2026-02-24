@@ -198,8 +198,8 @@ const ChatInput = memo(function ChatInput() {
         </div>
       )}
 
-      {/* Row 1: Input area + typewriter placeholder */}
-      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px` }}>
+      {/* Row 1: Input area + typewriter placeholder — fixed width, text wraps within box */}
+      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px`, width: "100%", minWidth: 0, overflow: "hidden" }}>
         <textarea
           ref={textareaRef}
           value={inputValue}
@@ -216,6 +216,8 @@ const ChatInput = memo(function ChatInput() {
           aria-label="Message input"
           style={{
             width: "100%",
+            maxWidth: "100%",
+            boxSizing: "border-box",
             background: "transparent",
             border: "none",
             outline: "none",
@@ -229,7 +231,11 @@ const ChatInput = memo(function ChatInput() {
             margin: 0,
             height: `${inputHeight}px`,
             maxHeight: `${ROW_HEIGHT * 2}px`,
+            overflowX: "hidden",
             overflowY: "hidden",
+            overflowWrap: "break-word",
+            wordBreak: "break-word",
+            whiteSpace: "pre-wrap",
             position: "relative",
             zIndex: 2,
           }}

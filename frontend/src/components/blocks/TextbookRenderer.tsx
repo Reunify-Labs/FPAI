@@ -216,7 +216,10 @@ export function buildTocEntries(sections: ParsedSection[], blockId: string): Toc
     return entries
 }
 
-/** Session-level floating TOC: magnifier effect — active section pops up, others dimmed; hover shows detail */
+const TOC_MAX_HEIGHT = 280
+const TOC_FADE_SIZE = 48
+
+/** Session-level floating TOC: limited height, fade at edges, selected centered */
 export function SessionFloatingTOC({
     blockId,
     entries,
@@ -229,10 +232,26 @@ export function SessionFloatingTOC({
     const COLORS = useThemeColors()
     const isDark = useIsDark()
     const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
+    const scrollRef = React.useRef<HTMLDivElement>(null)
+    const entryRefs = React.useRef<Map<number, HTMLDivElement>>(new Map())
+
+    React.useEffect(() => {
+        if (!activeEntryId || !scrollRef.current) return
+        const idx = entries.findIndex((e) => e.id === activeEntryId)
+        if (idx < 0) return
+        const el = entryRefs.current.get(idx)
+        if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" })
+        }
+    }, [activeEntryId, entries])
 
     if (entries.length < 2) return null
 
-    const handleNavigate = (entry: TocEntry) => {
+    const handleNavigate = (entry: TocEntry, idx: number) => {
+        const entryEl = entryRefs.current.get(idx)
+        if (entryEl) {
+            entryEl.scrollIntoView({ behavior: "smooth", block: "center" })
+        }
         const el = document.getElementById(entry.id)
         if (el) {
             el.scrollIntoView({ behavior: "smooth", block: "start" })
@@ -254,8 +273,26 @@ export function SessionFloatingTOC({
                 flexDirection: "column",
                 alignItems: "flex-end",
                 minWidth: "56px",
+                maxHeight: TOC_MAX_HEIGHT,
+                overflow: "hidden",
+                maskImage: `linear-gradient(to bottom, transparent 0, black ${TOC_FADE_SIZE}px, black calc(100% - ${TOC_FADE_SIZE}px), transparent 100%)`,
+                WebkitMaskImage: `linear-gradient(to bottom, transparent 0, black ${TOC_FADE_SIZE}px, black calc(100% - ${TOC_FADE_SIZE}px), transparent 100%)`,
             }}
         >
+            <div
+                ref={scrollRef}
+                style={{
+                    overflowY: "auto",
+                    overflowX: "hidden",
+                    maxHeight: TOC_MAX_HEIGHT,
+                    scrollBehavior: "smooth",
+                    paddingTop: TOC_FADE_SIZE,
+                    paddingBottom: TOC_FADE_SIZE,
+                    marginTop: -TOC_FADE_SIZE,
+                    marginBottom: -TOC_FADE_SIZE,
+                    scrollbarWidth: "thin",
+                }}
+            >
             {entries.map((entry, idx) => {
                 const isSection = entry.isSection
                 const baseW = isSection ? 40 : 28
@@ -269,6 +306,7 @@ export function SessionFloatingTOC({
                 return (
                     <div
                         key={entry.id}
+                        ref={(el) => { if (el) entryRefs.current.set(idx, el) }}
                         style={{
                             position: "relative",
                             display: "flex",
@@ -283,7 +321,7 @@ export function SessionFloatingTOC({
                         onMouseLeave={() => setHoveredIdx(null)}
                     >
                         <div
-                            onClick={() => handleNavigate(entry)}
+                            onClick={() => handleNavigate(entry, idx)}
                             title={entry.title}
                             style={{
                                 width: `${w}px`,
@@ -326,6 +364,7 @@ export function SessionFloatingTOC({
                     </div>
                 )
             })}
+            </div>
         </div>
     )
 }

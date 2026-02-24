@@ -6,23 +6,16 @@ import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 
 /* ═══════════════════════════════════════════════════════════
- *  BlockMap — overlay showing all blocks in the session.
+ *  BlockMap — overlay showing main blocks (depth 0) only.
  *
- *  Layout:
- *  - Blocks are grouped by `depth` into columns (depth 0 left, deeper right).
- *  - Within each column, blocks are stacked vertically by thread order.
- *  - SVG lines are drawn to show:
- *    1) Parent → child relationships (horizontal, cross-column).
- *    2) Thread relationships (vertical, same column, between
- *       consecutive blocks sharing the same threadId).
+ *  Map view contains:
+ *  - Main blocks (depth 0) only — no subblocks, no responses.
+ *  - Thread lines between main blocks in the same thread.
  *
- *  Node positions are computed from the CSS grid layout via
- *  `getBoundingClientRect` after initial render, then SVG `<line>`
- *  elements are absolutely positioned over the grid.
+ *  Canvas: Figma-like infinite scrollable space. Pan with cursor
+ *  drag on background. Centers content on open.
  *
- *  Clicking a node:
- *  - Sets `activeBlockId` to that block.
- *  - The parent (SessionView) closes the map.
+ *  Each block shows full title. Drag via 6-dot handle only.
  * ═══════════════════════════════════════════════════════════ */
 
 /* ── Types for computed line coordinates ── */
@@ -37,6 +30,11 @@ interface BlockMapProps {
   onClose: () => void
 }
 
+const CANVAS_SIZE = 8000
+const BLOCK_GAP = 24
+const BLOCK_ROW_HEIGHT = 72
+const INITIAL_OFFSET = Math.floor(CANVAS_SIZE / 2) - 200
+
 export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -46,37 +44,44 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   const [hoveredNode, setHoveredNode] = useState<string | null>(null)
   const [blockPositions, setBlockPositions] = useState<Record<string, { x: number; y: number }>>({})
   const [dragging, setDragging] = useState<{ id: string; offsetX: number; offsetY: number } | null>(null)
+  const [panning, setPanning] = useState<{ startX: number; startY: number; startPanX: number; startPanY: number } | null>(null)
   const didDragRef = useRef(false)
 
   /* ════════════════════════════════════════════
-   *  Group blocks by depth (columns) — preserving array order.
-   *  Within each depth group, blocks keep their session order,
-   *  which implicitly groups thread siblings together.
+   *  Map view: main blocks (depth 0) only. No subblocks, no responses.
    * ════════════════════════════════════════════ */
-  const columnsByDepth = useMemo(() => {
-    const map = new Map<number, Block[]>()
-    for (const block of session.blocks) {
-      const arr = map.get(block.depth) ?? []
-      arr.push(block)
-      map.set(block.depth, arr)
-    }
-    return Array.from(map.entries()).sort(([a], [b]) => a - b)
-  }, [session.blocks])
+  const mainBlocks = useMemo(
+    () => session.blocks.filter((b) => b.depth === 0),
+    [session.blocks],
+  )
 
   /* ════════════════════════════════════════════
-   *  Compute SVG line coordinates after nodes have rendered.
-   *
-   *  Two types of relationships:
-   *
-   *  1. Parent → child  (cross-column horizontal line)
-   *     For every block whose `parentId` is non-null, draw
-   *     a line from the RIGHT edge center of the parent node
-   *     to the LEFT edge center of the child node.
-   *
-   *  2. Thread  (same-column vertical line)
-   *     For consecutive blocks in the same threadId + depth,
-   *     draw a line from the BOTTOM center of the earlier block
-   *     to the TOP center of the next block.
+   *  Compute non-overlapping layout: vertical stack by thread order.
+   *  Groups by threadId, stacks vertically with BLOCK_GAP.
+   * ════════════════════════════════════════════ */
+  const computedLayout = useMemo(() => {
+    const threadGroups = new Map<string, Block[]>()
+    for (const b of mainBlocks) {
+      const arr = threadGroups.get(b.threadId) ?? []
+      arr.push(b)
+      threadGroups.set(b.threadId, arr)
+    }
+    const positions: Record<string, { x: number; y: number }> = {}
+    let y = INITIAL_OFFSET
+    const threadIds = Array.from(threadGroups.keys())
+    for (const tid of threadIds) {
+      const blocks = threadGroups.get(tid) ?? []
+      for (const block of blocks) {
+        positions[block.id] = { x: INITIAL_OFFSET, y }
+        y += BLOCK_ROW_HEIGHT + BLOCK_GAP
+      }
+      y += BLOCK_GAP * 2
+    }
+    return positions
+  }, [mainBlocks])
+
+  /* ════════════════════════════════════════════
+   *  Thread lines only: main block to main block (same thread).
    * ════════════════════════════════════════════ */
   const computeLines = useCallback(() => {
     const container = containerRef.current
@@ -85,7 +90,6 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     const cRect = container.getBoundingClientRect()
     const result: LineCoord[] = []
 
-    /* Helper: get node rect relative to the container */
     const getNodeRect = (id: string) => {
       const el = nodeRefs.current.get(id)
       if (!el) return null
@@ -97,90 +101,96 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
         bottom: r.bottom - cRect.top + container.scrollTop,
         cx: (r.left + r.right) / 2 - cRect.left + container.scrollLeft,
         cy: (r.top + r.bottom) / 2 - cRect.top + container.scrollTop,
-        w: r.width, h: r.height,
       }
     }
 
-    /* 1. Parent → child lines */
-    for (const block of session.blocks) {
-      if (!block.parentId) continue
-      const parentRect = getNodeRect(block.parentId)
-      const childRect = getNodeRect(block.id)
-      if (!parentRect || !childRect) continue
-      result.push({
-        x1: parentRect.right,
-        y1: parentRect.cy,
-        x2: childRect.left,
-        y2: childRect.cy,
-        type: "parent-child",
-      })
+    const threadGroups = new Map<string, Block[]>()
+    for (const b of mainBlocks) {
+      const arr = threadGroups.get(b.threadId) ?? []
+      arr.push(b)
+      threadGroups.set(b.threadId, arr)
     }
-
-    /* 2. Thread lines (MAIN blocks only — vertical continuation) */
-    const mainBlocksColumn = columnsByDepth.find(([d]) => d === 0)?.[1]
-    if (mainBlocksColumn && mainBlocksColumn.length > 1) {
-      const threadGroups = new Map<string, Block[]>()
-      for (const b of mainBlocksColumn) {
-        const arr = threadGroups.get(b.threadId) ?? []
-        arr.push(b)
-        threadGroups.set(b.threadId, arr)
-      }
-      for (const [, threadBlocks] of threadGroups) {
-        for (let i = 0; i < threadBlocks.length - 1; i++) {
-          const topRect = getNodeRect(threadBlocks[i].id)
-          const botRect = getNodeRect(threadBlocks[i + 1].id)
-          if (!topRect || !botRect) continue
-          result.push({
-            x1: topRect.cx,
-            y1: topRect.bottom,
-            x2: botRect.cx,
-            y2: botRect.top,
-            type: "thread",
-          })
-        }
+    for (const [, threadBlocks] of threadGroups) {
+      for (let i = 0; i < threadBlocks.length - 1; i++) {
+        const topRect = getNodeRect(threadBlocks[i].id)
+        const botRect = getNodeRect(threadBlocks[i + 1].id)
+        if (!topRect || !botRect) continue
+        result.push({
+          x1: topRect.cx,
+          y1: topRect.bottom,
+          x2: botRect.cx,
+          y2: botRect.top,
+          type: "thread",
+        })
       }
     }
 
     setLines(result)
-  }, [session.blocks, columnsByDepth])
+  }, [mainBlocks])
 
-  /* Recompute lines after render, on scroll, and when block positions change (during drag) */
+  /* Merge computed layout with user drag positions; init from computedLayout */
+  const mergedPositions = useMemo(() => {
+    const out: Record<string, { x: number; y: number }> = {}
+    for (const [id, pos] of Object.entries(computedLayout)) {
+      out[id] = blockPositions[id] ?? pos
+    }
+    return out
+  }, [computedLayout, blockPositions])
+
+  /* Recompute lines after render and when positions change */
   useEffect(() => {
     const frame = requestAnimationFrame(computeLines)
     return () => cancelAnimationFrame(frame)
-  }, [computeLines, blockPositions])
+  }, [computeLines, mergedPositions])
 
-  /* Compute initial grid positions (or capture from DOM on first render) */
-  const hasAllPositions = session.blocks.every((b) => blockPositions[b.id])
+  /* Center canvas on open: scroll to show content */
   useEffect(() => {
-    if (hasAllPositions) return
     const container = containerRef.current
-    if (!container) return
-    const cRect = container.getBoundingClientRect()
-    const next: Record<string, { x: number; y: number }> = {}
-    for (const [id, el] of nodeRefs.current) {
-      const r = el.getBoundingClientRect()
-      next[id] = {
-        x: r.left - cRect.left + container.scrollLeft,
-        y: r.top - cRect.top + container.scrollTop,
-      }
-    }
-    if (Object.keys(next).length > 0) {
-      setBlockPositions((prev) => {
-        const merged = { ...prev }
-        for (const id of Object.keys(next)) merged[id] = next[id]
-        return merged
+    if (!container || mainBlocks.length === 0) return
+    container.scrollLeft = CANVAS_SIZE / 2 - container.clientWidth / 2
+    container.scrollTop = CANVAS_SIZE / 2 - container.clientHeight / 2
+  }, [mainBlocks.length])
+
+
+  /* Pan handlers: drag on canvas background (not on a block) to move around */
+  const handleCanvasMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return
+      const target = e.target as HTMLElement
+      if (target.closest("[data-block-map-node]")) return
+      setPanning({
+        startX: e.clientX,
+        startY: e.clientY,
+        startPanX: containerRef.current?.scrollLeft ?? 0,
+        startPanY: containerRef.current?.scrollTop ?? 0,
       })
+    },
+    [],
+  )
+  useEffect(() => {
+    if (!panning) return
+    const onMove = (e: MouseEvent) => {
+      const container = containerRef.current
+      if (!container) return
+      container.scrollLeft = panning.startPanX + panning.startX - e.clientX
+      container.scrollTop = panning.startPanY + panning.startY - e.clientY
     }
-  }, [session.blocks, columnsByDepth, hasAllPositions])
+    const onUp = () => setPanning(null)
+    document.addEventListener("mousemove", onMove)
+    document.addEventListener("mouseup", onUp)
+    return () => {
+      document.removeEventListener("mousemove", onMove)
+      document.removeEventListener("mouseup", onUp)
+    }
+  }, [panning])
 
-
-  /* Drag handlers */
+  /* Drag handlers — only from 6-dot handle */
   const handleDragStart = useCallback(
     (e: React.MouseEvent, id: string) => {
       e.preventDefault()
+      e.stopPropagation()
       didDragRef.current = false
-      const pos = blockPositions[id]
+      const pos = mergedPositions[id]
       const container = containerRef.current
       if (!pos || !container) return
       const cRect = container.getBoundingClientRect()
@@ -188,13 +198,11 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       const cy = e.clientY - cRect.top + container.scrollTop
       setDragging({ id, offsetX: cx - pos.x, offsetY: cy - pos.y })
     },
-    [blockPositions],
+    [mergedPositions],
   )
   useEffect(() => {
     if (!dragging) return
-    const id = dragging.id
-    const offsetX = dragging.offsetX
-    const offsetY = dragging.offsetY
+    const { id, offsetX, offsetY } = dragging
     const onMove = (e: MouseEvent) => {
       didDragRef.current = true
       const container = containerRef.current
@@ -204,9 +212,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       const y = e.clientY - cRect.top + container.scrollTop - offsetY
       setBlockPositions((prev) => ({ ...prev, [id]: { x, y } }))
     }
-    const onUp = () => {
-      setDragging(null)
-    }
+    const onUp = () => setDragging(null)
     document.addEventListener("mousemove", onMove)
     document.addEventListener("mouseup", onUp)
     return () => {
@@ -254,7 +260,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
           Block Map — {session.question}
         </h2>
         <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginRight: "16px" }}>
-          {session.blocks.length} blocks · click a node to navigate
+          {mainBlocks.length} main blocks · drag background to pan · click to navigate
         </span>
         <button
           onClick={onClose}
@@ -274,146 +280,151 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
 
       {/* ── Legend ── */}
       <div style={{ display: "flex", gap: "16px", padding: "10px 24px", borderBottom: `1px solid ${COLORS.border}`, flexShrink: 0 }}>
-        <LegendItem color="rgba(196,117,0,0.5)" label="Parent → Child" dashed={false} />
-        <LegendItem color={isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.25)"} label="Thread (vertical)" dashed={true} />
+        <LegendItem color={isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.25)"} label="Thread (main block → main block)" dashed={true} />
       </div>
 
-      {/* ── Scrollable graph container ── */}
+      {/* ── Infinite scrollable canvas (Figma-like) ── */}
       <div
         ref={containerRef}
         onScroll={computeLines}
-        style={{ flex: 1, overflow: "auto", position: "relative", padding: "32px" }}
+        onMouseDown={handleCanvasMouseDown}
+        style={{
+          flex: 1,
+          overflow: "auto",
+          position: "relative",
+          cursor: panning ? "grabbing" : "grab",
+        }}
       >
-        {/* SVG overlay for connection lines — drawn behind nodes (pointer-events: none) */}
-        <svg
+        <div
           style={{
-            position: "absolute", top: 0, left: 0,
-            width: "100%", height: "100%",
-            pointerEvents: "none", overflow: "visible",
+            position: "relative",
+            width: CANVAS_SIZE,
+            height: CANVAS_SIZE,
+            minWidth: CANVAS_SIZE,
+            minHeight: CANVAS_SIZE,
+            zIndex: 1,
           }}
         >
-          {lines.map((l, i) => (
-            <line
-              key={i}
-              x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2}
-              stroke={l.type === "parent-child" ? "rgba(196,117,0,0.4)" : lineStroke}
-              strokeWidth={l.type === "parent-child" ? 2 : 1.5}
-              strokeDasharray={l.type === "thread" ? "5,4" : undefined}
-              strokeLinecap="round"
-            />
-          ))}
-        </svg>
+          {/* SVG overlay for thread lines */}
+          <svg
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: CANVAS_SIZE,
+              height: CANVAS_SIZE,
+              pointerEvents: "none",
+              overflow: "visible",
+            }}
+          >
+            {lines.map((l, i) => (
+              <line
+                key={i}
+                x1={l.x1}
+                y1={l.y1}
+                x2={l.x2}
+                y2={l.y2}
+                stroke={lineStroke}
+                strokeWidth={1.5}
+                strokeDasharray="5,4"
+                strokeLinecap="round"
+              />
+            ))}
+          </svg>
 
-        {/* Node grid or draggable layout */}
-        {hasAllPositions ? (
-          <div style={{ position: "relative", minHeight: 400, width: "100%", zIndex: 1 }}>
-            {session.blocks.map((block) => {
-              const isActive = block.id === session.activeBlockId
-              const isHovered = block.id === hoveredNode
-              const pos = blockPositions[block.id]
-              if (!pos) return null
-              return (
+          {/* Main blocks only */}
+          {mainBlocks.map((block) => {
+            const isActive = block.id === session.activeBlockId
+            const isHovered = block.id === hoveredNode
+            const pos = mergedPositions[block.id]
+            if (!pos) return null
+            return (
+              <div
+                key={block.id}
+                data-block-map-node
+                ref={(el) => setNodeRef(block.id, el)}
+                onClick={(e) => {
+                  if (didDragRef.current) {
+                    didDragRef.current = false
+                    return
+                  }
+                  onSelectBlock(block.id)
+                }}
+                onMouseEnter={() => setHoveredNode(block.id)}
+                onMouseLeave={() => setHoveredNode(null)}
+                style={{
+                  position: "absolute",
+                  left: pos.x,
+                  top: pos.y,
+                  zIndex: dragging?.id === block.id ? 10 : 1,
+                  padding: "12px 14px",
+                  paddingLeft: "36px",
+                  borderRadius: "10px",
+                  background: isActive ? blockBgActive : isHovered ? blockBgHover : blockBg,
+                  border: `1px solid ${isActive ? "rgba(196,117,0,0.3)" : isHovered ? COLORS.borderLight : COLORS.border}`,
+                  cursor: "pointer",
+                  transition: dragging?.id === block.id ? "none" : `all 0.18s ${EASE_OUT}`,
+                  boxShadow: isActive ? "0 0 12px rgba(196,117,0,0.1)" : "none",
+                  minWidth: "180px",
+                  maxWidth: "400px",
+                }}
+              >
+                {/* 6-dot drag handle — only this triggers drag */}
                 <div
-                  key={block.id}
-                  ref={(el) => setNodeRef(block.id, el)}
-                  onClick={(e) => {
-                    if (didDragRef.current) {
-                      didDragRef.current = false
-                      return
-                    }
-                    onSelectBlock(block.id)
-                  }}
-                  onMouseDown={(e) => { if (e.button === 0) handleDragStart(e, block.id) }}
-                  onMouseEnter={() => setHoveredNode(block.id)}
-                  onMouseLeave={() => setHoveredNode(null)}
                   style={{
                     position: "absolute",
-                    left: pos.x,
-                    top: pos.y,
-                    zIndex: dragging?.id === block.id ? 10 : 1,
-                    padding: "12px 14px",
-                    borderRadius: "10px",
-                    background: isActive
-                      ? blockBgActive
-                      : isHovered
-                      ? blockBgHover
-                      : blockBg,
-                    border: `1px solid ${isActive ? "rgba(196,117,0,0.3)" : isHovered ? COLORS.borderLight : COLORS.border}`,
+                    left: "8px",
+                    top: "50%",
+                    transform: "translateY(-50%)",
                     cursor: dragging?.id === block.id ? "grabbing" : "grab",
-                    transition: dragging?.id === block.id ? "none" : `all 0.18s ${EASE_OUT}`,
-                    boxShadow: isActive ? "0 0 12px rgba(196,117,0,0.1)" : "none",
-                    minWidth: "180px",
+                    padding: "4px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "2px",
+                    opacity: isHovered ? 1 : 0.5,
+                  }}
+                  onMouseDown={(e) => {
+                    if (e.button === 0) handleDragStart(e, block.id)
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <SixDotsIcon color={COLORS.textTertiary} />
+                </div>
+                <p
+                  style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    color: isActive ? COLORS.textPrimary : COLORS.textSecondary,
+                    margin: 0,
+                    lineHeight: 1.4,
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "6px" }}>
-                    <span style={{ fontFamily: FONTS.mono, fontSize: "9px", color: COLORS.textTertiary }}>D{block.depth}</span>
-                  </div>
-                  <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600, color: isActive ? COLORS.textPrimary : COLORS.textSecondary, margin: 0, lineHeight: 1.4, overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>
-                    {block.title}
-                  </p>
-                  {(block.messages.length > 0 || (columnsByDepth.find(([, b]) => b.some((x) => x.id === block.id))?.[1]?.filter((b) => b.threadId === block.threadId).length ?? 0) > 1) && (
-                    <p style={{ fontFamily: FONTS.mono, fontSize: "9px", color: COLORS.textTertiary, margin: "4px 0 0" }}>
-                      {block.messages.length > 0 ? `${block.messages.length} msg` : ""}
-                    </p>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <div style={{ display: "flex", gap: "80px", position: "relative", zIndex: 1 }}>
-            {columnsByDepth.map(([depth, blocks]) => (
-              <div key={depth} style={{ display: "flex", flexDirection: "column", gap: "14px", minWidth: "200px" }}>
-                <div style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, textAlign: "center", marginBottom: "4px", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                  Depth {depth}
-                </div>
-                {blocks.map((block) => {
-                  const isActive = block.id === session.activeBlockId
-                  const isHovered = block.id === hoveredNode
-                  return (
-                    <div
-                      key={block.id}
-                      ref={(el) => setNodeRef(block.id, el)}
-                      onClick={() => onSelectBlock(block.id)}
-                      onMouseDown={(e) => { if (e.button === 0) handleDragStart(e, block.id) }}
-                      onMouseEnter={() => setHoveredNode(block.id)}
-                      onMouseLeave={() => setHoveredNode(null)}
-                      style={{
-                        padding: "12px 14px",
-                        borderRadius: "10px",
-                        background: isActive
-                          ? blockBgActive
-                          : isHovered
-                          ? blockBgHover
-                          : blockBg,
-                        border: `1px solid ${isActive ? "rgba(196,117,0,0.3)" : isHovered ? COLORS.borderLight : COLORS.border}`,
-                        cursor: "grab",
-                        transition: `all 0.18s ${EASE_OUT}`,
-                        boxShadow: isActive ? "0 0 12px rgba(196,117,0,0.1)" : "none",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "6px" }}>
-                        <span style={{ fontFamily: FONTS.mono, fontSize: "9px", color: COLORS.textTertiary }}>D{block.depth}</span>
-                      </div>
-                      <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600, color: isActive ? COLORS.textPrimary : COLORS.textSecondary, margin: 0, lineHeight: 1.4, overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>
-                        {block.title}
-                      </p>
-                      {(block.messages.length > 0 || blocks.filter((b) => b.threadId === block.threadId).length > 1) && (
-                        <p style={{ fontFamily: FONTS.mono, fontSize: "9px", color: COLORS.textTertiary, margin: "4px 0 0" }}>
-                          {block.messages.length > 0 ? `${block.messages.length} msg` : ""}
-                          {block.messages.length > 0 && blocks.filter((b) => b.threadId === block.threadId).length > 1 ? " · " : ""}
-                          {blocks.filter((b) => b.threadId === block.threadId).length > 1 ? "thread" : ""}
-                        </p>
-                      )}
-                    </div>
-                  )
-                })}
+                  {block.title || "Untitled"}
+                </p>
               </div>
-            ))}
-          </div>
-        )}
+            )
+          })}
+        </div>
       </div>
     </div>
+  )
+}
+
+/* ── 6-dot drag handle icon ── */
+function SixDotsIcon({ color }: { color: string }) {
+  const r = 1.5
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill={color} style={{ flexShrink: 0 }}>
+      <circle cx={2} cy={2} r={r} />
+      <circle cx={6} cy={2} r={r} />
+      <circle cx={10} cy={2} r={r} />
+      <circle cx={2} cy={6} r={r} />
+      <circle cx={6} cy={6} r={r} />
+      <circle cx={10} cy={6} r={r} />
+    </svg>
   )
 }
 
