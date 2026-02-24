@@ -62,6 +62,7 @@ except ImportError:
 from agent import run_agent_with_session, execute_tool, TOOLS
 from llm_client import LLMError, openai_chat
 from models import session_store, user_store
+from math_anim import wait_for_background_animations
 
 from tutor_prompts import (
     get_system_prompt_from_profile,
@@ -2167,6 +2168,12 @@ def process_async_job(event):
                     ':u': datetime.utcnow().isoformat()
                 }
             )
+    finally:
+        # Prevent lambda from freezing while manim render threads are running
+        try:
+            wait_for_background_animations()
+        except Exception as e:
+            print(f"Error waiting for background animations: {e}")
 
 
 def _load_authorized_job_item(job_id: str, auth_user: AuthenticatedUser):

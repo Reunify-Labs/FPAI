@@ -172,11 +172,25 @@ def main():
                         break
                 
                 if video_url:
-                    print(f"Downloading video from {video_url}...")
+                    print(f"Polling video download from {video_url} (background rendering)...")
                     output_filename = "generated_video.mp4"
-                    urllib.request.urlretrieve(video_url, output_filename)
-                    print(f"Video saved to {output_filename}")
-                    f.write(f"\n[SUCCESS] Video downloaded to {output_filename}\n")
+                    downloaded = False
+                    for attempt in range(60):
+                        try:
+                            urllib.request.urlretrieve(video_url, output_filename)
+                            print(f"Video successfully downloaded to {output_filename}")
+                            f.write(f"\n[SUCCESS] Video downloaded to {output_filename}\n")
+                            downloaded = True
+                            break
+                        except urllib.error.HTTPError as e:
+                            if e.code in (404, 403):
+                                import time
+                                time.sleep(5)
+                            else:
+                                raise e
+                    if not downloaded:
+                        print("Timeout waiting for background video to upload.")
+                        f.write(f"\n[ERROR] Timeout waiting for background video to upload.\n")
                 else:
                     print("No video URL found in response.")
             except Exception as e:
