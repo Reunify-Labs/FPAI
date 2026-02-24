@@ -320,7 +320,7 @@ export function GuidedSessionView({
             setBackendSessionId(run.sessionId)
             addResponse(
               "clarification",
-              responseText || "Could you clarify your request a bit more?",
+              responseText || "Please explain what is missing or what you would like me to expand on.",
             )
             upsertBackendConversation(run.sessionId, blockTopic)
             setStep("clarification")
