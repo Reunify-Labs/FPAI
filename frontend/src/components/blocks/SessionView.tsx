@@ -462,6 +462,19 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [activeBlock?.messages.length])
 
+  /* Scroll to child highlight when returning to parent block */
+  useEffect(() => {
+    const childId = scrollToChildHighlightRef.current
+    if (!childId) return
+    scrollToChildHighlightRef.current = null
+    const el = document.getElementById(`highlight-${childId}`)
+    if (el) {
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ behavior: "smooth", block: "center" })
+      })
+    }
+  }, [session.activeBlockId])
+
 
   const refreshFromBackend = useCallback(
     async (
@@ -510,13 +523,18 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
   /* ════════════ Navigation ════════════ */
 
-  const navigate = useCallback((id: string) => {
+  const scrollToChildHighlightRef = useRef<string | null>(null)
+
+  const navigate = useCallback((id: string, options?: { scrollToChildId?: string }) => {
     shouldScrollToBlockRef.current = true
+    scrollToChildHighlightRef.current = options?.scrollToChildId ?? null
     setSession((prev) => ({ ...prev, activeBlockId: id }))
   }, [])
 
   const navigateToParent = useCallback(() => {
-    if (activeBlock?.parentId) navigate(activeBlock.parentId)
+    if (activeBlock?.parentId) {
+      navigate(activeBlock.parentId, { scrollToChildId: activeBlock.id })
+    }
   }, [activeBlock, navigate])
 
   /* ════════════ Create Sub Block (depth+1 child) ════════════ */
@@ -591,7 +609,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     if (!selectionPopup || !activeBlock) return
     const highlightedText = selectionPopup.text
     const userInput = diveDeeperInput.trim()
-    const originQuestion = userInput || `Explain "${highlightedText}" in more detail`
+    const originQuestion = userInput
+      ? `${userInput.trim()} [Focus: "${highlightedText}"]`
+      : `Explain "${highlightedText}" in more detail`
     setSelectionPopup(null)
     setDiveDeeperInput("")
     window.getSelection()?.removeAllRanges()
@@ -1228,7 +1248,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     {block.highlightContext && block.sourceBlockId && (
                       <div style={{ marginBottom: "12px" }}>
                         <button
-                          onClick={() => navigate(block.sourceBlockId!)}
+                          onClick={() => navigate(block.sourceBlockId!, { scrollToChildId: block.id })}
                           style={{
                             fontFamily: FONTS.sans, fontSize: "inherit", fontWeight: 600,
                             color: COLORS.accent,

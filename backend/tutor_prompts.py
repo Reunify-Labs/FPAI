@@ -113,7 +113,11 @@ def get_subblock_system_prompt(
     ]
 
     if safe_highlight:
-        prompt.append(f'User-selected focus text: "{safe_highlight}"')
+        prompt.extend([
+            f'User-selected focus text (MUST be the primary subject of your response): "{safe_highlight}"',
+            "- Do NOT ask 'what do you mean' or 'can you be more specific' — the highlight above IS the focus.",
+            "- Answer directly about the highlighted text. If the user added a follow-up question, address both.",
+        ])
 
     if is_table_analysis:
         prompt.extend([

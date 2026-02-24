@@ -228,6 +228,7 @@ function ContentNodeView({
           ) : (
             <ChildLinkSpan
               key={i}
+              id={`highlight-${seg.child.id}`}
               text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
               onClick={() => onNavigateToChild(seg.child.id)}
               COLORS={COLORS}
@@ -353,10 +354,11 @@ function MarkdownContentWithMedia({
   )
 }
 
-function ChildLinkSpan({ text, onClick, COLORS }: { text: string; onClick: () => void; COLORS: { accent: string; accentDim: string } }) {
+export function ChildLinkSpan({ text, onClick, COLORS, id }: { text: string; onClick: () => void; COLORS: { accent: string; accentDim: string }; id?: string }) {
   return (
     <button
       type="button"
+      id={id}
       onClick={onClick}
       style={{
         fontFamily: "inherit",
@@ -374,9 +376,51 @@ function ChildLinkSpan({ text, onClick, COLORS }: { text: string; onClick: () =>
         textDecoration: "underline",
         textUnderlineOffset: "2px",
       }}
-      title="Dive deeper →"
+      title="Jump to sub-block"
     >
       {text}
     </button>
+  )
+}
+
+/** Renders markdown content with child-block highlights as clickable spans. Use in TextbookRenderer sections. */
+export function MarkdownWithChildLinks({
+  content,
+  childBlocks,
+  onNavigateToChild,
+  variant = "textbook",
+}: {
+  content: string
+  childBlocks: Block[]
+  onNavigateToChild?: (blockId: string) => void
+  variant?: "textbook" | "view" | "card"
+}) {
+  const COLORS = useThemeColors()
+  const segments = useMemo(
+    () => splitContentByChildLinks(content, childBlocks),
+    [content, childBlocks],
+  )
+  const hasChildLinks = segments.some((s) => s.type === "child")
+  if (!hasChildLinks || !onNavigateToChild) {
+    return <Markdownish content={content} variant={variant} />
+  }
+  return (
+    <>
+      {segments.map((seg, i) =>
+        seg.type === "text" ? (
+          seg.content ? (
+            <Markdownish key={i} content={seg.content} variant={variant} />
+          ) : null
+        ) : (
+          <ChildLinkSpan
+            key={i}
+            id={`highlight-${seg.child.id}`}
+            text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
+            onClick={() => onNavigateToChild(seg.child.id)}
+            COLORS={COLORS}
+          />
+        ),
+      )}
+    </>
   )
 }
