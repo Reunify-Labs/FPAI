@@ -807,42 +807,9 @@ def run_agent(
     _apply_runtime_policy_instructions(messages, user_message, web_search=web_search)
 
 
-    # Determine max tokens based on explanation depth
-    depth = (session.user_profile or {}).get("explanation_depth", "Medium")
-    max_tokens_limit = 30000 if depth == "Long" else 16192
-
-    # --- Pre-Flight Check ---
-    # Only if this is a main block generation (depth 0)
-    import models
-    is_main_block = False
-    if hasattr(session, 'blocks') and session.blocks:
-        if block_id:
-            for b in session.blocks:
-                if b.id == block_id and b.depth == 0:
-                    is_main_block = True
-                    break
-        else:
-             # Assume new block is main if block_id is none and no persist_block?
-             is_main_block = True
-    else:
-        is_main_block = True
-
-    if is_main_block:
-        is_ready, pre_flight_content = assess_context_or_answer_simple(
-            session, 
-            user_message, 
-            model, 
-            web_search, 
-            session_messages=messages
-        )
-        if not is_ready:
-            response_block.content = pre_flight_content
-            response_block.metadata["response_kind"] = "clarification"
-            session.add_assistant_message(pre_flight_content)
-            if persist_block:
-                session.add_block(response_block)
-            return response_block
-    # ------------------------
+    # Extract base settings
+    max_tokens_limit = 16192
+    
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
     
