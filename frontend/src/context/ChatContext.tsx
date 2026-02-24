@@ -170,8 +170,8 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
 
     case "DELETE_CONVERSATION": {
-      const target = state.conversations.find((c) => c.id === action.id)
-      const filtered = state.conversations.filter((c) => c.id !== action.id)
+      const target = state.conversations.find((c) => c.id === action.id || c.backendSessionId === action.id)
+      const filtered = state.conversations.filter((c) => c.id !== action.id && c.backendSessionId !== action.id)
       const wasActive =
         state.activeView === `chat-${action.id}` ||
         state.activeView === `block-${action.id}` ||
@@ -435,7 +435,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const deleteConversation = useCallback(
     (id: string) => {
-      const conversation = state.conversations.find((c) => c.id === id)
+      const conversation = state.conversations.find((c) => c.id === id || c.backendSessionId === id)
       if (!conversation) return
 
       const backendSessionId =
@@ -446,14 +446,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             : ""
 
       if (!backendSessionId) {
-        dispatch({ type: "DELETE_CONVERSATION", id })
+        dispatch({ type: "DELETE_CONVERSATION", id: conversation.id })
         return
       }
 
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
       void deleteBackendSession(backendSessionId)
         .then(() => {
-          dispatch({ type: "DELETE_CONVERSATION", id })
+          dispatch({ type: "DELETE_CONVERSATION", id: conversation.id })
         })
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : "Failed to delete session"
