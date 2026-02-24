@@ -4,7 +4,6 @@
  * ═══════════════════════════════════════════════════════════ */
 
 import type { Block, ContentNode } from "@/types/block"
-import { sanitizeCalibrationLeakForDisplay } from "@/lib/sessionText"
 
 /**
  * Splits markdown content by top-level sections (## or ### at line start).
@@ -17,7 +16,7 @@ export function adaptBlockToContentNodes(block: Block): ContentNode[] {
 
   const nodes: ContentNode[] = []
   const media = block.media ?? []
-  const content = sanitizeCalibrationLeakForDisplay(block.content).trim()
+  const content = block.content.trim()
   if (!content) return nodes
 
   /* Split before ## or ### at start of line */

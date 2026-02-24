@@ -8,7 +8,6 @@ to invoke tools like Wikipedia image search.
 import json
 import os
 import re
-import copy
 from datetime import datetime
 
 from llm_client import LLMError, openai_chat, openai_chat_stream
@@ -947,7 +946,7 @@ def run_agent_with_session(
     session.add_user_message(user_message)
     
     # Get messages from session context
-    messages = copy.deepcopy(session.get_context_messages())
+    messages = session.get_context_messages()
     if messages:
         latest_message = messages[-1]
         if latest_message.get("role") == "user":
@@ -1015,11 +1014,26 @@ def run_agent_with_session(
             return response_block
             
     # --- Topic Calibration Injection ---
-    if isinstance(topic_name, str) and topic_name.strip():
+    if topic_name:
         from tutor_prompts import get_topic_calibration_prompt
-        calibration_prompt = get_topic_calibration_prompt(topic_name.strip())
-        # Keep calibration non-persistent and avoid mutating/storing user content payloads.
-        _insert_system_instruction(messages, calibration_prompt)
+        calibration_prompt = get_topic_calibration_prompt(topic_name)
+        # Find the user's message in the current context and prepend the instruction to it.
+        # This guarantees the LLM prioritizes it for THIS turn without confusing context checks.
+        for msg in reversed(messages):
+            if msg.get("role") == "user":
+                content = msg.get("content", "")
+                if isinstance(content, list):
+                    # Prepend to the first text block we find
+                    for part in content:
+                        if part.get("type") in ("text", "input_text") and "text" in part:
+                            existing_text = part.get("text", "")
+                            part["text"] = f"{calibration_prompt}\n\nUser's question: {existing_text}"
+                            break
+                    else:
+                        content.insert(0, {"type": "text", "text": f"{calibration_prompt}\n\nUser's question: "})
+                else:
+                    msg["content"] = f"{calibration_prompt}\n\nUser's question: " + str(content)
+                break
 
     # ------------------------
     forced_tool_choice = None

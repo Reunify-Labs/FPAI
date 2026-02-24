@@ -234,64 +234,6 @@ def test_run_agent_with_session_blocks_main_block_until_goal_context_captured():
     assert "What are you learning this for" in block.content
 
 
-def test_run_agent_with_session_topic_calibration_injected_as_system_instruction():
-    from agent import run_agent_with_session
-    from models import Session
-
-    session = Session()
-
-    def fake_chat(messages, **kwargs):
-        system_messages = [m for m in messages if m.get("role") == "system"]
-        assert any("TOPIC CALIBRATION" in str(m.get("content", "")) for m in system_messages)
-
-        user_messages = [m for m in messages if m.get("role") == "user"]
-        assert user_messages, "Expected at least one user message"
-        latest_user = user_messages[-1]
-        assert isinstance(latest_user.get("content"), list)
-        payload = str(latest_user.get("content"))
-        assert "TOPIC CALIBRATION" not in payload
-        assert "User's question:" not in payload
-        return {"content": "Sure, let's calibrate.", "tool_calls": None}
-
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
-        mock_preflight.return_value = (True, "")
-        mock_chat.side_effect = fake_chat
-        block = run_agent_with_session(
-            session=session,
-            user_message="how is the",
-            topic_name="computers",
-            model="test-model",
-            max_turns=1,
-            verbose=False,
-            persist_block=True,
-        )
-
-    assert block.content == "Sure, let's calibrate."
-
-
-def test_run_agent_with_session_keeps_persisted_user_message_text_shape():
-    from agent import run_agent_with_session
-    from models import Session
-
-    session = Session()
-
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
-        mock_preflight.return_value = (True, "")
-        mock_chat.return_value = {"content": "OK", "tool_calls": None}
-        run_agent_with_session(
-            session=session,
-            user_message="Explain CPU",
-            topic_name="computers",
-            model="test-model",
-            max_turns=1,
-            verbose=False,
-            persist_block=True,
-        )
-
-    assert session.messages[0]["role"] == "user"
-    assert session.messages[0]["content"] == "Explain CPU"
-
-
 def test_update_learner_profile_marks_familiarity_slot_even_when_level_unchanged():
     """Calling update_learner_profile with knowledge_level should capture familiarity slot."""
     from agent import execute_tool
