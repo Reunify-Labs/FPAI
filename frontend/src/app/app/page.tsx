@@ -16,7 +16,7 @@ import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/co
 import { ThemeToggle } from "@/components/app/ThemeToggle"
 import { fetchBackendSession, fetchUserMemory, clearUserMemory, updateUserMemory, fetchUserStatus, type UserStatus } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
-import { DUMMY_BLOCK_SESSION, DUMMY_CONVERSATION } from "@/data/dummy-block-session"
+import { DUMMY_BLOCK_SESSION } from "@/data/dummy-block-session"
 import type { Session } from "@/types/block"
 import { useAuth } from "@/context/AuthContext"
 
@@ -72,49 +72,36 @@ function BlocksView() {
           </p>
         )}
         {conversations.map((c) => {
-            const isBlockSession = c.kind === "block"
-            const blockSessionId = c.backendSessionId || c.id
-            return (
-              <BlockRow
-                key={c.id}
-                id={c.id}
-                title={c.title}
-                updatedAt={c.updatedAt}
-                subtitle={
-                  isBlockSession
-                    ? "Block session"
-                    : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`
+          const isBlockSession = c.kind === "block"
+          const blockSessionId = c.backendSessionId || c.id
+          return (
+            <BlockRow
+              key={c.id}
+              id={c.id}
+              title={c.title}
+              updatedAt={c.updatedAt}
+              subtitle={
+                isBlockSession
+                  ? "Block session"
+                  : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`
+              }
+              isBlockSession={isBlockSession}
+              onSelect={() => {
+                if (isBlockSession && c.id.startsWith("demo-")) {
+                  setActiveView(`block-demo-${c.id}`)
+                  return
                 }
-                isBlockSession={isBlockSession}
-                onSelect={() => {
-                  if (isBlockSession && c.id.startsWith("demo-")) {
-                    setActiveView(`block-demo-${c.id}`)
-                    return
-                  }
-                  if (isBlockSession) {
-                    router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
-                    return
-                  }
-                  setActiveView(`chat-${c.id}`)
-                }}
-                onRename={(title) => renameConversation(c.id, title)}
-                onDelete={() => openDeleteConfirm(c.id, c.title)}
-              />
-            )
-          })}
-        {/* Example session — always at bottom */}
-        <BlockRow
-          key={DUMMY_CONVERSATION.id}
-          id={DUMMY_CONVERSATION.id}
-          title={DUMMY_CONVERSATION.title}
-          updatedAt={DUMMY_CONVERSATION.updatedAt}
-          subtitle="Example"
-          isBlockSession
-          onSelect={() => setActiveView(`block-demo-${DUMMY_CONVERSATION.id}`)}
-          onRename={() => {}}
-          onDelete={() => {}}
-          readOnly
-        />
+                if (isBlockSession) {
+                  router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                  return
+                }
+                setActiveView(`chat-${c.id}`)
+              }}
+              onRename={(title) => renameConversation(c.id, title)}
+              onDelete={() => openDeleteConfirm(c.id, c.title)}
+            />
+          )
+        })}
       </div>
     </div>
   )

@@ -466,3 +466,97 @@ def test_process_async_job_drilldown_parent_summary_falls_back_to_excerpt():
     saved_block = append_kwargs.get("block")
     assert isinstance(saved_block, Block)
     assert "cache coherency" in str(saved_block.metadata.get("parent_context_summary") or "")
+
+
+def test_build_content_nodes_assembles_all_node_types():
+    """_build_content_nodes should produce markdown + structured nodes from tool output."""
+    from agent import _build_content_nodes
+
+    created_main_block = {
+        "title": "Test Block",
+        "summary": "A test",
+        "content": "# Intro\n\nSome text.\n\n## Section Two\n\nMore text.",
+        "learning_objectives": ["Understand A", "Understand B"],
+        "key_terms": [{"term": "Widget", "definition": "A thing"}],
+        "references": [{"text": "Source 1", "url": "https://example.com"}],
+        "quiz_questions": [
+            {"question": "What is X?", "type": "multiple_choice", "options": ["A", "B", "C"], "correct_index": 0}
+        ],
+        "youtube_urls": [{"url": "https://youtube.com/watch?v=abc", "title": "Video"}],
+    }
+
+    tool_results = [
+        {"images": [{"url": "https://img.example.com/1.jpg", "title": "Photo"}]},
+    ]
+
+    nodes = _build_content_nodes(created_main_block, tool_results)
+
+    types = [n["type"] for n in nodes]
+    # Should have: 2 markdown sections, 1 media, then structured: learningObjectives, keyTerms, references, quiz, youtubeEmbed
+    assert types.count("markdown") == 2
+    assert "media" in types
+    assert "learningObjectives" in types
+    assert "keyTerms" in types
+    assert "references" in types
+    assert "quiz" in types
+    assert "youtubeEmbed" in types
+
+    # Verify quiz correctIndex mapping (snake_case → camelCase)
+    quiz_node = next(n for n in nodes if n["type"] == "quiz")
+    assert quiz_node["questions"][0]["correctIndex"] == 0
+    assert quiz_node["questions"][0]["id"] == "q1"
+
+
+def test_create_main_block_with_structured_fields_stores_content_nodes():
+    """create_main_block with structured fields stores content_nodes in block metadata."""
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session(system_prompt="You are a tutor.", user_profile={"__context_slots__": "familiarity,goal"})
+
+    with patch("agent.openai_chat") as mock_chat:
+        mock_chat.side_effect = [
+            {"content": "READY", "tool_calls": None},
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call-struct",
+                        "type": "function",
+                        "function": {
+                            "name": "create_main_block",
+                            "arguments": json.dumps({
+                                "title": "ML Basics",
+                                "summary": "Intro to ML",
+                                "content": "# Machine Learning\n\nML is great.\n\n## Types\n\nSupervised and unsupervised.",
+                                "learning_objectives": ["Understand ML types"],
+                                "key_terms": [{"term": "Supervised Learning", "definition": "Labeled data training"}],
+                                "quiz_questions": [
+                                    {"question": "What is ML?", "type": "multiple_choice", "options": ["AI subset", "Database", "OS"], "correct_index": 0}
+                                ],
+                            }),
+                        },
+                    }
+                ],
+            },
+            {"content": "Done", "tool_calls": None},
+        ]
+        block = run_agent_with_session(
+            session=session,
+            user_message="What is machine learning?",
+            model="test-model",
+            max_turns=2,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert block.content.startswith("# Machine Learning")
+    assert "content_nodes" in block.metadata
+    nodes = block.metadata["content_nodes"]
+    types = [n["type"] for n in nodes]
+    assert "learningObjectives" in types
+    assert "keyTerms" in types
+    assert "quiz" in types
+
+
+import json

@@ -254,6 +254,16 @@ You have access to the `update_learner_profile` tool. Use it to dynamically adju
   - `other_context` note with topic scope (example: `Computers: Beginner`).
 - Always provide a brief "reason" explaining why you're updating
 - Continue your response normally after updating - the update is seamless
+
+**STRUCTURED OUTPUT (IMPORTANT):**
+When calling `create_main_block`, you MUST populate these additional structured fields alongside `content`:
+- `learning_objectives`: 3-5 clear learning objectives as a JSON array of strings.
+- `key_terms`: 3-8 key vocabulary terms with concise definitions. Each item: `{"term": "...", "definition": "..."}`.
+- `references`: Any sources used (from web search or your knowledge). Each item: `{"text": "...", "url": "..."}` (url is optional).
+- `quiz_questions`: 2-3 questions testing comprehension. Each item: `{"question": "...", "type": "multiple_choice", "options": ["A","B","C","D"], "correct_index": 0}`. Use `"true_false"` type with `["True","False"]` options for T/F questions. `correct_index` is 0-based.
+- `youtube_urls`: If you know relevant educational YouTube videos, include them. Each item: `{"url": "...", "title": "..."}`.
+
+Do NOT embed these structured items (learning objectives, key terms, quiz, references) in the markdown `content` field — they will be rendered by dedicated UI components. Keep the markdown `content` focused on the narrative textbook content only.
 """
 
 # Textbook specific instructions (only for Medium/Long)

@@ -183,6 +183,61 @@ TOOLS = [
                         "type": "string",
                         "description": "The full markdown content for the block",
                     },
+                    "learning_objectives": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "3-5 clear learning objectives for this block",
+                    },
+                    "key_terms": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "term": {"type": "string"},
+                                "definition": {"type": "string"},
+                            },
+                            "required": ["term", "definition"],
+                        },
+                        "description": "Key vocabulary terms with concise definitions",
+                    },
+                    "references": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "text": {"type": "string"},
+                                "url": {"type": "string"},
+                            },
+                            "required": ["text"],
+                        },
+                        "description": "Source references cited in the content",
+                    },
+                    "quiz_questions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question": {"type": "string"},
+                                "type": {"type": "string", "enum": ["multiple_choice", "true_false"]},
+                                "options": {"type": "array", "items": {"type": "string"}},
+                                "correct_index": {"type": "integer"},
+                            },
+                            "required": ["question", "options", "correct_index"],
+                        },
+                        "description": "2-3 quiz questions to test understanding",
+                    },
+                    "youtube_urls": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "url": {"type": "string"},
+                                "title": {"type": "string"},
+                            },
+                            "required": ["url"],
+                        },
+                        "description": "Relevant educational YouTube video URLs",
+                    },
                 },
                 "required": ["content"],
             },
@@ -810,15 +865,155 @@ def execute_tool(name, arguments, session=None):
         if not content:
             return {"success": False, "error": "Missing required field: content"}
 
-        return {
+        result = {
             "success": True,
             "title": title,
             "summary": summary,
             "content": content,
         }
+        # Pass through structured fields if provided.
+        for field_name in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+            val = arguments.get(field_name)
+            if isinstance(val, list) and val:
+                result[field_name] = val
+        return result
         
     else:
         return {"success": False, "error": f"Unknown tool: {name}"}
+
+
+def _build_content_nodes(created_main_block, tool_results=None):
+    """Assemble a list of frontend ContentNode dicts from create_main_block output + tool media.
+
+    This produces the structured ``content_nodes`` array that the frontend can
+    render directly via ``BlockContentRenderer``.  When present the frontend
+    will bypass the legacy ``blockContentAdapter`` path.
+
+    Node types produced:
+    - markdown   – narrative sections split by ``##`` headings
+    - media      – images / videos from search / animation tools
+    - learningObjectives, keyTerms, quiz, references, youtubeEmbed
+    """
+    if not isinstance(created_main_block, dict):
+        return []
+
+    content = str(created_main_block.get("content") or "").strip()
+    if not content:
+        return []
+
+    nodes = []
+
+    # --- 1. Split by ## headings into markdown sections -----------------------
+    import re as _re
+    sections = _re.split(r"\n(?=##\s|###\s)", content)
+    sections = [s.strip() for s in sections if s.strip()]
+    if not sections:
+        sections = [content]
+
+    # --- 2. Collect media from tool_results -----------------------------------
+    media_items = []
+    if isinstance(tool_results, list):
+        for tr in tool_results:
+            if not isinstance(tr, dict):
+                continue
+            # Images from search tools
+            images = tr.get("images")
+            if isinstance(images, list):
+                for img in images:
+                    if isinstance(img, dict) and img.get("url"):
+                        media_items.append({
+                            "type": "media",
+                            "item": {
+                                "id": f"img-{len(media_items)}",
+                                "type": "image",
+                                "source": str(img["url"]),
+                                "label": str(img.get("title") or img.get("description") or ""),
+                            },
+                        })
+            # Videos from animation tools
+            video_url = tr.get("video_url")
+            if video_url:
+                media_items.append({
+                    "type": "media",
+                    "item": {
+                        "id": f"vid-{len(media_items)}",
+                        "type": "video",
+                        "source": str(video_url),
+                        "label": str(tr.get("arguments", {}).get("prompt", "") if isinstance(tr.get("arguments"), dict) else ""),
+                    },
+                })
+
+    # --- 3. Interleave markdown sections + media ------------------------------
+    media_idx = 0
+    for section in sections:
+        nodes.append({"type": "markdown", "content": section})
+        if media_idx < len(media_items):
+            nodes.append(media_items[media_idx])
+            media_idx += 1
+    # Append remaining media at the end
+    while media_idx < len(media_items):
+        nodes.append(media_items[media_idx])
+        media_idx += 1
+
+    # --- 4. Append structured nodes -------------------------------------------
+    lo = created_main_block.get("learning_objectives")
+    if isinstance(lo, list) and lo:
+        nodes.append({"type": "learningObjectives", "objectives": [str(o) for o in lo]})
+
+    kt = created_main_block.get("key_terms")
+    if isinstance(kt, list) and kt:
+        terms = []
+        for t in kt:
+            if isinstance(t, dict) and t.get("term"):
+                terms.append({
+                    "term": str(t["term"]),
+                    "definition": str(t.get("definition") or ""),
+                })
+        if terms:
+            nodes.append({"type": "keyTerms", "terms": terms})
+
+    refs = created_main_block.get("references")
+    if isinstance(refs, list) and refs:
+        items = []
+        for i, r in enumerate(refs):
+            if isinstance(r, dict) and r.get("text"):
+                item = {
+                    "id": f"ref-{i}",
+                    "label": str(i + 1),
+                    "text": str(r["text"]),
+                }
+                if r.get("url"):
+                    item["url"] = str(r["url"])
+                items.append(item)
+        if items:
+            nodes.append({"type": "references", "items": items})
+
+    quiz = created_main_block.get("quiz_questions")
+    if isinstance(quiz, list) and quiz:
+        questions = []
+        for i, q in enumerate(quiz):
+            if isinstance(q, dict) and q.get("question") and isinstance(q.get("options"), list):
+                questions.append({
+                    "id": f"q{i + 1}",
+                    "question": str(q["question"]),
+                    "type": str(q.get("type") or "multiple_choice"),
+                    "options": [str(o) for o in q["options"]],
+                    "correctIndex": int(q.get("correct_index", 0)),
+                })
+        if questions:
+            nodes.append({"type": "quiz", "questions": questions})
+
+    yt = created_main_block.get("youtube_urls")
+    if isinstance(yt, list) and yt:
+        for y in yt:
+            if isinstance(y, dict) and y.get("url"):
+                nodes.append({
+                    "type": "youtubeEmbed",
+                    "url": str(y["url"]),
+                    "title": str(y.get("title") or ""),
+                })
+
+    return nodes
 
 
 def run_agent(
@@ -1127,6 +1322,13 @@ def run_agent_with_session(
                     response_block.metadata["generated_title"] = created_main_block["title"]
                 if created_main_block.get("summary"):
                     response_block.metadata["generated_summary"] = created_main_block["summary"]
+                # Assemble structured content_nodes from tool output + media.
+                content_nodes = _build_content_nodes(
+                    created_main_block,
+                    response_block.metadata.get("tool_results", []),
+                )
+                if content_nodes:
+                    response_block.metadata["content_nodes"] = content_nodes
                 response_block.metadata["response_kind"] = "answer"
                 assistant_message_content = response_block.content
             else:
@@ -1215,6 +1417,10 @@ def run_agent_with_session(
                     "summary": str(result.get("summary") or "").strip(),
                     "content": str(result.get("content") or "").strip(),
                 }
+                # Carry through structured fields for content_nodes assembly.
+                for _fld in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+                    if isinstance(result.get(_fld), list) and result[_fld]:
+                        created_main_block[_fld] = result[_fld]
             
             # Add video info if present (for animations)
             if result.get("video_url"):
