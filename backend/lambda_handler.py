@@ -165,6 +165,7 @@ _MAX_TOTAL_ATTACHMENT_CHARS = 50000
 _SUBBLOCK_CONTEXT_SUMMARY_INPUT_MAX_CHARS = 8000
 _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS = 1200
 _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS = 800
+_SUBBLOCK_CONTEXT_TABLE_ANALYSIS_MAX_CHARS = 6000  # Raw content for "Analyze table" (preserves structure)
 _SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
 
 def get_lambda_client():
@@ -2046,18 +2047,31 @@ def process_async_job(event):
                     content_preview = (parent_block.content or "")[:100].strip()
                     parent_topic = content_preview if content_preview else "the current topic"
 
-                parent_summary, summary_tokens = _summarize_parent_block_context(
-                    parent_topic=parent_topic,
-                    parent_content=parent_block.content or "",
-                )
-                if not parent_summary:
-                    parent_summary = "No additional parent context available."
-                parent_context_summary = parent_summary
+                hl = (highlight_context or "").strip().lower()
+                is_table_analysis = "table" in hl  # e.g. "the table in this section" from Analyze table button
+
+                if is_table_analysis:
+                    # For "Analyze table": pass raw content so the model sees the actual table structure.
+                    raw_content = (parent_block.content or "").strip()
+                    parent_summary = _trim_to_word_boundary(
+                        raw_content, _SUBBLOCK_CONTEXT_TABLE_ANALYSIS_MAX_CHARS
+                    ) if raw_content else "No parent content available."
+                    parent_context_summary = parent_summary
+                    summary_tokens = 0
+                else:
+                    parent_summary, summary_tokens = _summarize_parent_block_context(
+                        parent_topic=parent_topic,
+                        parent_content=parent_block.content or "",
+                    )
+                    if not parent_summary:
+                        parent_summary = "No additional parent context available."
+                    parent_context_summary = parent_summary
 
                 extra_system_message = get_subblock_system_prompt(
                     parent_topic=parent_topic,
                     parent_summary=parent_summary,
                     highlight_context=highlight_context or "",
+                    is_table_analysis=is_table_analysis,
                 )
         
         # Run Agent

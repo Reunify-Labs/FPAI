@@ -340,3 +340,13 @@ const DUMMY_SPEC = {
 }
 
 export const DUMMY_BLOCK_SESSION = buildSession(DUMMY_SPEC)
+
+/** Conversation entry for sidebar/blocks list — always shown at bottom as example */
+export const DUMMY_CONVERSATION = {
+  id: "demo-structure",
+  kind: "block" as const,
+  title: DUMMY_SPEC.question,
+  createdAt: new Date(0).toISOString(),
+  updatedAt: new Date(0).toISOString(),
+  messages: [],
+}

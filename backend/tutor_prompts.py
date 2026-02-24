@@ -71,9 +71,12 @@ def get_subblock_system_prompt(
     parent_topic: str,
     parent_summary: str,
     highlight_context: str = "",
+    *,
+    is_table_analysis: bool = False,
 ) -> str:
     """
     Dedicated system prompt for deep-dive subblock turns.
+    When is_table_analysis=True, parent_summary contains raw block content (including the table).
     """
     safe_topic = (parent_topic or "the current topic").strip() or "the current topic"
     safe_summary = (parent_summary or "").strip() or "No additional parent context available."
@@ -111,11 +114,18 @@ def get_subblock_system_prompt(
     if safe_highlight:
         prompt.append(f'User-selected focus text: "{safe_highlight}"')
 
-    prompt.extend([
-        "",
-        "Parent block summary (for context):",
-        safe_summary,
-    ])
+    if is_table_analysis:
+        prompt.extend([
+            "",
+            "Parent block content (contains the table to analyze — use the actual structure below):",
+            safe_summary,
+        ])
+    else:
+        prompt.extend([
+            "",
+            "Parent block summary (for context):",
+            safe_summary,
+        ])
 
     return "\n".join(prompt)
 

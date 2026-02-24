@@ -70,6 +70,19 @@ def test_get_subblock_system_prompt():
     assert "Parent block summary (for context):" in prompt
 
 
+def test_get_subblock_system_prompt_table_analysis():
+    """Test subblock prompt when analyzing a table (raw content mode)."""
+    prompt = get_subblock_system_prompt(
+        parent_topic="Data comparison",
+        parent_summary="| A | B |\n|---|---|\n| 1 | 2 |",
+        highlight_context="the table in this section",
+        is_table_analysis=True,
+    )
+
+    assert "Parent block content (contains the table to analyze" in prompt
+    assert "| A | B |" in prompt
+
+
 def test_get_system_prompt_from_profile():
     """Test generating a system prompt from a profile dict."""
     profile = {

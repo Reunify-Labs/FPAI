@@ -26,6 +26,7 @@ import {
   DISCORD_URL,
 } from "@/lib/constants"
 import type { Conversation } from "@/types/chat"
+import { DUMMY_CONVERSATION } from "@/data/dummy-block-session"
 
 type RecentBucketKey = "today" | "yesterday" | "last7Days" | "lastMonth" | "older"
 
@@ -163,6 +164,7 @@ const RecentItem = memo(function RecentItem({
   onSelect,
   onRename,
   onDelete,
+  readOnly = false,
 }: {
   id: string
   title: string
@@ -170,6 +172,7 @@ const RecentItem = memo(function RecentItem({
   onSelect: () => void
   onRename: (id: string, title: string) => void
   onDelete: (id: string) => void
+  readOnly?: boolean
 }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -248,7 +251,7 @@ const RecentItem = memo(function RecentItem({
         </span>
       )}
 
-      {hovered && !editing && (
+      {hovered && !editing && !readOnly && (
         <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
           <button
             onClick={(e) => { e.stopPropagation(); setEditing(true); setEditValue(title) }}
@@ -734,6 +737,33 @@ export const Sidebar = memo(function Sidebar() {
                   />
                 )
               })}
+
+              {/* Example session — always at bottom */}
+              <div style={{ marginTop: "8px", paddingTop: "8px", borderTop: `1px solid ${COLORS.border}` }}>
+                <p
+                  style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "11px",
+                    color: COLORS.textTertiary,
+                    margin: "0 0 4px 0",
+                    padding: "4px 8px",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.04em",
+                  }}
+                >
+                  Example
+                </p>
+                <RecentItem
+                  key={DUMMY_CONVERSATION.id}
+                  id={DUMMY_CONVERSATION.id}
+                  title={DUMMY_CONVERSATION.title}
+                  isActive={activeView === `block-demo-${DUMMY_CONVERSATION.id}`}
+                  onSelect={() => setActiveView(`block-demo-${DUMMY_CONVERSATION.id}`)}
+                  onRename={() => {}}
+                  onDelete={() => {}}
+                  readOnly
+                />
+              </div>
 
               {/* Error message */}
               {sessionsError && (

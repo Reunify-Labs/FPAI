@@ -15,7 +15,7 @@ import { FONTS } from "@/lib/constants"
 import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
 import { fetchBackendSession, fetchUserMemory, clearUserMemory, updateUserMemory, fetchUserStatus, type UserStatus } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
-import { DUMMY_BLOCK_SESSION } from "@/data/dummy-block-session"
+import { DUMMY_BLOCK_SESSION, DUMMY_CONVERSATION } from "@/data/dummy-block-session"
 import type { Session } from "@/types/block"
 import { useAuth } from "@/context/AuthContext"
 
@@ -63,32 +63,13 @@ function BlocksView() {
         All your explorations in one place.
       </p>
 
-      {conversations.length === 0 ? (
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px" }}>
-          <p style={{ color: COLORS.textTertiary, fontSize: "15px", fontFamily: FONTS.sans }}>
+      <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
+        {conversations.length === 0 && (
+          <p style={{ color: COLORS.textTertiary, fontSize: "14px", fontFamily: FONTS.sans, marginBottom: "8px", padding: "0 4px" }}>
             No blocks yet. Start exploring to build your knowledge tree.
           </p>
-          <button
-            type="button"
-            onClick={() => setActiveView("block-demo-demo-structure")}
-            style={{
-              fontFamily: FONTS.sans,
-              fontSize: "14px",
-              fontWeight: 500,
-              padding: "10px 20px",
-              borderRadius: "8px",
-              border: "none",
-              cursor: "pointer",
-              background: COLORS.accent,
-              color: "#fff",
-            }}
-          >
-            View sample structure
-          </button>
-        </div>
-      ) : (
-        <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
-          {conversations.map((c) => {
+        )}
+        {conversations.map((c) => {
             const isBlockSession = c.kind === "block"
             const blockSessionId = c.backendSessionId || c.id
             return (
@@ -119,8 +100,20 @@ function BlocksView() {
               />
             )
           })}
-        </div>
-      )}
+        {/* Example session — always at bottom */}
+        <BlockRow
+          key={DUMMY_CONVERSATION.id}
+          id={DUMMY_CONVERSATION.id}
+          title={DUMMY_CONVERSATION.title}
+          updatedAt={DUMMY_CONVERSATION.updatedAt}
+          subtitle="Example"
+          isBlockSession
+          onSelect={() => setActiveView(`block-demo-${DUMMY_CONVERSATION.id}`)}
+          onRename={() => {}}
+          onDelete={() => {}}
+          readOnly
+        />
+      </div>
     </div>
   )
 }
@@ -134,6 +127,7 @@ function BlockRow({
   onSelect,
   onRename,
   onDelete,
+  readOnly = false,
 }: {
   id: string
   title: string
@@ -143,6 +137,7 @@ function BlockRow({
   onSelect: () => void
   onRename: (title: string) => void
   onDelete: () => void
+  readOnly?: boolean
 }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -233,7 +228,7 @@ function BlockRow({
       </div>
 
       {/* Actions */}
-      {hovered && !editing && (
+      {hovered && !editing && !readOnly && (
         <div style={{ display: "flex", gap: "6px", flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
           <button
             onClick={() => { setEditing(true); setEditValue(title) }}
