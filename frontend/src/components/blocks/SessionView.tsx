@@ -98,7 +98,7 @@ interface SessionViewProps {
   /** Callback to delete session from sidebar (navigates away) */
   onDeleteToSidebar?: (id: string) => void
   /** Callback when session is refreshed from backend (e.g. after user input) — syncs recency to sidebar */
-  onSessionRefreshed?: (meta: { updated_at?: string; created_at?: string; title?: string }) => void
+  onSessionRefreshed?: (session: Session, meta: { updated_at?: string; created_at?: string; title?: string }) => void
 }
 
 function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
@@ -574,21 +574,22 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           ? previous.activeBlockId
           : undefined
 
-        return {
+        const next = {
           ...merged,
           activeBlockId: preferred || existing || merged.blocks[0]?.id || "",
         }
-      })
 
-      if (onSessionRefreshed) {
-        onSessionRefreshed({
-          updated_at: backendSession.updated_at,
-          created_at: backendSession.created_at,
-          title: backendSession.title,
-        })
-      }
+        if (onSessionRefreshed) {
+          onSessionRefreshed(next, {
+            updated_at: backendSession.updated_at,
+            created_at: backendSession.created_at,
+            title: backendSession.title,
+          })
+        }
+        return next
+      })
     },
-    [onSessionRefreshed],
+    [onSessionRefreshed, backendId],
   )
 
   /* ════════════ Navigation ════════════ */

@@ -626,29 +626,45 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     let cancelled = false
 
-    void (async () => {
+    // 1. Instant cache hit
+    if (conversation?.cachedSession) {
+      setSession(conversation.cachedSession)
+      setError(null)
+    } else {
       setSession(null)
       setError(null)
+    }
 
+    // 2. Background refresh
+    void (async () => {
       try {
         const backend = await fetchBackendSession(sessionId)
         if (cancelled) return
-        setSession(
-          toUiSession(backend, {
-            questionFallback: conversation?.title,
-          }),
-        )
+        const nextSession = toUiSession(backend, {
+          questionFallback: conversation?.title,
+        })
+        setSession(nextSession)
+
+        if (conversation) {
+          upsertConversation({
+            ...conversation,
+            cachedSession: nextSession,
+            updatedAt: backend.updated_at || new Date().toISOString(),
+          })
+        }
       } catch (e) {
         if (cancelled) return
-        const message = e instanceof Error ? e.message : "Unknown error"
-        setError(message)
+        if (!conversation?.cachedSession) {
+          const message = e instanceof Error ? e.message : "Unknown error"
+          setError(message)
+        }
       }
     })()
 
     return () => {
       cancelled = true
     }
-  }, [sessionId, conversation?.title])
+  }, [sessionId])
 
   if (error) {
     return (
@@ -698,13 +714,14 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
   const conversationId = conversation?.id ?? sessionId
   return (
     <SessionView
+      key={sessionId}
       initialSession={sessionWithPreBlock}
       backendSessionId={sessionId}
       conversationId={conversationId}
       sidebarTitle={conversation?.title}
       onRenameToSidebar={renameConversation}
       onDeleteToSidebar={deleteConversation}
-      onSessionRefreshed={(meta) => {
+      onSessionRefreshed={(refreshedSession, meta) => {
         upsertConversation({
           id: conversationId,
           kind: "block",
@@ -713,6 +730,7 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
           createdAt: meta.created_at ?? conversation?.createdAt ?? new Date().toISOString(),
           updatedAt: meta.updated_at ?? new Date().toISOString(),
           messages: [],
+          cachedSession: refreshedSession,
         })
       }}
     />
