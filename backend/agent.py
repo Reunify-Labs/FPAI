@@ -1021,18 +1021,7 @@ def run_agent_with_session(
         # This guarantees the LLM prioritizes it for THIS turn without confusing context checks.
         for msg in reversed(messages):
             if msg.get("role") == "user":
-                content = msg.get("content", "")
-                if isinstance(content, list):
-                    # Prepend to the first text block we find
-                    for part in content:
-                        if part.get("type") in ("text", "input_text") and "text" in part:
-                            existing_text = part.get("text", "")
-                            part["text"] = f"{calibration_prompt}\n\nUser's question: {existing_text}"
-                            break
-                    else:
-                        content.insert(0, {"type": "text", "text": f"{calibration_prompt}\n\nUser's question: "})
-                else:
-                    msg["content"] = f"{calibration_prompt}\n\nUser's question: " + str(content)
+                msg["content"] = f"{calibration_prompt}\n\nUser's question: " + str(msg.get("content", ""))
                 break
 
     # ------------------------
