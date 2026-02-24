@@ -570,416 +570,398 @@ export const Sidebar = memo(function Sidebar() {
           zIndex: isMobile && expanded ? 20 : 10,
         }}
       >
-        {/* Header */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: expanded ? "space-between" : "center",
-            padding: expanded ? "20px 16px 16px" : "20px 0 8px",
-            flexShrink: 0,
-            flexDirection: expanded ? "row" : "column",
-            gap: expanded ? 0 : "8px",
-          }}
-        >
-          {expanded ? (
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="First Principle" width={28} height={28} style={isDark ? logoFilter : {}} draggable={false} priority />
-              <span style={{ fontFamily: FONTS.sans, fontSize: "17px", fontWeight: 600, color: COLORS.textPrimary, whiteSpace: "nowrap" }}>
-                First Principle
-              </span>
-            </div>
-          ) : (
-            <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={24} height={24} style={isDark ? logoFilter : {}} draggable={false} priority />
-          )}
-
-          <button
-            onClick={toggleSidebar}
-            aria-label={expanded ? "Collapse sidebar" : "Expand sidebar"}
-            style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "4px", display: "flex", transition: "color 0.2s" }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.textPrimary)}
-            onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
-          >
-            <ChevronDoubleIcon size={16} direction={expanded ? "left" : "right"} />
-          </button>
-        </div>
-
-        {/* Menu items */}
-        <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new"} onClick={() => setActiveView("new")} indicator />
-          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={activeView === "blocks"} onClick={() => setActiveView("blocks")} indicator />
-          <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} />
-          <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => setActiveView("guide")} />
-          <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} />
-          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={activeView === "feedback"} onClick={() => setActiveView("feedback")} indicator />
-        </div>
-
-        {/* Recents */}
-        {expanded && (
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden" }}>
-            <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
-              Recents
-            </p>
-            <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px" }}>
-              {/* Initial loading placeholder skeleton — shown only before any real sessions are fetched */}
-              {showInitialRecentSkeleton && (
-                <div
-                  aria-hidden="true"
-                  style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "4px 6px 8px" }}
-                >
-                  {Array.from({ length: 5 }).map((_, index) => (
-                    <div
-                      key={`recent-skeleton-${index}`}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        padding: "8px 4px",
-                        borderRadius: "6px",
-                      }}
-                    >
-                      <div
-                        data-fp-skeleton="true"
-                        style={{
-                          width: "14px",
-                          height: "14px",
-                          borderRadius: "4px",
-                          background: isDark
-                            ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
-                            : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
-                          backgroundSize: "220% 100%",
-                          animation: "fpSkeletonShimmer 1.2s linear infinite",
-                          border: `1px solid ${COLORS.border}`,
-                        }}
-                      />
-                      <div
-                        data-fp-skeleton="true"
-                        style={{
-                          width: `${70 + ((index % 3) * 8)}%`,
-                          height: "10px",
-                          borderRadius: "999px",
-                          background: isDark
-                            ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
-                            : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
-                          backgroundSize: "220% 100%",
-                          animation: "fpSkeletonShimmer 1.2s linear infinite",
-                          border: `1px solid ${COLORS.border}`,
-                        }}
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {RECENT_BUCKET_ORDER.map((bucket) => {
-                const items = groupedConversations[bucket]
-                if (items.length === 0) return null
-
-                return (
-                  <div key={bucket} style={{ marginBottom: "8px" }}>
-                    <p
-                      style={{
-                        fontFamily: FONTS.sans,
-                        fontSize: "11px",
-                        color: COLORS.textTertiary,
-                        margin: "0 0 4px 0",
-                        padding: "4px 8px",
-                        textTransform: "uppercase",
-                        letterSpacing: "0.04em",
-                      }}
-                    >
-                      {RECENT_BUCKET_LABELS[bucket]}
-                    </p>
-                    {items.map((c) => {
-                      /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
-                      const isDemo = c.id === "demo-clawdbot"
-                      const isBlock = c.kind === "block"
-                      const blockSessionId = c.backendSessionId || c.id
-                      const viewKey = isDemo
-                        ? "block-session-demo"
-                        : isBlock && c.id.startsWith("demo-")
-                          ? `block-demo-${c.id}`
-                          : isBlock
-                            ? `block-${blockSessionId}`
-                            : `chat-${c.id}`
-                      return (
-                        <RecentItem
-                          key={c.id}
-                          id={c.id}
-                          title={c.title}
-                          isActive={activeView === viewKey}
-                          onSelect={() => {
-                            if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
-                              setActiveView(viewKey)
-                              return
-                            }
-                            router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
-                          }}
-                          onRename={renameConversation}
-                          onDelete={deleteConversation}
-                        />
-                      )
-                    })}
-                  </div>
-                )
-              })}
-
-              {pinnedConversations.map((c) => {
-                /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
-                const isDemo = c.id === "demo-clawdbot"
-                const isBlock = c.kind === "block"
-                const blockSessionId = c.backendSessionId || c.id
-                const viewKey = isDemo
-                  ? "block-session-demo"
-                  : isBlock && c.id.startsWith("demo-")
-                    ? `block-demo-${c.id}`
-                    : isBlock
-                      ? `block-${blockSessionId}`
-                      : `chat-${c.id}`
-                return (
-                  <RecentItem
-                    key={c.id}
-                    id={c.id}
-                    title={c.title}
-                    isActive={activeView === viewKey}
-                    onSelect={() => {
-                      if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
-                        setActiveView(viewKey)
-                        return
-                      }
-                      router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
-                    }}
-                    onRename={renameConversation}
-                    onDelete={deleteConversation}
-                  />
-                )
-              })}
-
-              {/* Error message */}
-              {sessionsError && (
-                <div style={{
-                  padding: "8px 10px",
-                  borderRadius: "6px",
-                  background: "rgba(255,107,107,0.08)",
-                  border: `1px solid ${COLORS.danger}30`,
-                  marginTop: "4px",
-                }}>
-                  <p style={{
-                    fontFamily: FONTS.sans,
-                    fontSize: "12px",
-                    color: COLORS.danger,
-                    margin: 0,
-                    lineHeight: 1.4,
-                  }}>
-                    {sessionsError}
-                  </p>
-                </div>
-              )}
-
-              {/* Load More button — only shown when there are more pages and no active error */}
-              {sessionsNextCursor && !sessionsError && (
-                <button
-                  onClick={() => void loadMoreSessions()}
-                  disabled={sessionsLoading}
-                  aria-label="Load more sessions"
-                  style={{
-                    width: "100%",
-                    padding: "8px 10px",
-                    marginTop: "4px",
-                    background: "transparent",
-                    border: `1px solid ${COLORS.border}`,
-                    borderRadius: "6px",
-                    color: sessionsLoading ? COLORS.textTertiary : COLORS.textSecondary,
-                    cursor: sessionsLoading ? "not-allowed" : "pointer",
-                    fontFamily: FONTS.sans,
-                    fontSize: "12px",
-                    opacity: sessionsLoading ? 0.6 : 1,
-                    transition: "opacity 0.2s, color 0.2s",
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!sessionsLoading) e.currentTarget.style.color = COLORS.textPrimary
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!sessionsLoading) e.currentTarget.style.color = COLORS.textSecondary
-                  }}
-                >
-                  {sessionsLoading ? "Loading…" : "Load more"}
-                </button>
-              )}
-            </div>
+      {/* Header */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: expanded ? "space-between" : "center",
+          padding: expanded ? "20px 16px 16px" : "20px 0 8px",
+          flexShrink: 0,
+          flexDirection: expanded ? "row" : "column",
+          gap: expanded ? 0 : "8px",
+        }}
+      >
+        {expanded ? (
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="First Principle" width={28} height={28} style={isDark ? logoFilter : {}} draggable={false} priority />
+            <span style={{ fontFamily: FONTS.sans, fontSize: "17px", fontWeight: 600, color: COLORS.textPrimary, whiteSpace: "nowrap" }}>
+              First Principle
+            </span>
           </div>
+        ) : (
+          <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={24} height={24} style={isDark ? logoFilter : {}} draggable={false} priority />
         )}
 
-        {/* Theme toggle + profile menu */}
-        <div
-          style={{
-            flexShrink: 0,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            gap: "10px",
-            borderTop: `1px solid ${COLORS.border}`,
-            marginTop: "auto",
-            padding: "14px 0 0",
-            width: "100%",
-          }}
+        <button
+          onClick={toggleSidebar}
+          aria-label={expanded ? "Collapse sidebar" : "Expand sidebar"}
+          style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "4px", display: "flex", transition: "color 0.2s" }}
+          onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.textPrimary)}
+          onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
         >
-          {expanded && <ThemeToggle expanded={expanded} />}
-        </div>
-        <div
-          style={{
-            flexShrink: 0,
-            padding: expanded ? "8px 12px 14px" : "8px 0 14px",
-            display: "flex",
-            justifyContent: expanded ? "flex-start" : "center",
-            position: "relative",
-          }}
-        >
-          <div ref={profileMenuRef} style={{ position: "relative", width: expanded ? "100%" : "auto" }}>
-            <button
-              onClick={handleProfileButton}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "10px",
-                width: expanded ? "100%" : "42px",
-                minHeight: "42px",
-                padding: expanded ? "6px 10px" : "0",
-                background: profileMenuOpen ? COLORS.hover : "transparent",
-                border: "none",
-                borderRadius: "8px",
-                color: COLORS.iconDefault,
-                cursor: "pointer",
-                transition: "background 0.2s, color 0.2s",
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.color = COLORS.textPrimary; if (!profileMenuOpen) e.currentTarget.style.background = COLORS.hover }}
-              onMouseLeave={(e) => { e.currentTarget.style.color = COLORS.iconDefault; if (!profileMenuOpen) e.currentTarget.style.background = "transparent" }}
-              aria-label="Open profile menu"
-            >
-              <span
-                style={{
-                  width: "30px",
-                  height: "30px",
-                  borderRadius: "999px",
-                  overflow: "hidden",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  background: isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)",
-                  color: COLORS.textPrimary,
+          <ChevronDoubleIcon size={16} direction={expanded ? "left" : "right"} />
+        </button>
+      </div>
+
+      {/* Menu items */}
+      <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
+        <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new"} onClick={() => setActiveView("new")} indicator />
+        <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={activeView === "blocks"} onClick={() => setActiveView("blocks")} indicator />
+        <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} />
+        <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => setActiveView("guide")} />
+        <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} />
+        <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={activeView === "feedback"} onClick={() => setActiveView("feedback")} indicator />
+      </div>
+
+      {/* Recents */}
+      {expanded && (
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden" }}>
+          <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
+            Recents
+          </p>
+          <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px" }}>
+            {/* Initial loading placeholder skeleton — shown only before any real sessions are fetched */}
+            {showInitialRecentSkeleton && (
+              <div
+                aria-hidden="true"
+                style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "4px 6px 8px" }}
+              >
+                {Array.from({ length: 5 }).map((_, index) => (
+                  <div
+                    key={`recent-skeleton-${index}`}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      padding: "8px 4px",
+                      borderRadius: "6px",
+                    }}
+                  >
+                    <div
+                      data-fp-skeleton="true"
+                      style={{
+                        width: "14px",
+                        height: "14px",
+                        borderRadius: "4px",
+                        background: isDark
+                          ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
+                          : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
+                        backgroundSize: "220% 100%",
+                        animation: "fpSkeletonShimmer 1.2s linear infinite",
+                        border: `1px solid ${COLORS.border}`,
+                      }}
+                    />
+                    <div
+                      data-fp-skeleton="true"
+                      style={{
+                        width: `${70 + ((index % 3) * 8)}%`,
+                        height: "10px",
+                        borderRadius: "999px",
+                        background: isDark
+                          ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
+                          : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
+                        backgroundSize: "220% 100%",
+                        animation: "fpSkeletonShimmer 1.2s linear infinite",
+                        border: `1px solid ${COLORS.border}`,
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {RECENT_BUCKET_ORDER.map((bucket) => {
+              const items = groupedConversations[bucket]
+              if (items.length === 0) return null
+
+              return (
+                <div key={bucket} style={{ marginBottom: "8px" }}>
+                  <p
+                    style={{
+                      fontFamily: FONTS.sans,
+                      fontSize: "11px",
+                      color: COLORS.textTertiary,
+                      margin: "0 0 4px 0",
+                      padding: "4px 8px",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.04em",
+                    }}
+                  >
+                    {RECENT_BUCKET_LABELS[bucket]}
+                  </p>
+                  {items.map((c) => {
+                    /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
+                    const isDemo = c.id === "demo-clawdbot"
+                    const isBlock = c.kind === "block"
+                    const blockSessionId = c.backendSessionId || c.id
+                    const viewKey = isDemo
+                      ? "block-session-demo"
+                      : isBlock && c.id.startsWith("demo-")
+                      ? `block-demo-${c.id}`
+                      : isBlock
+                      ? `block-${blockSessionId}`
+                      : `chat-${c.id}`
+                    return (
+                      <RecentItem
+                        key={c.id}
+                        id={c.id}
+                        title={c.title}
+                        isActive={activeView === viewKey}
+                        onSelect={() => {
+                          if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
+                            setActiveView(viewKey)
+                            return
+                          }
+                          router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                        }}
+                        onRename={renameConversation}
+                        onDelete={deleteConversation}
+                      />
+                    )
+                  })}
+                </div>
+              )
+            })}
+
+            {pinnedConversations.map((c) => {
+              /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
+              const isDemo = c.id === "demo-clawdbot"
+              const isBlock = c.kind === "block"
+              const blockSessionId = c.backendSessionId || c.id
+              const viewKey = isDemo
+                ? "block-session-demo"
+                : isBlock && c.id.startsWith("demo-")
+                ? `block-demo-${c.id}`
+                : isBlock
+                ? `block-${blockSessionId}`
+                : `chat-${c.id}`
+              return (
+                <RecentItem
+                  key={c.id}
+                  id={c.id}
+                  title={c.title}
+                  isActive={activeView === viewKey}
+                  onSelect={() => {
+                    if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
+                      setActiveView(viewKey)
+                      return
+                    }
+                    router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                  }}
+                  onRename={renameConversation}
+                  onDelete={deleteConversation}
+                />
+              )
+            })}
+
+            {/* Error message */}
+            {sessionsError && (
+              <div style={{
+                padding: "8px 10px",
+                borderRadius: "6px",
+                background: "rgba(255,107,107,0.08)",
+                border: `1px solid ${COLORS.danger}30`,
+                marginTop: "4px",
+              }}>
+                <p style={{
                   fontFamily: FONTS.sans,
                   fontSize: "12px",
-                  fontWeight: 700,
-                  flexShrink: 0,
-                }}
-              >
-                {user?.photoURL ? (
-                  <img src={user.photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                ) : (
-                  initials
-                )}
-              </span>
-              {expanded && (
-                <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textPrimary, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {displayName}
-                </span>
-              )}
-            </button>
-
-            {profileMenuOpen && (
-              <div
-                style={{
-                  position: "absolute",
-                  right: expanded ? 0 : -8,
-                  bottom: expanded ? "46px" : "46px",
-                  minWidth: "180px",
-                  background: COLORS.modalBg,
-                  border: `1px solid ${COLORS.border}`,
-                  borderRadius: "10px",
-                  boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
-                  padding: "6px",
-                  zIndex: 40,
-                }}
-              >
-                <button
-                  onClick={handleSettings}
-                  style={{
-                    width: "100%",
-                    textAlign: "left",
-                    border: "none",
-                    background: "transparent",
-                    color: COLORS.textSecondary,
-                    fontFamily: FONTS.sans,
-                    fontSize: "13px",
-                    borderRadius: "7px",
-                    padding: "8px 10px",
-                    cursor: "pointer",
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                >
-                  Settings
-                </button>
-                <button
-                  onClick={handleReturnHome}
-                  style={{
-                    width: "100%",
-                    textAlign: "left",
-                    border: "none",
-                    background: "transparent",
-                    color: COLORS.textSecondary,
-                    fontFamily: FONTS.sans,
-                    fontSize: "13px",
-                    borderRadius: "7px",
-                    padding: "8px 10px",
-                    cursor: "pointer",
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                >
-                  Return Home
-                </button>
-                <button
-                  onClick={() => { void handleLogout() }}
-                  style={{
-                    width: "100%",
-                    textAlign: "left",
-                    border: "none",
-                    background: "transparent",
-                    color: COLORS.danger,
-                    fontFamily: FONTS.sans,
-                    fontSize: "13px",
-                    borderRadius: "7px",
-                    padding: "8px 10px",
-                    cursor: "pointer",
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                >
-                  Logout
-                </button>
+                  color: COLORS.danger,
+                  margin: 0,
+                  lineHeight: 1.4,
+                }}>
+                  {sessionsError}
+                </p>
               </div>
+            )}
+
+            {/* Load More button — only shown when there are more pages and no active error */}
+            {sessionsNextCursor && !sessionsError && (
+              <button
+                onClick={() => void loadMoreSessions()}
+                disabled={sessionsLoading}
+                aria-label="Load more sessions"
+                style={{
+                  width: "100%",
+                  padding: "8px 10px",
+                  marginTop: "4px",
+                  background: "transparent",
+                  border: `1px solid ${COLORS.border}`,
+                  borderRadius: "6px",
+                  color: sessionsLoading ? COLORS.textTertiary : COLORS.textSecondary,
+                  cursor: sessionsLoading ? "not-allowed" : "pointer",
+                  fontFamily: FONTS.sans,
+                  fontSize: "12px",
+                  opacity: sessionsLoading ? 0.6 : 1,
+                  transition: "opacity 0.2s, color 0.2s",
+                }}
+                onMouseEnter={(e) => {
+                  if (!sessionsLoading) e.currentTarget.style.color = COLORS.textPrimary
+                }}
+                onMouseLeave={(e) => {
+                  if (!sessionsLoading) e.currentTarget.style.color = COLORS.textSecondary
+                }}
+              >
+                {sessionsLoading ? "Loading…" : "Load more"}
+              </button>
             )}
           </div>
         </div>
+      )}
 
-        {/* AI Disclaimer */}
-        {expanded && (
-          <div style={{ padding: "0 16px 12px", textAlign: "center", flexShrink: 0 }}>
+      {/* Theme toggle + profile menu */}
+      <div
+        style={{
+          flexShrink: 0,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: "10px",
+          borderTop: `1px solid ${COLORS.border}`,
+          marginTop: "auto",
+          padding: "14px 0 0",
+          width: "100%",
+        }}
+      >
+        {expanded && <ThemeToggle expanded={expanded} />}
+      </div>
+      <div
+        style={{
+          flexShrink: 0,
+          padding: expanded ? "8px 12px 14px" : "8px 0 14px",
+          display: "flex",
+          justifyContent: expanded ? "flex-start" : "center",
+          position: "relative",
+        }}
+      >
+        <div ref={profileMenuRef} style={{ position: "relative", width: expanded ? "100%" : "auto" }}>
+          <button
+            onClick={handleProfileButton}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              width: expanded ? "100%" : "42px",
+              minHeight: "42px",
+              padding: expanded ? "6px 10px" : "0",
+              background: profileMenuOpen ? COLORS.hover : "transparent",
+              border: "none",
+              borderRadius: "8px",
+              color: COLORS.iconDefault,
+              cursor: "pointer",
+              transition: "background 0.2s, color 0.2s",
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = COLORS.textPrimary; if (!profileMenuOpen) e.currentTarget.style.background = COLORS.hover }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = COLORS.iconDefault; if (!profileMenuOpen) e.currentTarget.style.background = "transparent" }}
+            aria-label="Open profile menu"
+          >
             <span
               style={{
+                width: "30px",
+                height: "30px",
+                borderRadius: "999px",
+                overflow: "hidden",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)",
+                color: COLORS.textPrimary,
                 fontFamily: FONTS.sans,
-                fontSize: "11px",
-                fontWeight: 400,
-                color: COLORS.textTertiary,
-                opacity: 0.8,
-                lineHeight: "16px",
+                fontSize: "12px",
+                fontWeight: 700,
+                flexShrink: 0,
               }}
             >
-              AI models can make mistakes. Verify important information.
+              {user?.photoURL ? (
+                <img src={user.photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              ) : (
+                initials
+              )}
             </span>
-          </div>
-        )}
+            {expanded && (
+              <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textPrimary, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {displayName}
+              </span>
+            )}
+          </button>
+
+          {profileMenuOpen && (
+            <div
+              style={{
+                position: "absolute",
+                right: expanded ? 0 : -8,
+                bottom: expanded ? "46px" : "46px",
+                minWidth: "180px",
+                background: COLORS.modalBg,
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: "10px",
+                boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
+                padding: "6px",
+                zIndex: 40,
+              }}
+            >
+              <button
+                onClick={handleSettings}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  color: COLORS.textSecondary,
+                  fontFamily: FONTS.sans,
+                  fontSize: "13px",
+                  borderRadius: "7px",
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                Settings
+              </button>
+              <button
+                onClick={handleReturnHome}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  color: COLORS.textSecondary,
+                  fontFamily: FONTS.sans,
+                  fontSize: "13px",
+                  borderRadius: "7px",
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                Return Home
+              </button>
+              <button
+                onClick={() => { void handleLogout() }}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  color: COLORS.danger,
+                  fontFamily: FONTS.sans,
+                  fontSize: "13px",
+                  borderRadius: "7px",
+                  padding: "8px 10px",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                Logout
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
       </aside>
     </>
   )
