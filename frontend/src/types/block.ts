@@ -92,6 +92,8 @@ export interface Block {
   thinking?: string // AI's reasoning/thinking process (shown in collapsible)
   model?: string // model used (default "Polaris Union")
   isEditable?: boolean // true while user can still edit before confirming
+  /** From backend: "clarification" = response, "answer" = main block content */
+  responseKind?: string
 }
 
 /** Pre-block conversation (user inputs + AI responses before block creation) */

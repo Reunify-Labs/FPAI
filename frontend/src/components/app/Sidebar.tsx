@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react"
 import Image from "next/image"
-import { useRouter, usePathname } from "next/navigation"
+import { useRouter } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
@@ -289,8 +289,6 @@ export const Sidebar = memo(function Sidebar() {
   const isMobile = useIsMobile(900)
   const logoFilter = useLogoFilter()
   const router = useRouter()
-  const pathname = usePathname()
-  const isOnAppPage = pathname === "/app"
   const { user, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
@@ -561,10 +559,6 @@ export const Sidebar = memo(function Sidebar() {
                               setActiveView(viewKey)
                               return
                             }
-                            if (isOnAppPage) {
-                              setActiveView(viewKey)
-                              return
-                            }
                             router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
                           }}
                           onRename={renameConversation}
@@ -593,10 +587,6 @@ export const Sidebar = memo(function Sidebar() {
                     isActive={activeView === viewKey}
                     onSelect={() => {
                       if ((isBlock && c.id.startsWith("demo-")) || !isBlock) {
-                        setActiveView(viewKey)
-                        return
-                      }
-                      if (isOnAppPage) {
                         setActiveView(viewKey)
                         return
                       }

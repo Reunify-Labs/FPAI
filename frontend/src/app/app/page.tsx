@@ -1,7 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react"
-import { useSearchParams, useRouter, usePathname } from "next/navigation"
+import { useSearchParams, useRouter } from "next/navigation"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
@@ -53,8 +53,6 @@ function formatMemoryValue(value: unknown): string {
 function BlocksView() {
   const COLORS = useThemeColors()
   const router = useRouter()
-  const pathname = usePathname()
-  const isOnAppPage = pathname === "/app"
   const { state, setActiveView, openDeleteConfirm, renameConversation } = useChat()
   const { conversations } = state
 
@@ -94,10 +92,6 @@ function BlocksView() {
                     return
                   }
                   if (isBlockSession) {
-                    if (isOnAppPage) {
-                      setActiveView(`block-${blockSessionId}`)
-                      return
-                    }
                     router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
                     return
                   }

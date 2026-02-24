@@ -235,22 +235,30 @@ export function SessionFloatingTOC({
     const scrollRef = React.useRef<HTMLDivElement>(null)
     const entryRefs = React.useRef<Map<number, HTMLDivElement>>(new Map())
 
+    /* Meter behavior: center the selected entry in the visible area */
     React.useEffect(() => {
         if (!activeEntryId || !scrollRef.current) return
         const idx = entries.findIndex((e) => e.id === activeEntryId)
         if (idx < 0) return
         const el = entryRefs.current.get(idx)
-        if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "center" })
-        }
+        const container = scrollRef.current
+        if (!el || !container) return
+        const entryTop = (el as HTMLElement).offsetTop
+        const entryHeight = el.getBoundingClientRect().height
+        const targetScroll = entryTop + entryHeight / 2 - container.clientHeight / 2
+        container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
     }, [activeEntryId, entries])
 
     if (entries.length < 2) return null
 
     const handleNavigate = (entry: TocEntry, idx: number) => {
         const entryEl = entryRefs.current.get(idx)
-        if (entryEl) {
-            entryEl.scrollIntoView({ behavior: "smooth", block: "center" })
+        const container = scrollRef.current
+        if (entryEl && container) {
+            const entryTop = (entryEl as HTMLElement).offsetTop
+            const entryHeight = entryEl.getBoundingClientRect().height
+            const targetScroll = entryTop + entryHeight / 2 - container.clientHeight / 2
+            container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
         }
         const el = document.getElementById(entry.id)
         if (el) {
@@ -316,12 +324,13 @@ export function SessionFloatingTOC({
                             paddingTop: "6px",
                             paddingBottom: "6px",
                             transition: "all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)",
+                            cursor: "pointer",
                         }}
                         onMouseEnter={() => setHoveredIdx(idx)}
                         onMouseLeave={() => setHoveredIdx(null)}
+                        onClick={() => handleNavigate(entry, idx)}
                     >
                         <div
-                            onClick={() => handleNavigate(entry, idx)}
                             title={entry.title}
                             style={{
                                 width: `${w}px`,
@@ -329,7 +338,7 @@ export function SessionFloatingTOC({
                                 marginLeft: "auto",
                                 background: isEmphasized ? COLORS.accent : COLORS.textSecondary,
                                 borderRadius: "2px",
-                                cursor: "pointer",
+                                pointerEvents: "none",
                                 opacity,
                                 transition: "all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)",
                             }}

@@ -1381,7 +1381,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     {/* ── 3. Block header with badges ── */}
                     <div style={{ marginBottom: "16px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
-                        {block.depth === 0 && (
+                        {block.depth === 0 && block.responseKind !== "clarification" && (
                           <span
                             style={{
                               fontFamily: FONTS.sans,
