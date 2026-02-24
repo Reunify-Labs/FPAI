@@ -377,10 +377,10 @@ const ChatInput = memo(function ChatInput() {
                   ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
                   : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
                 : hasInput
-                  ? isDark
-                    ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
-                    : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
-                  : "none",
+                ? isDark
+                  ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
+                  : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
+                : "none",
               transition: "opacity 0.2s, box-shadow 0.2s",
             }}
             aria-label={isSending ? "Sending message" : "Send message"}
@@ -396,6 +396,20 @@ const ChatInput = memo(function ChatInput() {
         </div>
       </div>
 
+      <div style={{ display: "flex", justifyContent: "center", marginTop: "2px" }}>
+        <span
+          style={{
+            fontFamily: FONTS.sans,
+            fontSize: "11px",
+            fontWeight: 400,
+            color: COLORS.textDimmed,
+            opacity: 0.8,
+            lineHeight: "16px",
+          }}
+        >
+          AI models can make mistakes. Verify important information.
+        </span>
+      </div>
     </div>
   )
 })

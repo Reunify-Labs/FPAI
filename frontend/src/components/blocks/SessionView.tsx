@@ -2015,14 +2015,29 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
           </button>
         </div>
       </div>
+
+      <div style={{ display: "flex", justifyContent: "center", marginTop: "2px" }}>
+        <span
+          style={{
+            fontFamily: FONTS.sans,
+            fontSize: "11px",
+            fontWeight: 400,
+            color: COLORS.textDimmed,
+            opacity: 0.8,
+            lineHeight: "16px",
+          }}
+        >
+          AI models can make mistakes. Verify important information.
+        </span>
+      </div>
     </div>
   )
 }
 
 /* ═══════════════════════════════════════════════════════════
-       *  ThinkingDropdown — Collapsible AI reasoning section
-       *  Shows the model's thinking/reasoning process like ChatGPT.
-       * ═══════════════════════════════════════════════════════════ */
+ *  ThinkingDropdown — Collapsible AI reasoning section
+ *  Shows the model's thinking/reasoning process like ChatGPT.
+ * ═══════════════════════════════════════════════════════════ */
 
 export function ThinkingDropdown({ thinking, model }: { thinking: string; model?: string }) {
   const COLORS = useThemeColors()
