@@ -1713,15 +1713,18 @@ def regenerate_video_urls_in_blocks(blocks):
 def handle_search_images(event):
     """
     Handle image search requests.
-    
-    GET /images?query=...&limit=3
-    POST /images  Body: {"query": "...", "limit": 3}
+
+    GET /images?query=...&limit=3&source=brave|wiki|all
+    POST /images  Body: {"query": "...", "limit": 3, "source": "brave"}
+
+    source: "brave" (default), "wiki", or "all" (merge results from both)
     """
     method = event.get("httpMethod")
     if method == "GET":
         params = event.get("queryStringParameters") or {}
         query = params.get("query", "")
         raw_limit = params.get("limit", 3)
+        source = params.get("source", "brave").lower()
     elif method == "POST":
         try:
             body = json.loads(event.get("body", "{}"))
@@ -1729,6 +1732,7 @@ def handle_search_images(event):
             return create_response(400, {"error": "Invalid JSON body"})
         query = body.get("query", "")
         raw_limit = body.get("limit", 3)
+        source = str(body.get("source", "brave")).lower()
     else:
         return create_response(405, {"error": f"Method not allowed: {method}"})
 
@@ -1736,12 +1740,33 @@ def handle_search_images(event):
         limit = int(raw_limit)
     except (TypeError, ValueError):
         return create_response(400, {"error": "Invalid 'limit' parameter; must be an integer"})
-    
+
     if not query:
         return create_response(400, {"error": "Missing 'query' parameter"})
-    
-    result = execute_tool("search_wiki_images", {"query": query, "limit": limit})
-    
+
+    if source not in {"brave", "wiki", "all"}:
+        return create_response(400, {"error": "Invalid 'source' parameter; must be 'brave', 'wiki', or 'all'"})
+
+    if source == "all":
+        # Merge results from both sources, deduplicating by URL
+        brave_result = execute_tool("search_brave_images", {"query": query, "limit": limit})
+        wiki_result = execute_tool("search_wiki_images", {"query": query, "limit": limit})
+        merged = []
+        seen = set()
+        for res in [brave_result, wiki_result]:
+            for img in res.get("images", []):
+                url = img.get("url", "")
+                if url and url not in seen:
+                    seen.add(url)
+                    merged.append(img)
+        if merged:
+            return create_response(200, {"success": True, "images": merged[:limit * 2], "source": "all"})
+        return create_response(404, {"success": False, "error": f"No valid images found for '{query}'"})
+
+    tool_name = "search_brave_images" if source == "brave" else "search_wiki_images"
+    result = execute_tool(tool_name, {"query": query, "limit": limit})
+    result["source"] = source
+
     if result.get("success"):
         return create_response(200, result)
     elif str(result.get("error", "")).startswith("No valid images found"):

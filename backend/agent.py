@@ -13,7 +13,8 @@ from datetime import datetime
 
 from llm_client import LLMError, openai_chat, openai_chat_stream
 from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt, get_system_prompt_from_profile
-from wiki_images import WikiImageError, search_wiki_images, verify_image_url
+from brave_images import BraveImageError, search_brave_images, verify_image_url
+from wiki_images import WikiImageError, search_wiki_images, verify_image_url as wiki_verify_image_url
 
 
 # Define available tools
@@ -21,11 +22,11 @@ TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "search_wiki_images",
+            "name": "search_brave_images",
             "description": (
-                "Search Wikimedia Commons for images related to a topic. "
-                "Default visual tool: include at least 1 relevant image in each normal answer unless the user explicitly asks for text-only/no visuals. "
-                "Use for photos, diagrams, maps, charts, objects, places, people, or any concept where a static reference image helps. "
+                "Search Brave Image Search for images related to a topic. "
+                "Preferred for general, modern, or photographic images (real-world photos, product shots, current events, landscapes, people). "
+                "Include at least 1 relevant image in each normal answer unless the user explicitly asks for text-only/no visuals. "
                 "IMPORTANT: Always use English search terms. Do NOT search for the same concept twice in one response — each call should use a distinct query."
             ),
             "parameters": {
@@ -34,6 +35,33 @@ TOOLS = [
                     "query": {
                         "type": "string",
                         "description": "The search term to find images for (e.g., 'aurora borealis', 'Eiffel Tower', 'red panda')",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of images to return (1-10)",
+                        "default": 3,
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_wiki_images",
+            "description": (
+                "Search Wikimedia Commons for encyclopedic or educational images. "
+                "Preferred for diagrams, historical photos, scientific illustrations, maps, anatomy charts, "
+                "or any concept where a high-quality reference or educational image is ideal. "
+                "IMPORTANT: Always use English search terms. Do NOT search for the same concept twice in one response — each call should use a distinct query."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The search term to find images for (e.g., 'cell mitosis diagram', 'Roman aqueduct', 'black hole illustration')",
                     },
                     "limit": {
                         "type": "integer",
@@ -58,7 +86,7 @@ TOOLS = [
                 "kinematics, convergence, matrix operations, sorting algorithms, or any concept where "
                 "seeing the process adds insight. Do NOT use for non-math/non-science topics. "
                 "Unless the user explicitly requests text-only/no animation, prefer including one animation for eligible topics. "
-                "Keep animations short and focused, then still include at least one static image via search_wiki_images."
+                "Keep animations short and focused, then still include at least one static image via search_wiki_images (for educational diagrams) or search_brave_images (for real photos)."
             ),
             "parameters": {
                 "type": "object",
@@ -228,7 +256,8 @@ _ANIMATION_POLICY_INSTRUCTION = (
     "once unless the user requests text-only/no animation. "
     "CRITICAL: Do not generate the exact same video more than once. If you MUST generate multiple videos, "
     "you MUST tune the prompt for each video so that it is highly specific to the content of the section it falls under. "
-    "Also include at least one static reference image when visuals are allowed."
+    "Also include at least one static reference image when visuals are allowed — use search_wiki_images for "
+    "educational/scientific images and search_brave_images for modern or photographic visuals."
 )
 
 _CLARIFICATION_HARD_RULE_INSTRUCTION = (
@@ -460,10 +489,13 @@ def _tools_for_request(web_search=False):
     if not web_search:
         return TOOLS
 
+    # When web search is enabled, drop both image-search function tools so the
+    # model uses its native web_search capability for images instead.
+    image_tool_names = {"search_brave_images", "search_wiki_images"}
     filtered_tools = []
     for tool in TOOLS:
         fn = tool.get("function", {}) if isinstance(tool, dict) else {}
-        if fn.get("name") == "search_wiki_images":
+        if fn.get("name") in image_tool_names:
             continue
         filtered_tools.append(tool)
     return filtered_tools
@@ -640,11 +672,11 @@ def execute_tool(name, arguments, session=None):
     Returns:
         Dictionary with 'success' key and tool-specific results
     """
-    if name == "search_wiki_images":
+    if name == "search_brave_images":
         query = arguments.get("query", "")
         limit = arguments.get("limit", 3)
         try:
-            images = search_wiki_images(query, limit=limit)
+            images = search_brave_images(query, limit=limit)
             # Verify each image — deduplicate by URL
             verified_images = []
             seen_urls = set()
@@ -663,11 +695,40 @@ def execute_tool(name, arguments, session=None):
             if not verified_images:
                 return {"success": False, "error": f"No valid images found for '{query}'"}
             return {"success": True, "images": verified_images}
-        except WikiImageError as e:
+        except BraveImageError as e:
             return {"success": False, "error": str(e)}
         except Exception as e:
             return {"success": False, "error": f"Image search failed: {e}"}
-    
+
+    elif name == "search_wiki_images":
+        query = arguments.get("query", "")
+        limit = arguments.get("limit", 3)
+        try:
+            images = search_wiki_images(query, limit=limit)
+            verified_images = []
+            seen_urls = set()
+            for img in images:
+                if len(verified_images) >= limit:
+                    break
+                url = img.get("url", "").strip()
+                if not url or url in seen_urls:
+                    continue
+                ok, content_type = wiki_verify_image_url(url)
+                if ok:
+                    seen_urls.add(url)
+                    verified_images.append({
+                        "title": img.get("title"),
+                        "url": url,
+                        "mime": content_type or img.get("mime"),
+                    })
+            if not verified_images:
+                return {"success": False, "error": f"No valid images found for '{query}'"}
+            return {"success": True, "images": verified_images}
+        except WikiImageError as e:
+            return {"success": False, "error": str(e)}
+        except Exception as e:
+            return {"success": False, "error": f"Wiki image search failed: {e}"}
+
     elif name == "generate_math_animation":
         from math_anim import create_math_animation
         topic = arguments.get("topic", "")
@@ -790,13 +851,14 @@ def run_agent(
         "If context is missing, ask concise clarification questions first and do not call create_main_block yet. "
         "When the user reveals learning profile details (background, goals, constraints, style, tone), "
         "call update_learner_profile in the same turn so memory stays current. "
-        "For each normal response, include at least one relevant static image by calling search_wiki_images "
+        "For each normal response, include at least one relevant static image — use search_brave_images for modern/real photos "
+        "and search_wiki_images for educational/encyclopedic diagrams and illustrations "
         "(unless the user explicitly asks for text-only/no visuals). "
         "For eligible math/physics/CS process-centric topics, prefer generate_math_animation once by default "
         "(unless the user explicitly requests text-only/no animation); "
         "do not use it for non-math/non-science topics. "
         "Never generate the same video more than once. If you need multiple math animations, tune the prompt for each so they visually depict the specific section content uniquely. "
-        "If you use generate_math_animation, also include at least one static image via search_wiki_images. "
+        "If you use generate_math_animation, also include at least one static image via search_wiki_images or search_brave_images. "
         "After tool use, integrate the outputs clearly into your response."
     )
 
