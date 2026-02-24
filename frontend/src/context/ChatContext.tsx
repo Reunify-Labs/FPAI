@@ -188,7 +188,7 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return {
         ...state,
         conversations: state.conversations.map((c) =>
-          c.id === action.id ? { ...c, title: action.title, updatedAt: new Date().toISOString() } : c,
+          c.id === action.id || c.backendSessionId === action.id ? { ...c, title: action.title, updatedAt: new Date().toISOString() } : c,
         ),
       }
 
@@ -435,17 +435,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const deleteConversation = useCallback(
     (id: string) => {
-      let backendSessionId = id
       const conversation = state.conversations.find((c) => c.id === id)
+      if (!conversation) return
 
-      if (conversation) {
-        backendSessionId =
-          typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
-            ? conversation.backendSessionId
-            : conversation.kind === "block"
-              ? conversation.id
-              : ""
-      }
+      const backendSessionId =
+        typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
+          ? conversation.backendSessionId
+          : conversation.kind === "block"
+            ? conversation.id
+            : ""
 
       if (!backendSessionId) {
         dispatch({ type: "DELETE_CONVERSATION", id })
@@ -470,27 +468,25 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const cleanedTitle = sanitizeTitle(title)
       if (!cleanedTitle) return
 
-      let backendSessionId = id
-      const conversation = state.conversations.find((c) => c.id === id)
+      const conversation = state.conversations.find((c) => c.id === id || c.backendSessionId === id)
+      if (!conversation) return
 
-      if (conversation) {
-        backendSessionId =
-          typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
-            ? conversation.backendSessionId
-            : conversation.kind === "block"
-              ? conversation.id
-              : ""
-      }
+      const backendSessionId =
+        typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
+          ? conversation.backendSessionId
+          : conversation.kind === "block"
+            ? conversation.id
+            : ""
 
       if (!backendSessionId) {
-        dispatch({ type: "RENAME_CONVERSATION", id, title: cleanedTitle })
+        dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: cleanedTitle })
         return
       }
 
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
       void updateBackendSessionTitle(backendSessionId, cleanedTitle)
         .then((result) => {
-          dispatch({ type: "RENAME_CONVERSATION", id, title: result.title })
+          dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: result.title })
         })
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : "Failed to rename session"
