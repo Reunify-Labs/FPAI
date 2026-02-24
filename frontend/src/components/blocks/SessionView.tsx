@@ -354,11 +354,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     })
   }, [session.preBlockConversation, rootOriginQuestions, session.blocks])
 
-  /* TOC for block in view: only textbook blocks (depth 0, no contentNodes) */
+  /* TOC for block in view: only textbook blocks (depth 0) */
   const tocBlockId = blockInViewId ?? activeBlock?.id
   const tocBlock = tocBlockId ? displayedBlocks.find((b) => b.id === tocBlockId) : null
   const tocEntries = useMemo(() => {
-    if (!tocBlock || tocBlock.depth !== 0 || (tocBlock.contentNodes?.length ?? 0) > 0) return []
+    if (!tocBlock || tocBlock.depth !== 0) return []
     const parsed = parseTextbookContent(tocBlock.content?.trim() || "")
     return buildTocEntries(parsed.sections, tocBlock.id)
   }, [tocBlock])
@@ -1507,12 +1507,31 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                         handleTextSelection()
                       }}
                     >
-                      {block.depth === 0 && !block.contentNodes?.length ? (
-                        <TextbookRenderer
-                          block={block}
-                          childBlocks={getChildren(session.blocks, block)}
-                          onNavigateToChild={navigate}
-                        />
+                      {block.depth === 0 ? (
+                        <>
+                          <TextbookRenderer
+                            block={block}
+                            childBlocks={getChildren(session.blocks, block)}
+                            onNavigateToChild={navigate}
+                          />
+                          {(() => {
+                            const auxNodes = block.contentNodes?.filter(
+                              (n) => n.type !== "markdown" && n.type !== "media" && n.type !== "tableOfContents"
+                            ) || []
+                            if (auxNodes.length === 0) return null
+                            return (
+                              <div style={{ marginTop: "48px", borderTop: "1px solid rgba(128,128,128,0.2)", paddingTop: "32px" }}>
+                                <BlockContentRenderer
+                                  block={{ ...block, contentNodes: auxNodes }}
+                                  variant="view"
+                                  childBlocks={getChildren(session.blocks, block)}
+                                  onNavigateToChild={navigate}
+                                  onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
+                                />
+                              </div>
+                            )
+                          })()}
+                        </>
                       ) : (
                         <BlockContentRenderer
                           block={block}
