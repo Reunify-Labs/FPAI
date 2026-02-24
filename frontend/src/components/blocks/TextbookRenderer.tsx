@@ -251,18 +251,18 @@ export function SessionFloatingTOC({
                 flexDirection: "column",
                 alignItems: "flex-end",
                 gap: "6px",
+                minWidth: "56px",
             }}
         >
             {entries.map((entry, idx) => {
                 const isSection = entry.isSection
-                const baseW = isSection ? 28 : 18
-                const marginRight = isSection ? 0 : 10
+                const baseW = isSection ? 44 : 32
                 const isHovered = hoveredIdx === idx
                 const isActive = activeEntryId === entry.id
                 const isEmphasized = isHovered || isActive
-                const scale = isEmphasized ? 1.35 : 0.85
+                const scale = isEmphasized ? 1.6 : 0.9
                 const w = Math.round(baseW * scale)
-                const height = isEmphasized ? 4 : 2.5
+                const height = isEmphasized ? 5 : 2.5
                 const opacity = isEmphasized ? 1 : 0.45
                 return (
                     <div
@@ -272,6 +272,7 @@ export function SessionFloatingTOC({
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "flex-end",
+                            width: "100%",
                             transition: "all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)",
                         }}
                         onMouseEnter={() => setHoveredIdx(idx)}
@@ -283,7 +284,7 @@ export function SessionFloatingTOC({
                             style={{
                                 width: `${w}px`,
                                 height: `${height}px`,
-                                marginRight: `${marginRight}px`,
+                                marginLeft: "auto",
                                 background: isEmphasized ? COLORS.accent : COLORS.textSecondary,
                                 borderRadius: "2px",
                                 cursor: "pointer",
@@ -306,7 +307,7 @@ export function SessionFloatingTOC({
                                     fontFamily: FONTS.sans,
                                     fontSize: "13px",
                                     color: COLORS.textPrimary,
-                                    maxWidth: "220px",
+                                    maxWidth: "280px",
                                     whiteSpace: "normal",
                                     pointerEvents: "none",
                                     zIndex: 101,
@@ -332,6 +333,7 @@ function TableOfContents({
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
+    const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
 
     const tocItems = sections.filter((s) => s.type === "section" || s.type === "conclusion")
 
@@ -342,6 +344,15 @@ function TableOfContents({
         if (el) {
             el.scrollIntoView({ behavior: "smooth", block: "start" })
         }
+    }, [])
+
+    const toggleExpanded = useCallback((id: string) => {
+        setExpandedIds((prev) => {
+            const next = new Set(prev)
+            if (next.has(id)) next.delete(id)
+            else next.add(id)
+            return next
+        })
     }, [])
 
     const scope = (id: string) => (blockId ? `${blockId}-${id}` : id)
@@ -378,87 +389,136 @@ function TableOfContents({
                     gap: "4px",
                 }}
             >
-                {tocItems.map((s) => (
-                    <li key={s.id}>
-                        <button
-                            onClick={() => s.id && handleClick(scope(s.id!))}
-                            style={{
-                                background: "none",
-                                border: "none",
-                                cursor: "pointer",
-                                padding: "6px 12px",
-                                borderRadius: "8px",
-                                textAlign: "left",
-                                width: "100%",
-                                fontFamily: FONTS.sans,
-                                fontSize: "15px",
-                                color: COLORS.textSecondary,
-                                lineHeight: 1.5,
-                                transition: "all 0.15s ease",
-                            }}
-                            onMouseOver={(e) => {
-                                e.currentTarget.style.background = isDark
-                                    ? "rgba(255,255,255,0.05)"
-                                    : "rgba(0,0,0,0.04)"
-                                e.currentTarget.style.color = COLORS.textPrimary
-                            }}
-                            onMouseOut={(e) => {
-                                e.currentTarget.style.background = "none"
-                                e.currentTarget.style.color = COLORS.textSecondary
-                            }}
-                        >
-                            {s.label && (
-                                <span
+                {tocItems.map((s) => {
+                    const hasSubsections = s.type === "section" && (s.subsections?.length ?? 0) > 0
+                    const scopeId = s.id ? scope(s.id) : ""
+                    const isExpanded = expandedIds.has(scopeId)
+
+                    return (
+                        <li key={s.id}>
+                            <div
+                                style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "4px",
+                                }}
+                            >
+                                {hasSubsections && (
+                                    <button
+                                        type="button"
+                                        onClick={() => scopeId && toggleExpanded(scopeId)}
+                                        aria-expanded={isExpanded}
+                                        aria-label={isExpanded ? "Collapse section" : "Expand section"}
+                                        style={{
+                                            background: "none",
+                                            border: "none",
+                                            cursor: "pointer",
+                                            padding: "4px",
+                                            borderRadius: "4px",
+                                            display: "flex",
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                            color: COLORS.textSecondary,
+                                            transition: "transform 0.2s ease",
+                                            transform: isExpanded ? "rotate(90deg)" : "rotate(0deg)",
+                                        }}
+                                        onMouseOver={(e) => {
+                                            e.currentTarget.style.background = isDark
+                                                ? "rgba(255,255,255,0.05)"
+                                                : "rgba(0,0,0,0.04)"
+                                            e.currentTarget.style.color = COLORS.textPrimary
+                                        }}
+                                        onMouseOut={(e) => {
+                                            e.currentTarget.style.background = "none"
+                                            e.currentTarget.style.color = COLORS.textSecondary
+                                        }}
+                                    >
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                            <polyline points="9 18 15 12 9 6" />
+                                        </svg>
+                                    </button>
+                                )}
+                                <button
+                                    onClick={() => s.id && handleClick(scope(s.id!))}
                                     style={{
-                                        fontWeight: 700,
-                                        color: COLORS.accent,
-                                        marginRight: "8px",
+                                        background: "none",
+                                        border: "none",
+                                        cursor: "pointer",
+                                        padding: "6px 12px",
+                                        borderRadius: "8px",
+                                        textAlign: "left",
+                                        flex: 1,
+                                        fontFamily: FONTS.sans,
+                                        fontSize: "15px",
+                                        color: COLORS.textSecondary,
+                                        lineHeight: 1.5,
+                                        transition: "all 0.15s ease",
+                                    }}
+                                    onMouseOver={(e) => {
+                                        e.currentTarget.style.background = isDark
+                                            ? "rgba(255,255,255,0.05)"
+                                            : "rgba(0,0,0,0.04)"
+                                        e.currentTarget.style.color = COLORS.textPrimary
+                                    }}
+                                    onMouseOut={(e) => {
+                                        e.currentTarget.style.background = "none"
+                                        e.currentTarget.style.color = COLORS.textSecondary
                                     }}
                                 >
-                                    {s.label}.
-                                </span>
-                            )}
-                            {s.title}
-                        </button>
-                        {s.type === "section" && (s.subsections?.length ?? 0) > 0 && (
-                            <ul style={{ listStyle: "none", padding: "0 0 0 20px", margin: "2px 0 0", display: "flex", flexDirection: "column", gap: "2px" }}>
-                                {s.subsections!.map((sub) => (
-                                    <li key={sub.id}>
-                                        <button
-                                            onClick={() => handleClick(scope(sub.id), scope(s.id!))}
+                                    {s.label && (
+                                        <span
                                             style={{
-                                                background: "none",
-                                                border: "none",
-                                                cursor: "pointer",
-                                                padding: "4px 12px",
-                                                borderRadius: "6px",
-                                                textAlign: "left",
-                                                width: "100%",
-                                                fontFamily: FONTS.sans,
-                                                fontSize: "13px",
-                                                color: COLORS.textTertiary,
-                                                lineHeight: 1.4,
-                                                transition: "all 0.15s ease",
-                                            }}
-                                            onMouseOver={(e) => {
-                                                e.currentTarget.style.background = isDark
-                                                    ? "rgba(255,255,255,0.04)"
-                                                    : "rgba(0,0,0,0.03)"
-                                                e.currentTarget.style.color = COLORS.textSecondary
-                                            }}
-                                            onMouseOut={(e) => {
-                                                e.currentTarget.style.background = "none"
-                                                e.currentTarget.style.color = COLORS.textTertiary
+                                                fontWeight: 700,
+                                                color: COLORS.accent,
+                                                marginRight: "8px",
                                             }}
                                         >
-                                            {sub.title}
-                                        </button>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </li>
-                ))}
+                                            {s.label}.
+                                        </span>
+                                    )}
+                                    {s.title}
+                                </button>
+                            </div>
+                            {hasSubsections && isExpanded && (
+                                <ul style={{ listStyle: "none", padding: "0 0 0 28px", margin: "2px 0 0", display: "flex", flexDirection: "column", gap: "2px" }}>
+                                    {s.subsections!.map((sub) => (
+                                        <li key={sub.id}>
+                                            <button
+                                                onClick={() => handleClick(scope(sub.id), scope(s.id!))}
+                                                style={{
+                                                    background: "none",
+                                                    border: "none",
+                                                    cursor: "pointer",
+                                                    padding: "4px 12px",
+                                                    borderRadius: "6px",
+                                                    textAlign: "left",
+                                                    width: "100%",
+                                                    fontFamily: FONTS.sans,
+                                                    fontSize: "13px",
+                                                    color: COLORS.textTertiary,
+                                                    lineHeight: 1.4,
+                                                    transition: "all 0.15s ease",
+                                                }}
+                                                onMouseOver={(e) => {
+                                                    e.currentTarget.style.background = isDark
+                                                        ? "rgba(255,255,255,0.04)"
+                                                        : "rgba(0,0,0,0.03)"
+                                                    e.currentTarget.style.color = COLORS.textSecondary
+                                                }}
+                                                onMouseOut={(e) => {
+                                                    e.currentTarget.style.background = "none"
+                                                    e.currentTarget.style.color = COLORS.textTertiary
+                                                }}
+                                            >
+                                                {sub.title}
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </li>
+                    )
+                })}
             </ul>
         </nav>
     )

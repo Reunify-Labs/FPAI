@@ -270,6 +270,13 @@ function SessionRouteContent() {
               deleteConversation(id)
               router.push("/app")
             }}
+            onSessionRefreshed={(meta) =>
+              upsertSidebarSession(sessionId, sessionWithPreBlock, {
+                created_at: meta.created_at,
+                updated_at: meta.updated_at,
+                title: meta.title,
+              })
+            }
           />
         )}
       </main>

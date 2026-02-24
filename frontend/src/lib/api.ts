@@ -83,6 +83,7 @@ export interface BackendSession {
   messages?: Record<string, unknown>[]
   created_at?: string
   updated_at?: string
+  title?: string
   user_profile?: Record<string, unknown>
 }
 

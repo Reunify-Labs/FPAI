@@ -72,6 +72,8 @@ interface SessionViewProps {
   onRenameToSidebar?: (id: string, title: string) => void
   /** Callback to delete session from sidebar (navigates away) */
   onDeleteToSidebar?: (id: string) => void
+  /** Callback when session is refreshed from backend (e.g. after user input) — syncs recency to sidebar */
+  onSessionRefreshed?: (meta: { updated_at?: string; created_at?: string; title?: string }) => void
 }
 
 function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
@@ -207,7 +209,7 @@ function BreadcrumbHoverReveal({
   )
 }
 
-export function SessionView({ initialSession, backendSessionId, conversationId, onRenameToSidebar, onDeleteToSidebar }: SessionViewProps) {
+export function SessionView({ initialSession, backendSessionId, conversationId, onRenameToSidebar, onDeleteToSidebar, onSessionRefreshed }: SessionViewProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [session, setSession] = useState<Session>(initialSession)
@@ -494,8 +496,16 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           activeBlockId: preferred || existing || merged.blocks[0]?.id || "",
         }
       })
+
+      if (onSessionRefreshed) {
+        onSessionRefreshed({
+          updated_at: backendSession.updated_at,
+          created_at: backendSession.created_at,
+          title: backendSession.title,
+        })
+      }
     },
-    [],
+    [onSessionRefreshed],
   )
 
   /* ════════════ Navigation ════════════ */

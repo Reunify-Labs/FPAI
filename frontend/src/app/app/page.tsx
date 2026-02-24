@@ -583,7 +583,7 @@ function ChatSessionView({ chatId }: { chatId: string }) {
 
 function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
   const COLORS = useThemeColors()
-  const { state, renameConversation, deleteConversation } = useChat()
+  const { state, renameConversation, deleteConversation, upsertConversation } = useChat()
   const conversation = useMemo(
     () => state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId),
     [state.conversations, sessionId],
@@ -691,6 +691,17 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
       conversationId={conversationId}
       onRenameToSidebar={renameConversation}
       onDeleteToSidebar={deleteConversation}
+      onSessionRefreshed={(meta) => {
+        upsertConversation({
+          id: conversationId,
+          kind: "block",
+          backendSessionId: sessionId,
+          title: meta.title ?? conversation?.title ?? "Untitled session",
+          createdAt: meta.created_at ?? conversation?.createdAt ?? new Date().toISOString(),
+          updatedAt: meta.updated_at ?? new Date().toISOString(),
+          messages: [],
+        })
+      }}
     />
   )
 }
@@ -768,7 +779,7 @@ function AppContent() {
         setSharedSession(decoded)
         setDemoSessions((prev) => ({ ...prev, [decoded.id]: decoded }))
         upsertConversation(
-          { id: decoded.id, kind: "block", title: decoded.question, createdAt: decoded.createdAt, updatedAt: new Date().toISOString(), messages: [] },
+          { id: decoded.id, kind: "block", title: decoded.question, createdAt: decoded.createdAt, updatedAt: decoded.createdAt ?? new Date().toISOString(), messages: [] },
           `block-demo-${decoded.id}`,
         )
         setActiveView(`block-demo-${decoded.id}`)
