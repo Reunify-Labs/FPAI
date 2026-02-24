@@ -595,10 +595,12 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     /* ── Backend mode: create via API ── */
     if (isBackendMode && backendId) {
       try {
-        // Chat bar always starts a new thread block. Subblock creation is handled by the dive-deeper flow.
+        /* Main block (depth 0): parentBlockId undefined → new thread block. Subblock: parentBlockId = activeBlock.id → child subblock. */
+        const parentBlockId = activeBlock.depth === 0 ? undefined : activeBlock.id
         const run = await continueBackendSession({
           sessionId: backendId,
           question: messageText,
+          parentBlockId,
           webSearch: webSearchEnabled,
           topicName: activeBlock.depth === 0 ? messageText : undefined,
           explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
@@ -624,28 +626,43 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
     }
 
-    /* ── Frontend-only mode: chat bar also creates thread blocks only ── */
+    /* ── Frontend-only mode: thread block at main (depth 0) only; subblocks → child subblock ── */
     setSession((prev) => {
       const current = prev.blocks.find((b) => b.id === prev.activeBlockId)
       if (!current) return prev
 
-      // Resolve to the root block of the currently focused thread.
-      let threadRoot = current
-      let hops = 0
-      while (threadRoot.parentId && hops < prev.blocks.length) {
-        const parent = prev.blocks.find((b) => b.id === threadRoot.parentId)
-        if (!parent) break
-        threadRoot = parent
-        hops += 1
+      if (current.depth > 0) {
+        /* Subblock: create child only (no thread continuation in subblocks) */
+        const newDepth = current.depth + 1
+        const existingChildren = prev.blocks.filter((b) => b.parentId === current.id)
+        const childNum = existingChildren.length + 1
+        const depthLabel = newDepth === 1 ? "sublock" : "sub-sublock"
+
+        const newBlock: Block = {
+          id: nextId("block"),
+          title: `${depthLabel} ${childNum}`,
+          depth: newDepth,
+          parentId: current.id,
+          threadId: `thread-${nextId("t")}`,
+          status: "learning",
+          originQuestion: messageText,
+          originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
+          model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
+          isEditable: true,
+          summary: `Focused exploration of "${messageText}" from "${current.title}".`,
+          content: buildSubBlockContent(messageText, current.title, newDepth, inputLength),
+          media: [],
+          messages: [],
+        }
+        return { ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: newBlock.id }
       }
 
-      /* Create thread block at depth 0 */
-      const threadId = threadRoot.threadId || current.threadId || `thread-${nextId("t")}`
+      /* Main block: create thread block */
       const threadSiblings = prev.blocks.filter(
-        (b) => b.threadId === threadId && b.depth === 0,
+        (b) => b.threadId === current.threadId && b.depth === 0,
       )
       const firstInThread = threadSiblings[0]
-      const baseTitle = firstInThread?.title ?? threadRoot.title ?? current.title
+      const baseTitle = firstInThread?.title ?? current.title
       const threadIdx = threadSiblings.length
 
       const questionTitle = messageText.length > 60 ? messageText.slice(0, 57) + "…" : messageText
@@ -653,14 +670,14 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         ? questionTitle
         : `${baseTitle.replace(/\.\d+$/, "")}.${threadIdx}`
 
-      const contentText = buildSubBlockContent(messageText, threadRoot.title || current.title, 0, inputLength)
+      const contentText = buildSubBlockContent(messageText, current.title, 0, inputLength)
 
       const newBlock: Block = {
         id: nextId("block"),
         title: blockTitle,
         depth: 0,
         parentId: null,
-        threadId,
+        threadId: current.threadId,
         status: "learning",
         originQuestion: messageText,
         originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
@@ -673,7 +690,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
 
       const lastIdx = prev.blocks.reduce(
-        (max, b, i) => (b.threadId === threadId && b.depth === 0 ? i : max),
+        (max, b, i) => (b.threadId === current.threadId && b.depth === 0 ? i : max),
         -1,
       )
       const newBlocks = [...prev.blocks]
