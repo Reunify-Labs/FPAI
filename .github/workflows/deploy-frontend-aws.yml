@@ -252,6 +252,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: frontend-build
+          # Deployment uploads static export output only.
           path: frontend/out
           retention-days: 7
 
@@ -320,6 +321,10 @@ jobs:
         run: |
           if [ ! -d "out" ]; then
             echo "::error::Missing build artifact 'out' from Build Verification job"
+            exit 1
+          fi
+          if [ ! -f "out/index.html" ]; then
+            echo "::error::Missing out/index.html in downloaded build artifact"
             exit 1
           fi
 
