@@ -35,17 +35,8 @@ import { useAuth } from "@/context/AuthContext"
  *  All state transitions are explicit and traceable.
  * ═══════════════════════════════════════════════════════════ */
 
-/* Demo block session appears in both the Blocks list and Sidebar recents.
-   Its special ID "demo-clawdbot" is used to route to the block-session-demo view. */
-const MOCK_RECENTS: Conversation[] = [
-  { id: "demo-clawdbot", kind: "block", title: "How does Clawdbot work?", createdAt: "2026-02-08T10:00:00Z", updatedAt: "2026-02-08T10:00:00Z", messages: [] },
-]
-
-/** Set of IDs that are always pinned at the bottom of the sidebar recents list. */
-export const MOCK_RECENT_IDS = new Set(MOCK_RECENTS.map((m) => m.id))
-
 const initialState: ChatState = {
-  conversations: MOCK_RECENTS,
+  conversations: [],
   activeView: "new",
   sidebarExpanded: true,
   guideOpen: false,
@@ -148,13 +139,9 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return { ...state, conversations: action.conversations }
 
     case "APPEND_CONVERSATIONS": {
-      // Separate pinned mocks from regular sessions currently in state
-      const existing = state.conversations.filter((c) => !MOCK_RECENT_IDS.has(c.id))
-      const mocks = state.conversations.filter((c) => MOCK_RECENT_IDS.has(c.id))
-      // De-duplicate: skip incoming sessions already present in state
-      const existingIds = new Set(existing.map((c) => c.id))
+      const existingIds = new Set(state.conversations.map((c) => c.id))
       const incoming = action.conversations.filter((c) => !existingIds.has(c.id))
-      return { ...state, conversations: [...existing, ...incoming, ...mocks] }
+      return { ...state, conversations: [...state.conversations, ...incoming] }
     }
 
     case "SET_SESSIONS_LOADING":
@@ -189,7 +176,6 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         state.activeView === `chat-${action.id}` ||
         state.activeView === `block-${action.id}` ||
         (target?.backendSessionId && state.activeView === `block-${target.backendSessionId}`) ||
-        (state.activeView === "block-session-demo" && action.id === "demo-clawdbot") ||
         (state.activeView.startsWith("block-demo-") && action.id === state.activeView.replace("block-demo-", ""))
       return {
         ...state,
@@ -391,8 +377,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const loaded = await buildConversationsFromSessions(sessions, controller.signal)
         if (controller.signal.aborted) return
 
-        /* Keep the demo session pinned at the end, add loaded sessions before it */
-        dispatch({ type: "SET_CONVERSATIONS", conversations: [...loaded, ...MOCK_RECENTS] })
+        dispatch({ type: "SET_CONVERSATIONS", conversations: loaded })
         dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
       })
       .catch((err: unknown) => {
@@ -453,11 +438,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const conversation = state.conversations.find((c) => c.id === id)
       if (!conversation) return
 
-      if (MOCK_RECENT_IDS.has(id)) {
-        dispatch({ type: "DELETE_CONVERSATION", id })
-        return
-      }
-
       const backendSessionId =
         typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
           ? conversation.backendSessionId
@@ -490,11 +470,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       const conversation = state.conversations.find((c) => c.id === id)
       if (!conversation) return
-
-      if (MOCK_RECENT_IDS.has(id)) {
-        dispatch({ type: "RENAME_CONVERSATION", id, title: cleanedTitle })
-        return
-      }
 
       const backendSessionId =
         typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()

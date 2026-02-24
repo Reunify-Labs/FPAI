@@ -17,7 +17,7 @@ import { useAuth } from "@/context/AuthContext"
 const PLACEHOLDERS = [
   /* AI / ML */
   "How to build an LLM from scratch?",
-  "How does Clawdbot work?",
+  "What do you want to learn?",
   "What is scaling law?",
   "How does backpropagation actually work?",
   "What is retrieval augmented generation?",

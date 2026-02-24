@@ -11,7 +11,6 @@ import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
 import { InlineSessionSkeleton, SessionLoadingShell } from "@/components/app/RouteLoadingSkeleton"
 import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
-import { CLAWDBOT_SESSION } from "@/data/clawdbot-session"
 import { FONTS } from "@/lib/constants"
 import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
 import { fetchBackendSession, fetchUserMemory, clearUserMemory, updateUserMemory, fetchUserStatus, type UserStatus } from "@/lib/api"
@@ -46,9 +45,6 @@ function formatMemoryValue(value: unknown): string {
   }
 }
 
-/* Demo session ID — used to route to block-session-demo view */
-const DEMO_SESSION_ID = "demo-clawdbot"
-
 /* ═══════════ View components ═══════════ */
 
 function BlocksView() {
@@ -75,7 +71,6 @@ function BlocksView() {
       ) : (
         <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
           {conversations.map((c) => {
-            const isDemo = c.id === DEMO_SESSION_ID
             const isBlockSession = c.kind === "block"
             const blockSessionId = c.backendSessionId || c.id
             return (
@@ -84,20 +79,13 @@ function BlocksView() {
                 id={c.id}
                 title={c.title}
                 updatedAt={c.updatedAt}
-                /* Demo shows block-specific meta instead of message count */
                 subtitle={
-                  isDemo
-                    ? "5 blocks · 3 depths"
-                    : isBlockSession
-                      ? "Block session"
-                      : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`
+                  isBlockSession
+                    ? "Block session"
+                    : `${c.messages.length} message${c.messages.length !== 1 ? "s" : ""}`
                 }
-                isBlockSession={isDemo || isBlockSession}
+                isBlockSession={isBlockSession}
                 onSelect={() => {
-                  if (isDemo) {
-                    setActiveView("block-session-demo")
-                    return
-                  }
                   if (isBlockSession && c.id.startsWith("demo-")) {
                     setActiveView(`block-demo-${c.id}`)
                     return
@@ -796,8 +784,6 @@ function AppContent() {
     if (activeView === "blocks") return <BlocksView />
     if (activeView === "feedback") return <FeedbackView />
     if (activeView === "settings") return <SettingsView />
-    /* Block session view — loads the Clawdbot demo session */
-    if (activeView === "block-session-demo") return <SessionView initialSession={CLAWDBOT_SESSION} conversationId="demo-clawdbot" onRenameToSidebar={renameConversation} onDeleteToSidebar={deleteConversation} />
     if (activeView.startsWith("block-demo-")) {
       const demoId = activeView.replace("block-demo-", "")
       const demoSession = demoSessions[demoId]

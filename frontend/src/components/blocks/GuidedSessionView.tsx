@@ -511,7 +511,7 @@ export function GuidedSessionView({
             onLengthChange={setLengthPreset}
             placeholder={
               step === "idle" || step === "clarification"
-                ? 'Type your topic, e.g. "How does Clawdbot work?"'
+                ? 'Type your topic, e.g. "How does machine learning work?"'
                 : "Generating…"
             }
           />

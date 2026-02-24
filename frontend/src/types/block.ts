@@ -67,7 +67,7 @@ export interface PreBlockMessage {
 
 export interface Session {
   id: string
-  question: string // e.g. "How does Clawdbot work?"
+  question: string // e.g. "How does machine learning work?"
   createdAt: string
   blocks: Block[] // forms a tree via parentId + depth + threadId
   activeBlockId: string // which block the user is currently focused on

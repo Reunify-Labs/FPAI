@@ -48,7 +48,7 @@ export const EASE_OUT = "cubic-bezier(0.4, 0, 0.2, 1)"
 export const PLACEHOLDERS = [
   /* AI / ML */
   "How to build an LLM from scratch?",
-  "How does Clawdbot work?",
+  "How does a robot arm work?",
   "What is scaling law?",
   "How does backpropagation actually work?",
   "What is retrieval augmented generation?",

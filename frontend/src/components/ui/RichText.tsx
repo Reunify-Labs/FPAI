@@ -1,193 +1,12 @@
 "use client"
 
-import React, { useMemo, useState, useCallback } from "react"
-import katex from "katex"
-import { Highlight, themes } from "prism-react-renderer"
+import React, { useMemo } from "react"
 import { FONTS } from "@/lib/constants"
-import { useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
+import { useThemeColors, type ThemeColors } from "@/context/ThemeContext"
+import { MathBlock, CodeBlock, getVariantStyles } from "@/components/block-types"
+import type { BlockVariant, VariantStyle } from "@/types/block-types"
 
-type Variant = "view" | "card" | "chat" | "textbook"
-
-type VariantStyle = {
-  h2: { fontSize: string; margin: string; color: string }
-  h3: { fontSize: string; margin: string; color: string }
-  p: { fontSize: string; margin: string; color: string; lineHeight: number }
-  bullet: { fontSize: string; color: string; lineHeight: string }
-  table: { fontSize: string }
-  code: { fontSize: string }
-  math: { margin: string }
-}
-
-function getVariantStyles(C: ThemeColors): Record<Variant, VariantStyle> {
-  return {
-    view: {
-      h2: { fontSize: "20px", margin: "28px 0 10px", color: C.textPrimary },
-      h3: { fontSize: "16px", margin: "22px 0 8px", color: C.textPrimary },
-      p: { fontSize: "15px", margin: "8px 0", color: C.textPrimary, lineHeight: 1.75 },
-      bullet: { fontSize: "15px", color: C.textPrimary, lineHeight: "24px" },
-      table: { fontSize: "14px" },
-      code: { fontSize: "13px" },
-      math: { margin: "14px 0" },
-    },
-    card: {
-      h2: { fontSize: "13px", margin: "12px 0 4px", color: C.textPrimary },
-      h3: { fontSize: "12px", margin: "10px 0 3px", color: C.textSecondary },
-      p: { fontSize: "12px", margin: "4px 0", color: C.textMuted, lineHeight: 1.65 },
-      bullet: { fontSize: "12px", color: C.textMuted, lineHeight: "18px" },
-      table: { fontSize: "11px" },
-      code: { fontSize: "11px" },
-      math: { margin: "8px 0" },
-    },
-    chat: {
-      h2: { fontSize: "16px", margin: "16px 0 6px", color: C.textPrimary },
-      h3: { fontSize: "14px", margin: "12px 0 4px", color: C.textSecondary },
-      p: { fontSize: "15px", margin: "6px 0", color: C.textPrimary, lineHeight: 1.65 },
-      bullet: { fontSize: "15px", color: C.textPrimary, lineHeight: "24px" },
-      table: { fontSize: "13px" },
-      code: { fontSize: "13px" },
-      math: { margin: "10px 0" },
-    },
-    textbook: {
-      h2: { fontSize: "26px", margin: "48px 0 16px", color: C.textPrimary },
-      h3: { fontSize: "20px", margin: "36px 0 12px", color: C.textPrimary },
-      p: { fontSize: "16.5px", margin: "12px 0", color: C.textPrimary, lineHeight: 1.8 },
-      bullet: { fontSize: "16px", color: C.textPrimary, lineHeight: "28px" },
-      table: { fontSize: "14px" },
-      code: { fontSize: "13.5px" },
-      math: { margin: "20px 0" },
-    },
-  }
-}
-
-function renderKatex(tex: string, displayMode: boolean): string | null {
-  const input = tex.trim()
-  if (!input) return null
-
-  try {
-    return katex.renderToString(input, {
-      throwOnError: false,
-      displayMode,
-      strict: "ignore",
-      output: "html",
-    })
-  } catch {
-    return null
-  }
-}
-
-function KatexMath({ tex, displayMode, fallbackColor }: { tex: string; displayMode: boolean; fallbackColor: string }) {
-  const COLORS = useThemeColors()
-  const html = useMemo(() => renderKatex(tex, displayMode), [tex, displayMode])
-  if (!html) {
-    return (
-      <code
-        style={{
-          fontFamily: "monospace",
-          fontSize: "12px",
-          background: "rgba(128,128,128,0.12)",
-          padding: "1px 5px",
-          borderRadius: "3px",
-          color: fallbackColor,
-        }}
-      >
-        {tex}
-      </code>
-    )
-  }
-  return <span style={{ color: COLORS.textPrimary }} dangerouslySetInnerHTML={{ __html: html }} />
-}
-
-function CodeBlock({ code, language, variant, COLORS }: { code: string; language: string; variant: Variant; COLORS: ThemeColors }) {
-  const isDark = useIsDark()
-  const [copied, setCopied] = useState(false)
-  const theme = isDark ? themes.vsDark : themes.vsLight
-  const codeFontSize = variant === "card" ? "11px" : variant === "textbook" ? "13.5px" : variant === "chat" ? "13px" : "13px"
-  const lang = language?.trim() || "text"
-  const trimmedCode = code.trim()
-
-  const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(trimmedCode)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      /* Ignore */
-    }
-  }, [trimmedCode])
-
-  return (
-    <div style={{ position: "relative", margin: "10px 0" }}>
-      <button
-        onClick={handleCopy}
-        aria-label={copied ? "Copied!" : "Copy code"}
-        title={copied ? "Copied!" : "Copy code"}
-        style={{
-          position: "absolute",
-          top: "8px",
-          right: "8px",
-          zIndex: 1,
-          width: "32px",
-          height: "32px",
-          borderRadius: "6px",
-          border: `1px solid ${COLORS.border}`,
-          background: isDark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.9)",
-          color: copied ? COLORS.accent : COLORS.textSecondary,
-          cursor: "pointer",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          transition: "background 0.15s, color 0.15s",
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,1)"
-          e.currentTarget.style.color = COLORS.textPrimary
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.9)"
-          e.currentTarget.style.color = copied ? COLORS.accent : COLORS.textSecondary
-        }}
-      >
-        {copied ? (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="20 6 9 17 4 12" />
-          </svg>
-        ) : (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-          </svg>
-        )}
-      </button>
-      <Highlight theme={theme} code={trimmedCode} language={lang}>
-        {({ className, style, tokens, getLineProps, getTokenProps }) => (
-          <pre
-            className={className}
-            style={{
-              ...style,
-              margin: 0,
-              padding: "14px 48px 14px 16px",
-              borderRadius: "8px",
-              overflow: "auto",
-              fontSize: codeFontSize,
-              fontFamily: FONTS.mono,
-              lineHeight: 1.5,
-              border: `1px solid ${COLORS.border}`,
-              background: isDark ? "rgba(0,0,0,0.35)" : "rgba(0,0,0,0.06)",
-            }}
-          >
-            {tokens.map((line, i) => (
-              <div key={i} {...getLineProps({ line })}>
-                {line.map((token, j) => (
-                  <span key={j} {...getTokenProps({ token })} />
-                ))}
-              </div>
-            ))}
-          </pre>
-        )}
-      </Highlight>
-    </div>
-  )
-}
+type Variant = BlockVariant
 
 function findNextIndex(haystack: string, from: number, needle: string): number {
   const idx = haystack.indexOf(needle, from)
@@ -332,7 +151,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         break
       }
       const expr = text.slice(cursor + 2, end)
-      nodes.push(<span key={`m-${key++}`}><KatexMath tex={expr} displayMode={false} fallbackColor={COLORS.textSecondary} /></span>)
+      nodes.push(<span key={`m-${key++}`}><MathBlock tex={expr} displayMode={false} fallbackColor={COLORS.textSecondary} /></span>)
       cursor = end + 2
       continue
     }
@@ -357,7 +176,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         continue
       }
 
-      nodes.push(<span key={`m-${key++}`}><KatexMath tex={expr} displayMode={isDouble} fallbackColor={COLORS.textSecondary} /></span>)
+      nodes.push(<span key={`m-${key++}`}><MathBlock tex={expr} displayMode={isDouble} fallbackColor={COLORS.textSecondary} /></span>)
       cursor = end + close.length
       continue
     }
@@ -558,7 +377,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     if (singleLineMath) {
       elements.push(
         <div key={`math-${i}`} style={{ overflowX: "auto", margin: styles.math.margin }}>
-          <KatexMath tex={singleLineMath.expr} displayMode={true} fallbackColor={COLORS.textSecondary} />
+          <MathBlock tex={singleLineMath.expr} displayMode={true} fallbackColor={COLORS.textSecondary} />
         </div>,
       )
       continue
@@ -585,7 +404,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
           i = endIndex
           elements.push(
             <div key={`math-${i}`} style={{ overflowX: "auto", margin: styles.math.margin }}>
-              <KatexMath tex={collected.join("\n")} displayMode={true} fallbackColor={COLORS.textSecondary} />
+              <MathBlock tex={collected.join("\n")} displayMode={true} fallbackColor={COLORS.textSecondary} />
             </div>,
           )
           continue

@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
-import { useChat, MOCK_RECENT_IDS } from "@/context/ChatContext"
+import { useChat } from "@/context/ChatContext"
 import { useTheme, useThemeColors, useLogoFilter, useIsDark, type ThemePreference } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { useIsMobile } from "@/hooks/useIsMobile"
@@ -469,9 +469,7 @@ export const Sidebar = memo(function Sidebar() {
       older: [],
     }
 
-    const pinned = conversations.filter((conversation) => MOCK_RECENT_IDS.has(conversation.id))
     const regular = conversations
-      .filter((conversation) => !MOCK_RECENT_IDS.has(conversation.id))
       .slice()
       .sort((a, b) => parseConversationTime(b) - parseConversationTime(a))
 
@@ -480,9 +478,9 @@ export const Sidebar = memo(function Sidebar() {
       grouped[bucket].push(conversation)
     }
 
-    return { groupedConversations: grouped, pinnedConversations: pinned }
+    return { groupedConversations: grouped, pinnedConversations: [] as Conversation[] }
   }, [conversations])
-  const showInitialRecentSkeleton = sessionsLoading && conversations.every((c) => MOCK_RECENT_IDS.has(c.id))
+  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0
 
   useEffect(() => {
     if (!profileMenuOpen) return
@@ -691,13 +689,10 @@ export const Sidebar = memo(function Sidebar() {
                       {RECENT_BUCKET_LABELS[bucket]}
                     </p>
                     {items.map((c) => {
-                      /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
-                      const isDemo = c.id === "demo-clawdbot"
                       const isBlock = c.kind === "block"
                       const blockSessionId = c.backendSessionId || c.id
-                      const viewKey = isDemo
-                        ? "block-session-demo"
-                        : isBlock && c.id.startsWith("demo-")
+                      const viewKey =
+                        isBlock && c.id.startsWith("demo-")
                           ? `block-demo-${c.id}`
                           : isBlock
                             ? `block-${blockSessionId}`
@@ -709,7 +704,7 @@ export const Sidebar = memo(function Sidebar() {
                           title={c.title}
                           isActive={activeView === viewKey}
                           onSelect={() => {
-                            if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
+                            if ((isBlock && c.id.startsWith("demo-")) || !isBlock) {
                               setActiveView(viewKey)
                               return
                             }
@@ -725,13 +720,10 @@ export const Sidebar = memo(function Sidebar() {
               })}
 
               {pinnedConversations.map((c) => {
-                /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
-                const isDemo = c.id === "demo-clawdbot"
                 const isBlock = c.kind === "block"
                 const blockSessionId = c.backendSessionId || c.id
-                const viewKey = isDemo
-                  ? "block-session-demo"
-                  : isBlock && c.id.startsWith("demo-")
+                const viewKey =
+                  isBlock && c.id.startsWith("demo-")
                     ? `block-demo-${c.id}`
                     : isBlock
                       ? `block-${blockSessionId}`
@@ -743,7 +735,7 @@ export const Sidebar = memo(function Sidebar() {
                     title={c.title}
                     isActive={activeView === viewKey}
                     onSelect={() => {
-                      if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
+                      if ((isBlock && c.id.startsWith("demo-")) || !isBlock) {
                         setActiveView(viewKey)
                         return
                       }
