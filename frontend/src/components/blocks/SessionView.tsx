@@ -1691,13 +1691,13 @@ function MapButton({ onClick }: { onClick: () => void }) {
 const INPUT_ROW = 30 // matches ROW_HEIGHT from constants
 
 const MODEL_OPTIONS = [
-  { id: "gpt" as const, label: "GPT-5.2 (web)", enabled: true },
+  { id: "gpt" as const, label: "GPT-5.2", enabled: true },
   { id: "polaris" as const, label: "Polaris Union", enabled: false },
   { id: "grok" as const, label: "Grok 4.1 Fast", enabled: false },
 ] as const
 type ModelOptionId = (typeof MODEL_OPTIONS)[number]["id"]
 const DEFAULT_MODEL_ID: ModelOptionId = "gpt"
-const DEFAULT_MODEL_LABEL = "GPT-5.2 (web)"
+const DEFAULT_MODEL_LABEL = "GPT-5.2"
 const LENGTH_OPTIONS = [
   { id: "short" as const, label: "Short" },
   { id: "medium" as const, label: "Medium" },
