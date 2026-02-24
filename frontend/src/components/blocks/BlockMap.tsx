@@ -6,16 +6,15 @@ import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 
 /* ═══════════════════════════════════════════════════════════
- *  BlockMap — overlay showing main blocks (depth 0) only.
+ *  BlockMap — overlay showing main blocks and sub-blocks.
  *
  *  Map view contains:
- *  - Main blocks (depth 0) only — no subblocks, no responses.
- *  - Thread lines between main blocks in the same thread.
+ *  - Main blocks (depth 0) and sub-blocks (depth > 0).
+ *  - Thread lines between main blocks; parent-child lines to sub-blocks.
+ *  - Dynamic layout: tree structure, no overlap, adapts to box sizes.
  *
  *  Canvas: Figma-like infinite scrollable space. Pan with cursor
- *  drag on background. Centers content on open.
- *
- *  Each block shows full title. Drag via 6-dot handle only.
+ *  drag on background. Drag via 6-dot handle only.
  * ═══════════════════════════════════════════════════════════ */
 
 /* ── Types for computed line coordinates ── */
@@ -48,40 +47,53 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   const didDragRef = useRef(false)
 
   /* ════════════════════════════════════════════
-   *  Map view: main blocks (depth 0) only. No subblocks, no responses.
+   *  Map view: main blocks + sub-blocks. Exclude clarification responses.
    * ════════════════════════════════════════════ */
-  const mainBlocks = useMemo(
-    () => session.blocks.filter((b) => b.depth === 0),
+  const mapBlocks = useMemo(
+    () =>
+      session.blocks.filter(
+        (b) => b.depth > 0 || b.responseKind !== "clarification",
+      ),
     [session.blocks],
   )
 
   /* ════════════════════════════════════════════
-   *  Compute non-overlapping layout: vertical stack by thread order.
-   *  Groups by threadId, stacks vertically with BLOCK_GAP.
+   *  Dynamic tree layout: columns by depth, no overlap.
+   *  Each column: blocks stacked with gap. Column width adapts to content.
    * ════════════════════════════════════════════ */
+  const COL_WIDTH = 280
+  const ROW_GAP = 16
+  const COL_GAP = 48
+
   const computedLayout = useMemo(() => {
-    const threadGroups = new Map<string, Block[]>()
-    for (const b of mainBlocks) {
-      const arr = threadGroups.get(b.threadId) ?? []
-      arr.push(b)
-      threadGroups.set(b.threadId, arr)
-    }
     const positions: Record<string, { x: number; y: number }> = {}
     let y = INITIAL_OFFSET
-    const threadIds = Array.from(threadGroups.keys())
-    for (const tid of threadIds) {
-      const blocks = threadGroups.get(tid) ?? []
+    const visit = (blocks: Block[], depth: number) => {
+      const x = INITIAL_OFFSET + depth * (COL_WIDTH + COL_GAP)
       for (const block of blocks) {
-        positions[block.id] = { x: INITIAL_OFFSET, y }
-        y += BLOCK_ROW_HEIGHT + BLOCK_GAP
+        positions[block.id] = { x, y }
+        const estRows = Math.ceil((block.title?.length ?? 20) / 35) || 1
+        y += estRows * 22 + ROW_GAP
+        const children = mapBlocks.filter((b) => b.parentId === block.id)
+        if (children.length > 0) visit(children, depth + 1)
       }
-      y += BLOCK_GAP * 2
+    }
+    const roots = mapBlocks.filter((b) => !b.parentId)
+    const byThread = new Map<string, Block[]>()
+    for (const b of roots) {
+      const arr = byThread.get(b.threadId) ?? []
+      arr.push(b)
+      byThread.set(b.threadId, arr)
+    }
+    for (const [, threadBlocks] of byThread) {
+      visit(threadBlocks, 0)
+      y += ROW_GAP * 2
     }
     return positions
-  }, [mainBlocks])
+  }, [mapBlocks])
 
   /* ════════════════════════════════════════════
-   *  Thread lines only: main block to main block (same thread).
+   *  Lines: thread (main→main) + parent-child.
    * ════════════════════════════════════════════ */
   const computeLines = useCallback(() => {
     const container = containerRef.current
@@ -104,6 +116,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       }
     }
 
+    const mainBlocks = mapBlocks.filter((b) => b.depth === 0)
     const threadGroups = new Map<string, Block[]>()
     for (const b of mainBlocks) {
       const arr = threadGroups.get(b.threadId) ?? []
@@ -125,8 +138,22 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       }
     }
 
+    for (const block of mapBlocks) {
+      if (!block.parentId) continue
+      const parentRect = getNodeRect(block.parentId)
+      const childRect = getNodeRect(block.id)
+      if (!parentRect || !childRect) continue
+      result.push({
+        x1: parentRect.right,
+        y1: parentRect.cy,
+        x2: childRect.left,
+        y2: childRect.cy,
+        type: "parent-child",
+      })
+    }
+
     setLines(result)
-  }, [mainBlocks])
+  }, [mapBlocks])
 
   /* Merge computed layout with user drag positions; init from computedLayout */
   const mergedPositions = useMemo(() => {
@@ -146,10 +173,10 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   /* Center canvas on open: scroll to show content */
   useEffect(() => {
     const container = containerRef.current
-    if (!container || mainBlocks.length === 0) return
+    if (!container || mapBlocks.length === 0) return
     container.scrollLeft = CANVAS_SIZE / 2 - container.clientWidth / 2
     container.scrollTop = CANVAS_SIZE / 2 - container.clientHeight / 2
-  }, [mainBlocks.length])
+  }, [mapBlocks.length])
 
 
   /* Pan handlers: drag on canvas background (not on a block) to move around */
@@ -260,7 +287,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
           Block Map — {session.question}
         </h2>
         <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginRight: "16px" }}>
-          {mainBlocks.length} main blocks · drag background to pan · click to navigate
+          {mapBlocks.length} blocks · drag background to pan · click to navigate
         </span>
         <button
           onClick={onClose}
@@ -280,6 +307,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
 
       {/* ── Legend ── */}
       <div style={{ display: "flex", gap: "16px", padding: "10px 24px", borderBottom: `1px solid ${COLORS.border}`, flexShrink: 0 }}>
+        <LegendItem color="rgba(196,117,0,0.5)" label="Parent → Child" dashed={false} />
         <LegendItem color={isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.25)"} label="Thread (main block → main block)" dashed={true} />
       </div>
 
@@ -324,16 +352,16 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
                 y1={l.y1}
                 x2={l.x2}
                 y2={l.y2}
-                stroke={lineStroke}
-                strokeWidth={1.5}
-                strokeDasharray="5,4"
+                stroke={l.type === "parent-child" ? "rgba(196,117,0,0.4)" : lineStroke}
+                strokeWidth={l.type === "parent-child" ? 2 : 1.5}
+                strokeDasharray={l.type === "thread" ? "5,4" : undefined}
                 strokeLinecap="round"
               />
             ))}
           </svg>
 
-          {/* Main blocks only */}
-          {mainBlocks.map((block) => {
+          {/* Main blocks + sub-blocks */}
+          {mapBlocks.map((block) => {
             const isActive = block.id === session.activeBlockId
             const isHovered = block.id === hoveredNode
             const pos = mergedPositions[block.id]

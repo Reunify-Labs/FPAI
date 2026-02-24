@@ -213,7 +213,7 @@ function ContentNodeView({
     }
 
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", textAlign: "left" }}>
         {segments.map((seg, i) =>
           seg.type === "text" ? (
             seg.content ? (
@@ -355,7 +355,7 @@ function MarkdownContentWithMedia({
   )
 }
 
-/** Paper-like highlight overlay — preserves original text formatting, only adds background. */
+/** Paper-like highlight overlay — preserves original text formatting, only adds background. No centering. */
 export function ChildLinkSpan({
   text,
   onClick,
@@ -388,6 +388,7 @@ export function ChildLinkSpan({
         margin: 0,
         lineHeight: "inherit",
         textDecoration: "none",
+        textAlign: "left",
       }}
       title="Jump to sub-block"
     >
@@ -418,7 +419,7 @@ export function MarkdownWithChildLinks({
     return <Markdownish content={content} variant={variant} />
   }
   return (
-    <>
+    <div style={{ textAlign: "left" }}>
       {segments.map((seg, i) =>
         seg.type === "text" ? (
           seg.content ? (
@@ -435,6 +436,6 @@ export function MarkdownWithChildLinks({
           />
         ),
       )}
-    </>
+    </div>
   )
 }

@@ -75,6 +75,17 @@ function formatOriginQuestionForDisplay(originQuestion: string): string {
   return originQuestion
 }
 
+/** When highlightContext is shown separately above, extract just the user input for the bubble */
+function getUserInputOnly(originQuestion: string, highlightContext: string | undefined): string {
+  if (!highlightContext || !originQuestion) return formatOriginQuestionForDisplay(originQuestion)
+  const suffix = `: "${highlightContext}"`
+  if (originQuestion.endsWith(suffix)) {
+    return originQuestion.slice(0, -suffix.length).trim()
+  }
+  if (originQuestion === `"${highlightContext}"`) return ""
+  return formatOriginQuestionForDisplay(originQuestion)
+}
+
 interface SessionViewProps {
   initialSession: Session
   backendSessionId?: string
@@ -1341,35 +1352,67 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     onMouseEnter={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.85" }}
                     onMouseLeave={(e) => { if (!isSingleBlockView && !isActive) e.currentTarget.style.opacity = "0.65" }}
                   >
-                    {/* ── 1. Originating user input (bubble): input_text: "highlighted portion" — left-aligned, no [Focus:] ── */}
-                    {(block.originQuestion || (block.originAttachments && block.originAttachments.length > 0)) && (
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "4px" }}>
-                        <div style={{
-                          maxWidth: "80%",
-                          background: COLORS.hover,
-                          borderRadius: "18px 18px 18px 4px",
-                          padding: "10px 16px",
-                          border: `1px solid ${COLORS.border}`,
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "10px",
-                          alignItems: "flex-start",
-                        }}>
-                          {/* File attachments on top */}
-                          {block.originAttachments && block.originAttachments.length > 0 && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", width: "100%" }}>
-                              {block.originAttachments.map((f) => (
-                                <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
-                              ))}
+                    {/* ── 1. Originating user input (ChatGPT-style): highlighted part ↳ then user input bubble ── */}
+                    {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "6px" }}>
+                        {/* Highlighted part first (grey, with arrow) — preserves original format */}
+                        {block.highlightContext && (
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              gap: "6px",
+                              maxWidth: "80%",
+                              fontFamily: FONTS.sans,
+                              fontSize: "13px",
+                              color: COLORS.textSecondary,
+                              lineHeight: 1.5,
+                              textAlign: "left",
+                            }}
+                          >
+                            <span style={{ flexShrink: 0, marginTop: "2px" }} aria-hidden>
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.7 }}>
+                                <path d="M9 18l6-6-6-6" />
+                              </svg>
+                            </span>
+                            <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                              &ldquo;{block.highlightContext}&rdquo;
+                            </span>
+                          </div>
+                        )}
+                        {/* User input bubble — only when we have user input or attachments */}
+                        {(() => {
+                          const userInput = getUserInputOnly(block.originQuestion ?? "", block.highlightContext)
+                          const hasAttachments = block.originAttachments && block.originAttachments.length > 0
+                          if (!userInput && !hasAttachments) return null
+                          return (
+                            <div style={{
+                              maxWidth: "80%",
+                              background: COLORS.hover,
+                              borderRadius: "18px 18px 18px 4px",
+                              padding: "10px 16px",
+                              border: `1px solid ${COLORS.border}`,
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "10px",
+                              alignItems: "flex-start",
+                            }}>
+                              {hasAttachments && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", width: "100%" }}>
+                                  {block.originAttachments!.map((f) => (
+                                    <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
+                                  ))}
+                                </div>
+                              )}
+                              {userInput && (
+                                <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%", textAlign: "left" }}>
+                                  {userInput}
+                                </p>
+                              )}
                             </div>
-                          )}
-                          {block.originQuestion && (
-                            <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%", textAlign: "left" }}>
-                              {formatOriginQuestionForDisplay(block.originQuestion)}
-                            </p>
-                          )}
-                        </div>
-                        <MessageActionsBar textToCopy={block.originQuestion ?? ""} showThumbs={false} align="right" />
+                          )
+                        })()}
+                        <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="right" />
                       </div>
                     )}
 
