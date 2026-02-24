@@ -42,15 +42,12 @@ import logging
 from typing import Dict, Any, Tuple, Optional, List
 from datetime import datetime, timezone, timedelta
 
-try:
-    import zoneinfo
-    def _now_us_eastern():
-        return datetime.now(zoneinfo.ZoneInfo("US/Eastern"))
-except ImportError:
-    # Fallback to simple offset if zoneinfo not available (Python < 3.9)
-    # EST is UTC-5, EDT is UTC-4. For simplicity without a tz library, use fixed offset or just UTC.
-    # But since it's standard recent Python in Lambda, zoneinfo should work.
-    def _now_us_eastern():
+def _now_us_eastern():
+    try:
+        import zoneinfo
+        return datetime.now(zoneinfo.ZoneInfo("America/New_York"))
+    except Exception:
+        # Fallback to simple fixed offset if tzdata is missing or zoneinfo fails
         return datetime.now(timezone(timedelta(hours=-5)))
 
 import boto3
