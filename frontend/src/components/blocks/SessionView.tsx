@@ -595,11 +595,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     /* ── Backend mode: create via API ── */
     if (isBackendMode && backendId) {
       try {
-        // Chat bar creates a new thread at the current level:
-        // Depth 0 => root thread; depth > 0 => continue under the active block.
+        // Chat bar creates a sibling thread at the current depth.
+        // Depth 0 => root thread; depth > 0 => sibling under same parent.
         const targetParentBlockId =
           activeBlock.depth > 0
-            ? activeBlock.id
+            ? (activeBlock.parentId || undefined)
             : undefined
         const run = await continueBackendSession({
           sessionId: backendId,
@@ -629,13 +629,13 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
     }
 
-    /* ── Frontend-only mode: chat bar creates a new thread under active subblocks ── */
+    /* ── Frontend-only mode: chat bar creates sibling threads at current depth ── */
     setSession((prev) => {
       const current = prev.blocks.find((b) => b.id === prev.activeBlockId)
       if (!current) return prev
 
-      const targetDepth = current.depth > 0 ? current.depth + 1 : 0
-      const targetParentId = current.depth > 0 ? current.id : null
+      const targetDepth = current.depth
+      const targetParentId = targetDepth > 0 ? current.parentId : null
 
       // Resolve to the root block to preserve root thread behavior at depth 0.
       let threadRoot = current
@@ -648,11 +648,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
 
       const threadId =
-        current.depth === 0
+        targetDepth === 0
           ? (threadRoot.threadId || current.threadId || `thread-${nextId("t")}`)
           : (current.threadId || (targetParentId ? `thread-${targetParentId}` : `thread-${nextId("t")}`))
 
-      const threadSiblings = current.depth === 0
+      const threadSiblings = targetDepth === 0
         ? prev.blocks.filter((b) => b.threadId === threadId && b.depth === 0)
         : prev.blocks.filter((b) => b.parentId === targetParentId && b.depth === targetDepth)
 
@@ -691,7 +691,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
 
       const lastIdx = prev.blocks.reduce((max, b, i) => {
-        if (current.depth === 0) {
+        if (targetDepth === 0) {
           return b.threadId === threadId && b.depth === 0 ? i : max
         }
         return b.parentId === targetParentId && b.depth === targetDepth ? i : max
