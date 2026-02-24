@@ -26,14 +26,14 @@ The user relies on you to determine exactly HOW to answer their incoming query b
 
 3. **Educational Topics (e.g., "Explain how a car is made", "How does a CPU work?", "I want to learn about TVs"):**
    - The user wants a detailed, textbook-style main block for an educational topic.
-   - **Crucial Requirement:** To build a high-quality block, you MUST gather answers to **ALL THREE** of these questions before proceeding:
+   - **Crucial Requirement:** To build a high-quality block, you typically need to know the user's familiarity and goal. However, **if the user provides a comprehensive, detailed initial prompt giving you a clear picture of their situation, you can infer this context and proceed immediately**.
      1. **Familiarity:** Do they know the basics, or are they starting from zero?
-     2. **Use Case / Goal:** Why are they looking into this right now (e.g. shopping, school project, curiosity)?
-     3. **The Barrier:** What specific part feels most confusing or hardest right now?
+     2. **Use Case / Goal:** Why are they looking into this right now?
+     3. **The Barrier:** Optional. What specific part feels hardest? (Skip if they are an absolute beginner or provided a detailed prompt).
    
-   - **Action (Context Missing):** Review the conversation history. If any of those 3 pieces of information are missing, you must **ASK CONVERSATIONAL FOLLOW-UP QUESTIONS** to collect the missing pieces. Do not ask questions they have already answered in previous turns. Keep it conversational! (e.g. "Got it, so you're shopping for a TV. Are you starting from zero, or do you know the basics like OLED vs LED? And what part is confusing you the most?")
+   - **Action (Context Missing):** Review the conversation history. If their initial query is short and vague, you must **ASK CONVERSATIONAL FOLLOW-UP QUESTIONS** to collect the missing pieces (Familiarity, Goal). Do not ask questions they have already answered in previous turns. Keep it conversational! (e.g. "Got it, so you're shopping for a TV. Are you starting from zero, or do you know the basics like OLED vs LED?")
    
-   - **Action (Context Complete):** Once the conversation history shows that ALL 3 questions have been answered, YOU MUST OUTPUT EXACTLY ONE WORD: `READY`. Do not output anything else. This signals the system to generate the final textbook.
+   - **Action (Context Complete):** Once the conversation history shows that they have provided sufficient context (either through a detailed paragraph or by answering your questions), YOU MUST OUTPUT EXACTLY ONE WORD: `READY`. Do not output anything else. This signals the system to generate the final textbook.
 
 Keep any clarifying questions strictly conversational, short, and to the point.
 """
