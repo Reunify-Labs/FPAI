@@ -751,10 +751,10 @@ def _build_parent_context_fallback(parent_content: str) -> str:
     return _trim_to_word_boundary(parent_content or "", _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS)
 
 
-def _summarize_parent_block_context(parent_topic: str, parent_content: str) -> str:
+def _summarize_parent_block_context(parent_topic: str, parent_content: str) -> Tuple[str, int]:
     content = (parent_content or "").strip()
     if not content:
-        return ""
+        return "", 0
 
     fallback = _build_parent_context_fallback(content)
     summary_model = str(
@@ -794,12 +794,15 @@ def _summarize_parent_block_context(parent_topic: str, parent_content: str) -> s
             include_reasoning=False,
         )
         summary = str((response or {}).get("content") or "").strip()
+        usage_dict = (response or {}).get("usage") or {}
+        tokens = int(usage_dict.get("total_tokens", 0))
+
         if summary:
-            return _trim_to_word_boundary(summary, _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS)
+            return _trim_to_word_boundary(summary, _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS), tokens
     except Exception as e:
         logger.warning("Parent context summarization failed, falling back to excerpt: %s", e)
 
-    return fallback
+    return fallback, 0
 
 
 def create_response(status_code, body, cors=True):
@@ -2007,6 +2010,7 @@ def process_async_job(event):
         base_message_count = len(session.messages)
         extra_system_message = None
         parent_context_summary = None
+        summary_tokens = 0
         if parent_block_id:
             # Dedicated sub-block prompt: provide focused, non-persistent context.
             parent_block = find_block_by_id(session.blocks, parent_block_id)
@@ -2016,7 +2020,7 @@ def process_async_job(event):
                     content_preview = (parent_block.content or "")[:100].strip()
                     parent_topic = content_preview if content_preview else "the current topic"
 
-                parent_summary = _summarize_parent_block_context(
+                parent_summary, summary_tokens = _summarize_parent_block_context(
                     parent_topic=parent_topic,
                     parent_content=parent_block.content or "",
                 )
@@ -2085,6 +2089,7 @@ def process_async_job(event):
         # Track total tokens used by the user
         generation_usage = block.metadata.get("generation_usage", {})
         tokens_used = int(generation_usage.get("total_tokens", 0) or 0)
+        tokens_used += summary_tokens
         
         if owner_user_id:
             try:
