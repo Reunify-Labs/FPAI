@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
@@ -11,14 +11,19 @@ import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { normalizeSessionFacingText } from "@/lib/sessionText"
 import type { Session } from "@/types/block"
-import { ThemeProvider, useThemeColors } from "@/context/ThemeContext"
+import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ChatProvider, useChat } from "@/context/ChatContext"
+
+/* ——— Lazy-loaded modals (same pattern as /app/page.tsx) ——— */
+const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
+const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 
 function SessionRouteContent() {
   const COLORS = useThemeColors()
   const router = useRouter()
   const { state, setActiveView, upsertConversation, renameConversation, deleteConversation } = useChat()
+  const { guideOpen, searchOpen } = state
   const { user, loading, openLoginModal, isConfigured } = useAuth()
   const searchParams = useSearchParams()
   const sessionShellStyle = {
@@ -239,6 +244,12 @@ function SessionRouteContent() {
 
   return (
     <div style={sessionShellStyle}>
+      {/* Lazy-loaded modals — same as /app/page.tsx so Search and Guide work from the sidebar */}
+      <Suspense fallback={null}>
+        {guideOpen && <GoldenGuideModal COLORS={COLORS} />}
+        {searchOpen && <SearchModal COLORS={COLORS} />}
+      </Suspense>
+
       <Sidebar />
       <main style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
         {sessionWithPreBlock.blocks.length === 0 ? (
