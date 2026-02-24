@@ -15,6 +15,7 @@ import { FONTS } from "@/lib/constants"
 import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
 import { fetchBackendSession, fetchUserMemory, clearUserMemory, updateUserMemory, fetchUserStatus, type UserStatus } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
+import { DUMMY_BLOCK_SESSION } from "@/data/dummy-block-session"
 import type { Session } from "@/types/block"
 import { useAuth } from "@/context/AuthContext"
 
@@ -63,10 +64,27 @@ function BlocksView() {
       </p>
 
       {conversations.length === 0 ? (
-        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px" }}>
           <p style={{ color: COLORS.textTertiary, fontSize: "15px", fontFamily: FONTS.sans }}>
             No blocks yet. Start exploring to build your knowledge tree.
           </p>
+          <button
+            type="button"
+            onClick={() => setActiveView("block-demo-demo-structure")}
+            style={{
+              fontFamily: FONTS.sans,
+              fontSize: "14px",
+              fontWeight: 500,
+              padding: "10px 20px",
+              borderRadius: "8px",
+              border: "none",
+              cursor: "pointer",
+              background: COLORS.accent,
+              color: COLORS.accentFg ?? "#fff",
+            }}
+          >
+            View sample structure
+          </button>
         </div>
       ) : (
         <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
@@ -786,7 +804,7 @@ function AppContent() {
     if (activeView === "settings") return <SettingsView />
     if (activeView.startsWith("block-demo-")) {
       const demoId = activeView.replace("block-demo-", "")
-      const demoSession = demoSessions[demoId]
+      const demoSession = demoSessions[demoId] ?? (demoId === "demo-structure" ? DUMMY_BLOCK_SESSION : undefined)
       if (demoSession) return <SessionView initialSession={demoSession} conversationId={demoSession.id} onRenameToSidebar={renameConversation} onDeleteToSidebar={deleteConversation} />
     }
     if (activeView.startsWith("block-")) return <BackendBlockSessionView sessionId={activeView.replace("block-", "")} />

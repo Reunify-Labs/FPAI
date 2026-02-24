@@ -282,7 +282,7 @@ const RecentItem = memo(function RecentItem({
 })
 
 /* ═══════════════════════════════════════════════════════════
- *  ThemeToggle — 3-way segmented pill: Dark / System / Light.
+ *  ThemeToggle — 2-way segmented pill: Dark / Light.
  *  Active segment has a sliding highlight pill.
  * ═══════════════════════════════════════════════════════════ */
 const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNode }[] = [
@@ -293,18 +293,6 @@ const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNod
       /* Moon icon */
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-      </svg>
-    ),
-  },
-  {
-    key: "system",
-    label: "System",
-    icon: (
-      /* Monitor icon */
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-        <line x1="8" y1="21" x2="16" y2="21" />
-        <line x1="12" y1="17" x2="12" y2="21" />
       </svg>
     ),
   },
@@ -955,23 +943,6 @@ export const Sidebar = memo(function Sidebar() {
           </div>
         </div>
 
-        {/* AI Disclaimer */}
-        {expanded && (
-          <div style={{ padding: "0 16px 12px", textAlign: "center", flexShrink: 0 }}>
-            <span
-              style={{
-                fontFamily: FONTS.sans,
-                fontSize: "11px",
-                fontWeight: 400,
-                color: COLORS.textTertiary,
-                opacity: 0.8,
-                lineHeight: "16px",
-              }}
-            >
-              AI models can make mistakes. Verify important information.
-            </span>
-          </div>
-        )}
       </aside>
     </>
   )

@@ -11,12 +11,12 @@ import {
 import type { CSSProperties } from "react"
 
 /* ═══════════════════════════════════════════════════════════
- *  Theme system — supports dark / light / system preferences.
- *  Persists choice in localStorage.  Applied ONLY to the /app
+ *  Theme system — dark / light preferences.
+ *  Persists choice in localStorage. Applied ONLY to the /app
  *  page — landing / about / team etc. stay dark always.
  * ═══════════════════════════════════════════════════════════ */
 
-export type ThemePreference = "dark" | "light" | "system"
+export type ThemePreference = "dark" | "light"
 export type ResolvedTheme = "dark" | "light"
 
 interface ThemeContextValue {
@@ -124,15 +124,7 @@ export function useLogoFilter(): CSSProperties {
 
 /* ── Helpers ── */
 
-function getSystemTheme(): ResolvedTheme {
-  if (typeof window === "undefined") return "dark"
-  return window.matchMedia("(prefers-color-scheme: light)").matches
-    ? "light"
-    : "dark"
-}
-
 function resolve(pref: ThemePreference): ResolvedTheme {
-  if (pref === "system") return getSystemTheme()
   return pref
 }
 
@@ -147,24 +139,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   /* Hydrate from localStorage after first render (client-only) */
   useEffect(() => {
     const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored === "dark" || stored === "light" || stored === "system") {
-      setPreferenceState(stored)
-      setResolved(resolve(stored))
-    }
+    /* Migrate legacy "system" to "dark" */
+    const pref: ThemePreference = stored === "dark" || stored === "light" ? stored : "dark"
+    setPreferenceState(pref)
+    setResolved(pref)
+    if (stored === "system") localStorage.setItem(STORAGE_KEY, "dark")
   }, [])
 
   /* React to preference changes */
   useEffect(() => {
     setResolved(resolve(preference))
-  }, [preference])
-
-  /* Listen for OS theme changes when preference is "system" */
-  useEffect(() => {
-    if (preference !== "system") return
-    const mq = window.matchMedia("(prefers-color-scheme: light)")
-    const handler = () => setResolved(resolve("system"))
-    mq.addEventListener("change", handler)
-    return () => mq.removeEventListener("change", handler)
   }, [preference])
 
   const setPreference = useCallback((pref: ThemePreference) => {
