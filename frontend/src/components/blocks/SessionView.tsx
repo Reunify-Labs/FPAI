@@ -366,8 +366,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     return buildTocEntries(parsed.sections, tocBlock.id)
   }, [tocBlock])
 
-  /* ── Intersection observer: which block is in view (for right-side TOC) ── */
-  const visibleRatiosRef = useRef<Map<string, number>>(new Map())
+  /* ── Meter selector: which block is in view (scroll-position-based, top-to-bottom order) ── */
   useEffect(() => {
     const blocks = displayedBlocks
     if (blocks.length === 0) {
@@ -381,32 +380,27 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const container = scrollRef.current
     if (!container) return
 
-    const visible = visibleRatiosRef.current
-    visible.clear()
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          const id = e.target.getAttribute("data-block-id")
-          if (id) visible.set(id, e.intersectionRatio)
-        }
-        const best = [...visible.entries()].sort((a, b) => b[1] - a[1])[0]
-        setBlockInViewId(best?.[0] ?? blocks[0]?.id ?? null)
-      },
-      { root: container, rootMargin: "0px", threshold: [0, 0.1, 0.3, 0.5, 0.7, 1] },
-    )
-    for (const b of blocks) {
-      const el = document.getElementById(`thread-block-${b.id}`)
-      if (el) {
-        el.setAttribute("data-block-id", b.id)
-        observer.observe(el)
+    const check = () => {
+      const refY = container.scrollTop + container.clientHeight * 0.2
+      let lastId: string | null = null
+      for (const block of blocks) {
+        const el = document.getElementById(`thread-block-${block.id}`)
+        if (!el) continue
+        const rect = el.getBoundingClientRect()
+        const contRect = container.getBoundingClientRect()
+        const blockTop = rect.top - contRect.top + container.scrollTop
+        if (blockTop <= refY) lastId = block.id
       }
+      setBlockInViewId(lastId ?? blocks[0]?.id ?? null)
     }
-    return () => observer.disconnect()
+
+    check()
+    const onScroll = () => requestAnimationFrame(check)
+    container.addEventListener("scroll", onScroll, { passive: true })
+    return () => container.removeEventListener("scroll", onScroll)
   }, [displayedBlocks])
 
-  /* ── Scroll spy: which TOC entry (section/subsection) is in view for magnifier ── */
-  const tocEntryRatiosRef = useRef<Map<string, number>>(new Map())
+  /* ── Meter selector: which TOC entry is in view (scroll-position-based, top-to-bottom order) ── */
   useEffect(() => {
     if (!tocBlock || tocEntries.length === 0) {
       setActiveTocEntryId(null)
@@ -415,35 +409,24 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const container = scrollRef.current
     if (!container) return
 
-    const ratios = tocEntryRatiosRef.current
-    ratios.clear()
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          const id = e.target.id
-          if (id) ratios.set(id, e.intersectionRatio)
-        }
-        const visible = [...ratios.entries()].filter(([, r]) => r > 0)
-        const entryMap = new Map(tocEntries.map((e) => [e.id, e]))
-        const visibleIds = new Set(visible.map(([id]) => id))
-        const subsections = visible.filter(([id]) => {
-          const entry = entryMap.get(id)
-          return entry?.parentId && visibleIds.has(entry.parentId)
-        })
-        const sorted = visible.sort((a, b) => b[1] - a[1])
-        const bestId = subsections.length > 0
-          ? subsections.sort((a, b) => b[1] - a[1])[0][0]
-          : sorted[0]?.[0] ?? null
-        setActiveTocEntryId(bestId)
-      },
-      { root: container, rootMargin: "-15% 0px -50% 0px", threshold: [0, 0.1, 0.3, 0.5, 0.7, 1] },
-    )
-    for (const entry of tocEntries) {
-      const el = document.getElementById(entry.id)
-      if (el) observer.observe(el)
+    const check = () => {
+      const refY = container.scrollTop + container.clientHeight * 0.2
+      let lastId: string | null = null
+      for (const entry of tocEntries) {
+        const el = document.getElementById(entry.id)
+        if (!el) continue
+        const rect = el.getBoundingClientRect()
+        const contRect = container.getBoundingClientRect()
+        const entryTop = rect.top - contRect.top + container.scrollTop
+        if (entryTop <= refY) lastId = entry.id
+      }
+      setActiveTocEntryId(lastId ?? tocEntries[0]?.id ?? null)
     }
-    return () => observer.disconnect()
+
+    check()
+    const onScroll = () => requestAnimationFrame(check)
+    container.addEventListener("scroll", onScroll, { passive: true })
+    return () => container.removeEventListener("scroll", onScroll)
   }, [tocBlock, tocEntries])
 
   /* ════════════ Auto-scroll on block change ════════════ */
@@ -482,7 +465,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     }
   }, [session.activeBlockId])
 
-  /* Scroll-based active block: when user scrolls, update activeBlockId to the block in view */
+  /* Scroll-based active block: meter selector — follows scroll top-to-bottom */
   useEffect(() => {
     const container = scrollRef.current
     if (!container || displayedBlocks.length <= 1) return
@@ -491,26 +474,17 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const checkScroll = () => {
       if (programmaticScrollRef.current) return
 
-      const viewportTop = container.scrollTop
-      const viewportCenter = viewportTop + container.clientHeight / 2
-
-      let bestId: string | null = null
-      let bestDist = Infinity
-
+      const refY = container.scrollTop + container.clientHeight * 0.2
+      let lastId: string | null = null
       for (const block of displayedBlocks) {
         const el = document.getElementById(`thread-block-${block.id}`)
         if (!el) continue
         const rect = el.getBoundingClientRect()
         const containerRect = container.getBoundingClientRect()
         const blockTop = rect.top - containerRect.top + container.scrollTop
-        const titleRef = blockTop + Math.min(80, el.offsetHeight * 0.25)
-        const dist = Math.abs(titleRef - viewportCenter)
-        if (dist < bestDist) {
-          bestDist = dist
-          bestId = block.id
-        }
+        if (blockTop <= refY) lastId = block.id
       }
-
+      const bestId = lastId ?? displayedBlocks[0]?.id ?? null
       if (bestId && bestId !== session.activeBlockId) {
         setSession((prev) => ({ ...prev, activeBlockId: bestId }))
       }

@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react"
 import Image from "next/image"
-import { useRouter } from "next/navigation"
+import { useRouter, usePathname } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
@@ -289,6 +289,8 @@ export const Sidebar = memo(function Sidebar() {
   const isMobile = useIsMobile(900)
   const logoFilter = useLogoFilter()
   const router = useRouter()
+  const pathname = usePathname()
+  const isOnSession = pathname?.startsWith("/session") ?? false
   const { user, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
@@ -363,8 +365,20 @@ export const Sidebar = memo(function Sidebar() {
 
   const handleSettings = () => {
     setProfileMenuOpen(false)
-    setActiveView("settings")
+    if (isOnSession) {
+      router.push("/app?view=settings")
+    } else {
+      setActiveView("settings")
+    }
   }
+
+  const handleNavigateToView = useCallback((view: string) => {
+    if (isOnSession) {
+      router.push(`/app?view=${view}`)
+    } else {
+      setActiveView(view)
+    }
+  }, [isOnSession, router, setActiveView])
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
@@ -455,12 +469,12 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new"} onClick={() => setActiveView("new")} indicator />
-          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={activeView === "blocks"} onClick={() => setActiveView("blocks")} indicator />
+          <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new"} onClick={() => handleNavigateToView("new")} indicator />
+          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={activeView === "blocks"} onClick={() => handleNavigateToView("blocks")} indicator />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} />
-          <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => setActiveView("guide")} />
+          <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} />
           <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} />
-          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={activeView === "feedback"} onClick={() => setActiveView("feedback")} indicator />
+          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={activeView === "feedback"} onClick={() => handleNavigateToView("feedback")} indicator />
         </div>
 
         {/* Recents */}
@@ -731,6 +745,29 @@ export const Sidebar = memo(function Sidebar() {
                   zIndex: 40,
                 }}
               >
+                <button
+                  onClick={() => {
+                    setProfileMenuOpen(false)
+                    if (isOnSession) router.push("/app?view=profile")
+                    else setActiveView("profile")
+                  }}
+                  style={{
+                    width: "100%",
+                    textAlign: "left",
+                    border: "none",
+                    background: "transparent",
+                    color: COLORS.textSecondary,
+                    fontFamily: FONTS.sans,
+                    fontSize: "13px",
+                    borderRadius: "7px",
+                    padding: "8px 10px",
+                    cursor: "pointer",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                >
+                  Profile page
+                </button>
                 <button
                   onClick={handleSettings}
                   style={{

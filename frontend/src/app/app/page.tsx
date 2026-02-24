@@ -248,6 +248,42 @@ function BlockRow({
   )
 }
 
+function ProfileView() {
+  const COLORS = useThemeColors()
+  return (
+    <div style={{ padding: "40px", maxWidth: "760px", margin: "0 auto", width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
+      <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 8px", flexShrink: 0 }}>
+        Profile
+      </h2>
+      <p style={{ margin: "0 0 24px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary, lineHeight: 1.5, flexShrink: 0 }}>
+        Customize your profile and preferences.
+      </p>
+
+      <section
+        style={{
+          border: `1px solid ${COLORS.border}`,
+          borderRadius: "12px",
+          background: COLORS.bg,
+          padding: "16px",
+          display: "flex",
+          flexDirection: "column",
+          gap: "12px",
+          marginBottom: "24px",
+          flexShrink: 0,
+        }}
+      >
+        <h3 style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600, color: COLORS.textPrimary }}>
+          Theme
+        </h3>
+        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary, lineHeight: 1.5 }}>
+          Choose Dark, Light, or System to match your device. Saved automatically.
+        </p>
+        <ThemeToggle />
+      </section>
+    </div>
+  )
+}
+
 function FeedbackView() {
   const COLORS = useThemeColors()
   return (
@@ -347,29 +383,6 @@ function SettingsView() {
       <p style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary, lineHeight: 1.5, flexShrink: 0 }}>
         Manage your saved profile memory used for personalized responses and view platform limits.
       </p>
-
-      {/* Theme */}
-      <section
-        style={{
-          border: `1px solid ${COLORS.border}`,
-          borderRadius: "12px",
-          background: COLORS.bg,
-          padding: "16px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "12px",
-          marginBottom: "24px",
-          flexShrink: 0,
-        }}
-      >
-        <h3 style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600, color: COLORS.textPrimary }}>
-          Theme
-        </h3>
-        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary, lineHeight: 1.5 }}>
-          Choose Dark, Light, or System to match your device. Saved automatically.
-        </p>
-        <ThemeToggle />
-      </section>
 
       {/* Usage Dashboard */}
       {tokenUsage !== null && (
@@ -759,7 +772,7 @@ function AppContent() {
 
     if (v) {
       if (
-        ["new", "blocks", "feedback", "settings", "guide", "block-session-demo"].includes(v) ||
+        ["new", "blocks", "feedback", "settings", "profile", "guide", "block-session-demo"].includes(v) ||
         v.startsWith("block-demo-") ||
         v.startsWith("chat-") ||
         v.startsWith("block-")
@@ -830,6 +843,7 @@ function AppContent() {
     if (activeView === "blocks") return <BlocksView />
     if (activeView === "feedback") return <FeedbackView />
     if (activeView === "settings") return <SettingsView />
+    if (activeView === "profile") return <ProfileView />
     if (activeView.startsWith("block-demo-")) {
       const demoId = activeView.replace("block-demo-", "")
       const demoSession = demoSessions[demoId] ?? (demoId === "demo-structure" ? DUMMY_BLOCK_SESSION : undefined)
