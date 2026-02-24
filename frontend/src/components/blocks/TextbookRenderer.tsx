@@ -308,78 +308,78 @@ export function SessionFloatingTOC({
                     scrollbarWidth: "thin",
                 }}
             >
-            {entries.map((entry, idx) => {
-                const isSection = entry.isSection
-                const baseW = isSection ? 40 : 28
-                const isHovered = hoveredIdx === idx
-                const isActive = activeEntryId === entry.id
-                const isEmphasized = isHovered || isActive
-                const scale = isEmphasized ? 1.35 : 0.9
-                const w = Math.round(baseW * scale)
-                const height = isEmphasized ? 4 : 2.5
-                const opacity = isEmphasized ? 1 : 0.45
-                return (
-                    <div
-                        key={entry.id}
-                        ref={(el) => { if (el) entryRefs.current.set(idx, el) }}
-                        style={{
-                            position: "relative",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "flex-end",
-                            width: "100%",
-                            paddingTop: "6px",
-                            paddingBottom: "6px",
-                            transition: "all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)",
-                            cursor: "pointer",
-                        }}
-                        onMouseEnter={() => setHoveredIdx(idx)}
-                        onMouseLeave={() => setHoveredIdx(null)}
-                        onClick={() => handleNavigate(entry, idx)}
-                    >
+                {entries.map((entry, idx) => {
+                    const isSection = entry.isSection
+                    const baseW = isSection ? 40 : 28
+                    const isHovered = hoveredIdx === idx
+                    const isActive = activeEntryId === entry.id
+                    const isEmphasized = isHovered || isActive
+                    const scale = isEmphasized ? 1.35 : 0.9
+                    const w = Math.round(baseW * scale)
+                    const height = isEmphasized ? 4 : 2.5
+                    const opacity = isEmphasized ? 1 : 0.45
+                    return (
                         <div
-                            title={entry.title}
+                            key={entry.id}
+                            ref={(el) => { if (el) entryRefs.current.set(idx, el) }}
                             style={{
-                                width: `${w}px`,
-                                height: `${height}px`,
-                                marginLeft: "auto",
-                                background: isEmphasized ? COLORS.accent : COLORS.textSecondary,
-                                borderRadius: "2px",
-                                pointerEvents: "none",
-                                opacity,
+                                position: "relative",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "flex-end",
+                                width: "100%",
+                                paddingTop: "6px",
+                                paddingBottom: "6px",
                                 transition: "all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)",
+                                cursor: "pointer",
                             }}
-                            aria-label={entry.title}
-                        />
-                        {isHovered && (
+                            onMouseEnter={() => setHoveredIdx(idx)}
+                            onMouseLeave={() => setHoveredIdx(null)}
+                            onClick={() => handleNavigate(entry, idx)}
+                        >
                             <div
+                                title={entry.title}
                                 style={{
-                                    position: "absolute",
-                                    right: "100%",
-                                    marginRight: "12px",
-                                    padding: "10px 14px",
-                                    minWidth: "220px",
-                                    maxWidth: "360px",
-                                    background: isDark ? "rgba(22,22,24,0.96)" : "rgba(255,255,255,0.97)",
-                                    border: `1px solid ${COLORS.border}`,
-                                    borderRadius: "8px",
-                                    boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
-                                    fontFamily: FONTS.sans,
-                                    fontSize: "13px",
-                                    lineHeight: 1.45,
-                                    color: COLORS.textPrimary,
-                                    whiteSpace: "normal",
-                                    wordBreak: "break-word",
+                                    width: `${w}px`,
+                                    height: `${height}px`,
+                                    marginLeft: "auto",
+                                    background: isEmphasized ? COLORS.accent : COLORS.textSecondary,
+                                    borderRadius: "2px",
                                     pointerEvents: "none",
-                                    zIndex: 101,
+                                    opacity,
+                                    transition: "all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)",
                                 }}
-                            >
-                                {entry.title}
-                            </div>
-                        )}
-                    </div>
-                )
-            })}
+                                aria-label={entry.title}
+                            />
+                            {isHovered && (
+                                <div
+                                    style={{
+                                        position: "absolute",
+                                        right: "100%",
+                                        marginRight: "12px",
+                                        padding: "10px 14px",
+                                        minWidth: "220px",
+                                        maxWidth: "360px",
+                                        background: isDark ? "rgba(22,22,24,0.96)" : "rgba(255,255,255,0.97)",
+                                        border: `1px solid ${COLORS.border}`,
+                                        borderRadius: "8px",
+                                        boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
+                                        fontFamily: FONTS.sans,
+                                        fontSize: "13px",
+                                        lineHeight: 1.45,
+                                        color: COLORS.textPrimary,
+                                        whiteSpace: "normal",
+                                        wordBreak: "break-word",
+                                        pointerEvents: "none",
+                                        zIndex: 101,
+                                    }}
+                                >
+                                    {entry.title}
+                                </div>
+                            )}
+                        </div>
+                    )
+                })}
             </div>
         </div>
     )
@@ -399,8 +399,6 @@ function TableOfContents({
 
     const tocItems = sections.filter((s) => s.type === "section" || s.type === "conclusion")
 
-    if (tocItems.length < 2) return null
-
     const handleClick = useCallback((id: string, parentId?: string) => {
         const el = document.getElementById(id) ?? (parentId ? document.getElementById(parentId) : null)
         if (el) {
@@ -418,6 +416,8 @@ function TableOfContents({
     }, [])
 
     const scope = (id: string) => (blockId ? `${blockId}-${id}` : id)
+
+    if (tocItems.length < 2) return null
 
     return (
         <nav

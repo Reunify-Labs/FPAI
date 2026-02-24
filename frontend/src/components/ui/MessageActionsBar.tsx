@@ -29,7 +29,7 @@ export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left
   const [showThanks, setShowThanks] = useState(false)
 
   const hasContent = textToCopy.trim().length > 0
-  if (!hasContent && !showThumbs) return null
+
 
   const handleCopy = useCallback(async () => {
     if (!textToCopy.trim()) return
@@ -61,6 +61,8 @@ export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left
       setShowThanks(false)
     }
   }, [vote, sessionId, blockId, messageId, textToCopy])
+
+  if (!hasContent && !showThumbs) return null
 
   const iconSize = 16
   const btnStyle: React.CSSProperties = {
