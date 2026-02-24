@@ -555,6 +555,18 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           }
         }
 
+        /* Rescue streamed temp block if backend data hasn't propagated yet.
+           This prevents content from "disappearing" after streaming due to
+           eventual consistency in the data store. */
+        if (preferredActiveBlockId && !merged.blocks.some((b) => b.id === preferredActiveBlockId)) {
+          const tempBlock = previous.blocks.find(
+            (b) => b.id === previous.activeBlockId && b.content && b.content.trim().length > 0,
+          )
+          if (tempBlock) {
+            merged = { ...merged, blocks: [...merged.blocks, tempBlock] }
+          }
+        }
+
         const preferred = preferredActiveBlockId && merged.blocks.some((b) => b.id === preferredActiveBlockId)
           ? preferredActiveBlockId
           : undefined

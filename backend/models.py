@@ -507,7 +507,7 @@ class SessionStore:
     def get(self, session_id: str) -> Optional[Session]:
         if self.table:
             try:
-                response = self.table.get_item(Key={"id": session_id})
+                response = self.table.get_item(Key={"id": session_id}, ConsistentRead=True)
                 item = response.get("Item")
                 if not item:
                     return None
@@ -547,6 +547,7 @@ class SessionStore:
                     query_kwargs = {
                         "KeyConditionExpression": Key("session_id").eq(session_id),
                         "ScanIndexForward": True,
+                        "ConsistentRead": True,
                     }
                     if start_key:
                         query_kwargs["ExclusiveStartKey"] = start_key
