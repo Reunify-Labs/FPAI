@@ -171,12 +171,6 @@ Resources:
             Path: /tools
             Method: GET
             RestApiId: !Ref FPAIApi
-        Status:
-          Type: Api
-          Properties:
-            Path: /status
-            Method: GET
-            RestApiId: !Ref FPAIApi
         GetJob:
           Type: Api
           Properties:
