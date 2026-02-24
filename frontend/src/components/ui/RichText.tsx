@@ -23,6 +23,7 @@ import {
   YouTubeEmbedBlock,
   getVariantStyles,
 } from "@/components/block-types"
+import { AsyncVideo } from "@/components/block-types/Video"
 import type { QuizQuestion } from "@/types/block"
 import type { BlockVariant, VariantStyle } from "@/types/block-types"
 
@@ -110,9 +111,9 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
           const url = text.slice(altEnd + 2, urlEnd)
           if (isVideoUrl(url)) {
             nodes.push(
-              <video key={`vid-${key++}`} src={url} controls style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }}>
-                {alt}
-              </video>,
+              <div key={`vid-${key++}`} style={{ maxWidth: "100%", margin: "8px 0" }}>
+                <AsyncVideo src={url} controls style={{ borderRadius: "12px" }} />
+              </div>
             )
           } else if (isBrowserDisplayable(url)) {
             nodes.push(

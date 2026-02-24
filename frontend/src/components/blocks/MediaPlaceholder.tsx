@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react"
 import type { MediaItem } from "@/types/block"
 import { FONTS } from "@/lib/constants"
 import { useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
+import { AsyncVideo } from "@/components/block-types/Video"
 
 function toYouTubeEmbed(url: string): string | null {
   try {
@@ -201,7 +202,7 @@ export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: {
   if (shouldRenderVideo) {
     return (
       <MediaShell typeLabel={item.type} label={item.label} source={source} COLORS={COLORS} isDark={isDark}>
-        <video
+        <AsyncVideo
           src={source}
           controls
           preload="metadata"
