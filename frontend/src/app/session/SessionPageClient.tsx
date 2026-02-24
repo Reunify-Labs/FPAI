@@ -48,9 +48,19 @@ function SessionRouteContent() {
   const sessionId = useMemo(() => searchParams.get("id")?.trim() || "", [searchParams])
   const sessionViewReadyRef = useRef(false)
 
-  /* Navigate away when current session is deleted (e.g. from modal) */
+  /* Navigate away when current session is deleted (e.g. from modal).
+     Only run after we've loaded this session — otherwise we'd redirect on initial load
+     before upsertSidebarSession adds it to conversations. */
+  const hasLoadedSessionRef = useRef(false)
+  useEffect(() => {
+    hasLoadedSessionRef.current = false
+  }, [sessionId])
+  useEffect(() => {
+    if (session && session.id === sessionId) hasLoadedSessionRef.current = true
+  }, [session, sessionId])
   useEffect(() => {
     if (!sessionId) return
+    if (!hasLoadedSessionRef.current) return
     const exists = state.conversations.some((c) => c.id === sessionId || c.backendSessionId === sessionId)
     if (!exists) router.push("/app")
   }, [sessionId, state.conversations, router])

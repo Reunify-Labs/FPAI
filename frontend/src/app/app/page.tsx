@@ -54,7 +54,7 @@ function BlocksView() {
   const COLORS = useThemeColors()
   const router = useRouter()
   const pathname = usePathname()
-  const isOnAppPage = pathname === "/app" || pathname?.startsWith("/app?")
+  const isOnAppPage = pathname === "/app"
   const { state, setActiveView, openDeleteConfirm, renameConversation } = useChat()
   const { conversations } = state
 

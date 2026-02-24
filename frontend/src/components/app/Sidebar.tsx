@@ -290,7 +290,7 @@ export const Sidebar = memo(function Sidebar() {
   const logoFilter = useLogoFilter()
   const router = useRouter()
   const pathname = usePathname()
-  const isOnAppPage = pathname === "/app" || pathname?.startsWith("/app?")
+  const isOnAppPage = pathname === "/app"
   const { user, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
