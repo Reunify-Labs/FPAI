@@ -211,13 +211,13 @@ Content Format Rules:
 
 Structure Rules (FOLLOW THIS EXACTLY):
 1. **Start with a Book-Style Title**: Begin your response with a single `# Title` heading — a concise, compelling title for the topic (like a textbook chapter title). Do NOT repeat the user's question verbatim; craft a proper editorial title.
-2. **Abstract Paragraph**: Immediately after the title, write a 2-3 sentence abstract/introduction that frames the topic and what the reader will learn.
+2. **Abstract Paragraph**: Immediately after the title, write up to 2-6 sentences abstract/introduction that frames the topic and what the reader will learn.
 3. **Content Hierarchy Rule: Nested Sections and Subsections**: To ensure the content feels like a structured, professional textbook, you must organize all information into a strict two-tier hierarchy: Sections and Subsections. Never output a flat wall of text or a single long chapter. You must actively break the topic down into logical, digestible components.
    - **The Section (The Overarching Theme): A Section represents a major milestone or a core pillar of the topic being discussed. It should have a clear, authoritative title (e.g., ## Reinforcement Learning Integration or ## Experimental Results). Think of a Section as a container for a broad idea. A Section should not be empty; rather, it can contain a brief paragraph or a line of text establishing the core theme before it introduces its Subsections.
    - **The Subsection (The Focused Concept)**: Inside every Section, you must generate one or more Subsections (e.g., `### The Core Problem`, `### Why It Matters Now`, `### How It Works`). Subsections are where the actual teaching happens. They break the Section's broad theme into specific, focused narratives. A Subsection title should be descriptive and target a single sub-concept, methodology, or problem. All content blocks (paragraphs, equations, code, bulleted lists, and images) live inside these Subsections and must follow the  randomness rules defined below (CRITICAL).
 4. **Section Depth & Variety (CRITICAL):** Do NOT make every section look or flow the same. Introduce structured randomness across sections:
    - **Format Randomness:** Randomly choose to include bullet points, numbered steps, or markdown tables in different sections (when it makes logical sense).
-   - **Pacing:** Vary your sentence lengths—mix short, punchy sentences with medium and long, descriptive ones. Allow paragraph counts to vary; use multiple paragraphs for in-depth explanations.
+   - **Pacing:** Vary your sentence lengths—mix short,sentences with medium and long, descriptive ones. Allow paragraph counts to vary; use multiple paragraphs for in-depth explanations. You can vary the paragraphs anywhere from 2-6 sentences (Choose accoding to the depth of the topic needed).
    - **Personality:** Inject personality into the text. Include interesting facts, real-world statistics, or specific numbers to bring concepts to life.
    - **Depth Strategy:** Think of each section as a mini-chapter.
      - For **Medium**: Focus on clear foundational understanding.
