@@ -9,6 +9,7 @@ from tutor_prompts import (
     get_subblock_system_prompt,
     get_system_prompt,
     get_system_prompt_from_profile,
+    get_threaded_response_system_prompt,
     get_topic_calibration_prompt,
     validate_profile,
     DEFAULT_USER_PROFILE,
@@ -68,6 +69,18 @@ def test_get_subblock_system_prompt():
     assert "branch prediction" in prompt
     assert "Do NOT run onboarding, calibration, or profile discovery." in prompt
     assert "Parent block summary (for context):" in prompt
+
+
+def test_get_threaded_response_system_prompt():
+    """Test threaded response prompt (full context mode)."""
+    prompt = get_threaded_response_system_prompt(
+        parent_topic="CPU pipelines",
+        parent_content="Pipelines improve throughput. Branch prediction helps.",
+        explanation_depth="Medium",
+    )
+    assert "THREADED RESPONSE PROMPT" in prompt
+    assert "Full parent block content" in prompt
+    assert "Pipelines improve throughput" in prompt
 
 
 def test_get_subblock_system_prompt_table_analysis():

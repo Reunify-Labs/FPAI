@@ -288,7 +288,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
       }
       const inner = text.slice(cursor + 1, end)
       nodes.push(
-        <em key={`i-${key++}`} style={{ fontStyle: "italic", color: COLORS.textSecondary }}>
+        <em key={`i-${key++}`} style={{ fontStyle: "italic" }}>
           {renderInline(inner, variant, COLORS, VS, true)}
         </em>,
       )

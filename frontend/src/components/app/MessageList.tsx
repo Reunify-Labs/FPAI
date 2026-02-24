@@ -162,7 +162,7 @@ const MessageBubble = memo(
             <MessageActionsBar
               textToCopy={message.content ?? displayText}
               showThumbs={!isUser}
-              align={isUser ? "right" : "left"}
+              align="left"
               sessionId={sessionId}
               messageId={message.id}
             />

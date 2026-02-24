@@ -67,6 +67,7 @@ from math_anim import wait_for_background_animations
 from tutor_prompts import (
     get_system_prompt_from_profile,
     get_subblock_system_prompt,
+    get_threaded_response_system_prompt,
     get_topic_calibration_prompt,
     validate_profile,
 )
@@ -2039,7 +2040,6 @@ def process_async_job(event):
         parent_context_summary = None
         summary_tokens = 0
         if parent_block_id:
-            # Dedicated sub-block prompt: provide focused, non-persistent context.
             parent_block = find_block_by_id(session.blocks, parent_block_id)
             if parent_block:
                 parent_topic = parent_block.metadata.get("topic_name", "")
@@ -2047,32 +2047,46 @@ def process_async_job(event):
                     content_preview = (parent_block.content or "")[:100].strip()
                     parent_topic = content_preview if content_preview else "the current topic"
 
-                hl = (highlight_context or "").strip().lower()
-                is_table_analysis = "table" in hl  # e.g. "the table in this section" from Analyze table button
+                has_highlight = bool((highlight_context or "").strip())
+                explanation_depth = str((session.user_profile or {}).get("explanation_depth", "Medium"))
 
-                if is_table_analysis:
-                    # For "Analyze table": pass raw content so the model sees the actual table structure.
+                if not has_highlight:
+                    # Threaded response: use full parent context (flowchart: "use this context session")
                     raw_content = (parent_block.content or "").strip()
-                    parent_summary = _trim_to_word_boundary(
-                        raw_content, _SUBBLOCK_CONTEXT_TABLE_ANALYSIS_MAX_CHARS
-                    ) if raw_content else "No parent content available."
-                    parent_context_summary = parent_summary
+                    parent_context_summary = raw_content[:12000] + ("..." if len(raw_content) > 12000 else "")
                     summary_tokens = 0
-                else:
-                    parent_summary, summary_tokens = _summarize_parent_block_context(
+                    extra_system_message = get_threaded_response_system_prompt(
                         parent_topic=parent_topic,
-                        parent_content=parent_block.content or "",
+                        parent_content=raw_content,
+                        explanation_depth=explanation_depth,
                     )
-                    if not parent_summary:
-                        parent_summary = "No additional parent context available."
-                    parent_context_summary = parent_summary
+                else:
+                    # Drill-down (sub-block): use highlighted + summary (flowchart: "highlighted context + summary")
+                    hl = (highlight_context or "").strip().lower()
+                    is_table_analysis = "table" in hl
 
-                extra_system_message = get_subblock_system_prompt(
-                    parent_topic=parent_topic,
-                    parent_summary=parent_summary,
-                    highlight_context=highlight_context or "",
-                    is_table_analysis=is_table_analysis,
-                )
+                    if is_table_analysis:
+                        raw_content = (parent_block.content or "").strip()
+                        parent_summary = _trim_to_word_boundary(
+                            raw_content, _SUBBLOCK_CONTEXT_TABLE_ANALYSIS_MAX_CHARS
+                        ) if raw_content else "No parent content available."
+                        parent_context_summary = parent_summary
+                        summary_tokens = 0
+                    else:
+                        parent_summary, summary_tokens = _summarize_parent_block_context(
+                            parent_topic=parent_topic,
+                            parent_content=parent_block.content or "",
+                        )
+                        if not parent_summary:
+                            parent_summary = "No additional parent context available."
+                        parent_context_summary = parent_summary
+
+                    extra_system_message = get_subblock_system_prompt(
+                        parent_topic=parent_topic,
+                        parent_summary=parent_summary,
+                        highlight_context=highlight_context or "",
+                        is_table_analysis=is_table_analysis,
+                    )
         
         # Run Agent
         stream_text_callback = None

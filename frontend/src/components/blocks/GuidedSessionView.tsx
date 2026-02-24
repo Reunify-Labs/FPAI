@@ -556,22 +556,22 @@ function TimelineItemRenderer({ item, sessionId }: { item: TimelineItem; session
 
   if (item.type === "user") {
     return (
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "4px" }}>
         <div
           style={{
             maxWidth: "80%",
             background: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
-            borderRadius: "18px 18px 4px 18px",
+            borderRadius: "18px 18px 18px 4px",
             padding: "10px 16px",
             display: "flex",
             flexDirection: "column",
             gap: "10px",
-            alignItems: "flex-end",
+            alignItems: "flex-start",
           }}
         >
-          {/* File attachments on top (image 2 style) */}
+          {/* File attachments on top */}
           {item.attachments && item.attachments.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-start" }}>
               {item.attachments.map((a, i) => (
                 <FileAttachmentCard
                   key={i}
@@ -582,11 +582,11 @@ function TimelineItemRenderer({ item, sessionId }: { item: TimelineItem; session
               ))}
             </div>
           )}
-          <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "right", width: "100%" }}>
+          <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "left", width: "100%" }}>
             <Markdownish content={item.text} variant="chat" />
           </div>
         </div>
-        <MessageActionsBar textToCopy={item.text} showThumbs={false} align="right" />
+        <MessageActionsBar textToCopy={item.text} showThumbs={false} align="left" />
       </div>
     )
   }

@@ -18,7 +18,7 @@ import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fil
 import { filesToAttached } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { BlockContentRenderer } from "./BlockContentRenderer"
-import { TextbookRenderer } from "./TextbookRenderer"
+import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatingTOC } from "./TextbookRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
@@ -234,6 +234,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const [diveDeeperInput, setDiveDeeperInput] = useState("")
   const diveDeeperInputRef = useRef<HTMLInputElement>(null)
 
+  /* ── Block in view for right-side TOC (avoids overlap when multiple main blocks) ── */
+  const [blockInViewId, setBlockInViewId] = useState<string | null>(null)
+  /* ── Section in view for TOC magnifier (which entry to emphasize) ── */
+  const [activeTocEntryId, setActiveTocEntryId] = useState<string | null>(null)
+
   /* ════════════ Derived data ════════════ */
 
   const activeBlock = useMemo(
@@ -298,6 +303,85 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       return !rootOriginQuestions.has(normalized)
     })
   }, [session.preBlockConversation, rootOriginQuestions])
+
+  /* TOC for block in view: only textbook blocks (depth 0, no contentNodes) */
+  const tocBlockId = blockInViewId ?? activeBlock?.id
+  const tocBlock = tocBlockId ? displayedBlocks.find((b) => b.id === tocBlockId) : null
+  const tocEntries = useMemo(() => {
+    if (!tocBlock || tocBlock.depth !== 0 || (tocBlock.contentNodes?.length ?? 0) > 0) return []
+    const parsed = parseTextbookContent(tocBlock.content?.trim() || "")
+    return buildTocEntries(parsed.sections, tocBlock.id)
+  }, [tocBlock])
+
+  /* ── Intersection observer: which block is in view (for right-side TOC) ── */
+  const visibleRatiosRef = useRef<Map<string, number>>(new Map())
+  useEffect(() => {
+    const blocks = displayedBlocks
+    if (blocks.length === 0) {
+      setBlockInViewId(null)
+      return
+    }
+    if (blocks.length === 1) {
+      setBlockInViewId(blocks[0].id)
+      return
+    }
+    const container = scrollRef.current
+    if (!container) return
+
+    const visible = visibleRatiosRef.current
+    visible.clear()
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const id = e.target.getAttribute("data-block-id")
+          if (id) visible.set(id, e.intersectionRatio)
+        }
+        const best = [...visible.entries()].sort((a, b) => b[1] - a[1])[0]
+        setBlockInViewId(best?.[0] ?? blocks[0]?.id ?? null)
+      },
+      { root: container, rootMargin: "0px", threshold: [0, 0.1, 0.3, 0.5, 0.7, 1] },
+    )
+    for (const b of blocks) {
+      const el = document.getElementById(`thread-block-${b.id}`)
+      if (el) {
+        el.setAttribute("data-block-id", b.id)
+        observer.observe(el)
+      }
+    }
+    return () => observer.disconnect()
+  }, [displayedBlocks])
+
+  /* ── Scroll spy: which TOC entry (section/subsection) is in view for magnifier ── */
+  const tocEntryRatiosRef = useRef<Map<string, number>>(new Map())
+  useEffect(() => {
+    if (!tocBlock || tocEntries.length === 0) {
+      setActiveTocEntryId(null)
+      return
+    }
+    const container = scrollRef.current
+    if (!container) return
+
+    const ratios = tocEntryRatiosRef.current
+    ratios.clear()
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const id = e.target.id
+          if (id) ratios.set(id, e.intersectionRatio)
+        }
+        const best = [...ratios.entries()].sort((a, b) => b[1] - a[1])[0]
+        setActiveTocEntryId(best?.[0] ?? null)
+      },
+      { root: container, rootMargin: "-15% 0px -50% 0px", threshold: [0, 0.1, 0.3, 0.5, 0.7, 1] },
+    )
+    for (const entry of tocEntries) {
+      const el = document.getElementById(entry.id) ?? (entry.parentId ? document.getElementById(entry.parentId) : null)
+      if (el) observer.observe(el)
+    }
+    return () => observer.disconnect()
+  }, [tocBlock, tocEntries])
 
   /* ════════════ Auto-scroll on block change ════════════ */
 
@@ -1071,20 +1155,20 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
               <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginBottom: "32px" }}>
                 {preBlockConversationForRender.map((msg, i) =>
                   msg.role === "user" ? (
-                    <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
-                      <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 4px 18px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
+                    <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "4px" }}>
+                      <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 18px 4px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-start" }}>
                         {msg.attachments && msg.attachments.length > 0 && (
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-start", width: "100%" }}>
                             {msg.attachments.map((a, j) => (
                               <FileAttachmentCard key={j} file={{ id: `pre-${i}-${j}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }} COLORS={COLORS} removable={false} />
                             ))}
                           </div>
                         )}
-                        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "right", width: "100%" }}>
+                        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "left", width: "100%" }}>
                           <Markdownish content={msg.text} variant="chat" />
                         </div>
                       </div>
-                      <MessageActionsBar textToCopy={msg.text} showThumbs={false} align="right" />
+                      <MessageActionsBar textToCopy={msg.text} showThumbs={false} align="left" />
                     </div>
                   ) : (
                     <div key={i} style={{ display: "flex", gap: "12px" }}>
@@ -1144,23 +1228,23 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                       </div>
                     )}
 
-                    {/* ── 1. Originating user input (right-aligned bubble): file on top, then highlight + question (image 2 style) ── */}
+                    {/* ── 1. Originating user input (left-aligned bubble): file on top, then highlight + question ── */}
                     {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "4px" }}>
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", marginBottom: "16px", gap: "4px" }}>
                         <div style={{
                           maxWidth: "80%",
                           background: COLORS.hover,
-                          borderRadius: "18px 18px 4px 18px",
+                          borderRadius: "18px 18px 18px 4px",
                           padding: "10px 16px",
                           border: `1px solid ${COLORS.border}`,
                           display: "flex",
                           flexDirection: "column",
                           gap: "10px",
-                          alignItems: "flex-end",
+                          alignItems: "flex-start",
                         }}>
                           {/* File attachments on top */}
                           {block.originAttachments && block.originAttachments.length > 0 && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-start", width: "100%" }}>
                               {block.originAttachments.map((f) => (
                                 <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
                               ))}
@@ -1179,7 +1263,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                             </p>
                           )}
                         </div>
-                        <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="right" />
+                        <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="left" />
                       </div>
                     )}
 
@@ -1317,9 +1401,14 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           </div>
         </div>
 
-        {/* RIGHT edge — reserved for future use (children are now inline in block content) */}
+        {/* RIGHT edge — floating TOC (shows sections for block in view only) */}
         <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }} />
       </div>
+
+      {/* ── Right-side floating TOC: one per session, magnifier for active section ── */}
+      {tocBlock && tocEntries.length >= 2 && (
+        <SessionFloatingTOC blockId={tocBlock.id} entries={tocEntries} activeEntryId={activeTocEntryId} />
+      )}
 
       {/* ══════════ Chat input — anchored at bottom ══════════ */}
       <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: "6px", pointerEvents: "none", zIndex: 10 }}>
