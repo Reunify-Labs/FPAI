@@ -6,6 +6,17 @@ import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
+import {
+  LearningObjectivesBlock,
+  ReferencesBlock,
+  KeyTermsBlock,
+  QuizBlock,
+  TableOfContentsBlock,
+  YouTubeEmbedBlock,
+  TranslationBlock,
+  InteractiveDiagramBlock,
+  SocialPostEmbedBlock,
+} from "@/components/block-types"
 import { useThemeColors } from "@/context/ThemeContext"
 
 type Variant = "view" | "card"
@@ -122,16 +133,26 @@ interface BlockContentRendererProps {
   childBlocks?: Block[]
   /** Callback when user clicks a child link */
   onNavigateToChild?: (blockId: string) => void
+  /** Callback when user clicks "Analyze table" — wire to backend for table explanation */
+  onAnalyzeTable?: (blockId: string) => void
 }
 
 /**
  * Renders block content as interleaved text + media (inline).
  * When children have highlightContext, the matching text is rendered as a clickable, highlighted span.
  */
-export function BlockContentRenderer({ block, variant = "view", style, childBlocks = [], onNavigateToChild }: BlockContentRendererProps) {
+export function BlockContentRenderer({
+  block,
+  variant = "view",
+  style,
+  childBlocks = [],
+  onNavigateToChild,
+  onAnalyzeTable,
+}: BlockContentRendererProps) {
   const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
 
   const blockHasMedia = (block.media?.length ?? 0) > 0
+  const handleAnalyzeTable = onAnalyzeTable ? () => onAnalyzeTable(block.id) : undefined
   return (
     <div style={style}>
       {nodes.map((node, i) => (
@@ -142,6 +163,7 @@ export function BlockContentRenderer({ block, variant = "view", style, childBloc
           childBlocks={childBlocks}
           onNavigateToChild={onNavigateToChild}
           blockHasMedia={blockHasMedia}
+          onAnalyzeTable={handleAnalyzeTable}
         />
       ))}
     </div>
@@ -154,12 +176,14 @@ function ContentNodeView({
   childBlocks,
   onNavigateToChild,
   blockHasMedia,
+  onAnalyzeTable,
 }: {
   node: ContentNode
   variant: Variant
   childBlocks: Block[]
   onNavigateToChild?: (blockId: string) => void
   blockHasMedia?: boolean
+  onAnalyzeTable?: () => void
 }) {
   const COLORS = useThemeColors()
   const segments = useMemo(
@@ -176,7 +200,7 @@ function ContentNodeView({
     if (!hasChildLinks || !onNavigateToChild) {
       return (
         <div style={{ marginBottom: "16px" }}>
-          <Markdownish content={cleanText} variant={variant} />
+          <Markdownish content={cleanText} variant={variant} onAnalyzeTable={onAnalyzeTable} />
           {showExtractedMedia && (
             <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
               {extractedMedia.map((item) => (
@@ -193,7 +217,13 @@ function ContentNodeView({
         {segments.map((seg, i) =>
           seg.type === "text" ? (
             seg.content ? (
-              <MarkdownContentWithMedia key={i} content={seg.content} variant={variant} blockHasMedia={blockHasMedia} />
+              <MarkdownContentWithMedia
+                key={i}
+                content={seg.content}
+                variant={variant}
+                blockHasMedia={blockHasMedia}
+                onAnalyzeTable={onAnalyzeTable}
+              />
             ) : null
           ) : (
             <ChildLinkSpan
@@ -207,19 +237,111 @@ function ContentNodeView({
       </div>
     )
   }
-  return (
-    <div style={{ marginBottom: "16px" }}>
-      <MediaPlaceholder item={node.item} />
-    </div>
-  )
+
+  /* Structured block types */
+  if (node.type === "media") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <MediaPlaceholder item={node.item} />
+      </div>
+    )
+  }
+  if (node.type === "learningObjectives") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <LearningObjectivesBlock objectives={node.objectives} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "references") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <ReferencesBlock items={node.items} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "keyTerms") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <KeyTermsBlock terms={node.terms} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "quiz") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <QuizBlock questions={node.questions} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "tableOfContents") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <TableOfContentsBlock items={node.items} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "youtubeEmbed") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <YouTubeEmbedBlock url={node.url} title={node.title} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "translation") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <TranslationBlock
+          original={node.original}
+          translated={node.translated}
+          language={node.language}
+          variant={variant}
+          COLORS={COLORS}
+        />
+      </div>
+    )
+  }
+  if (node.type === "interactiveDiagram") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <InteractiveDiagramBlock url={node.url} title={node.title} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "socialPostEmbed") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <SocialPostEmbedBlock
+          platform={node.platform}
+          url={node.url}
+          content={node.content}
+          author={node.author}
+          variant={variant}
+          COLORS={COLORS}
+        />
+      </div>
+    )
+  }
+
+  return null
 }
 
-function MarkdownContentWithMedia({ content, variant, blockHasMedia }: { content: string; variant: Variant; blockHasMedia?: boolean }) {
+function MarkdownContentWithMedia({
+  content,
+  variant,
+  blockHasMedia,
+  onAnalyzeTable,
+}: {
+  content: string
+  variant: Variant
+  blockHasMedia?: boolean
+  onAnalyzeTable?: () => void
+}) {
   const { text: cleanText, media } = extractMediaFromText(content, { maxItems: 12 })
   const showExtractedMedia = !blockHasMedia && media.length > 0
   return (
     <>
-      <Markdownish content={cleanText} variant={variant} />
+      <Markdownish content={cleanText} variant={variant} onAnalyzeTable={onAnalyzeTable} />
       {showExtractedMedia && (
         <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
           {media.map((item) => (

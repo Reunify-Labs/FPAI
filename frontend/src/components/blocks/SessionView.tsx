@@ -1107,7 +1107,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                         handleTextSelection()
                       }}
                     >
-                      {block.depth === 0 ? (
+                      {block.depth === 0 && !block.contentNodes?.length ? (
                         <TextbookRenderer
                           block={block}
                           childBlocks={getChildren(session.blocks, block)}

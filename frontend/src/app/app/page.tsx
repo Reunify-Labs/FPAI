@@ -80,7 +80,7 @@ function BlocksView() {
               border: "none",
               cursor: "pointer",
               background: COLORS.accent,
-              color: COLORS.accentFg ?? "#fff",
+              color: "#fff",
             }}
           >
             View sample structure

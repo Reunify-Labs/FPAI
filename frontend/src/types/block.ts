@@ -27,10 +27,46 @@ export interface BlockChatMessage {
   createdAt: string
 }
 
+/* Structured block data for block-type components */
+export interface ReferenceItem {
+  id: string
+  label?: string
+  text: string
+  url?: string
+}
+
+export interface KeyTermItem {
+  term: string
+  definition: string
+}
+
+export interface QuizQuestion {
+  id: string
+  question: string
+  type: "multiple_choice" | "true_false"
+  options: string[]
+  correctIndex: number
+}
+
+export interface TocItem {
+  id: string
+  label?: string
+  title: string
+}
+
 /* Content nodes for interleaved block rendering (text + media inline) */
 export type ContentNode =
   | { type: "markdown"; content: string }
   | { type: "media"; item: MediaItem }
+  | { type: "learningObjectives"; objectives: string[] }
+  | { type: "references"; items: ReferenceItem[] }
+  | { type: "keyTerms"; terms: KeyTermItem[] }
+  | { type: "quiz"; questions: QuizQuestion[] }
+  | { type: "tableOfContents"; items: TocItem[] }
+  | { type: "youtubeEmbed"; url: string; title?: string }
+  | { type: "translation"; original: string; translated: string; language?: string }
+  | { type: "interactiveDiagram"; url?: string; title?: string }
+  | { type: "socialPostEmbed"; platform?: string; url?: string; content?: string; author?: string }
 
 export interface Block {
   id: string

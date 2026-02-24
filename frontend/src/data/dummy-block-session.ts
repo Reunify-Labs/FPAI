@@ -11,7 +11,7 @@
  *  displayedBlocks, breadcrumbs) is derived by existing SessionView logic.
  * ═══════════════════════════════════════════════════════════ */
 
-import type { Block, PreBlockMessage, Session } from "@/types/block"
+import type { Block, ContentNode, PreBlockMessage, Session } from "@/types/block"
 
 /** Minimal block spec — data only. Structure derived by buildSession. */
 interface BlockSpec {
@@ -19,6 +19,8 @@ interface BlockSpec {
   title: string
   summary?: string
   content: string
+  /** When set, used instead of content for rendering (structured block types) */
+  contentNodes?: ContentNode[]
   /** For root blocks: user question that created this block */
   originQuestion?: string
   /** For sub-blocks: text highlighted in parent that triggered this block */
@@ -46,6 +48,7 @@ function flattenSpec(
       status: "confirmed",
       summary: spec.summary,
       content: spec.content,
+      ...(spec.contentNodes && spec.contentNodes.length > 0 && { contentNodes: spec.contentNodes }),
       media: [],
       messages: (spec.messages ?? []).map((m, i) => ({
         id: `${spec.id}-msg-${i}`,
@@ -90,7 +93,19 @@ function buildSession(spec: {
 /* ── Sample content demonstrating block types (paragraph, list, table, code, image ref, etc.) ── */
 const SAMPLE_MAIN_CONTENT = `# Introduction to the Topic
 
-This is a **paragraph** with mixed formatting. It demonstrates how content flows in a main block.
+This is a **paragraph** with *italic* and ~~strikethrough~~ and ***bold italic***. Inline \`code\` and $E = mc^2$ math. See reference [1] for more.
+
+## Learning Objectives
+
+- Understand the block structure
+- Use *formatting* and **emphasis**
+- Parse structured sections
+
+## Table of Contents
+
+- A. Section A: Core Concepts
+- B. Section B: Advanced
+- C. Conclusion
 
 ## Section A: Core Concepts
 
@@ -108,7 +123,34 @@ def example():
     return "code block"
 \`\`\`
 
-Inline \`code\` and $E = mc^2$ math.
+## Section B: Advanced
+
+More content with code and math. The block system supports all these types.
+
+## Conclusion
+
+Summary of key points. Use the TOC above to jump between sections.
+
+## Key Terms
+
+- **Block**: A discrete unit of content with its own format
+- **Content Node**: A typed piece (markdown, media, etc.)
+
+## References
+
+- [First source](https://example.com)
+- Second source (no link)
+
+## Quiz
+
+1. What is a block type?
+- A UI component (correct)
+- A backend endpoint
+- A database table
+
+2. Inline citations use the format [1] in text.
+- True (correct)
+- False
 `
 
 const SAMPLE_SUB_CONTENT = `# Focused Deep-Dive
@@ -215,6 +257,84 @@ const DUMMY_SPEC = {
       summary: "Same thread as Main 1. Uses session context.",
       content: SAMPLE_MAIN_CONTENT.replace("# Introduction", "# Part Two").replace("Section A", "Section B"),
       originQuestion: "Continue to the next topic",
+    },
+    {
+      id: "main-3",
+      title: "Block Types Showcase",
+      summary: "All block-type components in one place.",
+      content: "",
+      contentNodes: [
+        { type: "markdown" as const, content: "# Block Types Showcase\n\nEvery block type the agent can use." },
+        {
+          type: "learningObjectives" as const,
+          objectives: [
+            "Understand each block type's purpose",
+            "See how components render",
+            "Test layout and styling",
+          ],
+        },
+        {
+          type: "tableOfContents" as const,
+          items: [
+            { id: "section-a", label: "A", title: "Core Concepts" },
+            { id: "section-b", label: "B", title: "Advanced Topics" },
+            { id: "conclusion", label: "C", title: "Conclusion" },
+          ],
+        },
+        {
+          type: "youtubeEmbed" as const,
+          url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          title: "Sample video embed",
+        },
+        {
+          type: "translation" as const,
+          original: "Hello, world!",
+          translated: "Bonjour, le monde !",
+          language: "French",
+        },
+        {
+          type: "references" as const,
+          items: [
+            { id: "r1", label: "1", text: "First source", url: "https://example.com" },
+            { id: "r2", label: "2", text: "Second source" },
+          ],
+        },
+        {
+          type: "keyTerms" as const,
+          terms: [
+            { term: "Block", definition: "A discrete unit of content with its own format." },
+            { term: "Content Node", definition: "A typed piece of content (markdown, media, etc.)." },
+          ],
+        },
+        {
+          type: "quiz" as const,
+          questions: [
+            {
+              id: "q1",
+              question: "What is a block type?",
+              type: "multiple_choice" as const,
+              options: ["A UI component", "A backend endpoint", "A database table", "A file format"],
+              correctIndex: 0,
+            },
+            {
+              id: "q2",
+              question: "Block types are fixed and cannot vary.",
+              type: "true_false" as const,
+              options: ["True", "False"],
+              correctIndex: 1,
+            },
+          ],
+        },
+        { type: "interactiveDiagram" as const, title: "Miro diagram placeholder" },
+        {
+          type: "socialPostEmbed" as const,
+          platform: "X",
+          author: "@example",
+          content: "Sample social post content for embedding.",
+          url: "https://x.com/example/status/123",
+        },
+      ] as ContentNode[],
+      originQuestion: "Show me all block types",
     },
   ],
 }
