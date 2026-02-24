@@ -245,9 +245,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
   const hasParent = !!activeBlock?.parentId
   const isBackendMode = !!backendId
-  const isSubblockActive = (activeBlock?.depth ?? 0) > 0
-  const effectiveLengthPreset = isSubblockActive ? "medium" : inputLength
-  const effectiveExplanationDepth = (effectiveLengthPreset.charAt(0).toUpperCase() + effectiveLengthPreset.slice(1)) as "Short" | "Medium" | "Long"
 
   /* Sibling blocks: main = same threadId; subblocks = same parentId + depth */
   const siblingBlocks = useMemo(() => {
@@ -518,7 +515,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       if (!sessionId) {
         const startRun = await startBackendSession({
           question: parent.title || parent.originQuestion || `Exploring "${highlightedText}"`,
-          explanationDepth: effectiveExplanationDepth,
+          explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
           stream: {
             onAnswerDelta: (delta) => setLiveBlockAnswer((prev) => prev + delta),
             onReasoningDelta: (delta) => setLiveBlockThinking((prev) => prev + delta),
@@ -534,7 +531,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         question: originQuestion,
         parentBlockId: parentBlockIdForApi,
         highlightContext: highlightedText,
-        explanationDepth: effectiveExplanationDepth,
+        explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
         stream: {
           onAnswerDelta: (delta) => setLiveBlockAnswer((prev) => prev + delta),
           onReasoningDelta: (delta) => setLiveBlockThinking((prev) => prev + delta),
@@ -556,7 +553,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       setIsMutating(false)
     }
     return
-  }, [selectionPopup, activeBlock, diveDeeperInput, session.blocks, session.activeBlockId, backendId, refreshFromBackend, effectiveExplanationDepth])
+  }, [selectionPopup, activeBlock, diveDeeperInput, session.blocks, session.activeBlockId, backendId, refreshFromBackend, inputLength])
 
   /* Dismiss popup when clicking elsewhere */
   useEffect(() => {
@@ -609,7 +606,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           question: messageText,
           parentBlockId: targetParentBlockId,
           webSearch: webSearchEnabled,
-          explanationDepth: effectiveExplanationDepth,
+          explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
           files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
           stream: {
             onAnswerDelta: (delta) => setLiveBlockAnswer((prev) => prev + delta),
@@ -673,7 +670,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         messageText,
         contextParent?.title || threadRoot.title || current.title,
         targetDepth,
-        current.depth > 0 ? "medium" : inputLength,
+        inputLength,
       )
 
       const newBlock: Block = {
@@ -706,7 +703,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
     setIsSendingMessage(false)
     return true
-  }, [activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel])
+  }, [activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, inputLength, inputModel])
 
   if (!activeBlock) return null
 
@@ -1237,8 +1234,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
             placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Dive deeper… (type + Enter)"}
             model={inputModel}
             onModelChange={setInputModel}
-            lengthPreset={effectiveLengthPreset}
-            onLengthChange={isSubblockActive ? undefined : setInputLength}
+            lengthPreset={inputLength}
+            onLengthChange={setInputLength}
           />
         </div>
       </div>

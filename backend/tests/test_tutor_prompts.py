@@ -6,7 +6,6 @@ import sys
 sys.path.insert(0, '.')
 
 from tutor_prompts import (
-    get_subblock_system_prompt,
     get_system_prompt,
     get_system_prompt_from_profile,
     get_topic_calibration_prompt,
@@ -53,21 +52,6 @@ def test_get_topic_calibration_prompt():
     assert "Use Case" in prompt
     assert "Barrier" in prompt
     assert "TOPIC CALIBRATION" in prompt
-
-
-def test_get_subblock_system_prompt():
-    """Test generating the dedicated subblock prompt."""
-    prompt = get_subblock_system_prompt(
-        parent_topic="CPU architecture",
-        parent_summary="Pipelines improve throughput but branch misses stall execution.",
-        highlight_context="branch prediction",
-    )
-
-    assert "DELICATE SUBBLOCK TUTOR PROMPT" in prompt
-    assert "CPU architecture" in prompt
-    assert "branch prediction" in prompt
-    assert "Do NOT run onboarding, calibration, or profile discovery." in prompt
-    assert "Parent block summary (for context):" in prompt
 
 
 def test_get_system_prompt_from_profile():
