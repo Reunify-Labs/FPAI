@@ -8,7 +8,6 @@ import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import ChatInput from "@/components/app/ChatInput"
 import MessageList from "@/components/app/MessageList"
 import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
-import { InlineSessionSkeleton, SessionLoadingShell } from "@/components/app/RouteLoadingSkeleton"
 import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { CLAWDBOT_SESSION } from "@/data/clawdbot-session"
@@ -464,7 +463,15 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   }
 
   if (loading) {
-    return <SessionLoadingShell />
+    return (
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Checking authentication"
+        message="Preparing your workspace and validating account access."
+        tone="loading"
+        shellStyle={gateShellStyle}
+      />
+    )
   }
 
   if (!user) {
@@ -587,7 +594,15 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
   }
 
   if (!session) {
-    return <InlineSessionSkeleton />
+    return (
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Loading session"
+        message="Fetching session data and syncing your latest state."
+        tone="loading"
+        insetMode="inline"
+      />
+    )
   }
 
   /* Merge pre-block conversation from backend mapping + latest in-flight stash. */

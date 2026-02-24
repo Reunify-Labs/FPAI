@@ -482,7 +482,6 @@ export const Sidebar = memo(function Sidebar() {
 
     return { groupedConversations: grouped, pinnedConversations: pinned }
   }, [conversations])
-  const showInitialRecentSkeleton = sessionsLoading && conversations.every((c) => MOCK_RECENT_IDS.has(c.id))
 
   useEffect(() => {
     if (!profileMenuOpen) return
@@ -621,54 +620,18 @@ export const Sidebar = memo(function Sidebar() {
             Recents
           </p>
           <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px" }}>
-            {/* Initial loading placeholder skeleton — shown only before any real sessions are fetched */}
-            {showInitialRecentSkeleton && (
-              <div
-                aria-hidden="true"
-                style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "4px 6px 8px" }}
-              >
-                {Array.from({ length: 5 }).map((_, index) => (
-                  <div
-                    key={`recent-skeleton-${index}`}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      padding: "8px 4px",
-                      borderRadius: "6px",
-                    }}
-                  >
-                    <div
-                      data-fp-skeleton="true"
-                      style={{
-                        width: "14px",
-                        height: "14px",
-                        borderRadius: "4px",
-                        background: isDark
-                          ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
-                          : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
-                        backgroundSize: "220% 100%",
-                        animation: "fpSkeletonShimmer 1.2s linear infinite",
-                        border: `1px solid ${COLORS.border}`,
-                      }}
-                    />
-                    <div
-                      data-fp-skeleton="true"
-                      style={{
-                        width: `${70 + ((index % 3) * 8)}%`,
-                        height: "10px",
-                        borderRadius: "999px",
-                        background: isDark
-                          ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
-                          : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
-                        backgroundSize: "220% 100%",
-                        animation: "fpSkeletonShimmer 1.2s linear infinite",
-                        border: `1px solid ${COLORS.border}`,
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
+            {/* Initial loading placeholder — shown only before any real sessions are fetched */}
+            {sessionsLoading && conversations.every((c) => MOCK_RECENT_IDS.has(c.id)) && (
+              <p style={{
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                color: COLORS.textTertiary,
+                textAlign: "center",
+                padding: "12px 0",
+                margin: 0,
+              }}>
+                Loading sessions…
+              </p>
             )}
 
             {RECENT_BUCKET_ORDER.map((bucket) => {

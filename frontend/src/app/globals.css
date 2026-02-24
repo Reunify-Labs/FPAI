@@ -50,14 +50,3 @@ a:visited {
 @keyframes spin {
   to { transform: rotate(360deg) }
 }
-
-@keyframes fpSkeletonShimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-fp-skeleton="true"] {
-    animation: none !important;
-  }
-}
