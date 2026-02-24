@@ -86,7 +86,6 @@ function SessionRouteContent() {
         createdAt: backendMeta?.created_at || uiSession.createdAt || new Date().toISOString(),
         updatedAt: backendMeta?.updated_at || new Date().toISOString(),
         messages: [],
-        cachedSession: uiSession,
       })
     },
     [upsertConversation],
@@ -172,42 +171,30 @@ function SessionRouteContent() {
 
     let cancelled = false
 
-    // 1. Instant cache hit
-    const existing = state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)
-    if (existing?.cachedSession) {
-      setSession(existing.cachedSession)
-      setError(null)
-    } else {
-      setSession(null)
-      setError(null)
-    }
-
-    // 2. Silent background fetch (or foreground if no cache)
     void (async () => {
+      setError(null)
+      setSession(null)
+
       try {
         const backend = await fetchBackendSession(sessionId)
         if (cancelled) return
         const uiSession = toUiSession(backend)
         setSession(uiSession)
         upsertSidebarSession(sessionId, uiSession, {
-          title: backend.title,
           created_at: backend.created_at,
           updated_at: backend.updated_at,
         })
       } catch (e) {
         if (cancelled) return
-        // Only show fatal error if we have ZERO content to show
-        if (!existing?.cachedSession) {
-          const message = e instanceof Error ? e.message : "Unknown error"
-          setError(message)
-        }
+        const message = e instanceof Error ? e.message : "Unknown error"
+        setError(message)
       }
     })()
 
     return () => {
       cancelled = true
     }
-  }, [sessionId, user, upsertSidebarSession, state.conversations])
+  }, [sessionId, user, upsertSidebarSession])
 
   if (loading) {
     return <SessionLoadingShell />
@@ -293,15 +280,14 @@ function SessionRouteContent() {
           />
         ) : (
           <SessionView
-            key={sessionId}
             initialSession={sessionWithPreBlock}
             backendSessionId={sessionId}
             conversationId={sessionId}
             sidebarTitle={state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title}
             onRenameToSidebar={renameConversation}
-            onDeleteToSidebar={() => { }}
-            onSessionRefreshed={(refreshedSession, meta) =>
-              upsertSidebarSession(sessionId, refreshedSession, {
+            onDeleteToSidebar={() => {}}
+            onSessionRefreshed={(meta) =>
+              upsertSidebarSession(sessionId, sessionWithPreBlock, {
                 created_at: meta.created_at,
                 updated_at: meta.updated_at,
                 title: meta.title,

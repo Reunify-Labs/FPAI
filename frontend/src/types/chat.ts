@@ -24,8 +24,6 @@ export interface Message {
   attachments?: { name: string; url: string; type: string }[]
 }
 
-import type { Session } from "./block"
-
 /** A conversation (block) — contains an ordered list of messages */
 export interface Conversation {
   id: string
@@ -39,8 +37,6 @@ export interface Conversation {
   /** ISO timestamp of last activity */
   updatedAt: string
   messages: Message[]
-  /** [UI CACHE] Local snapshot of the full block tree session */
-  cachedSession?: Session
 }
 
 /** Top-level sidebar view identifiers */
