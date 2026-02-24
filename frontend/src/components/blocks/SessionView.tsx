@@ -1194,7 +1194,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         </div>
 
         {/* Scrollable body — renders ALL thread siblings in a scrollable view */}
-        <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
+        <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflowX: "hidden", overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
           {/* ── Highlight overlay (one rect per line for accurate partial-line selection) ── */}
           {selectionPopup && selectionPopup.rects.map((rect, i) => (
             <div
@@ -1286,7 +1286,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
             </div>
           )}
 
-          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "28px 40px 120px 40px", flex: 1 }}>
+          <div style={{ maxWidth: "720px", width: "100%", minWidth: 0, margin: "0 auto", padding: "28px 40px 120px 40px", flex: 1 }}>
             {backendError && (
               <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
                 <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
@@ -1300,16 +1300,16 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
               <div style={{ display: "flex", flexDirection: "column", gap: "20px", marginBottom: "32px" }}>
                 {preBlockConversationForRender.map((msg, i) =>
                   msg.role === "user" ? (
-                    <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
-                      <div style={{ maxWidth: "80%", background: COLORS.hover, borderRadius: "18px 18px 4px 18px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end" }}>
+                    <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px", maxWidth: "100%", minWidth: 0 }}>
+                      <div style={{ maxWidth: "80%", minWidth: 0, background: COLORS.hover, borderRadius: "18px 18px 4px 18px", padding: "10px 16px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", gap: "10px", alignItems: "flex-end", overflow: "hidden" }}>
                         {msg.attachments && msg.attachments.length > 0 && (
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%" }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%", minWidth: 0 }}>
                             {msg.attachments.map((a, j) => (
                               <FileAttachmentCard key={j} file={{ id: `pre-${i}-${j}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }} COLORS={COLORS} removable={false} />
                             ))}
                           </div>
                         )}
-                        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "right", width: "100%" }}>
+                        <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65, textAlign: "right", width: "100%", wordBreak: "break-word", overflowWrap: "break-word" }}>
                           <Markdownish content={msg.text} variant="chat" />
                         </div>
                       </div>
@@ -1354,7 +1354,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                   >
                     {/* ── 1. Originating user input (ChatGPT-style): highlighted part ↳ then user input bubble ── */}
                     {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "6px" }}>
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "6px", maxWidth: "100%", minWidth: 0 }}>
                         {/* Highlighted part first (grey, with arrow) — preserves original format */}
                         {block.highlightContext && (
                           <div
@@ -1363,11 +1363,13 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                               alignItems: "flex-start",
                               gap: "6px",
                               maxWidth: "80%",
+                              minWidth: 0,
                               fontFamily: FONTS.sans,
                               fontSize: "13px",
                               color: COLORS.textSecondary,
                               lineHeight: 1.5,
                               textAlign: "left",
+                              overflow: "hidden",
                             }}
                           >
                             <span style={{ flexShrink: 0, marginTop: "2px" }} aria-hidden>
@@ -1375,7 +1377,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                                 <path d="M9 18l6-6-6-6" />
                               </svg>
                             </span>
-                            <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                            <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", overflowWrap: "break-word", minWidth: 0 }}>
                               &ldquo;{block.highlightContext}&rdquo;
                             </span>
                           </div>
@@ -1388,6 +1390,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                           return (
                             <div style={{
                               maxWidth: "80%",
+                              minWidth: 0,
                               background: COLORS.hover,
                               borderRadius: "18px 18px 18px 4px",
                               padding: "10px 16px",
@@ -1396,16 +1399,17 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                               flexDirection: "column",
                               gap: "10px",
                               alignItems: "flex-start",
+                              overflow: "hidden",
                             }}>
                               {hasAttachments && (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", width: "100%" }}>
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", width: "100%", minWidth: 0 }}>
                                   {block.originAttachments!.map((f) => (
                                     <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
                                   ))}
                                 </div>
                               )}
                               {userInput && (
-                                <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%", textAlign: "left" }}>
+                                <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%", textAlign: "left", wordBreak: "break-word", overflowWrap: "break-word" }}>
                                   {userInput}
                                 </p>
                               )}
@@ -1485,7 +1489,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
                     {/* ── 4. Block content (textbook for main blocks, interleaved for sub-blocks) ── */}
                     <div
-                      style={{ marginBottom: "16px" }}
+                      style={{ marginBottom: "16px", minWidth: 0, overflow: "hidden" }}
                       onMouseUp={() => {
                         if (!isActive) return
                         handleTextSelection()

@@ -389,6 +389,10 @@ export function ChildLinkSpan({
         lineHeight: "inherit",
         textDecoration: "none",
         textAlign: "left",
+        appearance: "none",
+        WebkitAppearance: "none",
+        minHeight: "unset",
+        verticalAlign: "baseline",
       }}
       title="Jump to sub-block"
     >

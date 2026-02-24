@@ -27,6 +27,8 @@ export const ParagraphBlock = React.memo(function ParagraphBlock({
         color: styles.p.color,
         margin: styles.p.margin,
         lineHeight: styles.p.lineHeight,
+        wordBreak: "break-word",
+        overflowWrap: "break-word",
       }}
     >
       {children}

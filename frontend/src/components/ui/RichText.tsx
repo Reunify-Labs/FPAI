@@ -120,9 +120,9 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
               <img key={`img-${key++}`} src={url} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
             )
           } else {
-            // Unsupported format — render as link
+            // Unsupported format — render as link, word-break to avoid overflow
             nodes.push(
-              <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline" }}>
+              <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", wordBreak: "break-all", overflowWrap: "break-word" }}>
                 {alt || url}
               </a>,
             )
@@ -185,7 +185,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
           const label = text.slice(cursor + 1, labelEnd)
           const url = text.slice(labelEnd + 2, urlEnd)
           nodes.push(
-            <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline" }}>
+            <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", wordBreak: "break-all", overflowWrap: "break-word" }}>
               {label}
             </a>,
           )
@@ -352,8 +352,11 @@ export function InlineRich({ text, variant = "view" }: { text: string; variant?:
 const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|avi|mkv)(\?|$)/i
 const IMAGE_EXTENSIONS = /\.(png|jpg|jpeg|gif|svg|webp|bmp)(\?|$)/i
 
+/** Video/animation URL: extension-based or S3/async (animations/, X-Amz-Signature, _async) */
 function isVideoUrl(url: string): boolean {
-  return VIDEO_EXTENSIONS.test(url)
+  if (VIDEO_EXTENSIONS.test(url)) return true
+  if (url.includes("animations/") || url.includes("X-Amz-Signature") || url.includes("_async")) return true
+  return false
 }
 
 function isImageUrl(url: string): boolean {

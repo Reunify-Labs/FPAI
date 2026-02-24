@@ -28,7 +28,9 @@ function isLikelyImageUrl(url: string): boolean {
 }
 
 function isLikelyVideoUrl(url: string): boolean {
-  return /\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(url)
+  if (/\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(url)) return true
+  if (url.includes("animations/") || url.includes("X-Amz-Signature") || url.includes("_async")) return true
+  return false
 }
 
 function MediaShell({

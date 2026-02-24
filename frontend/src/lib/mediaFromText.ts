@@ -25,7 +25,11 @@ function classifyMedia(url: string): { type: MediaType; source: string } | null 
     }
 
     const pathname = parsed.pathname.toLowerCase()
+    const fullUrl = source.toLowerCase()
     if (VIDEO_EXT_RE.test(pathname)) return { type: "video", source }
+    if (pathname.includes("animations/") || fullUrl.includes("x-amz-signature") || fullUrl.includes("_async")) {
+      return { type: "video", source }
+    }
     if (IMAGE_EXT_RE.test(pathname)) return { type: "image", source }
   } catch {
     // ignore invalid urls
