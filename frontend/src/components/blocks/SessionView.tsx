@@ -501,10 +501,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     }
   }, [displayedBlocks, activeBlock?.depth, session.activeBlockId])
 
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [activeBlock?.messages.length])
-
   /* Scroll to child highlight when returning to parent block */
   useEffect(() => {
     const childId = scrollToChildHighlightRef.current
