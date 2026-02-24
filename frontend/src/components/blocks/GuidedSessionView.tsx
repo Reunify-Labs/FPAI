@@ -293,7 +293,6 @@ export function GuidedSessionView({
               sessionId: existingSessionId,
               question,
               webSearch: webSearchEnabled,
-              topicName: topicForBlock,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
               files: filesForApi,
               stream: {
@@ -305,7 +304,6 @@ export function GuidedSessionView({
               question,
               learnerContext,
               webSearch: webSearchEnabled,
-              topicName: topicForBlock || question,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
               files: filesForApi,
               stream: {

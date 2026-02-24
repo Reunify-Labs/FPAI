@@ -33,9 +33,9 @@ Keep any clarifying questions strictly conversational, short, and to the point.
 BLOCK_PROMPT_TEMPLATE = """### SYSTEM INSTRUCTION: TOPIC CALIBRATION
 
 The user is starting a new topic: **{topic_name}**.
-Have a friendly chat with the user to understand their background and what they want to learn about this topic.
+Generate a short, friendly message to calibrate your explanation.
 
-**You must ask these 3 specific things and make the questions nice and conversational, you don't have to ask the same question in the same way every time(you can change the wording!!!), you just have to get the answers to these 3 questions:**
+**You must ask these 3 specific things:**
 
 1.  **Current Familiarity:** Ask how familiar they are with *this specific topic* (even if they are experts in others).
 2.  **The "Use Case" (Context):** Ask *why* they are looking into this right now (e.g., stuck on a bug, writing an essay, or just curious).

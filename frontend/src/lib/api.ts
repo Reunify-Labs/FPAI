@@ -207,7 +207,6 @@ interface RequestAssistantReplyInput {
   explanationDepth?: "Short" | "Medium" | "Long"
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
-  topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -219,7 +218,6 @@ interface StartBackendSessionInput {
   explanationDepth?: "Short" | "Medium" | "Long"
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
-  topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -233,7 +231,6 @@ interface ContinueBackendSessionInput {
   explanationDepth?: "Short" | "Medium" | "Long"
   /** Base64-encoded file contents for AI context */
   files?: { name: string; type: string; content: string }[]
-  topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -595,7 +592,6 @@ export async function requestAssistantReply({
   webSearch,
   explanationDepth,
   files,
-  topicName,
   stream,
   signal,
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
@@ -603,7 +599,6 @@ export async function requestAssistantReply({
   if (webSearch) body.web_search = true
   if (explanationDepth) body.user_profile = { explanation_depth: explanationDepth }
   if (files?.length) body.files = files
-  if (topicName) body.topic_name = topicName
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
     body,
@@ -619,13 +614,11 @@ export async function startBackendSession({
   webSearch,
   explanationDepth,
   files,
-  topicName,
   stream,
   signal,
 }: StartBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = { question }
   if (webSearch) payload.web_search = true
-  if (topicName) payload.topic_name = topicName
 
   const userProfile: Record<string, unknown> = {}
   if (learnerContext?.trim()) {
@@ -666,7 +659,6 @@ export async function continueBackendSession({
   webSearch,
   explanationDepth,
   files,
-  topicName,
   stream,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
@@ -675,7 +667,6 @@ export async function continueBackendSession({
     question,
   }
   if (webSearch) payload.web_search = true
-  if (topicName) payload.topic_name = topicName
   if (parentBlockId) payload.parent_block_id = parentBlockId
   if (highlightContext) payload.highlight_context = highlightContext
 
