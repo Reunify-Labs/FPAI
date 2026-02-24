@@ -435,15 +435,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const deleteConversation = useCallback(
     (id: string) => {
+      let backendSessionId = id
       const conversation = state.conversations.find((c) => c.id === id)
-      if (!conversation) return
 
-      const backendSessionId =
-        typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
-          ? conversation.backendSessionId
-          : conversation.kind === "block"
-            ? conversation.id
-            : ""
+      if (conversation) {
+        backendSessionId =
+          typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
+            ? conversation.backendSessionId
+            : conversation.kind === "block"
+              ? conversation.id
+              : ""
+      }
 
       if (!backendSessionId) {
         dispatch({ type: "DELETE_CONVERSATION", id })
@@ -468,15 +470,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const cleanedTitle = sanitizeTitle(title)
       if (!cleanedTitle) return
 
+      let backendSessionId = id
       const conversation = state.conversations.find((c) => c.id === id)
-      if (!conversation) return
 
-      const backendSessionId =
-        typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
-          ? conversation.backendSessionId
-          : conversation.kind === "block"
-            ? conversation.id
-            : ""
+      if (conversation) {
+        backendSessionId =
+          typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
+            ? conversation.backendSessionId
+            : conversation.kind === "block"
+              ? conversation.id
+              : ""
+      }
 
       if (!backendSessionId) {
         dispatch({ type: "RENAME_CONVERSATION", id, title: cleanedTitle })

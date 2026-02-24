@@ -266,7 +266,10 @@ function SessionRouteContent() {
             backendSessionId={sessionId}
             conversationId={sessionId}
             onRenameToSidebar={renameConversation}
-            onDeleteToSidebar={deleteConversation}
+            onDeleteToSidebar={(id) => {
+              deleteConversation(id)
+              router.push("/app")
+            }}
           />
         )}
       </main>
