@@ -548,7 +548,7 @@ def _finalize_generation_usage(session, response_block, tracker, model):
 
 
 
-def assess_context_or_answer_simple(session, user_message, model, web_search=False, usage_tracker=None, session_messages=None):
+def assess_context_or_answer_simple(session, user_message, model, web_search=False, usage_tracker=None):
     """
     Pre-flight check: determines if this is a simple query, missing context, or ready to build block.
     Returns: (is_ready, response_message, has_tool_calls, result_dict)
@@ -568,25 +568,21 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
     if clean_msg in gratitude:
         return False, "You're welcome! What else should we dive into?"
 
-    from tutor_prompts import get_pre_flight_prompt
-    system_prompt = get_pre_flight_prompt()
+    system_prompt = get_system_prompt_from_profile(session.user_profile or {})
     
     # We provide the standard profile updates and a way to answer.
     # We do NOT provide create_main_block here to force a direct answer if we are just calibrating/answering.
+    # However, if it decides we are ready to teach, it will just not call any tool and say "READY" or similar.
+    # Let's give it the profile update tool so it can save context.
     tools = [t for t in TOOLS if t["function"]["name"] == "update_learner_profile"]
     
     # Append current profile context
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "system", "content": f"Current Learner knowledge: {session.user_profile.get('knowledge_level')}. Goal: {session.user_profile.get('learning_goal')}. Depth: {session.user_profile.get('explanation_depth')}. Other: {session.user_profile.get('other_context')}"},
+        {"role": "user", "content": user_message}
     ]
     
-    if session_messages:
-        # We append the conversation history, which already contains the user's latest message
-        messages.extend(session_messages)
-    else:
-        messages.append({"role": "user", "content": user_message})
-        
     response = openai_chat(
         messages,
         model=model,
@@ -617,9 +613,11 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
                     pass
     
     # Check if context is sufficient.
-    content_upper = content.upper().strip()
-    if "READY" in content_upper and len(content_upper) < 15:
-        return True, ""
+    # Criteria for "ready": It didn't ask a question back (heuristic: no question mark at end) 
+    # OR we have asked twice already.
+    # OR it's a simple query (it just answered it directly).
+    
+    missing = _context_missing_fields(session.user_profile or {})
 
     # Check if we should skip clarification for simple/short requests
     depth = (session.user_profile or {}).get("explanation_depth", "Medium")
@@ -627,7 +625,11 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
         # For short responses, we are more lenient and don't force a textbook block
         return True, ""
 
-    return False, content
+    if missing and session.clarification_attempts < 2 and "?" in content[-20:]:
+        session.clarification_attempts += 1
+        return False, content
+        
+    return True, content
 
 def execute_tool(name, arguments, session=None):
     """Execute a tool by name with the given arguments.
@@ -824,13 +826,7 @@ def run_agent(
         is_main_block = True
 
     if is_main_block:
-        is_ready, pre_flight_content = assess_context_or_answer_simple(
-            session, 
-            user_message, 
-            model, 
-            web_search, 
-            session_messages=messages
-        )
+        is_ready, pre_flight_content = assess_context_or_answer_simple(session, user_message, model, web_search)
         if not is_ready:
             response_block.content = pre_flight_content
             response_block.metadata["response_kind"] = "clarification"
@@ -1008,7 +1004,6 @@ def run_agent_with_session(
             model,
             web_search,
             usage_tracker=generation_tracker,
-            session_messages=messages,
         )
         if not is_ready:
             response_block.content = pre_flight_content
@@ -1019,6 +1014,13 @@ def run_agent_with_session(
                 session.add_block(response_block)
             return response_block
             
+    # --- Topic Calibration Injection ---
+    if isinstance(topic_name, str) and topic_name.strip():
+        from tutor_prompts import get_topic_calibration_prompt
+        calibration_prompt = get_topic_calibration_prompt(topic_name.strip())
+        # Keep calibration non-persistent and avoid mutating/storing user content payloads.
+        _insert_system_instruction(messages, calibration_prompt)
+
     # ------------------------
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
