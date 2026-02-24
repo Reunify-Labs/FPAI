@@ -214,7 +214,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const [backendId, setBackendId] = useState<string | undefined>(backendSessionId)
   const [mapOpen, setMapOpen] = useState(false)
   const [chatInput, setChatInput] = useState("")
-  const [inputModel, setInputModel] = useState<ModelOptionId>(DEFAULT_MODEL_ID)
+  const [inputModel, setInputModel] = useState<"polaris" | "gpt" | "grok">("polaris")
   const [inputLength, setInputLength] = useState<"short" | "medium" | "long">("medium")
   const [isMutating, setIsMutating] = useState(false)
   const [isSendingMessage, setIsSendingMessage] = useState(false)
@@ -582,11 +582,12 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
    *  For sub-block creation, use the highlight popup or "+ Sub Block" button instead.
    * ════════════════════════════════════════════════════════════ */
 
-  const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false): Promise<boolean> => {
+  const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false) => {
     const trimmed = text.trim()
 
-    if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return false
+    if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return
     const messageText = trimmed || "See attached files."
+    setChatInput("")
     setBackendError(null)
     setLiveBlockAnswer("")
     setLiveBlockThinking("")
@@ -613,16 +614,15 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         await refreshFromBackend(run.sessionId, run.blockId ?? activeBlock.id)
         setLiveBlockAnswer("")
         setLiveBlockThinking("")
-        return true
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
         setBackendError(message)
         setLiveBlockAnswer("")
         setLiveBlockThinking("")
-        return true
       } finally {
         setIsSendingMessage(false)
       }
+      return
     }
 
     /* ── Frontend-only mode: thread block at main (depth 0) only; subblocks → child subblock ── */
@@ -646,7 +646,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           status: "learning",
           originQuestion: messageText,
           originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
-          model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
+          model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
           isEditable: true,
           summary: `Focused exploration of "${messageText}" from "${current.title}".`,
           content: buildSubBlockContent(messageText, current.title, newDepth, inputLength),
@@ -680,7 +680,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         status: "learning",
         originQuestion: messageText,
         originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
-        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
+        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
         isEditable: true,
         summary: `Responding to: "${messageText.length > 80 ? messageText.slice(0, 77) + "…" : messageText}"`,
         content: contentText,
@@ -698,8 +698,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     })
 
     setIsSendingMessage(false)
-    return true
-  }, [activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, inputLength])
+  }, [chatInput, activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, inputLength])
 
   if (!activeBlock) return null
 
@@ -1225,7 +1224,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           <BlockChatInputBar
             value={chatInput}
             onChange={setChatInput}
-            onSend={handleSendMessage}
+            onSend={(text, files, webSearch) => { void handleSendMessage(text, files, webSearch) }}
             disabled={isSendingMessage || isMutating}
             placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Dive deeper… (type + Enter)"}
             model={inputModel}
@@ -1684,13 +1683,10 @@ function MapButton({ onClick }: { onClick: () => void }) {
 const INPUT_ROW = 30 // matches ROW_HEIGHT from constants
 
 const MODEL_OPTIONS = [
-  { id: "gpt" as const, label: "GPT-5.2 (web)", enabled: true },
-  { id: "polaris" as const, label: "Polaris Union", enabled: false },
-  { id: "grok" as const, label: "Grok 4.1 Fast", enabled: false },
-] as const
-type ModelOptionId = (typeof MODEL_OPTIONS)[number]["id"]
-const DEFAULT_MODEL_ID: ModelOptionId = "gpt"
-const DEFAULT_MODEL_LABEL = "GPT-5.2 (web)"
+  { id: "polaris" as const, label: "Polaris Union" },
+  { id: "gpt" as const, label: "GPT-5.2 (web)" },
+  { id: "grok" as const, label: "Grok 4.1 Fast" },
+]
 const LENGTH_OPTIONS = [
   { id: "short" as const, label: "Short" },
   { id: "medium" as const, label: "Medium" },
@@ -1701,11 +1697,11 @@ interface BlockChatInputBarProps {
   value: string
   onChange: (v: string) => void
   /** Called with text and attachments when user sends */
-  onSend: (text: string, files: AttachedFile[], webSearch?: boolean) => boolean | Promise<boolean>
+  onSend: (text: string, files: AttachedFile[], webSearch?: boolean) => void
   disabled?: boolean
   placeholder?: string
-  model?: ModelOptionId
-  onModelChange?: (v: ModelOptionId) => void
+  model?: "polaris" | "gpt" | "grok"
+  onModelChange?: (v: "polaris" | "gpt" | "grok") => void
   lengthPreset?: "short" | "medium" | "long"
   onLengthChange?: (v: "short" | "medium" | "long") => void
   /** When true, show a green Confirm button (e.g. for block confirmation gate) */
@@ -1753,11 +1749,10 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
     setAttachments((prev) => prev.filter((a) => a.id !== id))
   }, [])
 
-  const doSend = useCallback(async () => {
+  const doSend = useCallback(() => {
     const text = value.trim()
     if (!text && attachments.length === 0) return
-    const didSend = await onSend(text || " ", attachments, webSearch)
-    if (!didSend) return
+    onSend(text || " ", attachments, webSearch)
     onChange("")
     setAttachments([])
   }, [value, attachments, onSend, onChange, webSearch])
@@ -1831,7 +1826,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
           ref={textareaRef}
           value={value}
           onChange={handleInputChange}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void doSend() } }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend() } }}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           disabled={disabled}
@@ -1932,7 +1927,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
 
         {/* Center: Model selector — flex-shrink so it stays centered */}
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <ModelBadge value={model ?? DEFAULT_MODEL_ID} onChange={onModelChange} />
+          <ModelBadge />
         </div>
 
         {/* Right: [Length] + Mic + [Confirm] + Send */}
@@ -2090,6 +2085,8 @@ export function ThinkingDropdown({ thinking, model }: { thinking: string; model?
  *  ModelBadge — Clickable model selector in the input bar
  * ═══════════════════════════════════════════════════════════ */
 
+const MODELS = ["Polaris Union", "GPT-5.2", "Claude Sonnet 4.5", "Gemini 3 Pro", "Grok 4.1 Fast"]
+
 export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "long"; onChange: (v: "short" | "medium" | "long") => void }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -2154,12 +2151,12 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
   )
 }
 
-function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: (v: ModelOptionId) => void }) {
+function ModelBadge() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState(MODELS[0])
   const [hover, setHover] = useState(false)
-  const selected = MODEL_OPTIONS.find((option) => option.id === value) ?? MODEL_OPTIONS[0]
 
   return (
     <div style={{ position: "relative" }}>
@@ -2177,7 +2174,7 @@ function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: (v: 
           whiteSpace: "nowrap",
         }}
       >
-        {selected.label} ▾
+        {selected} ▾
       </button>
 
       {open && (
@@ -2187,39 +2184,24 @@ function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: (v: 
           borderRadius: "10px", padding: "4px", minWidth: "160px",
           boxShadow: "0 8px 32px rgba(0,0,0,0.5)", zIndex: 50,
         }}>
-          {MODEL_OPTIONS.map((m) => {
-            const isSelected = m.id === value
-            const isUnsupported = !m.enabled
-            const canSelect = !!onChange && !isUnsupported
-            const optionLabel = isUnsupported ? `${m.label} (Coming soon)` : m.label
-            return (
-              <button
-                key={m.id}
-                onClick={() => {
-                  if (!canSelect || !onChange) return
-                  onChange(m.id)
-                  setOpen(false)
-                }}
-                aria-disabled={!canSelect}
-                title={isUnsupported ? "Coming soon" : undefined}
-                style={{
-                  display: "block", width: "100%", textAlign: "left",
-                  fontFamily: FONTS.mono, fontSize: "12px",
-                  color: isSelected ? COLORS.accent : isUnsupported ? COLORS.textTertiary : COLORS.textSecondary,
-                  background: isSelected ? COLORS.accentDim : "transparent",
-                  border: "none", borderRadius: "6px", padding: "7px 12px",
-                  cursor: canSelect ? "pointer" : "not-allowed",
-                  transition: "background 0.1s",
-                  outline: "none",
-                  opacity: isUnsupported ? 0.55 : 1,
-                }}
-                onMouseEnter={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
-                onMouseLeave={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = "transparent" }}
-              >
-                {optionLabel}
-              </button>
-            )
-          })}
+          {MODELS.map((m) => (
+            <button
+              key={m}
+              onClick={() => { setSelected(m); setOpen(false) }}
+              style={{
+                display: "block", width: "100%", textAlign: "left",
+                fontFamily: FONTS.mono, fontSize: "12px",
+                color: m === selected ? COLORS.accent : COLORS.textSecondary,
+                background: m === selected ? COLORS.accentDim : "transparent",
+                border: "none", borderRadius: "6px", padding: "7px 12px",
+                cursor: "pointer", transition: "background 0.1s", outline: "none",
+              }}
+              onMouseEnter={(e) => { if (m !== selected) e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
+              onMouseLeave={(e) => { if (m !== selected) e.currentTarget.style.background = "transparent" }}
+            >
+              {m}
+            </button>
+          ))}
         </div>
       )}
     </div>

@@ -4,7 +4,8 @@ import { useState, useRef, useEffect } from "react"
 import { Send, Loader2, Image, Video, User, Bot, Sparkles, Play } from "lucide-react"
 import { useAuth } from "@/context/AuthContext"
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "")
+// API endpoint - use environment variable or default
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
 
 interface Message {
     id: string
@@ -86,9 +87,6 @@ export default function DemoPage() {
         ])
 
         try {
-            if (!API_BASE) {
-                throw new Error("Frontend API endpoint is not configured. Set NEXT_PUBLIC_API_URL.")
-            }
             const token = await getIdToken()
             const endpoint = sessionId ? "/continue" : "/chat"
             const body = sessionId

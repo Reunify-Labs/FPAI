@@ -395,10 +395,10 @@ export function GuidedSessionView({
     [step, inputValue, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, backendSessionId, addUserMsg, generateMainBlock],
   )
 
-  const handleSend = useCallback((text?: string, attachments?: AttachedFile[], webSearchEnabled = false): boolean => {
+  const handleSend = useCallback((text?: string, attachments?: AttachedFile[], webSearchEnabled = false) => {
     if (loading || !user) {
       openLoginModal("Sign in to continue.")
-      return false
+      return
     }
 
     const msgAttachments = attachments?.length ? attachedToMessageFormat(attachments) : undefined
@@ -406,7 +406,6 @@ export function GuidedSessionView({
       ? attachments.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })).filter((f) => f.content)
       : undefined
     void handleSubmit(text, msgAttachments, filesForApi, webSearchEnabled)
-    return true
   }, [loading, user, openLoginModal, handleSubmit])
 
   /* Landing-page handoff: ?q= or session storage bootstrap */
