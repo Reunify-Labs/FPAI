@@ -48,7 +48,7 @@ export const ReferencesBlock = React.memo(function ReferencesBlock({
         }}
       >
         {items.map((ref) => (
-          <li key={ref.id}>
+          <li key={ref.id} id={ref.id}>
             {ref.url ? (
               <a
                 href={ref.url}

@@ -584,6 +584,68 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     return
   }, [selectionPopup, activeBlock, diveDeeperInput, session.blocks, session.activeBlockId, backendId, refreshFromBackend, effectiveExplanationDepth, inputModel])
 
+  const handleAnalyzeTable = useCallback(
+    async (blockId: string) => {
+      if (!backendId || !isBackendMode) return
+      const parentBlock = session.blocks.find((b) => b.id === blockId)
+      if (!parentBlock) return
+
+      const tempBlockId = nextId("temp-analyze")
+      const question = "Analyze and explain this table in detail."
+      const newBlock: Block = {
+        id: tempBlockId,
+        title: question,
+        depth: parentBlock.depth + 1,
+        parentId: parentBlock.id,
+        threadId: `thread-${parentBlock.id}`,
+        status: "learning",
+        originQuestion: question,
+        highlightContext: "the table",
+        sourceBlockId: parentBlock.id,
+        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
+        isEditable: false,
+        summary: "Analyzing table…",
+        content: "",
+        thinking: "",
+        media: [],
+        messages: [],
+      }
+      setSession((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: tempBlockId }))
+      shouldScrollToBlockRef.current = true
+      setIsMutating(true)
+      setBackendError(null)
+      try {
+        const run = await continueBackendSession({
+          sessionId: backendId,
+          question,
+          parentBlockId: parentBlock.id,
+          highlightContext: "the table in this section",
+          explanationDepth: effectiveExplanationDepth,
+          stream: {
+            onAnswerDelta: (delta) =>
+              setSession((prev) => ({
+                ...prev,
+                blocks: prev.blocks.map((b) => (b.id === tempBlockId ? { ...b, content: (b.content || "") + delta } : b)),
+              })),
+            onReasoningDelta: (delta) =>
+              setSession((prev) => ({
+                ...prev,
+                blocks: prev.blocks.map((b) => (b.id === tempBlockId ? { ...b, thinking: (b.thinking || "") + delta } : b)),
+              })),
+          },
+        })
+        if (run.sessionId !== backendId) setBackendId(run.sessionId)
+        await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown error"
+        setBackendError(message)
+      } finally {
+        setIsMutating(false)
+      }
+    },
+    [backendId, isBackendMode, session.blocks, refreshFromBackend, effectiveExplanationDepth, inputModel],
+  )
+
   /* Dismiss popup when clicking elsewhere */
   useEffect(() => {
     const dismiss = (e: MouseEvent) => {
@@ -1193,6 +1255,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                           variant="view"
                           childBlocks={getChildren(session.blocks, block)}
                           onNavigateToChild={navigate}
+                          onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
                         />
                       )}
                       {block.content && (

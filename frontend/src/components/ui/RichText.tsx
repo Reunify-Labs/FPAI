@@ -144,11 +144,14 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         const inner = text.slice(cursor + 1, labelEnd)
         const isCitation = /^\d+([,\-\s]\d+)*$/.test(inner.trim()) && text[labelEnd + 1] !== "("
         if (isCitation) {
+          const trimmed = inner.trim()
+          const isSingle = /^\d+$/.test(trimmed)
+          const targetId = isSingle ? `ref-${trimmed}` : "references"
           nodes.push(
             <button
               key={`cite-${key++}`}
               type="button"
-              onClick={() => document.getElementById("references")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              onClick={() => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" })}
               style={{
                 font: "inherit",
                 fontSize: "0.75em",
