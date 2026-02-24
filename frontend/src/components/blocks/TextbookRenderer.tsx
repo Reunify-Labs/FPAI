@@ -1,8 +1,7 @@
 "use client"
 
 import React, { useMemo, useCallback, useState, useRef, useEffect } from "react"
-import type { Block, ContentNode, MediaItem } from "@/types/block"
-import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
+import type { Block, MediaItem } from "@/types/block"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
@@ -61,12 +60,6 @@ interface ParsedContent {
     sections: ParsedSection[]
 }
 
-interface ProcessedTextbookData {
-    parsed: ParsedContent
-    sectionMedia: MediaItem[][]
-    conclusionMedia: MediaItem[]
-    abstractMedia: MediaItem[]
-}
 
 /** Parse markdown content into structured textbook sections */
 function parseTextbookContent(content: string): ParsedContent {
@@ -522,24 +515,17 @@ function SectionBlock({
                 </div>
             )}
 
-            {/* Section content */}
+            {/* Section content — agent-embedded ![alt](url) render inline; tool-result media shown below */}
             <div style={{ maxWidth: "100%" }}>
                 <Markdownish content={section.content} variant="textbook" />
+                {media.length > 0 && (
+                    <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                        {media.map((item) => (
+                            <MediaPlaceholder key={item.id} item={item} />
+                        ))}
+                    </div>
+                )}
             </div>
-
-            {/* Media for this section */}
-            {media.length > 0 && (
-                <div style={{
-                    display: "grid",
-                    gridTemplateColumns: media.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                    gap: "16px",
-                    margin: "24px 0",
-                }}>
-                    {media.map((item) => (
-                        <MediaPlaceholder key={item.id} item={item} />
-                    ))}
-                </div>
-            )}
 
             {/* Section divider */}
             {showDivider && (
@@ -618,20 +604,14 @@ function ConclusionBlock({ section, media = [] }: { section: ParsedSection; medi
 
             <div>
                 <Markdownish content={section.content} variant="textbook" />
+                {media.length > 0 && (
+                    <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                        {media.map((item) => (
+                            <MediaPlaceholder key={item.id} item={item} />
+                        ))}
+                    </div>
+                )}
             </div>
-
-            {media.length > 0 && (
-                <div style={{
-                    display: "grid",
-                    gridTemplateColumns: media.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                    gap: "16px",
-                    margin: "24px 0 0",
-                }}>
-                    {media.map((item) => (
-                        <MediaPlaceholder key={item.id} item={item} />
-                    ))}
-                </div>
-            )}
         </div>
     )
 }
@@ -643,40 +623,17 @@ function ConclusionBlock({ section, media = [] }: { section: ParsedSection; medi
 export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
-    const { parsed, sectionMedia, conclusionMedia, abstractMedia } = useMemo<ProcessedTextbookData>(() => {
-        const raw = block.content?.trim() || ""
-        const parsedRaw = parseTextbookContent(raw)
+    const parsed = useMemo(() => parseTextbookContent(block.content?.trim() || ""), [block.content])
+
+    const { abstractMedia, sectionMedia, conclusionMedia } = useMemo(() => {
         const seen = new Set<string>()
-
-        const dedupeBySource = (items: MediaItem[]): MediaItem[] => {
-            const unique: MediaItem[] = []
-            for (const item of items) {
+        for (const res of [
+            extractMediaFromText(parsed.abstract || "", { maxItems: 12 }),
+            ...parsed.sections.map((s) => extractMediaFromText(s.content || "", { maxItems: 12 })),
+        ]) {
+            for (const item of res.media) {
                 const key = item.source?.trim() || item.id
-                if (!key || seen.has(key)) continue
-                seen.add(key)
-                unique.push(item)
-            }
-            return unique
-        }
-
-        const abstractResult = extractMediaFromText(parsedRaw.abstract || "", { maxItems: 12 })
-        const abstractM = dedupeBySource(abstractResult.media)
-
-        const cleanedSections: ParsedSection[] = []
-        const contentSectionMedia: MediaItem[][] = []
-        let conclusionM: MediaItem[] = []
-
-        for (const section of parsedRaw.sections) {
-            const sectionResult = extractMediaFromText(section.content || "", { maxItems: 12 })
-            const cleanedSection: ParsedSection = { ...section, content: sectionResult.text }
-            const sectionUniqueMedia = dedupeBySource(sectionResult.media)
-
-            cleanedSections.push(cleanedSection)
-
-            if (section.type === "section") {
-                contentSectionMedia.push(sectionUniqueMedia)
-            } else if (section.type === "conclusion") {
-                conclusionM = sectionUniqueMedia
+                if (key) seen.add(key)
             }
         }
 
@@ -688,45 +645,23 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             extras.push(item)
         }
 
-        /* Distribute extras inline by content length (proportional) — no "Additional Media" section */
-        const abstractLen = (parsedRaw.abstract || "").length
-        const sectionSections = parsedRaw.sections.filter((s) => s.type === "section")
-        const sectionLens = sectionSections.map((s) => (s.content || "").length)
-        const conclusionLen = parsedRaw.sections.find((s) => s.type === "conclusion")?.content?.length ?? 0
-        const slotWeights = [abstractLen, ...sectionLens, conclusionLen]
-        const totalLen = slotWeights.reduce((a, b) => a + b, 0) || 1
-
-        const fracs = slotWeights.map((w) => (w / totalLen) * extras.length)
-        const slotCounts = fracs.map((f) => Math.floor(f))
-        let assigned = slotCounts.reduce((a, b) => a + b, 0)
-        const byRemainder = fracs
-            .map((f, i) => ({ i, r: f - Math.floor(f) }))
-            .sort((a, b) => b.r - a.r)
-        for (let k = 0; assigned < extras.length && k < byRemainder.length; k++) {
-            slotCounts[byRemainder[k].i]++
-            assigned++
+        const numSections = parsed.sections.filter((s) => s.type === "section").length
+        const hasConclusion = parsed.sections.some((s) => s.type === "conclusion")
+        const numSlots = 1 + numSections + (hasConclusion ? 1 : 0)
+        const slotCounts = new Array(numSlots).fill(0)
+        for (let i = 0; i < extras.length; i++) {
+            const idx = numSlots > 1 ? Math.min(Math.floor((i * (numSlots - 1)) / Math.max(1, extras.length - 1)), numSlots - 1) : 0
+            slotCounts[idx]++
         }
 
         let extraIdx = 0
         const take = (n: number) => extras.slice(extraIdx, (extraIdx += n))
-        const abstractFinal = [...abstractM, ...take(slotCounts[0] ?? 0)]
-        const sectionMediaFinal = contentSectionMedia.map((arr, i) => [
-            ...arr,
-            ...take(slotCounts[i + 1] ?? 0),
-        ])
-        const conclusionFinal = [...conclusionM, ...take(slotCounts[slotCounts.length - 1] ?? 0)]
-
         return {
-            parsed: {
-                ...parsedRaw,
-                abstract: abstractResult.text,
-                sections: cleanedSections,
-            },
-            sectionMedia: sectionMediaFinal,
-            conclusionMedia: conclusionFinal,
-            abstractMedia: abstractFinal,
+            abstractMedia: take(slotCounts[0] ?? 0),
+            sectionMedia: Array.from({ length: numSections }, (_, i) => take(slotCounts[i + 1] ?? 0)),
+            conclusionMedia: take(slotCounts[numSlots - 1] ?? 0),
         }
-    }, [block.content, block.media])
+    }, [block.content, block.media, parsed])
 
     const contentSections = parsed.sections.filter((s) => s.type === "section")
     const conclusionSection = parsed.sections.find((s) => s.type === "conclusion")
@@ -736,8 +671,6 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
        Do not force display it for simple 'Short' chat interactions that don't output headers. */
     const displayTitle = parsed.bookTitle
     const shouldShowHeader = !!displayTitle || hasSections
-
-    const fallbackMedia = abstractMedia
 
     return (
         <article
@@ -788,18 +721,13 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             {hasSections && parsed.abstract && (
                 <div style={{ marginBottom: "8px" }}>
                     <Markdownish content={parsed.abstract} variant="textbook" />
-                </div>
-            )}
-            {hasSections && abstractMedia.length > 0 && (
-                <div style={{
-                    display: "grid",
-                    gridTemplateColumns: abstractMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                    gap: "16px",
-                    margin: "24px 0",
-                }}>
-                    {abstractMedia.map((item) => (
-                        <MediaPlaceholder key={item.id} item={item} />
-                    ))}
+                    {abstractMedia.length > 0 && (
+                        <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                            {abstractMedia.map((item) => (
+                                <MediaPlaceholder key={item.id} item={item} />
+                            ))}
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -823,14 +751,9 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                 /* Fallback: render entire content as textbook-styled markdown */
                 <div style={{ marginBottom: "32px" }}>
                     <Markdownish content={parsed.abstract} variant="textbook" />
-                    {fallbackMedia.length > 0 && (
-                        <div style={{
-                            display: "grid",
-                            gridTemplateColumns: fallbackMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                            gap: "16px",
-                            margin: "24px 0",
-                        }}>
-                            {fallbackMedia.map((item) => (
+                    {abstractMedia.length > 0 && (
+                        <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                            {abstractMedia.map((item) => (
                                 <MediaPlaceholder key={item.id} item={item} />
                             ))}
                         </div>
