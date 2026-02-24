@@ -17,7 +17,7 @@ function SessionRouteContent() {
   const COLORS = useThemeColors()
   const router = useRouter()
   const { state, setActiveView } = useChat()
-  const { user, loading, openLoginModal, isConfigured } = useAuth()
+  const { user, loading, openLoginModal, isConfigured, betaAccess, betaLoading, betaReason } = useAuth()
   const searchParams = useSearchParams()
   const sessionShellStyle = {
     position: "fixed" as const,
@@ -103,7 +103,7 @@ function SessionRouteContent() {
 
   useEffect(() => {
     if (!sessionId) return
-    if (!user) return
+    if (!user || !betaAccess) return
 
     let cancelled = false
 
@@ -125,13 +125,13 @@ function SessionRouteContent() {
     return () => {
       cancelled = true
     }
-  }, [sessionId, user])
+  }, [sessionId, user, betaAccess])
 
-  if (loading) {
+  if (loading || (user && betaLoading)) {
     return (
       <RouteStatusSurface
         colors={COLORS}
-        title="Checking authentication"
+        title={loading ? "Checking authentication" : "Checking beta access"}
         message="Preparing this session and validating account access."
         tone="loading"
         shellStyle={gateShellStyle}
@@ -149,6 +149,21 @@ function SessionRouteContent() {
         actionLabel="Open Login"
         onAction={() => openLoginModal("Sign in to access this session.")}
         tone="neutral"
+        shellStyle={gateShellStyle}
+      />
+    )
+  }
+
+  if (!betaAccess) {
+    return (
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Invite required"
+        message="This beta session view is invite-only. Sign in with an invited account or redeem an invite link."
+        detail={betaReason ? `Access status: ${betaReason}` : null}
+        actionLabel="Open Login"
+        onAction={() => openLoginModal("Sign in with your invited account to access this session.")}
+        tone="warning"
         shellStyle={gateShellStyle}
       />
     )

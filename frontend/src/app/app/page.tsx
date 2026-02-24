@@ -442,7 +442,7 @@ function SettingsView() {
 
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
-  const { user, loading, openLoginModal, isConfigured } = useAuth()
+  const { user, loading, openLoginModal, isConfigured, betaAccess, betaLoading, betaReason } = useAuth()
 
   useEffect(() => {
     if (!loading && !user) {
@@ -462,11 +462,11 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     padding: "24px",
   }
 
-  if (loading) {
+  if (loading || (user && betaLoading)) {
     return (
       <RouteStatusSurface
         colors={COLORS}
-        title="Checking authentication"
+        title={loading ? "Checking authentication" : "Checking beta access"}
         message="Preparing your workspace and validating account access."
         tone="loading"
         shellStyle={gateShellStyle}
@@ -484,6 +484,21 @@ function AuthGate({ children }: { children: React.ReactNode }) {
         actionLabel="Open Login"
         onAction={() => openLoginModal("Sign in to access the app.")}
         tone="neutral"
+        shellStyle={gateShellStyle}
+      />
+    )
+  }
+
+  if (!betaAccess) {
+    return (
+      <RouteStatusSurface
+        colors={COLORS}
+        title="Invite required"
+        message="This beta is invite-only. Sign in with an account that already has access, or use an invite link and create one."
+        detail={betaReason ? `Access status: ${betaReason}` : null}
+        actionLabel="Open Login"
+        onAction={() => openLoginModal("Sign in with your invited account to access the beta.")}
+        tone="warning"
         shellStyle={gateShellStyle}
       />
     )

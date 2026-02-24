@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react"
 import Image from "next/image"
 import { HexagonBackground } from "@/components/ui/HexagonBackground"
 import { IcebergBottom } from "@/components/ui/IcebergBottom"
+import { openWaitlistModal } from "@/components/layout/WaitlistModal"
 
 /* ——— Scroll-triggered fade-in hook ——— */
 function useReveal(threshold = 0.15, rootMargin = "0px 0px -10% 0px") {
@@ -335,8 +336,8 @@ export default function About() {
               TRY NOW
             </span>
           </Link> */}
-          <Link
-            href="/app"
+          <button
+            type="button"
             className="group relative flex items-center justify-center h-[45px] rounded-[55px] transition-all duration-200 ease-out"
             style={{
               width: "105px",
@@ -348,8 +349,8 @@ export default function About() {
               lineHeight: "20px",
               color: "#000000",
               cursor: "pointer",
-              textDecoration: "none",
             }}
+            onClick={() => openWaitlistModal({ source: "about-page" })}
             onMouseEnter={(e) => {
               const el = e.currentTarget
               el.style.width = "120px"
@@ -378,9 +379,9 @@ export default function About() {
               />
             </svg>
             <span className="transition-transform duration-200 group-hover:translate-x-[6px]">
-              TRY NOW
+              WAITLIST
             </span>
-          </Link>
+          </button>
         </Section>
       </section>
 

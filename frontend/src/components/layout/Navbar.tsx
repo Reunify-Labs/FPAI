@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation"
 import { useState, useEffect, useRef } from "react"
 import Image from "next/image"
 import { useIsMobile } from "@/hooks/useIsMobile"
+import { openWaitlistModal } from "@/components/layout/WaitlistModal"
 
 const navLinks = [
   { href: "/", label: "HOME" },
@@ -131,9 +132,12 @@ export function Navbar() {
             >
               EXPLORE
             </Link> */}
-            <Link
-              href="/app"
-              onClick={() => setMenuOpen(false)}
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false)
+                openWaitlistModal({ source: "navbar-mobile" })
+              }}
               style={{
                 height: "36px",
                 padding: "0 14px",
@@ -148,11 +152,10 @@ export function Navbar() {
                 alignItems: "center",
                 justifyContent: "center",
                 cursor: "pointer",
-                textDecoration: "none",
               }}
             >
-              TRY NOW
-            </Link>
+              WAITLIST
+            </button>
             <button
               onClick={() => setMenuOpen((v) => !v)}
               aria-label={menuOpen ? "Close menu" : "Open menu"}
@@ -317,8 +320,8 @@ export function Navbar() {
                 EXPLORE
               </span>
             </Link> */}
-            <Link
-              href="/app"
+            <button
+              type="button"
               className="group relative flex items-center justify-center h-[45px] rounded-[55px] transition-all duration-200 ease-out"
               style={{
                 width: "105px",
@@ -330,8 +333,8 @@ export function Navbar() {
                 lineHeight: "20px",
                 color: "#000000",
                 cursor: "pointer",
-                textDecoration: "none",
               }}
+              onClick={() => openWaitlistModal({ source: "navbar-desktop" })}
               onMouseEnter={(e) => {
                 const el = e.currentTarget
                 el.style.width = "120px"
@@ -360,9 +363,9 @@ export function Navbar() {
                 />
               </svg>
               <span className="transition-transform duration-200 group-hover:translate-x-[6px]">
-                TRY NOW
+                WAITLIST
               </span>
-            </Link>
+            </button>
           </div>
         )}
       </div>
