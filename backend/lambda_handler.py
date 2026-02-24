@@ -10,7 +10,6 @@ Endpoints:
 - PUT /session?id=... - Update session metadata (currently title)
 - DELETE /session?id=... - Delete a session and its events
 - GET /memory - Read persisted user memory/profile
-- PUT /memory - Save persisted user memory/profile fields
 - DELETE /memory - Clear persisted user memory/profile
 - GET /health - Health check
 - GET /tools - List available tools
@@ -961,7 +960,6 @@ def handle_continue(event):
     )
     topic_name = body.get("topic_name")
     update_profile = body.get("update_profile")
-    user_profile_update = body.get("user_profile")
     parent_block_id = body.get("parent_block_id")  # For drilling down
     
     # Retrieve the session
@@ -976,26 +974,12 @@ def handle_continue(event):
     if ownership_error:
         return ownership_error
     
-    # Update user profile if requested.
-    # Accept both legacy `update_profile` and `user_profile` payloads.
-    merged_profile_update = {}
-    if isinstance(user_profile_update, dict):
-        merged_profile_update.update(user_profile_update)
-    if isinstance(update_profile, dict):
-        merged_profile_update.update(update_profile)
-
-    if merged_profile_update:
+    # Update user profile if requested
+    if update_profile and isinstance(update_profile, dict):
         # Merge with existing profile
         current_profile = session.user_profile or {}
-        merged_profile = {**current_profile, **merged_profile_update}
+        merged_profile = {**current_profile, **update_profile}
         session.user_profile = validate_profile(merged_profile)
-        # Rebuild the adaptive tutor prompt so depth/profile changes apply immediately.
-        refreshed_prompt = get_system_prompt_from_profile(session.user_profile or {})
-        session.system_prompt = refreshed_prompt
-        if session.messages and isinstance(session.messages[0], dict) and session.messages[0].get("role") == "system":
-            session.messages[0]["content"] = refreshed_prompt
-        else:
-            session.messages.insert(0, {"role": "system", "content": refreshed_prompt})
         session.updated_at = datetime.utcnow().isoformat()
         # Persist profile updates immediately (metadata-only write).
         session_store.save(session)
@@ -1278,67 +1262,6 @@ def handle_get_memory(event):
         "memory": memory if isinstance(memory, dict) else {},
         "has_memory": bool(isinstance(memory, dict) and memory),
     })
-
-
-def handle_update_memory(event):
-    """
-    Save persisted user memory/profile fields.
-
-    PUT /memory
-    Body: {
-      "name": "Jane Doe",
-      "dob": "1996-04-17",
-      "interest": "AI, robotics, product design"
-    }
-    """
-    auth_user = _get_authenticated_user(event)
-
-    try:
-        body = json.loads(event.get("body", "{}"))
-    except (TypeError, json.JSONDecodeError):
-        return create_response(400, {"success": False, "error": "Invalid JSON body"})
-
-    if not isinstance(body, dict):
-        return create_response(400, {"success": False, "error": "Invalid JSON body"})
-
-    name = _normalize_text(body.get("name"), 120)
-    dob = _normalize_text(body.get("dob"), 20)
-    interest = _normalize_text(body.get("interest"), 400)
-
-    if not name:
-        return create_response(400, {"success": False, "error": "Missing required field: name"})
-    if not dob:
-        return create_response(400, {"success": False, "error": "Missing required field: dob"})
-    if not interest:
-        return create_response(400, {"success": False, "error": "Missing required field: interest"})
-
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", dob):
-        return create_response(400, {"success": False, "error": "Invalid dob format. Use YYYY-MM-DD."})
-    try:
-        datetime.strptime(dob, "%Y-%m-%d")
-    except ValueError:
-        return create_response(400, {"success": False, "error": "Invalid dob value. Use a real calendar date."})
-
-    payload = {
-        "name": name,
-        "dob": dob,
-        "interest": interest,
-    }
-    _persist_user_profile(auth_user.user_id, payload, email=auth_user.email)
-
-    memory = _load_saved_user_profile(auth_user.user_id)
-    if isinstance(memory, dict):
-        memory = {k: v for k, v in memory.items() if not str(k).startswith("__")}
-
-    return create_response(
-        200,
-        {
-            "success": True,
-            "user_id": auth_user.user_id,
-            "memory": memory if isinstance(memory, dict) else payload,
-            "has_memory": bool(isinstance(memory, dict) and memory),
-        },
-    )
 
 
 def handle_clear_memory(event):
@@ -2240,8 +2163,6 @@ def handler(event, context):
         return handle_delete_session(event)
     elif path == "/memory" and method == "GET":
         return handle_get_memory(event)
-    elif path == "/memory" and method == "PUT":
-        return handle_update_memory(event)
     elif path == "/memory" and method == "DELETE":
         return handle_clear_memory(event)
     elif path == "/feedback" and method == "POST":

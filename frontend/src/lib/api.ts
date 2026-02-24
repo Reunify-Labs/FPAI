@@ -601,13 +601,7 @@ export async function requestAssistantReply({
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
   const body: Record<string, unknown> = sessionId ? { session_id: sessionId, question } : { question }
   if (webSearch) body.web_search = true
-  if (explanationDepth) {
-    if (sessionId) {
-      body.update_profile = { explanation_depth: explanationDepth }
-    } else {
-      body.user_profile = { explanation_depth: explanationDepth }
-    }
-  }
+  if (explanationDepth) body.user_profile = { explanation_depth: explanationDepth }
   if (files?.length) body.files = files
   if (topicName) body.topic_name = topicName
   const result = await requestJobResult(
@@ -685,7 +679,9 @@ export async function continueBackendSession({
   if (parentBlockId) payload.parent_block_id = parentBlockId
   if (highlightContext) payload.highlight_context = highlightContext
 
-  if (explanationDepth) payload.update_profile = { explanation_depth: explanationDepth }
+  if (explanationDepth) {
+    payload.user_profile = { explanation_depth: explanationDepth }
+  }
 
   if (files?.length) payload.files = files
 
@@ -808,12 +804,6 @@ export interface UserMemory {
   hasMemory: boolean
 }
 
-export interface UpdateUserMemoryInput {
-  name: string
-  dob: string
-  interest: string
-}
-
 export async function fetchUserMemory(signal?: AbortSignal): Promise<UserMemory> {
   const data = await fetchJson<MemoryResponse>("/memory", {
     method: "GET",
@@ -822,28 +812,6 @@ export async function fetchUserMemory(signal?: AbortSignal): Promise<UserMemory>
 
   if (data.success === false) {
     throw new Error(data.error || "Failed to load memory")
-  }
-
-  return {
-    memory: data.memory ?? {},
-    hasMemory: Boolean(data.has_memory && data.memory && Object.keys(data.memory).length > 0),
-  }
-}
-
-export async function updateUserMemory(input: UpdateUserMemoryInput, signal?: AbortSignal): Promise<UserMemory> {
-  const data = await fetchJson<MemoryResponse>("/memory", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: input.name.trim(),
-      dob: input.dob.trim(),
-      interest: input.interest.trim(),
-    }),
-    signal,
-  })
-
-  if (data.success === false) {
-    throw new Error(data.error || "Failed to save memory")
   }
 
   return {

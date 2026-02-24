@@ -80,74 +80,6 @@ def test_get_memory_endpoint_returns_saved_profile(monkeypatch):
     assert body["memory"]["knowledge_level"] == "Advanced"
 
 
-def test_put_memory_persists_onboarding_fields(monkeypatch):
-    monkeypatch.setenv("AUTH_REQUIRED", "true")
-    event = {
-        "httpMethod": "PUT",
-        "path": "/memory",
-        "headers": {"Authorization": "Bearer test-token"},
-        "body": json.dumps(
-            {
-                "name": "Jane Doe",
-                "dob": "1996-04-17",
-                "interest": "AI, robotics",
-            }
-        ),
-    }
-
-    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
-        "lambda_handler._persist_user_profile"
-    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
-        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
-        mock_load.return_value = {
-            "name": "Jane Doe",
-            "dob": "1996-04-17",
-            "interest": "AI, robotics",
-        }
-
-        response = handler(event, None)
-
-    assert response["statusCode"] == 200
-    body = json.loads(response["body"])
-    assert body["success"] is True
-    assert body["memory"]["name"] == "Jane Doe"
-    assert body["memory"]["dob"] == "1996-04-17"
-    assert body["memory"]["interest"] == "AI, robotics"
-    mock_persist.assert_called_once_with(
-        "user-1",
-        {"name": "Jane Doe", "dob": "1996-04-17", "interest": "AI, robotics"},
-        email="jane@example.com",
-    )
-
-
-def test_put_memory_rejects_invalid_dob(monkeypatch):
-    monkeypatch.setenv("AUTH_REQUIRED", "true")
-    event = {
-        "httpMethod": "PUT",
-        "path": "/memory",
-        "headers": {"Authorization": "Bearer test-token"},
-        "body": json.dumps(
-            {
-                "name": "Jane Doe",
-                "dob": "04/17/1996",
-                "interest": "AI, robotics",
-            }
-        ),
-    }
-
-    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
-        "lambda_handler._persist_user_profile"
-    ) as mock_persist:
-        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
-        response = handler(event, None)
-
-    assert response["statusCode"] == 400
-    body = json.loads(response["body"])
-    assert body["success"] is False
-    assert "Invalid dob format" in body["error"]
-    mock_persist.assert_not_called()
-
-
 def test_delete_memory_endpoint_clears_profile(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {
@@ -573,47 +505,6 @@ def test_continue_update_profile_persists_to_user_store(monkeypatch):
         response = handler(event, None)
 
     assert response["statusCode"] == 202
-    mock_persist.assert_called_once()
-
-
-def test_continue_accepts_user_profile_alias_and_refreshes_system_prompt(monkeypatch):
-    monkeypatch.setenv("AUTH_REQUIRED", "true")
-    event = {
-        "httpMethod": "POST",
-        "path": "/continue",
-        "headers": {"Authorization": "Bearer test-token"},
-        "body": json.dumps(
-            {
-                "session_id": "session-1",
-                "question": "continue",
-                "user_profile": {"explanation_depth": "Short"},
-            }
-        ),
-    }
-
-    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
-        "lambda_handler.session_store"
-    ) as mock_session_store, patch("lambda_handler.create_async_job") as mock_create_async_job, patch(
-        "lambda_handler._persist_user_profile"
-    ) as mock_persist, patch("lambda_handler.get_system_prompt_from_profile") as mock_prompt:
-        mock_verify.return_value = {"uid": "user-1", "email": "u@example.com"}
-        mock_prompt.return_value = "refreshed-system-prompt"
-
-        mock_session = MagicMock()
-        mock_session.id = "session-1"
-        mock_session.user_id = "user-1"
-        mock_session.user_profile = {"explanation_depth": "Medium"}
-        mock_session.messages = [{"role": "system", "content": "old-system-prompt"}]
-        mock_session_store.get.return_value = mock_session
-        mock_create_async_job.return_value = "job-1"
-
-        response = handler(event, None)
-
-    assert response["statusCode"] == 202
-    assert mock_session.user_profile["explanation_depth"] == "Short"
-    assert mock_session.system_prompt == "refreshed-system-prompt"
-    assert mock_session.messages[0]["content"] == "refreshed-system-prompt"
-    mock_session_store.save.assert_called_once_with(mock_session)
     mock_persist.assert_called_once()
 
 
