@@ -5,6 +5,19 @@ import type { Session, Block } from "@/types/block"
 import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 
+const STORAGE_KEY_PREFIX = "block-map-positions-"
+
+/** Strip [Focus: "..."] from block title for map display */
+function formatBlockTitleForMap(title: string): string {
+  const focusMatch = (title || "").match(/^(.*?)\s*\[Focus:\s*"([^"]*)"\]\s*$/i)
+  if (focusMatch) {
+    const prefix = focusMatch[1].trim()
+    const quoted = focusMatch[2]
+    return prefix ? `${prefix}: "${quoted}"` : `"${quoted}"`
+  }
+  return title || "Untitled"
+}
+
 /* ═══════════════════════════════════════════════════════════
  *  BlockMap — overlay showing main blocks and sub-blocks.
  *
@@ -30,9 +43,14 @@ interface BlockMapProps {
 }
 
 const CANVAS_SIZE = 8000
-const BLOCK_GAP = 24
-const BLOCK_ROW_HEIGHT = 72
+const NODE_HEIGHT = 56
+const ROW_GAP = 20
+const COL_WIDTH = 300
+const COL_GAP = 56
 const INITIAL_OFFSET = Math.floor(CANVAS_SIZE / 2) - 200
+const ZOOM_MIN = 0.5
+const ZOOM_MAX = 2
+const ZOOM_STEP = 0.1
 
 export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   const COLORS = useThemeColors()
@@ -44,7 +62,10 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   const [blockPositions, setBlockPositions] = useState<Record<string, { x: number; y: number }>>({})
   const [dragging, setDragging] = useState<{ id: string; offsetX: number; offsetY: number } | null>(null)
   const [panning, setPanning] = useState<{ startX: number; startY: number; startPanX: number; startPanY: number } | null>(null)
+  const [zoom, setZoom] = useState(1)
   const didDragRef = useRef(false)
+  const blockPositionsRef = useRef(blockPositions)
+  blockPositionsRef.current = blockPositions
 
   /* ════════════════════════════════════════════
    *  Map view: main blocks + sub-blocks. Exclude clarification responses.
@@ -58,13 +79,9 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   )
 
   /* ════════════════════════════════════════════
-   *  Dynamic tree layout: columns by depth, no overlap.
-   *  Each column: blocks stacked with gap. Column width adapts to content.
+   *  Dynamic tree layout: columns by depth, even spacing, no overlap.
+   *  Rules: fixed NODE_HEIGHT + ROW_GAP per block; COL_GAP between columns.
    * ════════════════════════════════════════════ */
-  const COL_WIDTH = 280
-  const ROW_GAP = 16
-  const COL_GAP = 48
-
   const computedLayout = useMemo(() => {
     const positions: Record<string, { x: number; y: number }> = {}
     let y = INITIAL_OFFSET
@@ -72,8 +89,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       const x = INITIAL_OFFSET + depth * (COL_WIDTH + COL_GAP)
       for (const block of blocks) {
         positions[block.id] = { x, y }
-        const estRows = Math.ceil((block.title?.length ?? 20) / 35) || 1
-        y += estRows * 22 + ROW_GAP
+        y += NODE_HEIGHT + ROW_GAP
         const children = mapBlocks.filter((b) => b.parentId === block.id)
         if (children.length > 0) visit(children, depth + 1)
       }
@@ -92,8 +108,23 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     return positions
   }, [mapBlocks])
 
+  /* Load persisted positions from localStorage on mount */
+  useEffect(() => {
+    try {
+      const key = `${STORAGE_KEY_PREFIX}${session.id}`
+      const raw = typeof window !== "undefined" ? localStorage.getItem(key) : null
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, { x: number; y: number }>
+        if (parsed && typeof parsed === "object") setBlockPositions(parsed)
+      }
+    } catch {
+      // ignore
+    }
+  }, [session.id])
+
   /* ════════════════════════════════════════════
    *  Lines: thread (main→main) + parent-child.
+   *  Coords in canvas space (SVG is inside scaled inner div).
    * ════════════════════════════════════════════ */
   const computeLines = useCallback(() => {
     const container = containerRef.current
@@ -101,18 +132,23 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
 
     const cRect = container.getBoundingClientRect()
     const result: LineCoord[] = []
+    const z = zoomRef.current
 
     const getNodeRect = (id: string) => {
       const el = nodeRefs.current.get(id)
       if (!el) return null
       const r = el.getBoundingClientRect()
+      const wx = r.left - cRect.left + container.scrollLeft
+      const wy = r.top - cRect.top + container.scrollTop
+      const wr = r.right - cRect.left + container.scrollLeft
+      const wb = r.bottom - cRect.top + container.scrollTop
       return {
-        left: r.left - cRect.left + container.scrollLeft,
-        top: r.top - cRect.top + container.scrollTop,
-        right: r.right - cRect.left + container.scrollLeft,
-        bottom: r.bottom - cRect.top + container.scrollTop,
-        cx: (r.left + r.right) / 2 - cRect.left + container.scrollLeft,
-        cy: (r.top + r.bottom) / 2 - cRect.top + container.scrollTop,
+        left: wx / z,
+        top: wy / z,
+        right: wr / z,
+        bottom: wb / z,
+        cx: (wx + wr) / 2 / z,
+        cy: (wy + wb) / 2 / z,
       }
     }
 
@@ -153,7 +189,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     }
 
     setLines(result)
-  }, [mapBlocks])
+  }, [mapBlocks, zoom])
 
   /* Merge computed layout with user drag positions; init from computedLayout */
   const mergedPositions = useMemo(() => {
@@ -170,13 +206,29 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     return () => cancelAnimationFrame(frame)
   }, [computeLines, mergedPositions])
 
+  /* Pinch-to-zoom: wheel with ctrl/meta (trackpad) */
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        const delta = e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP
+        setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + delta)))
+      }
+    }
+    container.addEventListener("wheel", onWheel, { passive: false })
+    return () => container.removeEventListener("wheel", onWheel)
+  }, [])
+
   /* Center canvas on open: scroll to show content */
   useEffect(() => {
     const container = containerRef.current
     if (!container || mapBlocks.length === 0) return
-    container.scrollLeft = CANVAS_SIZE / 2 - container.clientWidth / 2
-    container.scrollTop = CANVAS_SIZE / 2 - container.clientHeight / 2
-  }, [mapBlocks.length])
+    const w = CANVAS_SIZE * zoom
+    container.scrollLeft = Math.max(0, w / 2 - container.clientWidth / 2)
+    container.scrollTop = Math.max(0, w / 2 - container.clientHeight / 2)
+  }, [mapBlocks.length, zoom])
 
 
   /* Pan handlers: drag on canvas background (not on a block) to move around */
@@ -211,7 +263,9 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     }
   }, [panning])
 
-  /* Drag handlers — only from 6-dot handle */
+  /* Drag handlers — only from 6-dot handle; coords in canvas space (account for zoom) */
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
   const handleDragStart = useCallback(
     (e: React.MouseEvent, id: string) => {
       e.preventDefault()
@@ -221,8 +275,9 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       const container = containerRef.current
       if (!pos || !container) return
       const cRect = container.getBoundingClientRect()
-      const cx = e.clientX - cRect.left + container.scrollLeft
-      const cy = e.clientY - cRect.top + container.scrollTop
+      const z = zoomRef.current
+      const cx = (e.clientX - cRect.left + container.scrollLeft) / z
+      const cy = (e.clientY - cRect.top + container.scrollTop) / z
       setDragging({ id, offsetX: cx - pos.x, offsetY: cy - pos.y })
     },
     [mergedPositions],
@@ -235,18 +290,30 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       const container = containerRef.current
       if (!container) return
       const cRect = container.getBoundingClientRect()
-      const x = e.clientX - cRect.left + container.scrollLeft - offsetX
-      const y = e.clientY - cRect.top + container.scrollTop - offsetY
+      const z = zoomRef.current
+      const x = (e.clientX - cRect.left + container.scrollLeft) / z - offsetX
+      const y = (e.clientY - cRect.top + container.scrollTop) / z - offsetY
       setBlockPositions((prev) => ({ ...prev, [id]: { x, y } }))
     }
-    const onUp = () => setDragging(null)
+    const onUp = () => {
+      setDragging(null)
+      try {
+        const key = `${STORAGE_KEY_PREFIX}${session.id}`
+        const toSave = blockPositionsRef.current
+        if (Object.keys(toSave).length > 0) {
+          localStorage.setItem(key, JSON.stringify(toSave))
+        }
+      } catch {
+        // ignore
+      }
+    }
     document.addEventListener("mousemove", onMove)
     document.addEventListener("mouseup", onUp)
     return () => {
       document.removeEventListener("mousemove", onMove)
       document.removeEventListener("mouseup", onUp)
     }
-  }, [dragging])
+  }, [dragging, session.id])
 
   /* Close on Escape */
   useEffect(() => {
@@ -311,7 +378,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
         <LegendItem color={isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.25)"} label="Thread (main block → main block)" dashed={true} />
       </div>
 
-      {/* ── Infinite scrollable canvas (Figma-like) ── */}
+      {/* ── Infinite scrollable canvas (Figma-like) + zoom ── */}
       <div
         ref={containerRef}
         onScroll={computeLines}
@@ -325,14 +392,25 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       >
         <div
           style={{
+            width: CANVAS_SIZE * zoom,
+            height: CANVAS_SIZE * zoom,
+            minWidth: CANVAS_SIZE * zoom,
+            minHeight: CANVAS_SIZE * zoom,
             position: "relative",
-            width: CANVAS_SIZE,
-            height: CANVAS_SIZE,
-            minWidth: CANVAS_SIZE,
-            minHeight: CANVAS_SIZE,
-            zIndex: 1,
           }}
         >
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              width: CANVAS_SIZE,
+              height: CANVAS_SIZE,
+              transform: `scale(${zoom})`,
+              transformOrigin: "0 0",
+              zIndex: 1,
+            }}
+          >
           {/* SVG overlay for thread lines */}
           <svg
             style={{
@@ -430,12 +508,86 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
                     wordBreak: "break-word",
                   }}
                 >
-                  {block.title || "Untitled"}
+                  {formatBlockTitleForMap(block.title)}
                 </p>
               </div>
             )
           })}
+          </div>
         </div>
+      </div>
+
+      {/* ── Zoom controls (bottom right) ── */}
+      <div
+        style={{
+          position: "absolute",
+          bottom: 16,
+          right: 16,
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          background: isDark ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.9)",
+          border: `1px solid ${COLORS.border}`,
+          borderRadius: 8,
+          padding: "6px 10px",
+          boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+        }}
+      >
+        <button
+          onClick={() => setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP))}
+          disabled={zoom <= ZOOM_MIN}
+          style={{
+            fontFamily: FONTS.sans,
+            fontSize: 16,
+            fontWeight: 600,
+            width: 28,
+            height: 28,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
+            border: `1px solid ${COLORS.border}`,
+            borderRadius: 6,
+            cursor: zoom <= ZOOM_MIN ? "not-allowed" : "pointer",
+            color: COLORS.textSecondary,
+            opacity: zoom <= ZOOM_MIN ? 0.5 : 1,
+          }}
+        >
+          −
+        </button>
+        <span
+          style={{
+            fontFamily: FONTS.mono,
+            fontSize: 11,
+            color: COLORS.textSecondary,
+            minWidth: 36,
+            textAlign: "center",
+          }}
+        >
+          {Math.round(zoom * 100)}%
+        </span>
+        <button
+          onClick={() => setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))}
+          disabled={zoom >= ZOOM_MAX}
+          style={{
+            fontFamily: FONTS.sans,
+            fontSize: 16,
+            fontWeight: 600,
+            width: 28,
+            height: 28,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
+            border: `1px solid ${COLORS.border}`,
+            borderRadius: 6,
+            cursor: zoom >= ZOOM_MAX ? "not-allowed" : "pointer",
+            color: COLORS.textSecondary,
+            opacity: zoom >= ZOOM_MAX ? 0.5 : 1,
+          }}
+        >
+          +
+        </button>
       </div>
     </div>
   )

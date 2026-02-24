@@ -235,18 +235,23 @@ export function SessionFloatingTOC({
     const scrollRef = React.useRef<HTMLDivElement>(null)
     const entryRefs = React.useRef<Map<number, HTMLDivElement>>(new Map())
 
-    /* Meter behavior: center the selected entry in the visible area */
+    /* Meter behavior: center the selected entry in the visible area (like a ruler) */
     React.useEffect(() => {
         if (!activeEntryId || !scrollRef.current) return
         const idx = entries.findIndex((e) => e.id === activeEntryId)
         if (idx < 0) return
-        const el = entryRefs.current.get(idx)
-        const container = scrollRef.current
-        if (!el || !container) return
-        const entryTop = (el as HTMLElement).offsetTop
-        const entryHeight = el.getBoundingClientRect().height
-        const targetScroll = entryTop + entryHeight / 2 - container.clientHeight / 2
-        container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
+        const scrollToCenter = () => {
+            const el = entryRefs.current.get(idx)
+            const container = scrollRef.current
+            if (!el || !container) return
+            const elRect = el.getBoundingClientRect()
+            const contRect = container.getBoundingClientRect()
+            const entryTopInContent = elRect.top - contRect.top + container.scrollTop
+            const entryCenterInContent = entryTopInContent + elRect.height / 2
+            const targetScroll = entryCenterInContent - container.clientHeight / 2
+            container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
+        }
+        requestAnimationFrame(() => requestAnimationFrame(scrollToCenter))
     }, [activeEntryId, entries])
 
     if (entries.length < 2) return null
@@ -255,9 +260,11 @@ export function SessionFloatingTOC({
         const entryEl = entryRefs.current.get(idx)
         const container = scrollRef.current
         if (entryEl && container) {
-            const entryTop = (entryEl as HTMLElement).offsetTop
-            const entryHeight = entryEl.getBoundingClientRect().height
-            const targetScroll = entryTop + entryHeight / 2 - container.clientHeight / 2
+            const elRect = entryEl.getBoundingClientRect()
+            const contRect = container.getBoundingClientRect()
+            const entryTopInContent = elRect.top - contRect.top + container.scrollTop
+            const entryCenterInContent = entryTopInContent + elRect.height / 2
+            const targetScroll = entryCenterInContent - container.clientHeight / 2
             container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
         }
         const el = document.getElementById(entry.id)
