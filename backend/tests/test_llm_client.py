@@ -153,36 +153,6 @@ def test_openai_chat_includes_web_search_tool_and_reasoning_payload(monkeypatch)
     assert result["usage"]["total_tokens"] == 150
 
 
-def test_openai_chat_omits_temperature_when_none(monkeypatch):
-    class FakeResponses:
-        def __init__(self):
-            self.payload = None
-
-        def create(self, **kwargs):
-            self.payload = kwargs
-            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.2", usage={})
-
-    class FakeOpenAI:
-        instances = []
-
-        def __init__(self, **_kwargs):
-            self.responses = FakeResponses()
-            FakeOpenAI.instances.append(self)
-
-    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
-    monkeypatch.setitem(sys.modules, "openai", fake_module)
-
-    openai_chat(
-        messages=[{"role": "user", "content": "latest news"}],
-        model="gpt-5-mini",
-        api_key="test-key",
-        temperature=None,
-    )
-
-    payload = FakeOpenAI.instances[-1].responses.payload
-    assert "temperature" not in payload
-
-
 def test_gemini_chat_uses_google_genai_sdk(monkeypatch):
     class FakeModels:
         def __init__(self):

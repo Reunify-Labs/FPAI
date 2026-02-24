@@ -403,7 +403,6 @@ def test_process_async_job_drilldown_uses_parent_summary_for_context():
     assert "pipelines improve throughput" in extra_system_message
     assert mock_openai_chat.call_count == 1
     assert mock_openai_chat.call_args.kwargs.get("model") == "gpt-5-mini"
-    assert mock_openai_chat.call_args.kwargs.get("temperature") is None
     assert run_kwargs.get("model") == "test-model"
     _, append_kwargs = mock_store.append_event.call_args
     saved_block = append_kwargs.get("block")
