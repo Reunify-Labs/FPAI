@@ -12,6 +12,7 @@ import { filesToAttached } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useAuth } from "@/context/AuthContext"
+import { MODEL_OPTIONS, DEFAULT_MODEL_ID, type ModelOptionId } from "@/lib/models"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -97,12 +98,10 @@ const PLACEHOLDERS = [
   "What makes reusable rockets economically viable?",
 ]
 
-const HERO_MODELS = ["Polaris Union", "GPT-4o", "Claude Opus", "Gemini Pro"]
-
-function HeroModelBadge() {
+function HeroModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: (v: ModelOptionId) => void }) {
   const [open, setOpen] = useState(false)
-  const [selected, setSelected] = useState(HERO_MODELS[0])
   const [hover, setHover] = useState(false)
+  const selected = MODEL_OPTIONS.find((o) => o.id === value) ?? MODEL_OPTIONS[0]
 
   return (
     <div style={{ position: "relative" }}>
@@ -122,36 +121,50 @@ function HeroModelBadge() {
           whiteSpace: "nowrap",
         }}
       >
-        {selected} ▾
+        {selected.label} ▾
       </button>
 
       {open && (
         <div style={{
           position: "absolute", bottom: "calc(100% + 6px)", left: "50%", transform: "translateX(-50%)",
           background: "rgba(0,0,0,0.9)", border: "1px solid rgba(255,255,255,0.1)",
-          borderRadius: "10px", padding: "4px", minWidth: "160px",
+          borderRadius: "10px", padding: "4px", minWidth: "180px",
           boxShadow: "0 8px 32px rgba(0,0,0,0.5)", zIndex: 50,
         }}>
-          {HERO_MODELS.map((m) => (
-            <button
-              key={m}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { setSelected(m); setOpen(false) }}
-              style={{
-                display: "block", width: "100%", textAlign: "left",
-                fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
-                fontSize: "12px",
-                color: m === selected ? "#C47500" : "rgba(255,255,255,0.6)",
-                background: m === selected ? "rgba(196,117,0,0.12)" : "transparent",
-                border: "none", borderRadius: "6px", padding: "7px 12px",
-                cursor: "pointer", transition: "background 0.1s", outline: "none",
-              }}
-              onMouseEnter={(e) => { if (m !== selected) e.currentTarget.style.background = "rgba(255,255,255,0.04)" }}
-              onMouseLeave={(e) => { if (m !== selected) e.currentTarget.style.background = "transparent" }}
-            >
-              {m}
-            </button>
-          ))}
+          {MODEL_OPTIONS.map((m) => {
+            const isSelected = m.id === value
+            const isUnsupported = !m.enabled
+            const canSelect = !!onChange && !isUnsupported
+            const optionLabel = isUnsupported ? `${m.label} (Coming soon)` : m.label
+            return (
+              <button
+                key={m.id}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (!canSelect || !onChange) return
+                  onChange(m.id)
+                  setOpen(false)
+                }}
+                aria-disabled={!canSelect}
+                title={isUnsupported ? "Coming soon" : undefined}
+                style={{
+                  display: "block", width: "100%", textAlign: "left",
+                  fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
+                  fontSize: "12px",
+                  color: isSelected ? "#C47500" : isUnsupported ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.6)",
+                  background: isSelected ? "rgba(196,117,0,0.12)" : "transparent",
+                  border: "none", borderRadius: "6px", padding: "7px 12px",
+                  cursor: canSelect ? "pointer" : "not-allowed",
+                  transition: "background 0.1s", outline: "none",
+                  opacity: isUnsupported ? 0.55 : 1,
+                }}
+                onMouseEnter={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = "rgba(255,255,255,0.04)" }}
+                onMouseLeave={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = "transparent" }}
+              >
+                {optionLabel}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>
@@ -161,6 +174,7 @@ function HeroModelBadge() {
 function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActiveChange: (v: boolean) => void; onSubmit: (text: string, files?: AttachedFile[]) => void }) {
   const [inputValue, setInputValue] = useState("")
   const [typedText, setTypedText] = useState("")
+  const [model, setModel] = useState<ModelOptionId>(DEFAULT_MODEL_ID)
   const [attachHover, setAttachHover] = useState(false)
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
@@ -323,6 +337,20 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         onChange={handleFileChange}
       />
 
+      {/* Row 0: Model selector — top, above input */}
+      <div
+        onMouseDown={(e) => e.preventDefault()}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "flex-start",
+          flexShrink: 0,
+          marginBottom: "4px",
+        }}
+      >
+        <HeroModelBadge value={model} onChange={setModel} />
+      </div>
+
       {/* Attachments row — top-left, horizontal scroll when overflow */}
       {attachments.length > 0 && (
         <div style={{ display: "flex", flexDirection: "row", gap: "8px", overflowX: "auto", overflowY: "hidden", maxWidth: "100%", paddingBottom: "4px", marginBottom: "4px" }}>
@@ -425,7 +453,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
           flexShrink: 0,
         }}
       >
-        {/* Left icons */}
+        {/* Left icons — no model here, it's at top */}
         <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
           {/* Attach — hover white, click opens file picker */}
           <button
@@ -467,10 +495,8 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
           </button>
         </div>
 
-        {/* Center: Model selector */}
-        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <HeroModelBadge />
-        </div>
+        {/* Center spacer — model is at top now */}
+        <div style={{ flexShrink: 0, flex: 1, minWidth: 0 }} />
 
         {/* Right icons */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-end" }}>

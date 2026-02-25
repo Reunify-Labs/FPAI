@@ -23,6 +23,12 @@ import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatin
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
+import {
+  MODEL_OPTIONS,
+  DEFAULT_MODEL_ID,
+  DEFAULT_MODEL_LABEL,
+  type ModelOptionId,
+} from "@/lib/models"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -2083,14 +2089,6 @@ function MapButton({ onClick }: { onClick: () => void }) {
 
 const INPUT_ROW = 30 // matches ROW_HEIGHT from constants
 
-const MODEL_OPTIONS = [
-  { id: "gpt" as const, label: "GPT-5.2", enabled: true },
-  { id: "polaris" as const, label: "Polaris Union", enabled: false },
-  { id: "grok" as const, label: "Grok 4.1 Fast", enabled: false },
-] as const
-type ModelOptionId = (typeof MODEL_OPTIONS)[number]["id"]
-const DEFAULT_MODEL_ID: ModelOptionId = "gpt"
-const DEFAULT_MODEL_LABEL = "GPT-5.2"
 const LENGTH_OPTIONS = [
   { id: "short" as const, label: "Short" },
   { id: "medium" as const, label: "Medium" },
@@ -2203,6 +2201,20 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
     >
       {/* Hidden file input */}
       <input ref={fileRef} type="file" multiple accept={FILE_INPUT_ACCEPT} style={{ display: "none" }} onChange={handleFileChange} />
+
+      {/* Row 0: Model selector — top, above input (consistent with Hero) */}
+      <div
+        onMouseDown={(e) => e.preventDefault()}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "flex-start",
+          flexShrink: 0,
+          marginBottom: "4px",
+        }}
+      >
+        <ModelBadge value={model ?? DEFAULT_MODEL_ID} onChange={onModelChange} />
+      </div>
 
       {/* Attachments row — top-left, horizontal scroll when overflow (like image 1) */}
       {attachments.length > 0 && (
@@ -2337,10 +2349,8 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
           </button>
         </div>
 
-        {/* Center: Model selector — flex-shrink so it stays centered */}
-        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <ModelBadge value={model ?? DEFAULT_MODEL_ID} onChange={onModelChange} />
-        </div>
+        {/* Center spacer — model is at top now */}
+        <div style={{ flexShrink: 0, flex: 1, minWidth: 0 }} />
 
         {/* Right: [Length] + Mic + [Confirm] + Send */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-end" }}>

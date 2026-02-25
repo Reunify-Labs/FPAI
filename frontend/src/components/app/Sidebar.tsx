@@ -378,13 +378,21 @@ export const Sidebar = memo(function Sidebar() {
   }
 
   const handleNavigateToView = useCallback((view: string) => {
+    if (view === "new") {
+      if (pathname?.startsWith("/app")) {
+        setActiveView("new")
+      } else {
+        router.push("/app")
+      }
+      return
+    }
     const route = STATIC_VIEW_ROUTES[view]
     if (route) {
       router.push(route)
     } else {
       setActiveView(view)
     }
-  }, [router, setActiveView])
+  }, [router, setActiveView, pathname])
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
