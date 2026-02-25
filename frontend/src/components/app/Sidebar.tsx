@@ -333,7 +333,8 @@ export const Sidebar = memo(function Sidebar() {
 
     return { groupedConversations: grouped, pinnedConversations: [] as Conversation[] }
   }, [conversations])
-  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0
+  const isStaticView = activeView === "blocks" || activeView === "feedback" || activeView === "settings" || activeView === "profile"
+  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0 && !isStaticView
 
   useEffect(() => {
     if (!profileMenuOpen) return

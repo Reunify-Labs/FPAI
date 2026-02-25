@@ -534,6 +534,7 @@ function SettingsView() {
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { user, loading, openLoginModal, isConfigured } = useAuth()
+  const { state } = useChat()
 
   useEffect(() => {
     if (!loading && !user) {
@@ -554,6 +555,10 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   }
 
   if (loading) {
+    const isStaticView = state.activeView === "blocks" || state.activeView === "feedback" || state.activeView === "settings" || state.activeView === "profile"
+    if (isStaticView) {
+      return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
+    }
     return <SessionLoadingShell />
   }
 
@@ -917,14 +922,34 @@ function AppContent() {
  *  This is the ONLY place the provider is mounted —
  *  all child components access state via useChat().
  */
+function AppPageInner() {
+  const searchParams = useSearchParams()
+  const initialView = useMemo(() => {
+    const v = searchParams.get("view")
+    if (
+      v &&
+      (APP_VIEWS.includes(v as (typeof APP_VIEWS)[number]) ||
+        v.startsWith("block-demo-") ||
+        v.startsWith("chat-") ||
+        v.startsWith("block-"))
+    ) {
+      return v
+    }
+    return undefined
+  }, [])
+  return (
+    <ChatProvider initialView={initialView}>
+      <AppContent />
+    </ChatProvider>
+  )
+}
+
 export default function AppPage() {
   return (
     <ThemeProvider>
-      <ChatProvider>
-        <Suspense fallback={null}>
-          <AppContent />
-        </Suspense>
-      </ChatProvider>
+      <Suspense fallback={null}>
+        <AppPageInner />
+      </Suspense>
     </ThemeProvider>
   )
 }

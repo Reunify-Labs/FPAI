@@ -12,6 +12,7 @@ import { Navbar } from "@/components/layout/Navbar";
 import { PageIndicator } from "@/components/layout/PageIndicator";
 import { Footer } from "@/components/layout/Footer";
 import { AuthProvider } from "@/context/AuthContext";
+import { VersionCheck } from "@/components/app/VersionCheck";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 
@@ -128,6 +129,7 @@ export default function RootLayout({
             gtag('config', '${GA_MEASUREMENT_ID}');
           `}
         </Script>
+        <VersionCheck />
         <AuthProvider>
           <Navbar />
           <PageIndicator />
