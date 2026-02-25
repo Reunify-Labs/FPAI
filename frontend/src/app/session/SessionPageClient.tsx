@@ -148,7 +148,17 @@ function SessionRouteContent() {
 
     if (view === targetView) return
 
-    if (view === "new" || view === "blocks" || view === "feedback" || view === "settings" || view === "profile" || view === "guide" || view.startsWith("block-demo-") || view.startsWith("chat-")) {
+    const STATIC_ROUTES: Record<string, string> = {
+      blocks: "/blocks",
+      feedback: "/feedback",
+      settings: "/settings",
+      profile: "/profile",
+    }
+    if (STATIC_ROUTES[view]) {
+      router.push(STATIC_ROUTES[view])
+      return
+    }
+    if (view === "new" || view === "guide" || view.startsWith("block-demo-") || view.startsWith("chat-")) {
       router.push(`/app?view=${view}`)
       return
     }

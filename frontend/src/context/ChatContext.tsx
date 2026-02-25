@@ -283,11 +283,8 @@ interface ChatContextValue {
 
 const ChatContext = createContext<ChatContextValue | null>(null)
 
-export function ChatProvider({ children, initialView }: { children: ReactNode; initialView?: string }) {
-  const [state, dispatch] = useReducer(
-    chatReducer,
-    initialView ? { ...initialState, activeView: initialView } : initialState,
-  )
+export function ChatProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(chatReducer, initialState)
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{ id: string; title: string } | null>(null)
   const sendingRef = useRef(false)
   const hydratedSessionTitlesRef = useRef<Map<string, string>>(new Map())

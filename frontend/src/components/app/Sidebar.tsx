@@ -333,8 +333,8 @@ export const Sidebar = memo(function Sidebar() {
 
     return { groupedConversations: grouped, pinnedConversations: [] as Conversation[] }
   }, [conversations])
-  const isStaticView = activeView === "blocks" || activeView === "feedback" || activeView === "settings" || activeView === "profile"
-  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0 && !isStaticView
+  const isOnStaticRoute = pathname === "/blocks" || pathname === "/feedback" || pathname === "/settings" || pathname === "/profile"
+  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0 && !isOnStaticRoute
 
   useEffect(() => {
     if (!profileMenuOpen) return
@@ -366,21 +366,24 @@ export const Sidebar = memo(function Sidebar() {
 
   const handleSettings = () => {
     setProfileMenuOpen(false)
-    if (isOnSession) {
-      setActiveView("settings")
-    } else {
-      setActiveView("settings")
-    }
+    router.push("/settings")
+  }
+
+  const STATIC_VIEW_ROUTES: Record<string, string> = {
+    blocks: "/blocks",
+    feedback: "/feedback",
+    profile: "/profile",
+    settings: "/settings",
   }
 
   const handleNavigateToView = useCallback((view: string) => {
-    if (isOnSession) {
-      /* Set view first so SessionPageClient's route-sync effect navigates to /app?view=... */
-      setActiveView(view)
+    const route = STATIC_VIEW_ROUTES[view]
+    if (route) {
+      router.push(route)
     } else {
       setActiveView(view)
     }
-  }, [isOnSession, setActiveView])
+  }, [router, setActiveView])
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
@@ -471,12 +474,12 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new"} onClick={() => handleNavigateToView("new")} indicator />
-          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={activeView === "blocks"} onClick={() => handleNavigateToView("blocks")} indicator />
+          <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute} onClick={() => handleNavigateToView("new")} indicator />
+          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={pathname === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} />
           <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} />
           <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} />
-          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={activeView === "feedback"} onClick={() => handleNavigateToView("feedback")} indicator />
+          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={pathname === "/feedback"} onClick={() => handleNavigateToView("feedback")} indicator />
         </div>
 
         {/* Recents */}
@@ -750,7 +753,7 @@ export const Sidebar = memo(function Sidebar() {
                 <button
                   onClick={() => {
                     setProfileMenuOpen(false)
-                    setActiveView("profile")
+                    router.push("/profile")
                   }}
                   style={{
                     width: "100%",
