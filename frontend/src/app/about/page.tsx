@@ -1,10 +1,12 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect, useRef, useState } from "react"
+import { useRouter } from "next/navigation"
+import { useEffect, useRef, useState, useCallback } from "react"
 import Image from "next/image"
 import { HexagonBackground } from "@/components/ui/HexagonBackground"
 import { IcebergBottom } from "@/components/ui/IcebergBottom"
+import { useAuth } from "@/context/AuthContext"
 
 /* ——— Scroll-triggered fade-in hook ——— */
 function useReveal(threshold = 0.15, rootMargin = "0px 0px -10% 0px") {
@@ -94,7 +96,18 @@ function SeparationLine() {
 }
 
 export default function About() {
+  const router = useRouter()
+  const { user, loading, openLoginModal } = useAuth()
   const [heroVisible, setHeroVisible] = useState(false)
+
+  const handleExplore = useCallback(() => {
+    if (loading) return
+    if (!user) {
+      openLoginModal("Sign in to explore First Principle.")
+      return
+    }
+    router.push("/app")
+  }, [loading, user, openLoginModal, router])
 
   useEffect(() => {
     const t = requestAnimationFrame(() => setHeroVisible(true))
@@ -291,52 +304,8 @@ export default function About() {
         </Section>
 
         <Section delay={0.25}>
-          {/* <Link
-            href="/app"
-            className="group relative flex items-center justify-center h-[45px] rounded-[55px] transition-all duration-200 ease-out"
-            style={{
-              width: "105px",
-              background: "rgba(255, 255, 255, 0.8)",
-              border: "1px solid #BCBCBC",
-              fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
-              fontSize: "15px",
-              fontWeight: 600,
-              lineHeight: "20px",
-              color: "#000000",
-            }}
-            onMouseEnter={(e) => {
-              const el = e.currentTarget
-              el.style.width = "120px"
-              el.style.background = "#FFFFFF"
-              el.style.boxShadow = "0px 0px 8px 2px rgba(255, 255, 255, 0.25)"
-            }}
-            onMouseLeave={(e) => {
-              const el = e.currentTarget
-              el.style.width = "105px"
-              el.style.background = "rgba(255, 255, 255, 0.8)"
-              el.style.boxShadow = "none"
-            }}
-          >
-            <svg
-              className="absolute opacity-0 group-hover:opacity-100 transition-opacity duration-200"
-              style={{ left: "16px" }}
-              width="9"
-              height="9"
-              viewBox="0 0 10 10"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <path
-                d="M5 0.5L9.33 2.75V7.25L5 9.5L0.67 7.25V2.75L5 0.5Z"
-                fill="#000000"
-              />
-            </svg>
-            <span className="transition-transform duration-200 group-hover:translate-x-[6px]">
-              TRY NOW
-            </span>
-          </Link> */}
-          <Link
-            href="/app"
+          <button
+            onClick={handleExplore}
             className="group relative flex items-center justify-center h-[45px] rounded-[55px] transition-all duration-200 ease-out"
             style={{
               width: "105px",
@@ -348,7 +317,6 @@ export default function About() {
               lineHeight: "20px",
               color: "#000000",
               cursor: "pointer",
-              textDecoration: "none",
             }}
             onMouseEnter={(e) => {
               const el = e.currentTarget
@@ -378,9 +346,9 @@ export default function About() {
               />
             </svg>
             <span className="transition-transform duration-200 group-hover:translate-x-[6px]">
-              TRY NOW
+              EXPLORE
             </span>
-          </Link>
+          </button>
         </Section>
       </section>
 

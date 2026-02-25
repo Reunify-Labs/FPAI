@@ -25,7 +25,7 @@ function SessionRouteContent() {
   const router = useRouter()
   const { state, setActiveView, upsertConversation, renameConversation } = useChat()
   const { guideOpen, searchOpen } = state
-  const { user, loading, openLoginModal, isConfigured } = useAuth()
+  const { user, loading, openLoginModal } = useAuth()
   const searchParams = useSearchParams()
   const sessionShellStyle = {
     position: "fixed" as const,
@@ -172,9 +172,10 @@ function SessionRouteContent() {
 
   useEffect(() => {
     if (!loading && !user) {
+      router.replace("/")
       openLoginModal("Sign in to access this session.")
     }
-  }, [loading, user, openLoginModal])
+  }, [loading, user, openLoginModal, router])
 
   useEffect(() => {
     if (!sessionId) return
@@ -224,18 +225,7 @@ function SessionRouteContent() {
   }
 
   if (!user) {
-    return (
-      <RouteStatusSurface
-        colors={COLORS}
-        title="Sign in required"
-        message="Please sign in to access this session."
-        detail={!isConfigured ? "Firebase auth is not configured in this environment." : null}
-        actionLabel="Open Login"
-        onAction={() => openLoginModal("Sign in to access this session.")}
-        tone="neutral"
-        shellStyle={gateShellStyle}
-      />
-    )
+    return <SessionLoadingShell />
   }
 
   if (missingSessionId) {

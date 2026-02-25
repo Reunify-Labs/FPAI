@@ -25,42 +25,18 @@ const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModa
 
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
-  const { user, loading, openLoginModal, isConfigured } = useAuth()
+  const router = useRouter()
+  const { user, loading, openLoginModal } = useAuth()
 
   useEffect(() => {
     if (!loading && !user) {
+      router.replace("/")
       openLoginModal("Sign in to access the app.")
     }
-  }, [loading, user, openLoginModal])
+  }, [loading, user, openLoginModal, router])
 
-  const gateShellStyle: React.CSSProperties = {
-    position: "fixed",
-    inset: 0,
-    zIndex: 50,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: COLORS.bg,
-    padding: "24px",
-  }
-
-  if (loading) {
+  if (loading || !user) {
     return <SessionLoadingShell />
-  }
-
-  if (!user) {
-    return (
-      <RouteStatusSurface
-        colors={COLORS}
-        title="Sign in required"
-        message="Please sign in to access your sessions and chats."
-        detail={!isConfigured ? "Firebase auth is not configured in this environment." : null}
-        actionLabel="Open Login"
-        onAction={() => openLoginModal("Sign in to access the app.")}
-        tone="neutral"
-        shellStyle={gateShellStyle}
-      />
-    )
   }
 
   return <>{children}</>
