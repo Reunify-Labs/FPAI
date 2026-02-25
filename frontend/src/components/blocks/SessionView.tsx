@@ -537,19 +537,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         /* Rescue streamed temp block if backend data hasn't propagated yet.
            This prevents content from "disappearing" after streaming due to
            eventual consistency in the data store. */
-        const activeBlockId = previous.activeBlockId
-        const isOptimisticBlock = activeBlockId && activeBlockId.startsWith("temp-")
-        
-        if (isOptimisticBlock && !merged.blocks.some((b) => b.id === activeBlockId)) {
-          const tempBlock = previous.blocks.find((b) => b.id === activeBlockId)
-          if (tempBlock) {
-            merged = { ...merged, blocks: [...merged.blocks, tempBlock] }
-          }
-        }
-        
         if (preferredActiveBlockId && !merged.blocks.some((b) => b.id === preferredActiveBlockId)) {
           const tempBlock = previous.blocks.find(
-            (b) => b.id === preferredActiveBlockId && b.content && b.content.trim().length > 0,
+            (b) => b.id === previous.activeBlockId && b.content && b.content.trim().length > 0,
           )
           if (tempBlock) {
             merged = { ...merged, blocks: [...merged.blocks, tempBlock] }
@@ -944,9 +934,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           },
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
-        
-        // Ensure we scroll to the new block after backend confirms it
-        shouldScrollToBlockRef.current = true
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId)
         return true
       } catch (error) {
