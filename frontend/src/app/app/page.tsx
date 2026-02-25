@@ -30,8 +30,8 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!loading && !user) {
-      router.replace("/")
       openLoginModal("Sign in to access the app.")
+      setTimeout(() => router.replace("/"), 50)
     }
   }, [loading, user, openLoginModal, router])
 

@@ -287,6 +287,15 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
     if (!text && attachments.length === 0) return
     const messageText = text || "See attached files."
     onSubmit(messageText, attachments.length > 0 ? attachments : undefined)
+    setInputValue("")
+    setAttachments([])
+    const ta = textareaRef.current
+    if (ta) {
+      ta.style.height = `${ROW_H}px`
+      ta.style.overflowY = "hidden"
+      const wrapper = ta.parentElement
+      if (wrapper) wrapper.style.height = `${ROW_H}px`
+    }
     setAttachments([])
   }, [inputValue, attachments, onSubmit])
 
@@ -580,19 +589,15 @@ export function Hero() {
   const { user, loading, openLoginModal } = useAuth()
   /* ——— Chat active state (hover OR typing OR textarea focused) ——— */
   const [chatActive, setChatActive] = useState(false)
-  const handleHeroSubmit = useCallback((text: string, files?: AttachedFile[]) => {
-    if (loading || !user) {
-      openLoginModal("Sign in to start a chat session.")
-      return
-    }
+  const pendingSubmitRef = useRef<{ text: string; files?: AttachedFile[] } | null>(null)
 
+  const doSubmit = useCallback((text: string, files?: AttachedFile[]) => {
     const question = text.trim()
     if (!question && !files?.length) return
 
     const messageText = question || "See attached files."
     setChatActive(false)
 
-    /* Stash files in sessionStorage for GuidedSessionView to pick up */
     if (files?.length) {
       try {
         sessionStorage.setItem(
@@ -604,9 +609,27 @@ export function Hero() {
       }
     }
 
-    /* Pass via URL so app triggers new-block flow (question → context → block → confirm) */
     router.push(`/app?q=${encodeURIComponent(messageText)}`)
-  }, [loading, user, router, openLoginModal])
+  }, [router])
+
+  /* After user logs in, auto-submit any pending message */
+  useEffect(() => {
+    if (!loading && user && pendingSubmitRef.current) {
+      const { text, files } = pendingSubmitRef.current
+      pendingSubmitRef.current = null
+      doSubmit(text, files)
+    }
+  }, [loading, user, doSubmit])
+
+  const handleHeroSubmit = useCallback((text: string, files?: AttachedFile[]) => {
+    if (loading) return
+    if (!user) {
+      pendingSubmitRef.current = { text, files }
+      openLoginModal("Sign in to start a chat session.")
+      return
+    }
+    doSubmit(text, files)
+  }, [loading, user, openLoginModal, doSubmit])
 
   /* ——— Mouse parallax — direct DOM refs for performance (no React re-renders) ——— */
   const sectionRef = useRef<HTMLDivElement>(null)

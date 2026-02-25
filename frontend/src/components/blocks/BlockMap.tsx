@@ -73,8 +73,12 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
    *  Depth 0 — show ALL blocks: main blocks (answer) + threaded responses.
    *            Only exclude pre-block "clarification" entries.
    *
-   *  Depth > 0 — show ONLY sub-blocks created from highlights.
-   *             Exclude threaded responses (siblings without highlightContext).
+   *  Depth > 0 — show ONLY sub-blocks created from highlights
+   *             (highlightContext present). Exclude threaded responses
+   *             (follow-up messages within a sub-block's chat session).
+   *
+   *  Each sub-block is its own branch — sub-blocks from the same parent
+   *  are NOT linked to each other; they branch independently.
    * ════════════════════════════════════════════ */
   const mapBlocks = useMemo(
     () =>
@@ -89,17 +93,49 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
    *  Dynamic tree layout:
    *  - Depth-0 blocks stack vertically in column 0 (left).
    *  - Sub-blocks (depth > 0) branch rightward from their parent.
-   *  - Each depth level gets its own column.
-   *  - Multiple children of the same parent stack vertically
-   *    within their column.
+   *  - Each sub-block is an independent branch from its parent.
+   *  - Sub-blocks from the same parent are stacked vertically
+   *    but NOT linked to each other.
+   *
+   *  To handle cases where a sub-block's parentId points to a
+   *  block that was filtered out, we walk up the ancestor chain
+   *  to find the nearest ancestor that IS in the map.
    * ════════════════════════════════════════════ */
   const computedLayout = useMemo(() => {
     const positions: Record<string, { x: number; y: number }> = {}
+    const mapBlockIds = new Set(mapBlocks.map((b) => b.id))
+    const allBlocksById = new Map(session.blocks.map((b) => [b.id, b]))
     let nextY = INITIAL_OFFSET
 
+    const findMapParent = (block: Block): string | null => {
+      let cur = block.parentId
+      let hops = 0
+      while (cur && hops < 50) {
+        if (mapBlockIds.has(cur)) return cur
+        const parent = allBlocksById.get(cur)
+        if (!parent) return null
+        cur = parent.parentId
+        hops++
+      }
+      return null
+    }
+
+    const childrenOf = new Map<string, Block[]>()
+    for (const b of mapBlocks) {
+      if (b.depth === 0) continue
+      const effectiveParent = findMapParent(b)
+      if (!effectiveParent) continue
+      const list = childrenOf.get(effectiveParent) || []
+      list.push(b)
+      childrenOf.set(effectiveParent, list)
+    }
+
+    const placed = new Set<string>()
     const placeSubtree = (parentId: string, col: number) => {
-      const children = mapBlocks.filter((b) => b.parentId === parentId)
+      const children = childrenOf.get(parentId) || []
       for (const child of children) {
+        if (placed.has(child.id)) continue
+        placed.add(child.id)
         const x = INITIAL_OFFSET + col * (COL_WIDTH + COL_GAP)
         positions[child.id] = { x, y: nextY }
         nextY += NODE_HEIGHT + ROW_GAP
@@ -109,12 +145,21 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
 
     const depth0 = mapBlocks.filter((b) => b.depth === 0)
     for (const block of depth0) {
+      placed.add(block.id)
       positions[block.id] = { x: INITIAL_OFFSET, y: nextY }
       nextY += NODE_HEIGHT + ROW_GAP
       placeSubtree(block.id, 1)
     }
+
+    for (const b of mapBlocks) {
+      if (placed.has(b.id)) continue
+      placed.add(b.id)
+      positions[b.id] = { x: INITIAL_OFFSET + b.depth * (COL_WIDTH + COL_GAP), y: nextY }
+      nextY += NODE_HEIGHT + ROW_GAP
+    }
+
     return positions
-  }, [mapBlocks])
+  }, [mapBlocks, session.blocks])
 
   /* Load persisted positions from localStorage on mount */
   useEffect(() => {
@@ -131,8 +176,12 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   }, [session.id])
 
   /* ════════════════════════════════════════════
-   *  Lines: thread (main→main) + parent-child.
+   *  Lines: thread (depth-0 chain) + parent-child (to sub-blocks).
    *  Coords in canvas space (SVG is inside scaled inner div).
+   *
+   *  Thread lines: dashed vertical between consecutive depth-0 blocks.
+   *  Parent-child lines: solid from parent's right edge to child's left edge.
+   *  Each sub-block connects ONLY to its parent, not to sibling sub-blocks.
    * ════════════════════════════════════════════ */
   const computeLines = useCallback(() => {
     const container = containerRef.current
@@ -141,6 +190,21 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     const cRect = container.getBoundingClientRect()
     const result: LineCoord[] = []
     const z = zoomRef.current
+    const mapBlockIds = new Set(mapBlocks.map((b) => b.id))
+    const allBlocksById = new Map(session.blocks.map((b) => [b.id, b]))
+
+    const findMapParent = (block: Block): string | null => {
+      let cur = block.parentId
+      let hops = 0
+      while (cur && hops < 50) {
+        if (mapBlockIds.has(cur)) return cur
+        const parent = allBlocksById.get(cur)
+        if (!parent) return null
+        cur = parent.parentId
+        hops++
+      }
+      return null
+    }
 
     const getNodeRect = (id: string) => {
       const el = nodeRefs.current.get(id)
@@ -175,8 +239,10 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     }
 
     for (const block of mapBlocks) {
-      if (!block.parentId) continue
-      const parentRect = getNodeRect(block.parentId)
+      if (block.depth === 0) continue
+      const effectiveParent = findMapParent(block)
+      if (!effectiveParent) continue
+      const parentRect = getNodeRect(effectiveParent)
       const childRect = getNodeRect(block.id)
       if (!parentRect || !childRect) continue
       result.push({
@@ -189,7 +255,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     }
 
     setLines(result)
-  }, [mapBlocks, zoom])
+  }, [mapBlocks, session.blocks, zoom])
 
   /* Merge computed layout with user drag positions; init from computedLayout */
   const mergedPositions = useMemo(() => {
@@ -354,7 +420,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
           Block Map — {session.question}
         </h2>
         <span style={{ fontFamily: FONTS.mono, fontSize: "10px", color: COLORS.textTertiary, marginRight: "16px" }}>
-          {mapBlocks.length} blocks · drag background to pan · click to navigate
+          {mapBlocks.filter(b => b.depth === 0).length} depth-0 · {mapBlocks.filter(b => b.depth > 0).length} sub-blocks · drag to pan · click to navigate
         </span>
         <button
           onClick={onClose}
@@ -444,6 +510,13 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
             const isHovered = block.id === hoveredNode
             const pos = mergedPositions[block.id]
             if (!pos) return null
+
+            const isMainBlock = block.depth === 0 && block.responseKind === "answer"
+            const isResponse = block.depth === 0 && !isMainBlock
+            const typeLabel = block.depth === 0
+              ? (isMainBlock ? "Main Block" : "Response")
+              : `Sub-block · d${block.depth}`
+
             return (
               <div
                 key={block.id}
@@ -463,7 +536,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
                   left: pos.x,
                   top: pos.y,
                   zIndex: dragging?.id === block.id ? 10 : 1,
-                  padding: "12px 14px",
+                  padding: "10px 14px",
                   paddingLeft: "36px",
                   borderRadius: "10px",
                   background: isActive ? blockBgActive : isHovered ? blockBgHover : blockBg,
@@ -496,6 +569,21 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
                 >
                   <SixDotsIcon color={COLORS.textTertiary} />
                 </div>
+                <span
+                  style={{
+                    fontFamily: FONTS.mono,
+                    fontSize: "9px",
+                    fontWeight: 500,
+                    color: isMainBlock ? COLORS.accent : COLORS.textTertiary,
+                    textTransform: "uppercase",
+                    letterSpacing: "0.04em",
+                    lineHeight: 1,
+                    marginBottom: "4px",
+                    display: "block",
+                  }}
+                >
+                  {typeLabel}
+                </span>
                 <p
                   style={{
                     fontFamily: FONTS.sans,

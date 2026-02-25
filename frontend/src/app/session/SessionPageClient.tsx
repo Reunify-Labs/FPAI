@@ -172,8 +172,8 @@ function SessionRouteContent() {
 
   useEffect(() => {
     if (!loading && !user) {
-      router.replace("/")
       openLoginModal("Sign in to access this session.")
+      setTimeout(() => router.replace("/"), 50)
     }
   }, [loading, user, openLoginModal, router])
 
