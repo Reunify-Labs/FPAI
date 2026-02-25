@@ -460,8 +460,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       const offset = elRect.top - containerRect.top + container.scrollTop
       container.scrollTo({ top: offset - 12, behavior: "smooth" })
       setTimeout(() => { programmaticScrollRef.current = false }, 800)
-    } else if (container) {
-      container.scrollTo({ top: 0, behavior: "smooth" })
     }
   }, [session.activeBlockId])
 
@@ -1023,6 +1021,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       newBlocks.splice(lastIdx + 1, 0, newBlock)
       return { ...prev, blocks: newBlocks, activeBlockId: newBlock.id }
     })
+    shouldScrollToBlockRef.current = true
 
     setIsSendingMessage(false)
     return true
