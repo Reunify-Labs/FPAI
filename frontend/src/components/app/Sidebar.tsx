@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react"
 import Image from "next/image"
-import { useRouter, usePathname } from "next/navigation"
+import { useRouter, usePathname, useSearchParams } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
@@ -290,6 +290,7 @@ export const Sidebar = memo(function Sidebar() {
   const logoFilter = useLogoFilter()
   const router = useRouter()
   const pathname = usePathname()
+  const searchParams = useSearchParams()
   const isOnSession = pathname?.startsWith("/session") ?? false
   const { user, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
@@ -333,7 +334,12 @@ export const Sidebar = memo(function Sidebar() {
 
     return { groupedConversations: grouped, pinnedConversations: [] as Conversation[] }
   }, [conversations])
-  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0
+
+  const STATIC_VIEWS = ["blocks", "feedback", "settings", "profile"]
+  const urlView = searchParams?.get("view") ?? ""
+  const effectiveActiveView = (urlView && STATIC_VIEWS.includes(urlView)) ? urlView : activeView
+  const isNavigatingToStaticView = STATIC_VIEWS.includes(effectiveActiveView)
+  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0 && !isNavigatingToStaticView
 
   useEffect(() => {
     if (!profileMenuOpen) return
@@ -470,12 +476,12 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new"} onClick={() => handleNavigateToView("new")} indicator />
-          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={activeView === "blocks"} onClick={() => handleNavigateToView("blocks")} indicator />
+          <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={effectiveActiveView === "new"} onClick={() => handleNavigateToView("new")} indicator />
+          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={effectiveActiveView === "blocks"} onClick={() => handleNavigateToView("blocks")} indicator />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} />
           <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} />
           <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} />
-          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={activeView === "feedback"} onClick={() => handleNavigateToView("feedback")} indicator />
+          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={effectiveActiveView === "feedback"} onClick={() => handleNavigateToView("feedback")} indicator />
         </div>
 
         {/* Recents */}

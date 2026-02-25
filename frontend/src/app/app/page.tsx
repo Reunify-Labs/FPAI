@@ -745,13 +745,31 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
 
 const APP_VIEWS = ["new", "blocks", "feedback", "settings", "profile", "guide", "block-session-demo"] as const
 
+function isValidAppView(v: string): boolean {
+  return (
+    (["new", "blocks", "feedback", "settings", "profile", "guide", "block-session-demo"] as string[]).includes(v) ||
+    v.startsWith("block-demo-") ||
+    v.startsWith("chat-") ||
+    v.startsWith("block-")
+  )
+}
+
 function AppContent() {
   const COLORS = useThemeColors()
   const pathname = usePathname()
   const { state, renameConversation, deleteConversation, upsertConversation, setActiveView } = useChat()
-  const { activeView, guideOpen, searchOpen } = state
+  const { activeView: contextView, guideOpen, searchOpen } = state
   const searchParams = useSearchParams()
   const router = useRouter()
+
+  /* Synchronously read ?view= so the very first render shows the correct
+     view instead of briefly flashing "new" before the effect fires. */
+  const urlViewParam = searchParams.get("view")
+  const [pendingUrlView, setPendingUrlView] = useState<string | null>(() => {
+    if (urlViewParam && isValidAppView(urlViewParam)) return urlViewParam
+    return null
+  })
+  const effectiveView = pendingUrlView ?? contextView
 
   /* ── Capture ?q= from URL (e.g. landing page send) ── */
   const [initialPrompt, setInitialPrompt] = useState<string | null>(null)
@@ -774,15 +792,12 @@ function AppContent() {
     }
 
     if (v) {
-      if (
-        ["new", "blocks", "feedback", "settings", "profile", "guide", "block-session-demo"].includes(v) ||
-        v.startsWith("block-demo-") ||
-        v.startsWith("chat-") ||
-        v.startsWith("block-")
-      ) {
+      if (isValidAppView(v)) {
         setActiveView(v as any)
       }
     }
+
+    setPendingUrlView(null)
 
     const newParams = new URLSearchParams(searchParams.toString())
     newParams.delete("q")
@@ -796,13 +811,9 @@ function AppContent() {
     if (pathname !== "/app") return
     const v = searchParams.get("view")
     if (!v) return
-    if (
-      APP_VIEWS.includes(v as (typeof APP_VIEWS)[number]) ||
-      v.startsWith("block-demo-") ||
-      v.startsWith("chat-") ||
-      v.startsWith("block-")
-    ) {
+    if (isValidAppView(v)) {
       setActiveView(v)
+      setPendingUrlView(null)
     }
   }, [pathname, searchParams, setActiveView])
 
@@ -815,7 +826,7 @@ function AppContent() {
      on the "new" view, we increment the key to force a full remount
      of GuidedSessionView, giving a clean demo slate. */
   const resetKeyRef = useRef(0)
-  const prevViewRef = useRef(activeView)
+  const prevViewRef = useRef(effectiveView)
   const [resetKey, setResetKey] = useState(0)
 
   /* Demo sessions created by GuidedSessionView (frontend-only flow) */
@@ -844,33 +855,32 @@ function AppContent() {
   }, [searchParams, router, sharedSession, upsertConversation, setActiveView])
 
   useEffect(() => {
-    if (activeView === "new") {
-      /* Increment if we're re-entering "new" or already there (re-click) */
+    if (effectiveView === "new") {
       resetKeyRef.current += 1
       setResetKey(resetKeyRef.current)
     }
-    prevViewRef.current = activeView
-  }, [activeView])
+    prevViewRef.current = effectiveView
+  }, [effectiveView])
 
   const handleSessionComplete = useCallback((session: Session) => {
     setDemoSessions((prev) => ({ ...prev, [session.id]: session }))
   }, [])
 
   const content = useMemo(() => {
-    if (activeView === "new") return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} onSessionComplete={handleSessionComplete} />
-    if (activeView === "blocks") return <BlocksView />
-    if (activeView === "feedback") return <FeedbackView />
-    if (activeView === "settings") return <SettingsView />
-    if (activeView === "profile") return <ProfileView />
-    if (activeView.startsWith("block-demo-")) {
-      const demoId = activeView.replace("block-demo-", "")
+    if (effectiveView === "new") return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} onSessionComplete={handleSessionComplete} />
+    if (effectiveView === "blocks") return <BlocksView />
+    if (effectiveView === "feedback") return <FeedbackView />
+    if (effectiveView === "settings") return <SettingsView />
+    if (effectiveView === "profile") return <ProfileView />
+    if (effectiveView.startsWith("block-demo-")) {
+      const demoId = effectiveView.replace("block-demo-", "")
       const demoSession = demoSessions[demoId] ?? (demoId === "demo-structure" ? DUMMY_BLOCK_SESSION : undefined)
       if (demoSession) return <SessionView initialSession={demoSession} conversationId={demoSession.id} onRenameToSidebar={renameConversation} onDeleteToSidebar={deleteConversation} />
     }
-    if (activeView.startsWith("block-")) return <BackendBlockSessionView key={activeView} sessionId={activeView.replace("block-", "")} />
-    if (activeView.startsWith("chat-")) return <ChatSessionView chatId={activeView.replace("chat-", "")} />
+    if (effectiveView.startsWith("block-")) return <BackendBlockSessionView key={effectiveView} sessionId={effectiveView.replace("block-", "")} />
+    if (effectiveView.startsWith("chat-")) return <ChatSessionView chatId={effectiveView.replace("chat-", "")} />
     return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} />
-  }, [activeView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions])
+  }, [effectiveView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions])
 
   const appShell = (
     <div
