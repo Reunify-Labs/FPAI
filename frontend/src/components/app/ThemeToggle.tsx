@@ -15,6 +15,17 @@ const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNod
     ),
   },
   {
+    key: "system",
+    label: "System",
+    icon: (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+        <line x1="8" y1="21" x2="16" y2="21" />
+        <line x1="12" y1="17" x2="12" y2="21" />
+      </svg>
+    ),
+  },
+  {
     key: "light",
     label: "Light",
     icon: (
@@ -31,17 +42,6 @@ const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNod
       </svg>
     ),
   },
-  {
-    key: "system",
-    label: "System",
-    icon: (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-        <line x1="8" y1="21" x2="16" y2="21" />
-        <line x1="12" y1="17" x2="12" y2="21" />
-      </svg>
-    ),
-  },
 ]
 
 /** Theme toggle — Dark / Light / System. Persists to localStorage. */
@@ -51,9 +51,11 @@ export function ThemeToggle() {
   const { preference, setPreference } = useTheme()
   const activeIdx = THEME_OPTIONS.findIndex((o) => o.key === preference)
 
-  const SEGMENT_W = 72
   const TRACK_H = 36
   const PILL_PAD = 3
+  const segmentCount = THEME_OPTIONS.length
+  const pillWidthPct = `calc(${100 / segmentCount}% - ${PILL_PAD * 2 / segmentCount}px)`
+  const pillLeftPct = `calc(${(activeIdx * 100) / segmentCount}% + ${PILL_PAD}px)`
 
   const trackBg = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"
   const pillBg = isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)"
@@ -62,7 +64,9 @@ export function ThemeToggle() {
     <div
       style={{
         position: "relative",
-        display: "inline-flex",
+        display: "flex",
+        width: "100%",
+        maxWidth: "320px",
         background: trackBg,
         borderRadius: "10px",
         padding: `${PILL_PAD}px`,
@@ -75,8 +79,8 @@ export function ThemeToggle() {
         style={{
           position: "absolute",
           top: `${PILL_PAD}px`,
-          left: `${PILL_PAD + activeIdx * SEGMENT_W}px`,
-          width: `${SEGMENT_W}px`,
+          left: pillLeftPct,
+          width: pillWidthPct,
           height: `${TRACK_H - PILL_PAD * 2}px`,
           borderRadius: "7px",
           background: pillBg,
@@ -96,12 +100,12 @@ export function ThemeToggle() {
             style={{
               position: "relative",
               zIndex: 1,
-              width: `${SEGMENT_W}px`,
+              flex: 1,
               height: `${TRACK_H - PILL_PAD * 2}px`,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              gap: "8px",
+              gap: "6px",
               background: "transparent",
               border: "none",
               borderRadius: "7px",

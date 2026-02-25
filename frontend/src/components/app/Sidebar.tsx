@@ -333,7 +333,8 @@ export const Sidebar = memo(function Sidebar() {
 
     return { groupedConversations: grouped, pinnedConversations: [] as Conversation[] }
   }, [conversations])
-  const isOnStaticRoute = pathname === "/blocks" || pathname === "/feedback" || pathname === "/settings" || pathname === "/profile"
+  const normPath = pathname?.replace(/\/+$/, "") || ""
+  const isOnStaticRoute = normPath === "/blocks" || normPath === "/feedback" || normPath === "/settings" || normPath === "/profile"
   const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0 && !isOnStaticRoute
 
   useEffect(() => {
@@ -451,14 +452,24 @@ export const Sidebar = memo(function Sidebar() {
           }}
         >
           {expanded ? (
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <button
+              onClick={() => router.push("/app")}
+              style={{ display: "flex", alignItems: "center", gap: "10px", background: "none", border: "none", cursor: "pointer", padding: 0 }}
+              aria-label="Go to New Block"
+            >
               <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="First Principle" width={28} height={28} style={isDark ? logoFilter : {}} draggable={false} priority />
               <span style={{ fontFamily: FONTS.sans, fontSize: "17px", fontWeight: 600, color: COLORS.textPrimary, whiteSpace: "nowrap" }}>
                 First Principle
               </span>
-            </div>
+            </button>
           ) : (
-            <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={24} height={24} style={isDark ? logoFilter : {}} draggable={false} priority />
+            <button
+              onClick={() => router.push("/app")}
+              style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex" }}
+              aria-label="Go to New Block"
+            >
+              <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={24} height={24} style={isDark ? logoFilter : {}} draggable={false} priority />
+            </button>
           )}
 
           <button
@@ -475,11 +486,11 @@ export const Sidebar = memo(function Sidebar() {
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
           <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute} onClick={() => handleNavigateToView("new")} indicator />
-          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={pathname === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator />
+          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} />
           <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} />
           <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} />
-          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={pathname === "/feedback"} onClick={() => handleNavigateToView("feedback")} indicator />
+          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={normPath === "/feedback"} onClick={() => handleNavigateToView("feedback")} indicator />
         </div>
 
         {/* Recents */}

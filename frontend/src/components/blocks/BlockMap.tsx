@@ -68,9 +68,13 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   blockPositionsRef.current = blockPositions
 
   /* ════════════════════════════════════════════
-   *  Map view: main blocks + sub-blocks from highlights only.
-   *  Exclude: clarification responses, threaded responses (no highlightContext).
-   *  Per flowchart: threaded responses are chat-like, not new sub-blocks.
+   *  Map view filtering rules (per flowchart):
+   *
+   *  Depth 0 — show ALL blocks: main blocks (answer) + threaded responses.
+   *            Only exclude pre-block "clarification" entries.
+   *
+   *  Depth > 0 — show ONLY sub-blocks created from highlights.
+   *             Exclude threaded responses (siblings without highlightContext).
    * ════════════════════════════════════════════ */
   const mapBlocks = useMemo(
     () =>
@@ -82,41 +86,32 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   )
 
   /* ════════════════════════════════════════════
-   *  Dynamic tree layout: even spacing, no overlap.
-   *  Main blocks: stacked vertically by thread. Sub-blocks from different
-   *  highlights: separate columns (not connected as thread).
+   *  Dynamic tree layout:
+   *  - Depth-0 blocks stack vertically in column 0 (left).
+   *  - Sub-blocks (depth > 0) branch rightward from their parent.
+   *  - Each depth level gets its own column.
+   *  - Multiple children of the same parent stack vertically
+   *    within their column.
    * ════════════════════════════════════════════ */
   const computedLayout = useMemo(() => {
     const positions: Record<string, { x: number; y: number }> = {}
-    let y = INITIAL_OFFSET
+    let nextY = INITIAL_OFFSET
 
-    const visitChildren = (blocks: Block[], depth: number, colOffset: number) => {
-      for (let i = 0; i < blocks.length; i++) {
-        const block = blocks[i]
-        const x = INITIAL_OFFSET + (depth + colOffset + i) * (COL_WIDTH + COL_GAP)
-        positions[block.id] = { x, y }
-        y += NODE_HEIGHT + ROW_GAP
-        const children = mapBlocks.filter((b) => b.parentId === block.id)
-        if (children.length > 0) visitChildren(children, depth + 1, colOffset + i)
+    const placeSubtree = (parentId: string, col: number) => {
+      const children = mapBlocks.filter((b) => b.parentId === parentId)
+      for (const child of children) {
+        const x = INITIAL_OFFSET + col * (COL_WIDTH + COL_GAP)
+        positions[child.id] = { x, y: nextY }
+        nextY += NODE_HEIGHT + ROW_GAP
+        placeSubtree(child.id, col + 1)
       }
     }
 
-    const roots = mapBlocks.filter((b) => !b.parentId)
-    const byThread = new Map<string, Block[]>()
-    for (const b of roots) {
-      const arr = byThread.get(b.threadId) ?? []
-      arr.push(b)
-      byThread.set(b.threadId, arr)
-    }
-    for (const [, threadBlocks] of byThread) {
-      for (const block of threadBlocks) {
-        const x = INITIAL_OFFSET + 0 * (COL_WIDTH + COL_GAP)
-        positions[block.id] = { x, y }
-        y += NODE_HEIGHT + ROW_GAP
-        const children = mapBlocks.filter((b) => b.parentId === block.id)
-        if (children.length > 0) visitChildren(children, 1, 0)
-      }
-      y += ROW_GAP * 2
+    const depth0 = mapBlocks.filter((b) => b.depth === 0)
+    for (const block of depth0) {
+      positions[block.id] = { x: INITIAL_OFFSET, y: nextY }
+      nextY += NODE_HEIGHT + ROW_GAP
+      placeSubtree(block.id, 1)
     }
     return positions
   }, [mapBlocks])
@@ -165,26 +160,18 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       }
     }
 
-    const mainBlocks = mapBlocks.filter((b) => b.depth === 0)
-    const threadGroups = new Map<string, Block[]>()
-    for (const b of mainBlocks) {
-      const arr = threadGroups.get(b.threadId) ?? []
-      arr.push(b)
-      threadGroups.set(b.threadId, arr)
-    }
-    for (const [, threadBlocks] of threadGroups) {
-      for (let i = 0; i < threadBlocks.length - 1; i++) {
-        const topRect = getNodeRect(threadBlocks[i].id)
-        const botRect = getNodeRect(threadBlocks[i + 1].id)
-        if (!topRect || !botRect) continue
-        result.push({
-          x1: topRect.cx,
-          y1: topRect.bottom,
-          x2: botRect.cx,
-          y2: botRect.top,
-          type: "thread",
-        })
-      }
+    const depth0Blocks = mapBlocks.filter((b) => b.depth === 0)
+    for (let i = 0; i < depth0Blocks.length - 1; i++) {
+      const topRect = getNodeRect(depth0Blocks[i].id)
+      const botRect = getNodeRect(depth0Blocks[i + 1].id)
+      if (!topRect || !botRect) continue
+      result.push({
+        x1: topRect.cx,
+        y1: topRect.bottom,
+        x2: botRect.cx,
+        y2: botRect.top,
+        type: "thread",
+      })
     }
 
     for (const block of mapBlocks) {
@@ -387,8 +374,8 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
 
       {/* ── Legend ── */}
       <div style={{ display: "flex", gap: "16px", padding: "10px 24px", borderBottom: `1px solid ${COLORS.border}`, flexShrink: 0 }}>
-        <LegendItem color="rgba(196,117,0,0.5)" label="Parent → Child" dashed={false} />
-        <LegendItem color={isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.25)"} label="Thread (main block → main block)" dashed={true} />
+        <LegendItem color="rgba(196,117,0,0.5)" label="Parent → Sub-block" dashed={false} />
+        <LegendItem color={isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.25)"} label="Thread (main blocks + responses)" dashed={true} />
       </div>
 
       {/* ── Infinite scrollable canvas (Figma-like) + zoom ── */}
