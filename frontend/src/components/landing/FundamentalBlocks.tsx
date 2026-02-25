@@ -253,7 +253,7 @@ export function FundamentalBlocks() {
   const handleExplore = useCallback(() => {
     if (loading) return
     if (!user) {
-      openLoginModal("Sign in to explore First Principle.")
+      openLoginModal("Sign in to explore First Principle.", "/app")
       return
     }
     router.push("/app")

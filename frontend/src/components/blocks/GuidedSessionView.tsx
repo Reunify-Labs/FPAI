@@ -221,13 +221,18 @@ export function GuidedSessionView({
     dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, ...(makeActiveView ? { makeActiveView } : {}) })
   }, [dispatch])
 
-  /** Navigate to SessionView after block generation succeeds */
+  /** Navigate to SessionView after block generation succeeds.
+   *  Uses refs to avoid stale closures from auto-submit effects. */
+  const routerRef = useRef(router)
+  routerRef.current = router
+  const pathnameRef = useRef(pathname)
+  pathnameRef.current = pathname
+
   const navigateToSession = useCallback((
     sessionId: string,
     title: string,
     currentTimeline: TimelineItem[],
   ) => {
-    /* Build pre-block conversation from timeline (user inputs + AI responses) */
     const preBlockConversation: Session["preBlockConversation"] = currentTimeline
       .filter((t): t is TimelineItem & { type: "user" | "response" } => t.type === "user" || t.type === "response")
       .map((t) =>
@@ -236,18 +241,18 @@ export function GuidedSessionView({
           : { role: "assistant" as const, text: t.text }
       )
 
-    /* Store preBlockConversation in sessionStorage for BackendBlockSessionView to pick up */
     sessionStorage.setItem(`fp-preblock-${sessionId}`, JSON.stringify(preBlockConversation))
     upsertBackendConversation(sessionId, title, `block-${sessionId}`)
-    if (pathname !== "/session") {
-      router.push(`/session?id=${encodeURIComponent(sessionId)}`)
+    const currentPath = pathnameRef.current?.replace(/\/+$/, "") || ""
+    if (currentPath !== "/session") {
+      routerRef.current.push(`/session?id=${encodeURIComponent(sessionId)}`)
     }
     if (onSessionHydrated) {
       void Promise.resolve(onSessionHydrated(sessionId)).catch(() => {
         /* Best effort */
       })
     }
-  }, [upsertBackendConversation, onSessionHydrated, pathname, router])
+  }, [upsertBackendConversation, onSessionHydrated])
 
   const generateMainBlock = useCallback(
     (
@@ -329,8 +334,9 @@ export function GuidedSessionView({
               responseText || "Could you clarify your request a bit more?",
             )
             upsertBackendConversation(run.sessionId, blockTopic)
-            if (pathname !== "/session") {
-              router.push(`/session?id=${encodeURIComponent(run.sessionId)}`)
+            const curPath = pathnameRef.current?.replace(/\/+$/, "") || ""
+            if (curPath !== "/session") {
+              routerRef.current.push(`/session?id=${encodeURIComponent(run.sessionId)}`)
             }
             setStep("clarification")
             setLiveAnswer("")
@@ -350,7 +356,7 @@ export function GuidedSessionView({
         }
       })()
     },
-    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, pathname, router],
+    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset],
   )
 
 
@@ -437,7 +443,7 @@ export function GuidedSessionView({
       handleSubmit(initialPrompt)
       onPromptConsumed?.()
     }
-  }, [initialPrompt, onPromptConsumed, resumeSessionId])
+  }, [initialPrompt, handleSubmit, onPromptConsumed, resumeSessionId])
 
   const isInputDisabled = step === "generating_block"
   const isDark = useIsDark()

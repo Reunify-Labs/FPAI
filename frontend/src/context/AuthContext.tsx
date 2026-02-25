@@ -1,6 +1,7 @@
 "use client"
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useRouter } from "next/navigation"
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -15,7 +16,7 @@ interface AuthContextValue {
   user: User | null
   loading: boolean
   isConfigured: boolean
-  openLoginModal: (reason?: string) => void
+  openLoginModal: (reason?: string, redirectAfterLogin?: string) => void
   closeLoginModal: () => void
   getIdToken: (forceRefresh?: boolean) => Promise<string | null>
   signOutUser: () => Promise<void>
@@ -316,6 +317,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(() => Boolean(firebaseAuth && firebaseConfigured))
   const [loginOpen, setLoginOpen] = useState(false)
   const [loginReason, setLoginReason] = useState("Please sign in to continue.")
+  const [pendingRedirect, setPendingRedirect] = useState<string | null>(null)
 
   useEffect(() => {
     if (!firebaseAuth || !firebaseConfigured) return
@@ -332,12 +334,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Beta access gates are disabled; keep this method for existing callers.
   }, [])
 
-  const openLoginModal = useCallback((reason?: string) => {
+  const openLoginModal = useCallback((reason?: string, redirectAfterLogin?: string) => {
     setLoginReason(reason || "Please sign in to continue.")
+    if (redirectAfterLogin) setPendingRedirect(redirectAfterLogin)
     setLoginOpen(true)
   }, [])
 
   const closeLoginModal = useCallback(() => setLoginOpen(false), [])
+
+  const router = useRouter()
+  const pendingRedirectRef = useRef(pendingRedirect)
+  pendingRedirectRef.current = pendingRedirect
+
+  useEffect(() => {
+    if (user && pendingRedirectRef.current) {
+      const dest = pendingRedirectRef.current
+      setPendingRedirect(null)
+      router.push(dest)
+    }
+  }, [user, router])
 
   const signOutUser = useCallback(async () => {
     if (!firebaseAuth) return
