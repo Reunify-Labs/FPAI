@@ -87,12 +87,6 @@ jobs:
 
       - name: Install security tools
         run: |
-          if [ "$(expr substr $(uname -s) 1 5)" == "Linux" ]; then
-            sudo apt-get update
-            sudo apt-get install -y libcairo2-dev pkg-config python3-dev libpango1.0-dev
-          elif [ "$(expr substr $(uname -s) 1 6)" == "Darwin" ]; then
-            brew install cairo pkg-config pango
-          fi
           python -m pip install --upgrade pip
           pip install pip-audit bandit
 
@@ -101,8 +95,9 @@ jobs:
         run: |
           # Check if requirements.txt has actual dependencies
           if grep -qE "^[a-zA-Z]" requirements.txt 2>/dev/null; then
-            pip install -r requirements.txt
-            pip-audit || echo "::warning::Security vulnerabilities found in dependencies"
+            # Use requirements-based audit to avoid heavy native dependency installation.
+            # Note: this can be less complete than auditing a fully installed environment.
+            pip-audit -r requirements.txt || echo "::warning::Security vulnerabilities found in dependencies"
           else
             echo "No external dependencies to audit"
           fi
