@@ -176,12 +176,13 @@ def test_cors_preflight():
     event = {
         "httpMethod": "OPTIONS",
         "path": "/chat",
+        "headers": {"Origin": "https://fpai.io"},
     }
     
     response = handler(event, None)
     
     assert response["statusCode"] == 200
-    assert "Access-Control-Allow-Origin" in response["headers"]
+    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.io"
 
 
 def test_not_found():
@@ -422,11 +423,13 @@ def test_delete_session_endpoint(monkeypatch):
 
 def test_create_response_cors():
     """Test response creation with CORS headers."""
+    lambda_handler._current_cors_origin = "https://fpai.io"
     response = create_response(200, {"test": "data"})
+    lambda_handler._current_cors_origin = ""
     
     assert response["statusCode"] == 200
     assert "Access-Control-Allow-Origin" in response["headers"]
-    assert response["headers"]["Access-Control-Allow-Origin"] == "*"
+    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.io"
 
 
 def test_create_response_no_cors():

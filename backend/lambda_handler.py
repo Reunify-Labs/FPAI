@@ -90,14 +90,29 @@ if not logger.handlers:
     logger.addHandler(handler)
 logger.setLevel(logging.INFO)
 
-# Allowed CORS origins
+# Allowed CORS origins (exact match)
 ALLOWED_ORIGINS = {
     "http://localhost:3000",
     "http://localhost:5173",
-    "https://*.vercel.app",
-    "https://*.amplifyapp.com",
+    "https://d1gyb6wodlq2q2.cloudfront.net",
     "https://fpai.io",
 }
+
+# Allowed CORS origin suffixes (wildcard subdomain matching)
+_ALLOWED_ORIGIN_SUFFIXES = (
+    ".reunifylabs.com",
+    ".amplifyapp.com",
+    ".vercel.app",
+)
+
+# Allowed LLM models that users may select
+ALLOWED_MODELS = {"gpt-5.2"}
+
+# Maximum length of the question/message field (characters)
+_MAX_QUESTION_CHARS = 50000
+
+# Module-level CORS origin for the current request (safe: Lambda = 1 request per instance)
+_current_cors_origin = ""
 
 _TEXT_ATTACHMENT_EXTENSIONS = {
     "txt",
@@ -578,6 +593,88 @@ def _enforce_token_quota(event: Dict[str, Any], auth_user: AuthenticatedUser):
     return None
 
 
+def _resolve_cors_origin(event: Dict[str, Any]) -> str:
+    """Validate the request Origin header against the allowlist."""
+    origin = _get_header(event, "Origin").strip()
+    if not origin:
+        return ""
+    if origin in ALLOWED_ORIGINS:
+        return origin
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse(origin)
+        host = (parsed.hostname or "").lower()
+        for suffix in _ALLOWED_ORIGIN_SUFFIXES:
+            if host == suffix.lstrip(".") or host.endswith(suffix):
+                return origin
+    except Exception:
+        pass
+    return ""
+
+
+def _enforce_single_active_job(event: Dict[str, Any], auth_user: AuthenticatedUser):
+    """Reject request if the user already has a PENDING/PROCESSING job."""
+    path = event.get("path", "/")
+    method = event.get("httpMethod", "GET")
+    if path not in {"/chat", "/continue"} or method != "POST":
+        return None
+
+    table = get_jobs_table()
+    if not table:
+        return None
+
+    try:
+        user = user_store.get(auth_user.user_id)
+        if not user:
+            return None
+
+        active_job_id = str((getattr(user, "metadata", None) or {}).get("active_job_id", "")).strip()
+        if not active_job_id:
+            return None
+
+        job_item = table.get_item(Key={"id": active_job_id}).get("Item")
+        if job_item and str(job_item.get("status", "")).upper() in {"PENDING", "PROCESSING"}:
+            return create_response(429, {
+                "success": False,
+                "error": "You already have a request being processed. Please wait for it to complete.",
+                "active_job_id": active_job_id,
+            })
+        # Job is finished or missing — clear the stale reference
+        _clear_active_job(auth_user.user_id)
+    except Exception as e:
+        logger.warning("Concurrency check failed for user %s: %s", auth_user.user_id, e)
+    return None
+
+
+def _set_active_job(user_id: str, job_id: str):
+    """Record the currently active job for a user."""
+    if not user_id or not job_id:
+        return
+    try:
+        user = user_store.get(user_id)
+        if not user:
+            user = user_store.create(user_id=user_id)
+        if not isinstance(getattr(user, "metadata", None), dict):
+            user.metadata = {}
+        user.metadata["active_job_id"] = job_id
+        user_store.save(user)
+    except Exception as e:
+        logger.warning("Failed to set active job for user %s: %s", user_id, e)
+
+
+def _clear_active_job(user_id: str):
+    """Clear the active job reference for a user."""
+    if not user_id:
+        return
+    try:
+        user = user_store.get(user_id)
+        if user and isinstance(getattr(user, "metadata", None), dict):
+            user.metadata.pop("active_job_id", None)
+            user_store.save(user)
+    except Exception as e:
+        logger.warning("Failed to clear active job for user %s: %s", user_id, e)
+
+
 def _load_saved_user_profile(user_id: str) -> Dict[str, Any]:
     if not isinstance(user_id, str) or not user_id.strip():
         return {}
@@ -814,11 +911,12 @@ def create_response(status_code, body, cors=True):
         "Content-Type": "application/json",
     }
     if cors:
-        headers.update({
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization",
-        })
+        origin = _current_cors_origin
+        if origin:
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Vary"] = "Origin"
+        headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+        headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
     return {
         "statusCode": status_code,
         "headers": headers,
@@ -976,12 +1074,19 @@ def handle_chat(event):
     question = body.get("question")
     if not question:
         return create_response(400, {"error": "Missing 'question' field"})
+    if isinstance(question, str) and len(question) > _MAX_QUESTION_CHARS:
+        return create_response(400, {"error": f"Question too long (max {_MAX_QUESTION_CHARS} characters)"})
     attachments = _normalize_text_attachments(body.get("attachments"))
     
     system_prompt = body.get("system_prompt")
     model = body.get("model") or os.getenv(
         "OPENAI_MODEL", "gpt-5.2"
     )
+    if model not in ALLOWED_MODELS:
+        return create_response(400, {
+            "error": f"Model '{model}' is not allowed",
+            "allowed_models": sorted(ALLOWED_MODELS),
+        })
     
     # Handle user profile for personalized tutoring.
     # For new sessions, merge explicit request fields over persisted user-level profile.
@@ -1035,6 +1140,7 @@ def handle_chat(event):
         owner_user_id=auth_user.user_id,
         topic_name=topic_name,
     )
+    _set_active_job(auth_user.user_id, job_id)
     
     stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
 
@@ -1099,11 +1205,18 @@ def handle_continue(event):
     question = body.get("question")
     if not question:
         return create_response(400, {"error": "Missing 'question' field"})
+    if isinstance(question, str) and len(question) > _MAX_QUESTION_CHARS:
+        return create_response(400, {"error": f"Question too long (max {_MAX_QUESTION_CHARS} characters)"})
     attachments = _normalize_text_attachments(body.get("attachments"))
     
     model = body.get("model") or os.getenv(
         "OPENAI_MODEL", "gpt-5.2"
     )
+    if model not in ALLOWED_MODELS:
+        return create_response(400, {
+            "error": f"Model '{model}' is not allowed",
+            "allowed_models": sorted(ALLOWED_MODELS),
+        })
     topic_name = body.get("topic_name")
     update_profile = body.get("update_profile")
     user_profile_update = body.get("user_profile")
@@ -1168,6 +1281,7 @@ def handle_continue(event):
         owner_user_id=auth_user.user_id,
         topic_name=topic_name,
     )
+    _set_active_job(auth_user.user_id, job_id)
     
     stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
 
@@ -1928,6 +2042,7 @@ def process_async_job(event):
     highlight_context = event.get("highlight_context")  # Text user highlighted
     web_search = bool(event.get("web_search"))
     topic_name = event.get("topic_name")
+    owner_user_id = str(event.get("owner_user_id") or "").strip()
     
     print(f"Processing job {job_id} for session {session_id}")
     
@@ -2211,6 +2326,12 @@ def process_async_job(event):
             wait_for_background_animations()
         except Exception as e:
             print(f"Error waiting for background animations: {e}")
+        # Release the per-user concurrency slot
+        try:
+            if owner_user_id:
+                _clear_active_job(owner_user_id)
+        except Exception:
+            pass
 
 
 def _load_authorized_job_item(job_id: str, auth_user: AuthenticatedUser):
@@ -2459,6 +2580,10 @@ def handler(event, context):
         process_async_job(event)
         return
         
+    # Resolve validated CORS origin for this request
+    global _current_cors_origin
+    _current_cors_origin = _resolve_cors_origin(event)
+
     # Handle CORS preflight
     if event.get("httpMethod") == "OPTIONS":
         return create_response(200, "")
@@ -2482,6 +2607,10 @@ def handler(event, context):
     quota_error = _enforce_token_quota(event, auth_user)
     if quota_error:
         return quota_error
+
+    concurrency_error = _enforce_single_active_job(event, auth_user)
+    if concurrency_error:
+        return concurrency_error
 
     # Handle path parameters for /jobs/{job_id}
     resource = event.get("resource", path)  # API Gateway uses resource pattern like /jobs/{job_id}
