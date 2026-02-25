@@ -346,7 +346,7 @@ export default function About() {
               />
             </svg>
             <span className="transition-transform duration-200 group-hover:translate-x-[6px]">
-              EXPLORE
+              TRY OUT
             </span>
           </button>
         </Section>

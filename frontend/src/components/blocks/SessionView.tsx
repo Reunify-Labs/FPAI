@@ -2202,21 +2202,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
       {/* Hidden file input */}
       <input ref={fileRef} type="file" multiple accept={FILE_INPUT_ACCEPT} style={{ display: "none" }} onChange={handleFileChange} />
 
-      {/* Row 0: Model selector — top, above input (consistent with Hero) */}
-      <div
-        onMouseDown={(e) => e.preventDefault()}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "flex-start",
-          flexShrink: 0,
-          marginBottom: "4px",
-        }}
-      >
-        <ModelBadge value={model ?? DEFAULT_MODEL_ID} onChange={onModelChange} />
-      </div>
-
-      {/* Attachments row — top-left, horizontal scroll when overflow (like image 1) */}
+      {/* Attachments row — top-left, horizontal scroll when overflow */}
       {attachments.length > 0 && (
         <div
           style={{
@@ -2349,8 +2335,10 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
           </button>
         </div>
 
-        {/* Center spacer — model is at top now */}
-        <div style={{ flexShrink: 0, flex: 1, minWidth: 0 }} />
+        {/* Center: Model selector — flex-shrink so it stays centered */}
+        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <ModelBadge value={model ?? DEFAULT_MODEL_ID} onChange={onModelChange} />
+        </div>
 
         {/* Right: [Length] + Mic + [Confirm] + Send */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-end" }}>

@@ -337,20 +337,6 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         onChange={handleFileChange}
       />
 
-      {/* Row 0: Model selector — top, above input */}
-      <div
-        onMouseDown={(e) => e.preventDefault()}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "flex-start",
-          flexShrink: 0,
-          marginBottom: "4px",
-        }}
-      >
-        <HeroModelBadge value={model} onChange={setModel} />
-      </div>
-
       {/* Attachments row — top-left, horizontal scroll when overflow */}
       {attachments.length > 0 && (
         <div style={{ display: "flex", flexDirection: "row", gap: "8px", overflowX: "auto", overflowY: "hidden", maxWidth: "100%", paddingBottom: "4px", marginBottom: "4px" }}>
@@ -453,7 +439,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
           flexShrink: 0,
         }}
       >
-        {/* Left icons — no model here, it's at top */}
+        {/* Left icons */}
         <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
           {/* Attach — hover white, click opens file picker */}
           <button
@@ -495,8 +481,10 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
           </button>
         </div>
 
-        {/* Center spacer — model is at top now */}
-        <div style={{ flexShrink: 0, flex: 1, minWidth: 0 }} />
+        {/* Center: Model selector */}
+        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <HeroModelBadge value={model} onChange={setModel} />
+        </div>
 
         {/* Right icons */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-end" }}>
