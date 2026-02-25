@@ -323,7 +323,9 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
 
       const expr = text.slice(start, end)
       // Avoid turning currency-ish strings into math (e.g. "$5 and $6")
-      if (!isDouble && /\s/.test(expr)) {
+      // but allow real LaTeX with spaces (e.g. "$L = \tfrac12 \rho v^2 C_L A$")
+      const looksLikeMath = /[\\^_{}]/.test(expr) || /[=<>≤≥≠±∞∑∫]/.test(expr)
+      if (!isDouble && /\s/.test(expr) && !looksLikeMath) {
         nodes.push(<span key={`t-${key++}`}>{text[cursor]}</span>)
         cursor += 1
         continue
