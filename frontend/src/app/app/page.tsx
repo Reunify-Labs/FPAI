@@ -1,7 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react"
-import { useSearchParams, useRouter } from "next/navigation"
+import { useSearchParams, useRouter, usePathname } from "next/navigation"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
@@ -743,8 +743,11 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
 
 /* ═══════════ Content router ═══════════ */
 
+const APP_VIEWS = ["new", "blocks", "feedback", "settings", "profile", "guide", "block-session-demo"] as const
+
 function AppContent() {
   const COLORS = useThemeColors()
+  const pathname = usePathname()
   const { state, renameConversation, deleteConversation, upsertConversation, setActiveView } = useChat()
   const { activeView, guideOpen, searchOpen } = state
   const searchParams = useSearchParams()
@@ -787,6 +790,21 @@ function AppContent() {
     const qs = newParams.toString()
     router.replace(qs ? `/app?${qs}` : "/app", { scroll: false })
   }, [searchParams, router, setActiveView])
+
+  /* Sync view from URL when on /app (handles navigation from /session) */
+  useEffect(() => {
+    if (pathname !== "/app") return
+    const v = searchParams.get("view")
+    if (!v) return
+    if (
+      APP_VIEWS.includes(v as (typeof APP_VIEWS)[number]) ||
+      v.startsWith("block-demo-") ||
+      v.startsWith("chat-") ||
+      v.startsWith("block-")
+    ) {
+      setActiveView(v)
+    }
+  }, [pathname, searchParams, setActiveView])
 
   /* Called by GuidedSessionView once it consumes the prompt */
   const clearInitialPrompt = useCallback(() => {

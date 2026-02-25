@@ -1420,19 +1420,36 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     <div style={{ marginBottom: "16px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
                         {block.depth === 0 && block.responseKind === "answer" && (
-                          <span
-                            style={{
-                              fontFamily: FONTS.sans,
-                              fontSize: "10px",
-                              fontWeight: 600,
-                              color: COLORS.accent,
-                              background: COLORS.accentDim,
-                              padding: "2px 8px",
-                              borderRadius: "4px",
-                            }}
-                          >
-                            Main block
-                          </span>
+                          <>
+                            <span
+                              style={{
+                                fontFamily: FONTS.sans,
+                                fontSize: "10px",
+                                fontWeight: 600,
+                                color: COLORS.accent,
+                                background: COLORS.accentDim,
+                                padding: "2px 8px",
+                                borderRadius: "4px",
+                              }}
+                            >
+                              Main block
+                            </span>
+                            {block.explanationDepth && ["Short", "Medium", "Long"].includes(block.explanationDepth) && (
+                              <span
+                                style={{
+                                  fontFamily: FONTS.sans,
+                                  fontSize: "10px",
+                                  fontWeight: 600,
+                                  color: COLORS.textSecondary,
+                                  background: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
+                                  padding: "2px 8px",
+                                  borderRadius: "4px",
+                                }}
+                              >
+                                {block.explanationDepth}
+                              </span>
+                            )}
+                          </>
                         )}
                         {!isSingleBlockView && displayedBlocks.length > 1 && (
                           <span

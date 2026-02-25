@@ -94,6 +94,8 @@ export interface Block {
   isEditable?: boolean // true while user can still edit before confirming
   /** From backend: "clarification" = response, "answer" = main block content */
   responseKind?: string
+  /** From backend: "Short" | "Medium" | "Long" — only for main blocks */
+  explanationDepth?: string
 }
 
 /** Pre-block conversation (user inputs + AI responses before block creation) */

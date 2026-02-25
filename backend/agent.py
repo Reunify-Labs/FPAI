@@ -1330,6 +1330,9 @@ def run_agent_with_session(
                 if content_nodes:
                     response_block.metadata["content_nodes"] = content_nodes
                 response_block.metadata["response_kind"] = "answer"
+                if is_main_block:
+                    depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
+                    response_block.metadata["explanation_depth"] = depth_val
                 assistant_message_content = response_block.content
             else:
                 missing_ctx = _context_missing_fields(session.user_profile or {})
@@ -1339,6 +1342,9 @@ def run_agent_with_session(
                     response_block.content = content or ""
                     response_block.metadata["response_kind"] = "answer"
                     response_block.metadata["fallback_answer"] = True
+                    if is_main_block:
+                        depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
+                        response_block.metadata["explanation_depth"] = depth_val
                     assistant_message_content = response_block.content
                 else:
                     response_block.content = _sanitize_clarification_response(content or "", session=session)

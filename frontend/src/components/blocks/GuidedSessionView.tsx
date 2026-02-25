@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useState, useCallback, useRef, useEffect } from "react"
+import { useRouter, usePathname } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import type { Conversation } from "@/types/chat"
 import type { Session } from "@/types/block"
@@ -148,6 +149,8 @@ export function GuidedSessionView({
 }: GuidedSessionViewProps) {
   const COLORS = useThemeColors()
   const logoFilter = useLogoFilter()
+  const router = useRouter()
+  const pathname = usePathname()
   const { user, loading, openLoginModal } = useAuth()
   const { dispatch } = useChat()
   const [step, setStep] = useState<PreBlockStep>(resumeSessionId ? "clarification" : "idle")
@@ -236,12 +239,15 @@ export function GuidedSessionView({
     /* Store preBlockConversation in sessionStorage for BackendBlockSessionView to pick up */
     sessionStorage.setItem(`fp-preblock-${sessionId}`, JSON.stringify(preBlockConversation))
     upsertBackendConversation(sessionId, title, `block-${sessionId}`)
+    if (pathname !== "/session") {
+      router.push(`/session?id=${encodeURIComponent(sessionId)}`)
+    }
     if (onSessionHydrated) {
       void Promise.resolve(onSessionHydrated(sessionId)).catch(() => {
         /* Best effort */
       })
     }
-  }, [upsertBackendConversation, onSessionHydrated])
+  }, [upsertBackendConversation, onSessionHydrated, pathname, router])
 
   const generateMainBlock = useCallback(
     (
@@ -323,6 +329,9 @@ export function GuidedSessionView({
               responseText || "Could you clarify your request a bit more?",
             )
             upsertBackendConversation(run.sessionId, blockTopic)
+            if (pathname !== "/session") {
+              router.push(`/session?id=${encodeURIComponent(run.sessionId)}`)
+            }
             setStep("clarification")
             setLiveAnswer("")
             setLiveThinking("")
@@ -341,7 +350,7 @@ export function GuidedSessionView({
         }
       })()
     },
-    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset],
+    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, pathname, router],
   )
 
 

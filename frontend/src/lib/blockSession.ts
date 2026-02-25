@@ -343,6 +343,7 @@ function flattenBackendBlocks(
       ...(toText(meta.highlight_context) && { highlightContext: toText(meta.highlight_context) }),
       ...(parentId && { sourceBlockId: parentId }),
       ...(typeof meta.response_kind === "string" && { responseKind: meta.response_kind }),
+      ...(typeof meta.explanation_depth === "string" && { explanationDepth: meta.explanation_depth }),
     })
 
     flattenBackendBlocks(node.subblocks || [], depth + 1, id, blocks, visitedIds)

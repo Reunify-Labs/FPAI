@@ -366,7 +366,7 @@ export const Sidebar = memo(function Sidebar() {
   const handleSettings = () => {
     setProfileMenuOpen(false)
     if (isOnSession) {
-      router.push("/app?view=settings")
+      setActiveView("settings")
     } else {
       setActiveView("settings")
     }
@@ -374,11 +374,12 @@ export const Sidebar = memo(function Sidebar() {
 
   const handleNavigateToView = useCallback((view: string) => {
     if (isOnSession) {
-      router.push(`/app?view=${view}`)
+      /* Set view first so SessionPageClient's route-sync effect navigates to /app?view=... */
+      setActiveView(view)
     } else {
       setActiveView(view)
     }
-  }, [isOnSession, router, setActiveView])
+  }, [isOnSession, setActiveView])
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
@@ -748,8 +749,7 @@ export const Sidebar = memo(function Sidebar() {
                 <button
                   onClick={() => {
                     setProfileMenuOpen(false)
-                    if (isOnSession) router.push("/app?view=profile")
-                    else setActiveView("profile")
+                    setActiveView("profile")
                   }}
                   style={{
                     width: "100%",
