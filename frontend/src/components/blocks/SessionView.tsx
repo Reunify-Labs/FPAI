@@ -678,18 +678,23 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const parent = session.blocks.find((b) => b.id === session.activeBlockId)
     if (!parent) return
 
+    /* When in a sub-block thread, use the thread root (the sub-block with highlightContext)
+       as the parent so the new block links to the map node, not the threaded response. */
+    const parentBlockForNew =
+      activeBlock.depth > 0 ? getSiblings(session.blocks, activeBlock)[0] : activeBlock
+
     setIsMutating(true)
     setBackendError(null)
     try {
       let sessionId = backendId
-      let parentBlockIdForApi = activeBlock.id
+      let parentBlockIdForApi = parentBlockForNew.id
 
       const tempBlockId = nextId("temp-dive")
       const newBlock: Block = {
         id: tempBlockId,
         title: originQuestion,
         depth: activeBlock.depth + 1,
-        parentId: activeBlock.id,
+        parentId: parentBlockForNew.id,
         threadId: `thread-${tempBlockId}`,
         status: "learning",
         originQuestion: originQuestion,
@@ -722,7 +727,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           },
         })
         sessionId = startRun.sessionId
-        parentBlockIdForApi = startRun.blockId ?? activeBlock.id
+        parentBlockIdForApi = startRun.blockId ?? parentBlockForNew.id
         setBackendId(sessionId)
       }
 
@@ -749,7 +754,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         patch: {
           highlightContext: highlightedText,
           sourceBlockId: activeBlock.id,
-          parentId: activeBlock.id,
+          parentId: parentBlockForNew.id,
         },
       })
     } catch (error) {
