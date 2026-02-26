@@ -68,22 +68,21 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   blockPositionsRef.current = blockPositions
 
   /* ════════════════════════════════════════════
-   *  Map view filtering rules (per flowchart):
+   *  Map view filtering (per flowchart):
    *
-   *  Depth 0 — show ALL blocks: main blocks (answer) + threaded responses.
-   *            Only exclude pre-block "clarification" entries.
+   *  Depth 0 — show ALL: main blocks + responses (any generation at depth 0).
+   *            Only exclude "clarification" (pre-block). Backward compat: missing
+   *            responseKind is included.
    *
-   *  Depth > 0 — show ONLY sub-blocks created from highlights
-   *             (highlightContext present). Exclude threaded responses
-   *             (follow-up messages within a sub-block's chat session).
+   *  Depth 1+ — show ONLY sub-blocks (created from highlight). Do NOT show
+   *             each sub-block's threaded responses on the map.
    *
-   *  Each sub-block is its own branch — sub-blocks from the same parent
-   *  are NOT linked to each other; they branch independently.
+   *  Each sub-block is its own branch; sibling sub-blocks are not linked.
    * ════════════════════════════════════════════ */
   const mapBlocks = useMemo(
     () =>
       session.blocks.filter((b) => {
-        if (b.depth === 0) return b.responseKind !== "clarification"
+        if (b.depth === 0) return (b.responseKind ?? "") !== "clarification"
         return !!b.highlightContext
       }),
     [session.blocks],
@@ -513,9 +512,12 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
 
             const isMainBlock = block.depth === 0 && block.responseKind === "answer"
             const isResponse = block.depth === 0 && !isMainBlock
-            const typeLabel = block.depth === 0
-              ? (isMainBlock ? "Main Block" : "Response")
-              : `Sub-block · d${block.depth}`
+            const typeLabel =
+              block.depth === 0
+                ? isMainBlock
+                  ? "MAIN BLOCK"
+                  : "Response"
+                : `SUB-BLOCK D${block.depth}`
 
             return (
               <div
