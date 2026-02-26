@@ -191,6 +191,8 @@ function ContentNodeView({
   onNavigateToChild,
   blockHasMedia,
   onAnalyzeTable,
+  temporaryHighlightChildId,
+  temporaryHighlightFading = false,
 }: {
   node: ContentNode
   variant: Variant
