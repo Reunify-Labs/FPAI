@@ -11,7 +11,14 @@ import re
 import copy
 from datetime import datetime
 
-from llm_client import LLMError, openai_chat, openai_chat_stream
+from llm_client import (
+    LLMError,
+    openai_chat,
+    openai_chat_stream,
+    openai_upload_file,
+    openai_create_vector_store,
+    openai_add_files_to_vector_store,
+)
 from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt, get_system_prompt_from_profile
 from brave_images import BraveImageError, search_brave_images, verify_image_url
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url as wiki_verify_image_url
@@ -294,6 +301,37 @@ _TEXT_ONLY_KEYWORDS = (
     "no diagram",
     "no diagrams",
 )
+_OPENAI_FILE_SEARCH_SUPPORTED_EXTENSIONS = {
+    "pdf",
+    "txt",
+    "md",
+    "rtf",
+    "doc",
+    "docx",
+    "csv",
+    "tsv",
+    "json",
+    "xml",
+    "html",
+    "htm",
+    "py",
+    "js",
+    "ts",
+    "jsx",
+    "tsx",
+    "java",
+    "c",
+    "cpp",
+    "cs",
+    "go",
+    "rb",
+    "php",
+    "sh",
+    "sql",
+    "yaml",
+    "yml",
+    "toml",
+}
 
 _BLOCK_DECISION_INSTRUCTION = (
     "Decision protocol: before create_main_block, capture both familiarity/background and goal/constraint. "
@@ -466,6 +504,18 @@ def _should_prioritize_math_animation(user_message):
     if not lowered:
         return False
     return any(keyword in lowered for keyword in _ANIMATION_TOPIC_KEYWORDS)
+
+
+def _is_openai_file_search_supported(filename, mime_type):
+    name = _normalize_text(filename).lower()
+    mime = _normalize_text(mime_type).lower()
+    ext = name.rsplit(".", 1)[-1] if "." in name else ""
+
+    if ext in _OPENAI_FILE_SEARCH_SUPPORTED_EXTENSIONS:
+        return True
+    if mime.startswith("text/"):
+        return True
+    return mime in {"application/pdf", "application/json", "application/xml"}
 
 
 def _apply_runtime_policy_instructions(messages, user_message, web_search=False):
@@ -1149,10 +1199,12 @@ def run_agent_with_session(
     persist_block=True,
     block_id=None,
     files=None,
+    searchable_files=None,
     web_search=False,
     stream_text_callback=None,
     stream_reasoning_callback=None,
     topic_name=None,
+    attachment_metadata=None,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -1175,8 +1227,40 @@ def run_agent_with_session(
     
     model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
     
-    # Add user message to session
-    session.add_user_message(user_message)
+    # Add user message to session, including attachment metadata for persistence.
+    session.add_user_message(user_message, attachments=attachment_metadata)
+    persisted_attachments = None
+    if session.messages and isinstance(session.messages[-1], dict):
+        maybe_attachments = session.messages[-1].get("attachments")
+        if isinstance(maybe_attachments, list):
+            persisted_attachments = maybe_attachments
+
+    def _mark_attachment(
+        attachment_index,
+        *,
+        index_status=None,
+        index_error=None,
+        file_search_file_id=None,
+    ):
+        if not isinstance(persisted_attachments, list):
+            return
+        if not isinstance(attachment_index, int):
+            return
+        if attachment_index < 0 or attachment_index >= len(persisted_attachments):
+            return
+
+        attachment = persisted_attachments[attachment_index]
+        if not isinstance(attachment, dict):
+            return
+
+        if isinstance(index_status, str) and index_status.strip():
+            attachment["index_status"] = index_status.strip()
+        if isinstance(index_error, str) and index_error.strip():
+            attachment["index_error"] = index_error.strip()
+        elif index_error == "":
+            attachment.pop("index_error", None)
+        if isinstance(file_search_file_id, str) and file_search_file_id.strip():
+            attachment["file_search_file_id"] = file_search_file_id.strip()
     
     # Get messages from session context
     messages = copy.deepcopy(session.get_context_messages())
@@ -1257,6 +1341,119 @@ def run_agent_with_session(
             return response_block
             
     # ------------------------
+    # ---------------------------------------------------------
+    # OpenAI File Search Setup
+    # ---------------------------------------------------------
+    vector_store_id = getattr(session, "openai_vector_store_id", None)
+    enable_file_search = False
+    
+    if searchable_files and model.startswith("gpt"):
+        upload_records = []
+        for sf in searchable_files:
+            filename = str(sf.get("filename") or "file")
+            mime_type = str(sf.get("type") or "")
+            attachment_index = sf.get("attachment_index")
+            content = sf.get("content")
+
+            if not isinstance(content, (bytes, bytearray)):
+                _mark_attachment(
+                    attachment_index,
+                    index_status="failed",
+                    index_error="Missing file content for indexing.",
+                )
+                continue
+
+            if not _is_openai_file_search_supported(filename, mime_type):
+                _mark_attachment(
+                    attachment_index,
+                    index_status="skipped_unsupported",
+                    index_error="File type is not supported by OpenAI File Search.",
+                )
+                continue
+
+            try:
+                fid = openai_upload_file(bytes(content), filename=filename)
+                if not fid:
+                    raise LLMError("Missing OpenAI file id after upload")
+                upload_records.append(
+                    {
+                        "file_id": fid,
+                        "attachment_index": attachment_index,
+                    }
+                )
+                _mark_attachment(
+                    attachment_index,
+                    index_status="pending",
+                    file_search_file_id=fid,
+                    index_error="",
+                )
+            except Exception as e:
+                print(f"Error uploading {filename} to OpenAI: {e}")
+                _mark_attachment(
+                    attachment_index,
+                    index_status="failed",
+                    index_error=str(e),
+                )
+        
+        if upload_records:
+            try:
+                if not vector_store_id:
+                    vector_store_id = openai_create_vector_store(f"Session {session.id[:8]}")
+                    session.openai_vector_store_id = vector_store_id
+            except Exception as e:
+                print(f"Error creating vector store for session {session.id}: {e}")
+                for record in upload_records:
+                    _mark_attachment(
+                        record.get("attachment_index"),
+                        index_status="failed",
+                        index_error=f"Vector store creation failed: {e}",
+                    )
+                upload_records = []
+        
+        if upload_records and vector_store_id:
+            try:
+                file_ids = [record["file_id"] for record in upload_records]
+                index_results = openai_add_files_to_vector_store(vector_store_id, file_ids)
+                for record in upload_records:
+                    file_id = record.get("file_id")
+                    status_payload = index_results.get(file_id, {"status": "indexed"})
+                    status = str(status_payload.get("status") or "").strip().lower()
+                    error_message = str(status_payload.get("error") or "").strip()
+                    attachment_index = record.get("attachment_index")
+
+                    if status == "indexed":
+                        _mark_attachment(
+                            attachment_index,
+                            index_status="indexed",
+                            file_search_file_id=file_id,
+                            index_error="",
+                        )
+                    elif status == "pending":
+                        _mark_attachment(
+                            attachment_index,
+                            index_status="pending",
+                            file_search_file_id=file_id,
+                        )
+                    else:
+                        _mark_attachment(
+                            attachment_index,
+                            index_status="failed",
+                            file_search_file_id=file_id,
+                            index_error=error_message or "File indexing failed.",
+                        )
+            except Exception as e:
+                print(f"Error adding files to vector store {vector_store_id}: {e}")
+                for record in upload_records:
+                    _mark_attachment(
+                        record.get("attachment_index"),
+                        index_status="failed",
+                        file_search_file_id=record.get("file_id"),
+                        index_error=str(e),
+                    )
+        
+    if vector_store_id:
+        enable_file_search = True
+
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
     created_main_block = None
@@ -1276,6 +1473,8 @@ def run_agent_with_session(
                     max_tokens=max_tokens_limit,
                     timeout=120,
                     enable_web_search=web_search,
+                    enable_file_search=enable_file_search,
+                    vector_store_id=vector_store_id,
                     include_reasoning=True,
                     on_text_delta=stream_text_callback,
                     on_reasoning_delta=stream_reasoning_callback,
@@ -1289,6 +1488,8 @@ def run_agent_with_session(
                     max_tokens=max_tokens_limit,
                     timeout=120,
                     enable_web_search=web_search,
+                    enable_file_search=enable_file_search,
+                    vector_store_id=vector_store_id,
                     include_reasoning=True,
                 )
             _record_generation_usage(generation_tracker, response)

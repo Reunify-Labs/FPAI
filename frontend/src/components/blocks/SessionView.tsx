@@ -9,7 +9,7 @@ import { buildSubBlockContent } from "./GuidedSessionView"
 import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useChat } from "@/context/ChatContext"
-import { continueBackendSession, fetchBackendSession, startBackendSession } from "@/lib/api"
+import { continueBackendSession, fetchBackendSession, getPresignedUrl, startBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNavigation"
 import { Markdownish } from "@/components/ui/RichText"
@@ -850,6 +850,35 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
    *  For sub-block creation, use the highlight popup or "+ Sub Block" button instead.
    * ════════════════════════════════════════════════════════════ */
 
+  const uploadAttachedFiles = useCallback(async (files: AttachedFile[]): Promise<{ name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }[]> => {
+    return Promise.all(
+      files.map(async (file) => {
+        const sourceBlob =
+          file.file
+          || (file.url ? await fetch(file.url).then((resp) => resp.blob()) : null)
+        if (!sourceBlob) {
+          throw new Error(`Missing file data for ${file.name}`)
+        }
+        const fileType = file.type || sourceBlob.type || "application/octet-stream"
+        const sizeBytes = Number(file.size || sourceBlob.size || 0)
+        if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+          throw new Error(`Missing file size for ${file.name}`)
+        }
+
+        const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(file.name, fileType, sizeBytes)
+        const uploadResp = await fetch(upload_url, {
+          method: "PUT",
+          body: sourceBlob,
+          headers: { "Content-Type": fileType },
+        })
+        if (!uploadResp.ok) {
+          throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
+        }
+        return { name: file.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
+      }),
+    )
+  }, [])
+
   const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false): Promise<boolean> => {
     const trimmed = text.trim()
 
@@ -915,6 +944,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           return { ...prev, blocks: newBlocks, activeBlockId: tempBlockId }
         })
         shouldScrollToBlockRef.current = true
+        const uploadedFiles = files.length > 0 ? await uploadAttachedFiles(files) : undefined
         const run = await continueBackendSession({
           sessionId: backendId,
           question: messageText,
@@ -922,7 +952,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           contextBlockId,
           webSearch: webSearchEnabled,
           explanationDepth: effectiveExplanationDepth,
-          files: files.length > 0 ? files.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })) : undefined,
+          files: uploadedFiles,
           stream: {
             onAnswerDelta: (delta) => setSession((prev) => ({
               ...prev,
@@ -1022,7 +1052,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
     setIsSendingMessage(false)
     return true
-  }, [activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel])
+  }, [activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
 
   if (!activeBlock) return null
 
@@ -1295,7 +1325,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                         {msg.attachments && msg.attachments.length > 0 && (
                           <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end", width: "100%", minWidth: 0 }}>
                             {msg.attachments.map((a, j) => (
-                              <FileAttachmentCard key={j} file={{ id: `pre-${i}-${j}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }} COLORS={COLORS} removable={false} />
+                              <FileAttachmentCard key={j} file={{ id: `pre-${i}-${j}`, name: a.name, type: a.type, dataUrl: a.url }} COLORS={COLORS} removable={false} />
                             ))}
                           </div>
                         )}

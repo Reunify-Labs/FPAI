@@ -96,9 +96,14 @@ class Session:
     usage: Dict[str, Any] = field(default_factory=_default_usage_payload)
     # Soft delete flag
     is_hidden: bool = False
+    # OpenAI File Search vector store reference
+    openai_vector_store_id: Optional[str] = None
     
-    def add_user_message(self, content: str) -> None:
-        self.messages.append({"role": "user", "content": content})
+    def add_user_message(self, content: str, attachments: Optional[List[Dict[str, Any]]] = None) -> None:
+        msg: Dict[str, Any] = {"role": "user", "content": content}
+        if isinstance(attachments, list) and attachments:
+            msg["attachments"] = attachments
+        self.messages.append(msg)
         self.updated_at = datetime.utcnow().isoformat()
     
     def add_assistant_message(self, content: str, tool_calls: Optional[List] = None) -> None:
@@ -194,6 +199,7 @@ class Session:
             "title": self.title,
             "usage": self.usage if isinstance(self.usage, dict) else _default_usage_payload(),
             "is_hidden": self.is_hidden,
+            "openai_vector_store_id": self.openai_vector_store_id,
         }
     
     @classmethod
@@ -242,7 +248,8 @@ class Session:
             user_id=data.get("user_id", "") or data.get("owner_user_id", "") or "",
             title=data.get("title", "") or "",
             usage=usage,
-            is_hidden=data.get("is_hidden", False),
+            is_hidden=bool(data.get("is_hidden", False)),
+            openai_vector_store_id=data.get("openai_vector_store_id"),
         )
 
 
@@ -534,6 +541,7 @@ class SessionStore:
                     title=item.get("title", "") or "",
                     usage=usage_payload,
                     is_hidden=item.get("is_hidden", False),
+                    openai_vector_store_id=(item.get("openai_vector_store_id") or None),
                 )
 
                 # Re-hydrate system prompt as first system message (if present).
@@ -617,6 +625,7 @@ class SessionStore:
                     "title": (session.title or "").strip(),
                     "usage": json.dumps(session.usage if isinstance(session.usage, dict) else _default_usage_payload()),
                     "is_hidden": session.is_hidden,
+                    "openai_vector_store_id": session.openai_vector_store_id or "",
                 }
 
                 self.table.put_item(Item=db_item)

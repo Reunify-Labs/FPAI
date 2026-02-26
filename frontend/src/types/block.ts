@@ -102,7 +102,7 @@ export interface Block {
 export interface PreBlockMessage {
   role: "user" | "assistant"
   text: string
-  attachments?: { name: string; url: string; type: string }[]
+  attachments?: { name: string; type: string; url?: string; size?: number }[]
 }
 
 export interface Session {

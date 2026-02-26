@@ -20,8 +20,19 @@ export interface Message {
   createdAt: string
   /** For assistant messages: streaming state */
   streamStatus?: StreamStatus
-  /** Attached files (name + url) */
-  attachments?: { name: string; url: string; type: string }[]
+  /** Attached files */
+  attachments?: {
+    name: string
+    type: string
+    url?: string
+    size?: number
+    file?: File
+    s3_key?: string
+    s3_bucket?: string
+    index_status?: string
+    index_error?: string
+    file_search_file_id?: string
+  }[]
 }
 
 import type { Session } from "./block"

@@ -78,7 +78,7 @@ const MessageBubble = memo(
                 {message.attachments.map((a, i) => (
                   <FileAttachmentCard
                     key={i}
-                    file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }}
+                    file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url }}
                     COLORS={COLORS}
                     removable={false}
                   />
