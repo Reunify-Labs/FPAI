@@ -151,8 +151,25 @@ export function BlockContentRenderer({
 }: BlockContentRendererProps) {
   const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
 
+  const placedChildIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const node of nodes) {
+      if (node.type === "markdown") {
+        const segments = splitContentByChildLinks(node.content, childBlocks)
+        for (const s of segments) if (s.type === "child") ids.add(s.child.id)
+      }
+    }
+    return ids
+  }, [nodes, childBlocks])
+
+  const unplacedChildren = useMemo(
+    () => childBlocks.filter((c) => c.highlightContext && !placedChildIds.has(c.id)),
+    [childBlocks, placedChildIds],
+  )
+
   const blockHasMedia = (block.media?.length ?? 0) > 0
   const handleAnalyzeTable = onAnalyzeTable ? () => onAnalyzeTable(block.id) : undefined
+  const COLORS = useThemeColors()
   return (
     <div style={style}>
       {nodes.map((node, i) => (
@@ -166,6 +183,20 @@ export function BlockContentRenderer({
           onAnalyzeTable={handleAnalyzeTable}
         />
       ))}
+      {unplacedChildren.length > 0 && onNavigateToChild && (
+        <div style={{ marginTop: "12px", display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+          {unplacedChildren.map((child) => (
+            <ChildLinkSpan
+              key={child.id}
+              id={`highlight-${child.id}`}
+              text={child.highlightContext!}
+              onClick={() => onNavigateToChild(child.id)}
+              COLORS={COLORS}
+              variant={variant}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }

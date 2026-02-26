@@ -114,14 +114,19 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
    *  To handle cases where a sub-block's parentId points to a
    *  block that was filtered out, we walk up the ancestor chain
    *  to find the nearest ancestor that IS in the map.
+   *
+   *  For legacy data: D2 blocks may have parentId = D0 (main). Infer
+   *  the correct D1 parent as the last D1 block before this block
+   *  in session order under the same D0.
    * ════════════════════════════════════════════ */
   const computedLayout = useMemo(() => {
     const positions: Record<string, { x: number; y: number }> = {}
     const mapBlockIds = new Set(mapBlocks.map((b) => b.id))
     const allBlocksById = new Map(session.blocks.map((b) => [b.id, b]))
+    const blockIndex = new Map(session.blocks.map((b, i) => [b.id, i]))
     let nextY = INITIAL_OFFSET
 
-    const findMapParent = (block: Block): string | null => {
+    const resolveAncestorInMap = (block: Block): string | null => {
       let cur = block.parentId
       let hops = 0
       while (cur && hops < 50) {
@@ -132,6 +137,28 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
         hops++
       }
       return null
+    }
+
+    const findMapParent = (block: Block): string | null => {
+      const resolvedParentId = resolveAncestorInMap(block)
+      if (!resolvedParentId) return null
+      const resolvedParent = allBlocksById.get(resolvedParentId)
+      /* Correct parent depth: use as-is. */
+      if (resolvedParent && resolvedParent.depth === block.depth - 1) return resolvedParentId
+      /* Legacy/wrong: D2 linked to D0. Infer D1 parent = last D1 before this block under same ancestor. */
+      if (resolvedParent && block.depth >= 2 && resolvedParent.depth < block.depth - 1) {
+        const myIdx = blockIndex.get(block.id) ?? -1
+        const candidates = mapBlocks.filter(
+          (b) => b.depth === block.depth - 1 && resolveAncestorInMap(b) === resolvedParentId,
+        )
+        let best: Block | null = null
+        for (const c of candidates) {
+          const idx = blockIndex.get(c.id) ?? -1
+          if (idx < myIdx && (!best || (blockIndex.get(best.id) ?? -1) < idx)) best = c
+        }
+        return best?.id ?? resolvedParentId
+      }
+      return resolvedParentId
     }
 
     const childrenOf = new Map<string, Block[]>()
