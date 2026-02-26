@@ -429,8 +429,9 @@ function renderLineWithHighlights(
   onNavigateToChild: ((blockId: string) => void) | undefined,
   variant: Variant,
   COLORS: ThemeColors,
+  highlightFading?: boolean,
 ): React.ReactNode {
-  if (!highlightRanges?.length || !onNavigateToChild) {
+  if (!highlightRanges?.length) {
     return <InlineRich text={line} variant={variant} />
   }
   const overlapping = highlightRanges
@@ -455,31 +456,37 @@ function renderLineWithHighlights(
       {segments.map((seg, idx) => {
         const text = line.slice(seg.start, seg.end)
         if (!seg.blockId) return <InlineRich key={idx} text={text} variant={variant} />
-        /* Highlight only: no layout or style change — just a subtle underline so the phrase is marked. */
+        /* Temporary highlight when returning from child — id for scroll, fade out over 0.5s. */
         return (
           <span
             key={idx}
-            role="button"
-            tabIndex={0}
-            onClick={() => onNavigateToChild(seg.blockId!)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault()
-                onNavigateToChild(seg.blockId!)
-              }
-            }}
+            id={`highlight-${seg.blockId}`}
+            role={onNavigateToChild ? "button" : undefined}
+            tabIndex={onNavigateToChild ? 0 : undefined}
+            onClick={onNavigateToChild ? () => onNavigateToChild(seg.blockId!) : undefined}
+            onKeyDown={
+              onNavigateToChild
+                ? (e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault()
+                      onNavigateToChild(seg.blockId!)
+                    }
+                  }
+                : undefined
+            }
             style={{
               padding: 0,
               margin: 0,
-              cursor: "pointer",
+              cursor: onNavigateToChild ? "pointer" : "default",
               display: "inline",
               font: "inherit",
               color: "inherit",
               lineHeight: "inherit",
-              background: "transparent",
-              borderBottom: "2px solid rgba(196,117,0,0.35)",
+              background: "rgba(196,117,0,0.2)",
+              transition: "opacity 0.5s ease-out",
+              opacity: highlightFading ? 0 : 1,
             }}
-            title="Jump to sub-block"
+            title={onNavigateToChild ? "Jump to sub-block" : undefined}
           >
             <InlineRich text={text} variant={variant} />
           </span>
@@ -495,14 +502,17 @@ export function Markdownish({
   onAnalyzeTable,
   highlightRanges,
   onNavigateToChild,
+  highlightFading,
 }: {
   content: string
   variant?: Variant
   /** Optional: called when user clicks "Analyze table" — wire to backend for table explanation */
   onAnalyzeTable?: () => void
-  /** Optional: ranges to render as inline highlight (no style change, just background + click) */
+  /** Optional: ranges to render as temporary highlight (e.g. when returning from child) */
   highlightRanges?: HighlightRange[]
   onNavigateToChild?: (blockId: string) => void
+  /** When true, highlight is fading out before removal */
+  highlightFading?: boolean
 }) {
   const COLORS = useThemeColors()
   const VARIANT_STYLES = useMemo(() => getVariantStyles(COLORS), [COLORS])
@@ -678,6 +688,7 @@ export function Markdownish({
         onNavigateToChild,
         variant,
         COLORS,
+        highlightFading,
       )
       if (variant === "textbook" && isDefinition) {
         elements.push(
@@ -990,6 +1001,7 @@ export function Markdownish({
       onNavigateToChild,
       variant,
       COLORS,
+      highlightFading,
     )
     elements.push(
       <ParagraphBlock key={i} variant={variant} COLORS={COLORS}>

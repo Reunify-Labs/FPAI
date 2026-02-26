@@ -580,12 +580,31 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   /* ════════════ Navigation ════════════ */
 
   const scrollToChildHighlightRef = useRef<string | null>(null)
+  const [temporaryHighlightChildId, setTemporaryHighlightChildId] = useState<string | null>(null)
+  const [temporaryHighlightFading, setTemporaryHighlightFading] = useState(false)
 
   const navigate = useCallback((id: string, options?: { scrollToChildId?: string }) => {
     shouldScrollToBlockRef.current = true
     scrollToChildHighlightRef.current = options?.scrollToChildId ?? null
+    if (options?.scrollToChildId) {
+      setTemporaryHighlightChildId(options.scrollToChildId)
+      setTemporaryHighlightFading(false)
+    }
     setSession((prev) => ({ ...prev, activeBlockId: id }))
   }, [])
+
+  useEffect(() => {
+    if (!temporaryHighlightChildId) return
+    const t1 = setTimeout(() => setTemporaryHighlightFading(true), 2500)
+    const t2 = setTimeout(() => {
+      setTemporaryHighlightChildId(null)
+      setTemporaryHighlightFading(false)
+    }, 3000)
+    return () => {
+      clearTimeout(t1)
+      clearTimeout(t2)
+    }
+  }, [temporaryHighlightChildId])
 
   const navigateToParent = useCallback(() => {
     if (activeBlock?.parentId) {
@@ -1074,7 +1093,17 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           <div style={{ padding: "40px", maxWidth: "720px", fontFamily: FONTS.sans }}>
             <h1 style={{ fontSize: "24px", fontWeight: 600, marginBottom: "16px" }}>{session.question}</h1>
             <h2 style={{ fontSize: "20px", fontWeight: 600, marginBottom: "12px" }}>{activeBlock.title}</h2>
-            <BlockContentRenderer block={activeBlock} childBlocks={getChildren(session.blocks, activeBlock)} />
+            <BlockContentRenderer
+              block={activeBlock}
+              childBlocks={getChildren(session.blocks, activeBlock)}
+              temporaryHighlightChildId={
+                temporaryHighlightChildId &&
+                getChildren(session.blocks, activeBlock).some((c) => c.id === temporaryHighlightChildId)
+                  ? temporaryHighlightChildId
+                  : undefined
+              }
+              temporaryHighlightFading={temporaryHighlightFading}
+            />
           </div>
         </div>
       )}
@@ -1554,6 +1583,13 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                                   childBlocks={getChildren(session.blocks, block)}
                                   onNavigateToChild={navigate}
                                   onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
+                                  temporaryHighlightChildId={
+                                    temporaryHighlightChildId &&
+                                    getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                                      ? temporaryHighlightChildId
+                                      : undefined
+                                  }
+                                  temporaryHighlightFading={temporaryHighlightFading}
                                 />
                               </div>
                             )
@@ -1566,6 +1602,13 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                           childBlocks={getChildren(session.blocks, block)}
                           onNavigateToChild={navigate}
                           onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
+                          temporaryHighlightChildId={
+                            temporaryHighlightChildId &&
+                            getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                              ? temporaryHighlightChildId
+                              : undefined
+                          }
+                          temporaryHighlightFading={temporaryHighlightFading}
                         />
                       )}
                       {block.content && (

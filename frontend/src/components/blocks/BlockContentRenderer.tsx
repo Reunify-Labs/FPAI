@@ -141,6 +141,10 @@ interface BlockContentRendererProps {
   onNavigateToChild?: (blockId: string) => void
   /** Callback when user clicks "Analyze table" — wire to backend for table explanation */
   onAnalyzeTable?: (blockId: string) => void
+  /** When set, show temporary highlight for this child only (e.g. when returning from child via Parent button) */
+  temporaryHighlightChildId?: string
+  /** When true, highlight is fading out before removal */
+  temporaryHighlightFading?: boolean
 }
 
 /**
@@ -154,28 +158,13 @@ export function BlockContentRenderer({
   childBlocks = [],
   onNavigateToChild,
   onAnalyzeTable,
+  temporaryHighlightChildId,
+  temporaryHighlightFading = false,
 }: BlockContentRendererProps) {
   const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
 
-  const placedChildIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const node of nodes) {
-      if (node.type === "markdown") {
-        const segments = splitContentByChildLinks(node.content, childBlocks)
-        for (const s of segments) if (s.type === "child") ids.add(s.child.id)
-      }
-    }
-    return ids
-  }, [nodes, childBlocks])
-
-  const unplacedChildren = useMemo(
-    () => childBlocks.filter((c) => c.highlightContext && !placedChildIds.has(c.id)),
-    [childBlocks, placedChildIds],
-  )
-
   const blockHasMedia = (block.media?.length ?? 0) > 0
   const handleAnalyzeTable = onAnalyzeTable ? () => onAnalyzeTable(block.id) : undefined
-  const COLORS = useThemeColors()
   return (
     <div style={style}>
       {nodes.map((node, i) => (
@@ -187,22 +176,10 @@ export function BlockContentRenderer({
           onNavigateToChild={onNavigateToChild}
           blockHasMedia={blockHasMedia}
           onAnalyzeTable={handleAnalyzeTable}
+          temporaryHighlightChildId={temporaryHighlightChildId}
+          temporaryHighlightFading={temporaryHighlightFading}
         />
       ))}
-      {unplacedChildren.length > 0 && onNavigateToChild && (
-        <div style={{ marginTop: "12px", display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
-          {unplacedChildren.map((child) => (
-            <ChildLinkSpan
-              key={child.id}
-              id={`highlight-${child.id}`}
-              text={child.highlightContext!}
-              onClick={() => onNavigateToChild(child.id)}
-              COLORS={COLORS}
-              variant={variant}
-            />
-          ))}
-        </div>
-      )}
     </div>
   )
 }
@@ -221,47 +198,35 @@ function ContentNodeView({
   onNavigateToChild?: (blockId: string) => void
   blockHasMedia?: boolean
   onAnalyzeTable?: () => void
+  temporaryHighlightChildId?: string
+  temporaryHighlightFading?: boolean
 }) {
   const COLORS = useThemeColors()
-  const segments = useMemo(
-    () => (node.type === "markdown" ? splitContentByChildLinks(node.content, childBlocks) : []),
-    [node.type, "content" in node ? node.content : "", childBlocks],
-  )
 
   if (node.type === "markdown") {
-    const hasChildLinks = segments.some((s) => s.type === "child")
     const { text: cleanText, media: extractedMedia } = extractMediaFromText(node.content, { maxItems: 12 })
-    /* Only render extracted media when block has no media — adapter shows block.media, avoid double */
     const showExtractedMedia = !blockHasMedia && extractedMedia.length > 0
 
-    if (!hasChildLinks || !onNavigateToChild) {
-      return (
-        <div style={{ marginBottom: "16px" }}>
-          <Markdownish content={cleanText} variant={variant} onAnalyzeTable={onAnalyzeTable} />
-          {showExtractedMedia && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
-              {extractedMedia.map((item) => (
-                <MediaPlaceholder key={item.id} item={item} />
-              ))}
-            </div>
-          )}
-        </div>
-      )
-    }
+    /* Only show highlight when returning from child (temporary); otherwise no visible mark. */
+    const showTemporaryHighlight = !!temporaryHighlightChildId
+    const segmentsFromClean = showTemporaryHighlight
+      ? splitContentByChildLinks(cleanText, childBlocks.filter((c) => c.id === temporaryHighlightChildId))
+      : []
+    const highlightRanges: HighlightRange[] =
+      showTemporaryHighlight && segmentsFromClean.length > 0
+        ? segmentsFromClean
+            .filter((s): s is Extract<ContentSegment, { type: "child" }> => s.type === "child")
+            .map((s) => ({ start: s.start, end: s.end, blockId: s.child.id }))
+        : []
 
-    /* Full Markdownish with highlight ranges so AI styling is unchanged; only add inline highlight. */
-    const segmentsFromClean = splitContentByChildLinks(cleanText, childBlocks)
-    const highlightRanges: HighlightRange[] = segmentsFromClean
-      .filter((s): s is Extract<ContentSegment, { type: "child" }> => s.type === "child")
-      .map((s) => ({ start: s.start, end: s.end, blockId: s.child.id }))
     return (
       <div style={{ marginBottom: "16px" }}>
         <Markdownish
           content={cleanText}
           variant={variant}
           onAnalyzeTable={onAnalyzeTable}
-          highlightRanges={highlightRanges}
-          onNavigateToChild={onNavigateToChild}
+          highlightRanges={highlightRanges.length > 0 ? highlightRanges : undefined}
+          highlightFading={temporaryHighlightFading}
         />
         {showExtractedMedia && (
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
