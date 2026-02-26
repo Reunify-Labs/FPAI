@@ -417,7 +417,7 @@ function TableOfContents({
 
     const scope = (id: string) => (blockId ? `${blockId}-${id}` : id)
 
-    if (tocItems.length < 2) return null
+    if (tocItems.length < 1) return null
 
     return (
         <nav

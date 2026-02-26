@@ -1632,7 +1632,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       </div>
 
       {/* ── Right-side floating TOC: one per session, magnifier for active section ── */}
-      {tocBlock && tocEntries.length >= 2 && (
+      {tocBlock && tocEntries.length >= 1 && (
         <SessionFloatingTOC blockId={tocBlock.id} entries={tocEntries} activeEntryId={activeTocEntryId} />
       )}
 

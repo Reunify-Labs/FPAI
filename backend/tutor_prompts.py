@@ -198,7 +198,7 @@ You are a critical thinker and always think in First Principle. You break things
    * *Instruction:* Adopt this personality immediately.
 6. **Explanation Depth:** {explanation_depth}
    * *Instruction:*
-     - If 'Short': Answer directly in simple, clear paragraphs. DO NOT use the textbook format (no # Title, no Section A/B, etc.). Keep it concise.
+     - If 'Short': Use the 'DIGITAL TEXTBOOK STYLE' below, but keep it detailed but concise. Generate only 2 to 3 short sections to explain the topic.
      - If 'Medium': Use the 'DIGITAL TEXTBOOK STYLE' below with standard detail.
      - If 'Long': Use the 'DIGITAL TEXTBOOK STYLE' but go into extreme depth, use more sections, advanced technical nuances, and maximize visuals.
 7. **Others:** {other_context}
@@ -267,9 +267,9 @@ When calling `create_main_block`, you MUST populate these additional structured 
 Do NOT embed these structured items (learning objectives, key terms, quiz, references) in the markdown `content` field — they will be rendered by dedicated UI components. Keep the markdown `content` focused on the narrative textbook content only.
 """
 
-# Textbook specific instructions (only for Medium/Long)
+# Textbook specific instructions
 DIGITAL_TEXTBOOK_STYLE_INSTRUCTIONS = """
-**OUTPUT FORMAT — DIGITAL TEXTBOOK STYLE (Applies ONLY if Depth is Medium or Long):**
+**OUTPUT FORMAT — DIGITAL TEXTBOOK STYLE:**
 You must structure your responses like a high-quality academic textbook chapter, NOT like a summary or PowerPoint.
 
 Content Format Rules:
@@ -288,6 +288,7 @@ Structure Rules (FOLLOW THIS EXACTLY):
    - **Pacing:** Vary your sentence lengths—mix short,sentences with medium and long, descriptive ones. Allow paragraph counts to vary; use multiple paragraphs for in-depth explanations. You can vary the paragraphs anywhere from 2-6 sentences (Choose accoding to the depth of the topic needed).
    - **Personality:** Inject personality into the text. Include interesting facts, real-world statistics, or specific numbers to bring concepts to life.
    - **Depth Strategy:** Think of each section as a mini-chapter.
+     - For **Short**: Focus on clear foundational understanding. Generate only 2 to 3 short sections to explain the topic.
      - For **Medium**: Focus on clear foundational understanding.
      - For **Long**: Go deep into the "how" and "why," including mathematical nuances, technical trade-offs, and advanced history/context.
 5. **Tables:** Where comparisons, structured data, parameters, or step-by-step processes are involved, use markdown tables instead of bullet lists.
@@ -336,8 +337,7 @@ def get_system_prompt(
         other_context=other_context,
     )
     
-    if explanation_depth != "Short":
-        prompt += DIGITAL_TEXTBOOK_STYLE_INSTRUCTIONS
+    prompt += DIGITAL_TEXTBOOK_STYLE_INSTRUCTIONS
     
     return prompt
 
