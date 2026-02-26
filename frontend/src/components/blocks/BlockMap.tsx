@@ -140,6 +140,12 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     }
 
     const findMapParent = (block: Block): string | null => {
+      /* If block has sourceBlockId and it's a valid map parent (correct depth), use it (fixes some legacy data). */
+      if (block.sourceBlockId && block.depth >= 2) {
+        const source = allBlocksById.get(block.sourceBlockId)
+        if (source && mapBlockIds.has(block.sourceBlockId) && source.depth === block.depth - 1)
+          return block.sourceBlockId
+      }
       const resolvedParentId = resolveAncestorInMap(block)
       if (!resolvedParentId) return null
       const resolvedParent = allBlocksById.get(resolvedParentId)

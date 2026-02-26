@@ -4,7 +4,7 @@ import React, { useMemo } from "react"
 import type { Block, ContentNode } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
-import { Markdownish, InlineRich } from "@/components/ui/RichText"
+import { Markdownish, InlineRich, type HighlightRange } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import {
   LearningObjectivesBlock,
@@ -23,7 +23,7 @@ type Variant = "view" | "card"
 
 type ContentSegment =
   | { type: "text"; content: string }
-  | { type: "child"; child: Block; displayText?: string }
+  | { type: "child"; child: Block; displayText?: string; start: number; end: number }
 
 /** Strip markdown for matching — user selects from rendered plain text */
 function stripMarkdownForMatch(content: string): { plain: string; plainToContent: number[] } {
@@ -117,7 +117,13 @@ function splitContentByChildLinks(content: string, children: Block[]): ContentSe
   let pos = 0
   for (const m of nonOverlap) {
     if (m.start > pos) segments.push({ type: "text", content: content.slice(pos, m.start) })
-    segments.push({ type: "child", child: m.child, displayText: content.slice(m.start, m.end) })
+    segments.push({
+      type: "child",
+      child: m.child,
+      displayText: content.slice(m.start, m.end),
+      start: m.start,
+      end: m.end,
+    })
     pos = m.end
   }
   if (pos < content.length) segments.push({ type: "text", content: content.slice(pos) })
@@ -243,27 +249,27 @@ function ContentNodeView({
       )
     }
 
-    /* Render as a single inline flow so highlights don't break layout (markdown-style highlight only). */
+    /* Full Markdownish with highlight ranges so AI styling is unchanged; only add inline highlight. */
+    const segmentsFromClean = splitContentByChildLinks(cleanText, childBlocks)
+    const highlightRanges: HighlightRange[] = segmentsFromClean
+      .filter((s): s is Extract<ContentSegment, { type: "child" }> => s.type === "child")
+      .map((s) => ({ start: s.start, end: s.end, blockId: s.child.id }))
     return (
-      <div style={{ marginBottom: "16px", textAlign: "left" }}>
-        <span style={{ display: "inline" }}>
-          {segments.map((seg, i) =>
-            seg.type === "text" ? (
-              seg.content ? (
-                <InlineRich key={i} text={seg.content} variant={variant} />
-              ) : null
-            ) : (
-              <ChildLinkSpan
-                key={i}
-                id={`highlight-${seg.child.id}`}
-                text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
-                onClick={() => onNavigateToChild(seg.child.id)}
-                COLORS={COLORS}
-                variant={variant}
-              />
-            ),
-          )}
-        </span>
+      <div style={{ marginBottom: "16px" }}>
+        <Markdownish
+          content={cleanText}
+          variant={variant}
+          onAnalyzeTable={onAnalyzeTable}
+          highlightRanges={highlightRanges}
+          onNavigateToChild={onNavigateToChild}
+        />
+        {showExtractedMedia && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
+            {extractedMedia.map((item) => (
+              <MediaPlaceholder key={item.id} item={item} />
+            ))}
+          </div>
+        )}
       </div>
     )
   }

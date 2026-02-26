@@ -419,21 +419,99 @@ function extractSingleLineBlockMath(trimmed: string): { kind: "dollars" | "brack
   return null
 }
 
+export type HighlightRange = { start: number; end: number; blockId: string }
+
+function renderLineWithHighlights(
+  line: string,
+  lineStart: number,
+  lineEnd: number,
+  highlightRanges: HighlightRange[] | undefined,
+  onNavigateToChild: ((blockId: string) => void) | undefined,
+  variant: Variant,
+  COLORS: ThemeColors,
+): React.ReactNode {
+  if (!highlightRanges?.length || !onNavigateToChild) {
+    return <InlineRich text={line} variant={variant} />
+  }
+  const overlapping = highlightRanges
+    .filter((r) => r.end > lineStart && r.start < lineEnd)
+    .map((r) => ({
+      start: Math.max(0, r.start - lineStart),
+      end: Math.min(line.length, r.end - lineStart),
+      blockId: r.blockId,
+    }))
+    .sort((a, b) => a.start - b.start)
+  if (overlapping.length === 0) return <InlineRich text={line} variant={variant} />
+  const segments: { start: number; end: number; blockId: string | null }[] = []
+  let pos = 0
+  for (const r of overlapping) {
+    if (r.start > pos) segments.push({ start: pos, end: r.start, blockId: null })
+    segments.push({ start: r.start, end: r.end, blockId: r.blockId })
+    pos = r.end
+  }
+  if (pos < line.length) segments.push({ start: pos, end: line.length, blockId: null })
+  return (
+    <>
+      {segments.map((seg, idx) => {
+        const text = line.slice(seg.start, seg.end)
+        if (!seg.blockId) return <InlineRich key={idx} text={text} variant={variant} />
+        return (
+          <span
+            key={idx}
+            role="button"
+            tabIndex={0}
+            onClick={() => onNavigateToChild(seg.blockId!)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                onNavigateToChild(seg.blockId!)
+              }
+            }}
+            style={{
+              background: "rgba(196,117,0,0.16)",
+              borderRadius: "1px",
+              padding: "0 1px",
+              cursor: "pointer",
+              display: "inline",
+            }}
+            title="Jump to sub-block"
+          >
+            <InlineRich text={text} variant={variant} />
+          </span>
+        )
+      })}
+    </>
+  )
+}
+
 export function Markdownish({
   content,
   variant = "view",
   onAnalyzeTable,
+  highlightRanges,
+  onNavigateToChild,
 }: {
   content: string
   variant?: Variant
   /** Optional: called when user clicks "Analyze table" — wire to backend for table explanation */
   onAnalyzeTable?: () => void
+  /** Optional: ranges to render as inline highlight (no style change, just background + click) */
+  highlightRanges?: HighlightRange[]
+  onNavigateToChild?: (blockId: string) => void
 }) {
   const COLORS = useThemeColors()
   const VARIANT_STYLES = useMemo(() => getVariantStyles(COLORS), [COLORS])
   const styles = VARIANT_STYLES[variant]
   const lines = content.split("\n")
   const elements: React.ReactNode[] = []
+
+  const lineStarts = useMemo(() => {
+    const starts: number[] = [0]
+    for (let i = 0; i < lines.length - 1; i++) {
+      starts.push(starts[starts.length - 1] + lines[i].length + 1)
+    }
+    return starts
+  }, [lines])
 
   let tableRows: string[][] = []
   let inTable = false
@@ -585,7 +663,17 @@ export function Markdownish({
     if (trimmed.startsWith("> ")) {
       const quoteText = trimmed.replace(/^>\s*/, "")
       const isDefinition = quoteText.startsWith("**Definition") || quoteText.startsWith("**definition")
-      const content = <InlineRich text={quoteText} variant={variant} />
+      const lineStart = lineStarts[i]
+      const lineEnd = lineStart + line.length
+      const content = renderLineWithHighlights(
+        quoteText,
+        lineStart,
+        lineEnd,
+        highlightRanges,
+        onNavigateToChild,
+        variant,
+        COLORS,
+      )
       if (variant === "textbook" && isDefinition) {
         elements.push(
           <DefinitionBlock key={`def-${i}`} variant={variant} COLORS={COLORS}>
@@ -887,9 +975,20 @@ export function Markdownish({
       continue
     }
 
+    const lineStart = lineStarts[i]
+    const lineEnd = lineStart + line.length
+    const paragraphContent = renderLineWithHighlights(
+      line,
+      lineStart,
+      lineEnd,
+      highlightRanges,
+      onNavigateToChild,
+      variant,
+      COLORS,
+    )
     elements.push(
       <ParagraphBlock key={i} variant={variant} COLORS={COLORS}>
-        <InlineRich text={line} variant={variant} />
+        {paragraphContent}
       </ParagraphBlock>,
     )
   }
