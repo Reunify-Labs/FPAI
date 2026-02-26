@@ -209,13 +209,17 @@ function ContentNodeView({
     const { text: cleanText, media: extractedMedia } = extractMediaFromText(node.content, { maxItems: 12 })
     const showExtractedMedia = !blockHasMedia && extractedMedia.length > 0
 
-    /* Only show highlight when returning from child (temporary); otherwise no visible mark. */
-    const showTemporaryHighlight = !!temporaryHighlightChildId
-    const segmentsFromClean = showTemporaryHighlight
-      ? splitContentByChildLinks(cleanText, childBlocks.filter((c) => c.id === temporaryHighlightChildId))
-      : []
+    /* Root rule: no permanent highlight. Only when caller explicitly passes temporaryHighlightChildId (e.g. 2s window after Parent click) do we show one. */
+    const onlyChildForTempHighlight =
+      temporaryHighlightChildId != null
+        ? childBlocks.filter((c) => c.id === temporaryHighlightChildId)
+        : []
+    const segmentsFromClean =
+      onlyChildForTempHighlight.length > 0
+        ? splitContentByChildLinks(cleanText, onlyChildForTempHighlight)
+        : []
     const highlightRanges: HighlightRange[] =
-      showTemporaryHighlight && segmentsFromClean.length > 0
+      temporaryHighlightChildId != null && segmentsFromClean.length > 0
         ? segmentsFromClean
             .filter((s): s is Extract<ContentSegment, { type: "child" }> => s.type === "child")
             .map((s) => ({ start: s.start, end: s.end, blockId: s.child.id }))

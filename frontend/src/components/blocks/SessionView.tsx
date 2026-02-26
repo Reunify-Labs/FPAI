@@ -580,42 +580,52 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   /* ════════════ Navigation ════════════ */
 
   const scrollToChildHighlightRef = useRef<string | null>(null)
-  const [temporaryHighlightChildId, setTemporaryHighlightChildId] = useState<string | null>(null)
+  /* Root fix: highlight only exists inside a 2s window after Parent click. Ref holds id; state gates visibility. */
+  const temporaryHighlightChildIdRef = useRef<string | null>(null)
+  const [temporaryHighlightWindowActive, setTemporaryHighlightWindowActive] = useState(false)
   const [temporaryHighlightFading, setTemporaryHighlightFading] = useState(false)
 
   const navigate = useCallback((id: string, options?: { scrollToChildId?: string }) => {
     shouldScrollToBlockRef.current = true
     scrollToChildHighlightRef.current = options?.scrollToChildId ?? null
     if (options?.scrollToChildId) {
-      setTemporaryHighlightChildId(options.scrollToChildId)
+      temporaryHighlightChildIdRef.current = options.scrollToChildId
+      setTemporaryHighlightWindowActive(true)
       setTemporaryHighlightFading(false)
     } else {
-      /* Any other navigation clears temp highlight so parent never shows a stuck highlight. */
-      setTemporaryHighlightChildId(null)
+      temporaryHighlightChildIdRef.current = null
+      setTemporaryHighlightWindowActive(false)
       setTemporaryHighlightFading(false)
     }
     setSession((prev) => ({ ...prev, activeBlockId: id }))
   }, [])
 
-  /* Temporary highlight: full for ~1.2s, then fade out over 0.8s, gone at 2s. */
+  /* 2s window: show highlight, then fade, then close window so we never pass id again. */
   useEffect(() => {
-    if (!temporaryHighlightChildId) return
+    if (!temporaryHighlightWindowActive) return
     const t1 = setTimeout(() => setTemporaryHighlightFading(true), 1200)
     const t2 = setTimeout(() => {
-      setTemporaryHighlightChildId(null)
+      setTemporaryHighlightWindowActive(false)
       setTemporaryHighlightFading(false)
+      temporaryHighlightChildIdRef.current = null
     }, 2000)
     return () => {
       clearTimeout(t1)
       clearTimeout(t2)
     }
-  }, [temporaryHighlightChildId])
+  }, [temporaryHighlightWindowActive])
 
   const navigateToParent = useCallback(() => {
     if (activeBlock?.parentId) {
       navigate(activeBlock.parentId, { scrollToChildId: activeBlock.id })
     }
   }, [activeBlock, navigate])
+
+  /* Only pass a highlight id during the 2s window; otherwise always undefined so parent content is never styled. */
+  const temporaryHighlightChildId =
+    temporaryHighlightWindowActive && temporaryHighlightChildIdRef.current
+      ? temporaryHighlightChildIdRef.current
+      : undefined
 
   /* ════════════ Create Sub Block (depth+1 child) ════════════ */
 

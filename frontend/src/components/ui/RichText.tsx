@@ -430,6 +430,8 @@ function renderLineWithHighlights(
   variant: Variant,
   COLORS: ThemeColors,
   highlightFading?: boolean,
+  /** When true (e.g. inside Definition/Quote), avoid background so block styling isn't doubled */
+  highlightInsideBlockquote?: boolean,
 ): React.ReactNode {
   if (!highlightRanges?.length) {
     return <InlineRich text={line} variant={variant} />
@@ -457,6 +459,7 @@ function renderLineWithHighlights(
         const text = line.slice(seg.start, seg.end)
         if (!seg.blockId) return <InlineRich key={idx} text={text} variant={variant} />
         /* Temporary highlight only when returning from child — id for scroll, then fade out. */
+        const insideBlockquote = highlightInsideBlockquote === true
         return (
           <span
             key={idx}
@@ -468,9 +471,18 @@ function renderLineWithHighlights(
               font: "inherit",
               color: "inherit",
               lineHeight: "inherit",
-              background: "rgba(196,117,0,0.28)",
-              transition: "opacity 0.8s ease-out",
-              opacity: highlightFading ? 0 : 1,
+              ...(insideBlockquote
+                ? {
+                    background: "none",
+                    borderBottom: `2px solid ${COLORS.accent}`,
+                    transition: "opacity 0.8s ease-out",
+                    opacity: highlightFading ? 0 : 1,
+                  }
+                : {
+                    background: "rgba(196,117,0,0.28)",
+                    transition: "opacity 0.8s ease-out",
+                    opacity: highlightFading ? 0 : 1,
+                  }),
             }}
           >
             <InlineRich text={text} variant={variant} />
@@ -674,6 +686,7 @@ export function Markdownish({
         variant,
         COLORS,
         highlightFading,
+        true, /* inside blockquote/definition — no background, use underline so block styling isn't doubled */
       )
       if (variant === "textbook" && isDefinition) {
         elements.push(
