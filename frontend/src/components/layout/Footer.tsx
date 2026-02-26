@@ -310,9 +310,12 @@ export function Footer() {
     }
 
     const cameFromApp = hasBeenOnAppRouteRef.current
+    const alreadyPlaying = !audio.paused && !audio.ended
 
     /* Non-app route (home, about, team) */
-    if (cameFromApp) {
+    if (alreadyPlaying) {
+      /* Music already playing (e.g. switched home <-> about <-> team): do nothing, let it continue */
+    } else if (cameFromApp) {
       /* Came from app: only resume if was playing before, never add listeners */
       if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
         tryPlay()
@@ -325,7 +328,6 @@ export function Footer() {
         tryPlay()
       }
     }
-    /* If already playing (e.g. switched home <-> about <-> team): do nothing */
 
     const persistOnTimeUpdate = () => persistFromState()
     const persistOnVisibilityChange = () => {
@@ -347,7 +349,7 @@ export function Footer() {
       window.removeEventListener("beforeunload", persistOnBeforeUnload)
       document.removeEventListener("visibilitychange", persistOnVisibilityChange)
     }
-  }, [isAppRoute])
+  }, [isAppRoute, pathname])
 
   useEffect(() => {
     const state = getMusicState()
