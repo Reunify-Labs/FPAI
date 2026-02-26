@@ -349,7 +349,7 @@ export function Footer() {
       window.removeEventListener("beforeunload", persistOnBeforeUnload)
       document.removeEventListener("visibilitychange", persistOnVisibilityChange)
     }
-  }, [isAppRoute, pathname])
+  }, [isAppRoute])
 
   useEffect(() => {
     const state = getMusicState()
