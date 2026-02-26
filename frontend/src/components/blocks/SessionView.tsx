@@ -857,12 +857,12 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     /* ── Backend mode: create via API ── */
     if (isBackendMode && backendId) {
       try {
-        // Flowchart: threaded (no highlight) = sibling; drill-down (highlight) = child
-        // When on sub-block without highlight: create SIBLING (same depth, same parent) = threaded response
-        // When on sub-block with highlight: create CHILD (depth+1) = sub-sub-block
+        // Threaded (no highlight) from sub-block = CHILD of current sub-block (same context window).
+        // Drill-down (highlight) = also CHILD (sub-sub-block). So from sub-block, both are children.
+        // Depth 0: new block stays at depth 0 (main thread).
         const isThreadedFromSubblock = activeBlock.depth > 0
-        const targetDepth = isThreadedFromSubblock ? activeBlock.depth : (activeBlock.depth > 0 ? activeBlock.depth + 1 : 0)
-        const targetParentId = isThreadedFromSubblock ? activeBlock.parentId : (activeBlock.depth > 0 ? activeBlock.id : null)
+        const targetDepth = activeBlock.depth > 0 ? activeBlock.depth + 1 : 0
+        const targetParentId = activeBlock.depth > 0 ? activeBlock.id : null
         const contextBlockId = isThreadedFromSubblock ? activeBlock.id : undefined
 
         // Resolve to the root block to preserve root thread behavior at depth 0.
@@ -903,10 +903,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           const lastIdx = prev.blocks.reduce((max, b, i) => {
             if (activeBlock.depth === 0) {
               return b.threadId === threadId && b.depth === 0 ? i : max
-            }
-            // Threaded from subblock: insert right after current block (same thread)
-            if (isThreadedFromSubblock) {
-              return b.id === activeBlock.id ? i : max
             }
             return b.parentId === targetParentId && b.depth === targetDepth ? i : max
           }, -1)
@@ -956,9 +952,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       const current = prev.blocks.find((b) => b.id === prev.activeBlockId)
       if (!current) return prev
 
-      const isThreadedFromSubblock = current.depth > 0
-      const targetDepth = isThreadedFromSubblock ? current.depth : (current.depth > 0 ? current.depth + 1 : 0)
-      const targetParentId = isThreadedFromSubblock ? current.parentId : (current.depth > 0 ? current.id : null)
+      const targetDepth = current.depth > 0 ? current.depth + 1 : 0
+      const targetParentId = current.depth > 0 ? current.id : null
 
       // Resolve to the root block to preserve root thread behavior at depth 0.
       let threadRoot = current
@@ -1016,10 +1011,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       const lastIdx = prev.blocks.reduce((max, b, i) => {
         if (current.depth === 0) {
           return b.threadId === threadId && b.depth === 0 ? i : max
-        }
-        // Threaded from subblock: insert right after current block (same thread)
-        if (isThreadedFromSubblock) {
-          return b.id === current.id ? i : max
         }
         return b.parentId === targetParentId && b.depth === targetDepth ? i : max
       }, -1)
