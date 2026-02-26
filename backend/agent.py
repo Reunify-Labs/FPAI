@@ -584,6 +584,25 @@ def _sanitize_clarification_response(content, session=None):
     return _build_clarification_follow_up(session=session)
 
 
+def _looks_like_file_access_failure(text):
+    cleaned = _normalize_text(text).lower()
+    if not cleaned:
+        return False
+
+    indicators = [
+        "can't read",
+        "cannot read",
+        "can't access",
+        "cannot access",
+        "paste",
+        "title and abstract",
+        "upload a screenshot",
+        "attached pdf directly",
+        "need that text",
+    ]
+    return any(token in cleaned for token in indicators)
+
+
 def _tools_for_request(web_search=False):
     """
     Build tool list for this run.
@@ -685,7 +704,17 @@ def _finalize_generation_usage(session, response_block, tracker, model):
 
 
 
-def assess_context_or_answer_simple(session, user_message, model, web_search=False, usage_tracker=None, session_messages=None):
+def assess_context_or_answer_simple(
+    session,
+    user_message,
+    model,
+    web_search=False,
+    usage_tracker=None,
+    session_messages=None,
+    *,
+    enable_file_search=False,
+    vector_store_id=None,
+):
     """
     Pre-flight check: determines if this is a simple query, missing context, or ready to build block.
     Returns: (is_ready, response_message, has_tool_calls, result_dict)
@@ -717,6 +746,17 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
         {"role": "system", "content": system_prompt},
         {"role": "system", "content": f"Current Learner knowledge: {session.user_profile.get('knowledge_level')}. Goal: {session.user_profile.get('learning_goal')}. Depth: {session.user_profile.get('explanation_depth')}. Other: {session.user_profile.get('other_context')}"},
     ]
+
+    if enable_file_search and vector_store_id:
+        messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "The user uploaded documents and file_search context is available. "
+                    "Do not ask the user to paste document text/title/abstract unless retrieval fails."
+                ),
+            }
+        )
     
     if session_messages:
         # We append the conversation history, which already contains the user's latest message
@@ -732,6 +772,8 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
         max_tokens=1024, # Reduced from 2048
         timeout=30,      # Reduced from 60
         enable_web_search=web_search,
+        enable_file_search=bool(enable_file_search and vector_store_id),
+        vector_store_id=vector_store_id,
         include_reasoning=False, # Disable reasoning for pre-flight check to save time
     )
     _record_generation_usage(usage_tracker, response)
@@ -1442,9 +1484,7 @@ def run_agent_with_session(
     else:
         is_main_block = True
 
-    # If file_search is available, skip pre-flight clarification gating so document Q&A
-    # can proceed directly in this turn.
-    if is_main_block and not enable_file_search:
+    if is_main_block:
         is_ready, pre_flight_content = assess_context_or_answer_simple(
             session,
             user_message,
@@ -1452,6 +1492,8 @@ def run_agent_with_session(
             web_search,
             usage_tracker=generation_tracker,
             session_messages=messages,
+            enable_file_search=enable_file_search,
+            vector_store_id=vector_store_id,
         )
         if not is_ready:
             response_block.content = pre_flight_content
@@ -1544,13 +1586,15 @@ def run_agent_with_session(
                     response_block.metadata["explanation_depth"] = depth_val
                 assistant_message_content = response_block.content
             else:
-                if enable_file_search:
-                    response_block.content = content or ""
-                    response_block.metadata["response_kind"] = "answer"
-                    response_block.metadata["file_search_answer"] = True
-                    if is_main_block:
-                        depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
-                        response_block.metadata["explanation_depth"] = depth_val
+                if enable_file_search and _looks_like_file_access_failure(content or ""):
+                    response_block.content = (
+                        "I can use your uploaded file directly. "
+                        "Do you want a high-level summary, a detailed section-by-section summary, "
+                        "or only key takeaways?"
+                    )
+                    response_block.metadata["response_kind"] = "clarification"
+                    response_block.metadata["clarification_sanitized"] = True
+                    response_block.metadata["file_search_clarification"] = True
                     assistant_message_content = response_block.content
                 else:
                     missing_ctx = _context_missing_fields(session.user_profile or {})

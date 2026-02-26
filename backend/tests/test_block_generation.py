@@ -257,14 +257,14 @@ def test_run_agent_with_session_keeps_persisted_user_message_text_shape():
     assert session.messages[0]["content"] == "Explain CPU"
 
 
-def test_run_agent_with_session_skips_preflight_when_vector_store_exists():
+def test_run_agent_with_session_keeps_preflight_when_vector_store_exists():
     from agent import run_agent_with_session
     from models import Session
 
     session = Session(openai_vector_store_id="vs_existing")
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
-        mock_chat.return_value = {"content": "This PDF explains transformers at a high level.", "tool_calls": None}
+        mock_preflight.return_value = (False, "What should I focus on from the uploaded document?")
         block = run_agent_with_session(
             session=session,
             user_message="summarize the uploaded pdf",
@@ -274,12 +274,12 @@ def test_run_agent_with_session_skips_preflight_when_vector_store_exists():
             persist_block=True,
         )
 
-    assert mock_preflight.call_count == 0
-    assert block.metadata.get("response_kind") == "answer"
-    assert block.metadata.get("file_search_answer") is True
-    assert block.content.startswith("This PDF explains transformers")
-    assert mock_chat.call_args.kwargs.get("enable_file_search") is True
-    assert mock_chat.call_args.kwargs.get("vector_store_id") == "vs_existing"
+    assert mock_preflight.call_count == 1
+    assert block.metadata.get("response_kind") == "clarification"
+    assert "focus on" in block.content
+    assert mock_chat.call_count == 0
+    assert mock_preflight.call_args.kwargs.get("enable_file_search") is True
+    assert mock_preflight.call_args.kwargs.get("vector_store_id") == "vs_existing"
 
 
 def test_run_agent_with_session_indexes_files_before_preflight():
@@ -307,7 +307,7 @@ def test_run_agent_with_session_indexes_files_before_preflight():
         mock_upload.return_value = "file_1"
         mock_create_store.return_value = "vs_new"
         mock_add_files.return_value = {"file_1": {"status": "indexed"}}
-        mock_chat.return_value = {"content": "Summary of the uploaded paper.", "tool_calls": None}
+        mock_preflight.return_value = (False, "Do you want a high-level summary or key takeaways?")
 
         block = run_agent_with_session(
             session=session,
@@ -320,16 +320,46 @@ def test_run_agent_with_session_indexes_files_before_preflight():
             attachment_metadata=attachment_metadata,
         )
 
-    assert mock_preflight.call_count == 0
+    assert mock_preflight.call_count == 1
     assert session.openai_vector_store_id == "vs_new"
-    assert block.metadata.get("response_kind") == "answer"
-    assert block.metadata.get("file_search_answer") is True
-    assert mock_chat.call_args.kwargs.get("enable_file_search") is True
-    assert mock_chat.call_args.kwargs.get("vector_store_id") == "vs_new"
+    assert block.metadata.get("response_kind") == "clarification"
+    assert "summary" in block.content
+    assert mock_chat.call_count == 0
+    assert mock_preflight.call_args.kwargs.get("enable_file_search") is True
+    assert mock_preflight.call_args.kwargs.get("vector_store_id") == "vs_new"
 
     saved_attachments = session.messages[0].get("attachments") or []
     assert saved_attachments[0].get("index_status") == "indexed"
     assert saved_attachments[0].get("file_search_file_id") == "file_1"
+
+
+def test_run_agent_with_session_sanitizes_file_access_failure_when_search_enabled():
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session(openai_vector_store_id="vs_existing")
+
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+        mock_preflight.return_value = (True, "")
+        mock_chat.return_value = {
+            "content": (
+                "Please paste the paper title and abstract. "
+                "I can't read the attached PDF directly from your message."
+            ),
+            "tool_calls": None,
+        }
+        block = run_agent_with_session(
+            session=session,
+            user_message="summary",
+            model="gpt-5.2",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert block.metadata.get("response_kind") == "clarification"
+    assert block.metadata.get("file_search_clarification") is True
+    assert "uploaded file directly" in block.content.lower()
 
 
 def test_update_learner_profile_marks_familiarity_slot_even_when_level_unchanged():
