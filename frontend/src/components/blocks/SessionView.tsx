@@ -690,7 +690,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         title: originQuestion,
         depth: activeBlock.depth + 1,
         parentId: activeBlock.id,
-        threadId: activeBlock.threadId || `thread-${activeBlock.id}`,
+        threadId: `thread-${tempBlockId}`,
         status: "learning",
         originQuestion: originQuestion,
         highlightContext: highlightedText,
@@ -857,12 +857,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     /* ── Backend mode: create via API ── */
     if (isBackendMode && backendId) {
       try {
-        // Threaded (no highlight) from sub-block = CHILD of current sub-block (same context window).
-        // Drill-down (highlight) = also CHILD (sub-sub-block). So from sub-block, both are children.
-        // Depth 0: new block stays at depth 0 (main thread).
+        // Threaded (no highlight) from sub-block = same depth, same parent (sibling), same threadId.
+        // Drill-down (highlight) = child (depth+1) created elsewhere. Depth 0 = main thread.
         const isThreadedFromSubblock = activeBlock.depth > 0
-        const targetDepth = activeBlock.depth > 0 ? activeBlock.depth + 1 : 0
-        const targetParentId = activeBlock.depth > 0 ? activeBlock.id : null
+        const targetDepth = isThreadedFromSubblock ? activeBlock.depth : 0
+        const targetParentId = isThreadedFromSubblock ? activeBlock.parentId : null
         const contextBlockId = isThreadedFromSubblock ? activeBlock.id : undefined
 
         // Resolve to the root block to preserve root thread behavior at depth 0.
@@ -878,7 +877,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         const threadId =
           activeBlock.depth === 0
             ? (threadRoot.threadId || activeBlock.threadId || `thread-${nextId("t")}`)
-            : (activeBlock.threadId || (targetParentId ? `thread-${targetParentId}` : `thread-${nextId("t")}`))
+            : (activeBlock.threadId || `thread-${activeBlock.id}`)
 
         const tempBlockId = nextId("temp-msg")
         const newBlock: Block = {
@@ -900,12 +899,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         }
 
         setSession(prev => {
-          const lastIdx = prev.blocks.reduce((max, b, i) => {
-            if (activeBlock.depth === 0) {
-              return b.threadId === threadId && b.depth === 0 ? i : max
-            }
-            return b.parentId === targetParentId && b.depth === targetDepth ? i : max
-          }, -1)
+          const siblings = getSiblings(prev.blocks, activeBlock)
+          const lastSibling = siblings[siblings.length - 1]
+          const lastIdx = lastSibling ? prev.blocks.findIndex((b) => b.id === lastSibling.id) : -1
           const newBlocks = [...prev.blocks]
           if (lastIdx > -1) {
             newBlocks.splice(lastIdx + 1, 0, newBlock)
@@ -915,11 +911,10 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           return { ...prev, blocks: newBlocks, activeBlockId: tempBlockId }
         })
         shouldScrollToBlockRef.current = true
-        const treeParentId = targetParentId
         const run = await continueBackendSession({
           sessionId: backendId,
           question: messageText,
-          parentBlockId: treeParentId ?? undefined,
+          parentBlockId: targetParentId ?? undefined,
           contextBlockId,
           webSearch: webSearchEnabled,
           explanationDepth: effectiveExplanationDepth,
@@ -952,8 +947,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       const current = prev.blocks.find((b) => b.id === prev.activeBlockId)
       if (!current) return prev
 
-      const targetDepth = current.depth > 0 ? current.depth + 1 : 0
-      const targetParentId = current.depth > 0 ? current.id : null
+      const targetDepth = current.depth > 0 ? current.depth : 0
+      const targetParentId = current.depth > 0 ? current.parentId : null
 
       // Resolve to the root block to preserve root thread behavior at depth 0.
       let threadRoot = current
@@ -968,11 +963,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       const threadId =
         current.depth === 0
           ? (threadRoot.threadId || current.threadId || `thread-${nextId("t")}`)
-          : (current.threadId || (targetParentId ? `thread-${targetParentId}` : `thread-${nextId("t")}`))
+          : (current.threadId || `thread-${current.id}`)
 
       const threadSiblings = current.depth === 0
         ? prev.blocks.filter((b) => b.threadId === threadId && b.depth === 0)
-        : prev.blocks.filter((b) => b.parentId === targetParentId && b.depth === targetDepth)
+        : getSiblings(prev.blocks, current)
 
       const firstInThread = threadSiblings[0]
       const baseTitle = firstInThread?.title ?? current.title
@@ -1008,14 +1003,15 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         messages: [],
       }
 
-      const lastIdx = prev.blocks.reduce((max, b, i) => {
-        if (current.depth === 0) {
-          return b.threadId === threadId && b.depth === 0 ? i : max
-        }
-        return b.parentId === targetParentId && b.depth === targetDepth ? i : max
-      }, -1)
+      const siblings = getSiblings(prev.blocks, current)
+      const lastSibling = siblings[siblings.length - 1]
+      const lastIdx = lastSibling ? prev.blocks.findIndex((b) => b.id === lastSibling.id) : -1
       const newBlocks = [...prev.blocks]
-      newBlocks.splice(lastIdx + 1, 0, newBlock)
+      if (lastIdx >= 0) {
+        newBlocks.splice(lastIdx + 1, 0, newBlock)
+      } else {
+        newBlocks.push(newBlock)
+      }
       return { ...prev, blocks: newBlocks, activeBlockId: newBlock.id }
     })
     shouldScrollToBlockRef.current = true

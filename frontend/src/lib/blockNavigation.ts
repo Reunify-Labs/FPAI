@@ -40,20 +40,29 @@ export function getMainThreadBlocks(blocks: Block[], block: Block): Block[] {
 /**
  * Blocks to display in the current "thread" view.
  * - Depth 0: full main thread (same threadId) — main blocks + responses in order.
- * - Depth > 0: this sub-block only + its threaded responses (direct children
- *   without highlightContext). Sub-sub-blocks (children with highlightContext)
- *   are separate; scrolling in a sub-block does not show them.
+ * - Depth > 0: this sub-block + its threaded responses only. Siblings are
+ *   grouped by order: each sub-block (has highlightContext) starts a "thread";
+ *   following siblings without highlightContext are its threaded responses until
+ *   the next sibling with highlightContext. Works without relying on threadId from backend.
  */
 export function getSiblings(blocks: Block[], block: Block): Block[] {
   if (block.depth === 0) {
     return getMainThreadBlocks(blocks, block)
   }
-  const children = getChildren(blocks, block).filter((c) => !c.highlightContext)
-  return [block, ...children].sort((a, b) => {
-    const ia = blocks.findIndex((x) => x.id === a.id)
-    const ib = blocks.findIndex((x) => x.id === b.id)
-    return ia - ib
-  })
+  const sameLevel = blocks
+    .filter((b) => b.parentId === block.parentId && b.depth === block.depth)
+    .sort((a, b) => {
+      const ia = blocks.findIndex((x) => x.id === a.id)
+      const ib = blocks.findIndex((x) => x.id === b.id)
+      return ia - ib
+    })
+  const idx = sameLevel.findIndex((b) => b.id === block.id)
+  if (idx < 0) return [block]
+  let start = idx
+  while (start > 0 && !sameLevel[start].highlightContext) start -= 1
+  let end = idx + 1
+  while (end < sameLevel.length && !sameLevel[end].highlightContext) end += 1
+  return sameLevel.slice(start, end)
 }
 
 export function getPrevNextInSiblings(
