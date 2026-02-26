@@ -40,14 +40,15 @@ export function getMainThreadBlocks(blocks: Block[], block: Block): Block[] {
 /**
  * Blocks to display in the current "thread" view.
  * - Depth 0: full main thread (same threadId) — main blocks + responses in order.
- * - Depth > 0: this sub-block only + its direct children (threaded responses).
- *   Each sub-block has its own session; sibling sub-blocks are not linked.
+ * - Depth > 0: this sub-block only + its threaded responses (direct children
+ *   without highlightContext). Sub-sub-blocks (children with highlightContext)
+ *   are separate; scrolling in a sub-block does not show them.
  */
 export function getSiblings(blocks: Block[], block: Block): Block[] {
   if (block.depth === 0) {
     return getMainThreadBlocks(blocks, block)
   }
-  const children = getChildren(blocks, block)
+  const children = getChildren(blocks, block).filter((c) => !c.highlightContext)
   return [block, ...children].sort((a, b) => {
     const ia = blocks.findIndex((x) => x.id === a.id)
     const ib = blocks.findIndex((x) => x.id === b.id)

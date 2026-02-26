@@ -70,9 +70,8 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   /* ════════════════════════════════════════════
    *  Map view filtering (per flowchart):
    *
-   *  Depth 0 — show ALL: main blocks + responses (any generation at depth 0).
-   *            Only exclude "clarification" (pre-block). Backward compat: missing
-   *            responseKind is included.
+   *  Depth 0 — show ALL: main blocks + responses (every generation at depth 0).
+   *            No exclusion so the map matches the thread count (e.g. 5/5).
    *
    *  Depth 1+ — show ONLY sub-blocks (created from highlight). Do NOT show
    *             each sub-block's threaded responses on the map.
@@ -82,7 +81,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   const mapBlocks = useMemo(
     () =>
       session.blocks.filter((b) => {
-        if (b.depth === 0) return (b.responseKind ?? "") !== "clarification"
+        if (b.depth === 0) return true
         return !!b.highlightContext
       }),
     [session.blocks],
@@ -607,12 +606,16 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
         </div>
       </div>
 
-      {/* ── Zoom controls (bottom right) ── */}
+      {/* ── Zoom controls (bottom right); z-index and pointer-events so they're clickable, not grab ── */}
       <div
+        role="group"
+        aria-label="Zoom"
+        onMouseDown={(e) => e.stopPropagation()}
         style={{
           position: "absolute",
           bottom: 16,
           right: 16,
+          zIndex: 100,
           display: "flex",
           alignItems: "center",
           gap: 6,
@@ -621,10 +624,13 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
           borderRadius: 8,
           padding: "6px 10px",
           boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+          cursor: "default",
+          pointerEvents: "auto",
         }}
       >
         <button
-          onClick={() => setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP))}
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP)) }}
           disabled={zoom <= ZOOM_MIN}
           style={{
             fontFamily: FONTS.sans,
@@ -657,7 +663,8 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
           {Math.round(zoom * 100)}%
         </span>
         <button
-          onClick={() => setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))}
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP)) }}
           disabled={zoom >= ZOOM_MAX}
           style={{
             fontFamily: FONTS.sans,

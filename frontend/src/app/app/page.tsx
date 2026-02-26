@@ -8,7 +8,7 @@ import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import ChatInput from "@/components/app/ChatInput"
 import MessageList from "@/components/app/MessageList"
 import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
-import { InlineSessionSkeleton, SessionLoadingShell } from "@/components/app/RouteLoadingSkeleton"
+import { InlineSessionSkeleton } from "@/components/app/RouteLoadingSkeleton"
 import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { FONTS } from "@/lib/constants"
@@ -24,18 +24,28 @@ const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.
 const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModal").then((m) => ({ default: m.DeleteConfirmModal }))) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 
 function AuthGate({ children }: { children: React.ReactNode }) {
-  const COLORS = useThemeColors()
+  const router = useRouter()
   const { user, loading } = useAuth()
 
   useEffect(() => {
     if (!loading && !user) {
       try { sessionStorage.setItem("fp-auth-redirect", "/app") } catch {}
-      window.location.href = "/"
+      router.replace("/")
     }
-  }, [loading, user])
+  }, [loading, user, router])
 
   if (loading || !user) {
-    return <SessionLoadingShell />
+    return (
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: 60,
+          background: "#000000",
+        }}
+        aria-hidden="true"
+      />
+    )
   }
 
   return <>{children}</>
