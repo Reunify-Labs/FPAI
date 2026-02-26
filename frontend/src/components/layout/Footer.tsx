@@ -213,20 +213,6 @@ function getMusicState(): SharedMusicState | null {
     audio.loop = false
     audio.muted = persisted.muted
 
-    const restoreTime = () => {
-      if (!Number.isFinite(persisted.currentTime) || persisted.currentTime <= 0) return
-      try {
-        audio.currentTime = persisted.currentTime
-      } catch {
-        // Ignore currentTime restoration failures.
-      }
-    }
-    if (audio.readyState >= 1) {
-      restoreTime()
-    } else {
-      audio.addEventListener("loadedmetadata", restoreTime, { once: true })
-    }
-
     window.__fpaiMusicState = {
       audio,
       muted: persisted.muted,
@@ -275,6 +261,16 @@ export function Footer() {
     audio.muted = state.muted
     setMuted(state.muted)
 
+    if (isAppRoute) {
+      hasBeenOnAppRouteRef.current = true
+      if (!audio.paused) {
+        state.wasPlayingBeforeAppRoute = true
+        audio.pause()
+        persistFromState()
+      }
+      return
+    }
+
     let listenersAttached = false
 
     const removeListeners = () => {
@@ -294,6 +290,8 @@ export function Footer() {
     }
 
     const tryPlay = () => {
+      const path = typeof window !== "undefined" ? window.location.pathname : ""
+      if (path.startsWith("/app") || path.startsWith("/session")) return
       const latest = getMusicState()
       if (!latest || latest.muted) return
       if (!latest.audio.paused || latest.audio.ended) return
@@ -309,16 +307,6 @@ export function Footer() {
 
     const startOnInteraction = () => {
       tryPlay()
-    }
-
-    if (isAppRoute) {
-      hasBeenOnAppRouteRef.current = true
-      if (!audio.paused) {
-        state.wasPlayingBeforeAppRoute = true
-        audio.pause()
-        persistFromState()
-      }
-      return
     }
 
     const cameFromApp = hasBeenOnAppRouteRef.current
