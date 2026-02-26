@@ -1,7 +1,6 @@
 "use client"
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { useRouter } from "next/navigation"
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -330,9 +329,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => unsub()
   }, [])
 
-  const refreshAccess = useCallback(async () => {
-    // Beta access gates are disabled; keep this method for existing callers.
-  }, [])
+  /* Pick up redirect signal from protected pages that bounced us here.
+     Only act on it once auth loading is done and user is NOT logged in. */
+  const pickedUpRedirectRef = useRef(false)
+  useEffect(() => {
+    if (loading || pickedUpRedirectRef.current) return
+    try {
+      const redirect = sessionStorage.getItem("fp-auth-redirect")
+      if (redirect) {
+        sessionStorage.removeItem("fp-auth-redirect")
+        pickedUpRedirectRef.current = true
+        if (!user) {
+          setPendingRedirect(redirect)
+          setLoginReason("Sign in to access the app.")
+          setLoginOpen(true)
+        } else {
+          window.location.href = redirect
+        }
+      }
+    } catch {}
+  }, [loading, user])
+
+  const refreshAccess = useCallback(async () => {}, [])
 
   const openLoginModal = useCallback((reason?: string, redirectAfterLogin?: string) => {
     setLoginReason(reason || "Please sign in to continue.")
@@ -342,17 +360,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const closeLoginModal = useCallback(() => setLoginOpen(false), [])
 
-  const router = useRouter()
-  const pendingRedirectRef = useRef(pendingRedirect)
-  pendingRedirectRef.current = pendingRedirect
-
+  /* After successful login, navigate to pending redirect */
   useEffect(() => {
-    if (user && pendingRedirectRef.current) {
-      const dest = pendingRedirectRef.current
+    if (user && pendingRedirect) {
+      const dest = pendingRedirect
       setPendingRedirect(null)
-      router.push(dest)
+      window.location.href = dest
     }
-  }, [user, router])
+  }, [user, pendingRedirect])
 
   const signOutUser = useCallback(async () => {
     if (!firebaseAuth) return

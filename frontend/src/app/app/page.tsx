@@ -25,15 +25,14 @@ const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModa
 
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
-  const router = useRouter()
-  const { user, loading, openLoginModal } = useAuth()
+  const { user, loading } = useAuth()
 
   useEffect(() => {
     if (!loading && !user) {
-      openLoginModal("Sign in to access the app.")
-      setTimeout(() => router.replace("/"), 50)
+      try { sessionStorage.setItem("fp-auth-redirect", "/app") } catch {}
+      window.location.href = "/"
     }
-  }, [loading, user, openLoginModal, router])
+  }, [loading, user])
 
   if (loading || !user) {
     return <SessionLoadingShell />

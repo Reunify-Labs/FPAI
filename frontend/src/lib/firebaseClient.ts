@@ -29,4 +29,5 @@ if (firebaseConfigured) {
 export const firebaseApp = app
 export const firebaseAuth = auth
 export const googleAuthProvider = new GoogleAuthProvider()
+googleAuthProvider.setCustomParameters({ prompt: "select_account" })
 

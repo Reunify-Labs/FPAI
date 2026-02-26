@@ -25,7 +25,7 @@ function SessionRouteContent() {
   const router = useRouter()
   const { state, setActiveView, upsertConversation, renameConversation } = useChat()
   const { guideOpen, searchOpen } = state
-  const { user, loading, openLoginModal } = useAuth()
+  const { user, loading } = useAuth()
   const searchParams = useSearchParams()
   const sessionShellStyle = {
     position: "fixed" as const,
@@ -172,10 +172,10 @@ function SessionRouteContent() {
 
   useEffect(() => {
     if (!loading && !user) {
-      openLoginModal("Sign in to access this session.")
-      setTimeout(() => router.replace("/"), 50)
+      try { sessionStorage.setItem("fp-auth-redirect", window.location.href) } catch {}
+      window.location.href = "/"
     }
-  }, [loading, user, openLoginModal, router])
+  }, [loading, user])
 
   useEffect(() => {
     if (!sessionId) return

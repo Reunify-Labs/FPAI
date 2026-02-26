@@ -243,14 +243,15 @@ export function GuidedSessionView({
 
     sessionStorage.setItem(`fp-preblock-${sessionId}`, JSON.stringify(preBlockConversation))
     upsertBackendConversation(sessionId, title, `block-${sessionId}`)
-    const currentPath = pathnameRef.current?.replace(/\/+$/, "") || ""
-    if (currentPath !== "/session") {
-      routerRef.current.push(`/session?id=${encodeURIComponent(sessionId)}`)
-    }
     if (onSessionHydrated) {
       void Promise.resolve(onSessionHydrated(sessionId)).catch(() => {
         /* Best effort */
       })
+    }
+    const dest = `/session?id=${encodeURIComponent(sessionId)}`
+    const currentPath = pathnameRef.current?.replace(/\/+$/, "") || ""
+    if (currentPath !== "/session") {
+      window.location.href = dest
     }
   }, [upsertBackendConversation, onSessionHydrated])
 
@@ -336,7 +337,7 @@ export function GuidedSessionView({
             upsertBackendConversation(run.sessionId, blockTopic)
             const curPath = pathnameRef.current?.replace(/\/+$/, "") || ""
             if (curPath !== "/session") {
-              routerRef.current.push(`/session?id=${encodeURIComponent(run.sessionId)}`)
+              window.location.href = `/session?id=${encodeURIComponent(run.sessionId)}`
             }
             setStep("clarification")
             setLiveAnswer("")
