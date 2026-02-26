@@ -212,6 +212,59 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     return positions
   }, [mapBlocks, session.blocks])
 
+  /* Effective parent per block (same logic as layout) — used for connection lines so D2→D1 lines match placement. */
+  const effectiveParentMap = useMemo(() => {
+    const mapBlockIds = new Set(mapBlocks.map((b) => b.id))
+    const allBlocksById = new Map(session.blocks.map((b) => [b.id, b]))
+    const blockIndex = new Map(session.blocks.map((b, i) => [b.id, i]))
+    const resolveAncestorInMap = (block: Block): string | null => {
+      let cur = block.parentId
+      let hops = 0
+      while (cur && hops < 50) {
+        if (mapBlockIds.has(cur)) return cur
+        const parent = allBlocksById.get(cur)
+        if (!parent) return null
+        cur = parent.parentId
+        hops++
+      }
+      return null
+    }
+    const findMapParent = (block: Block): string | null => {
+      if (block.sourceBlockId && block.depth >= 2) {
+        const source = allBlocksById.get(block.sourceBlockId)
+        if (source && mapBlockIds.has(block.sourceBlockId) && source.depth === block.depth - 1)
+          return block.sourceBlockId
+      }
+      const resolvedParentId = resolveAncestorInMap(block)
+      if (!resolvedParentId) return null
+      const resolvedParent = allBlocksById.get(resolvedParentId)
+      if (resolvedParent && resolvedParent.depth === block.depth - 1) return resolvedParentId
+      if (resolvedParent && block.depth >= 2 && resolvedParent.depth < block.depth - 1) {
+        const myIdx = blockIndex.get(block.id) ?? -1
+        const candidates = mapBlocks.filter(
+          (b) => b.depth === block.depth - 1 && resolveAncestorInMap(b) === resolvedParentId,
+        )
+        if (candidates.length === 0) return resolvedParentId
+        let bestBefore: Block | null = null
+        let bestAfter: Block | null = null
+        for (const c of candidates) {
+          const idx = blockIndex.get(c.id) ?? -1
+          if (idx < myIdx && (!bestBefore || (blockIndex.get(bestBefore.id) ?? -1) < idx)) bestBefore = c
+          if (idx > myIdx && (!bestAfter || idx < (blockIndex.get(bestAfter.id) ?? Infinity))) bestAfter = c
+        }
+        return (bestBefore ?? bestAfter)?.id ?? resolvedParentId
+      }
+      return resolvedParentId
+    }
+    const out: Record<string, string> = {}
+    for (const b of mapBlocks) {
+      if (b.depth === 0) continue
+      const parent = findMapParent(b)
+      if (parent) out[b.id] = parent
+    }
+    return out
+  }, [mapBlocks, session.blocks])
+
   /* Load persisted positions from localStorage on mount */
   useEffect(() => {
     try {
@@ -241,21 +294,6 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     const cRect = container.getBoundingClientRect()
     const result: LineCoord[] = []
     const z = zoomRef.current
-    const mapBlockIds = new Set(mapBlocks.map((b) => b.id))
-    const allBlocksById = new Map(session.blocks.map((b) => [b.id, b]))
-
-    const findMapParent = (block: Block): string | null => {
-      let cur = block.parentId
-      let hops = 0
-      while (cur && hops < 50) {
-        if (mapBlockIds.has(cur)) return cur
-        const parent = allBlocksById.get(cur)
-        if (!parent) return null
-        cur = parent.parentId
-        hops++
-      }
-      return null
-    }
 
     const getNodeRect = (id: string) => {
       const el = nodeRefs.current.get(id)
@@ -291,7 +329,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
 
     for (const block of mapBlocks) {
       if (block.depth === 0) continue
-      const effectiveParent = findMapParent(block)
+      const effectiveParent = effectiveParentMap[block.id]
       if (!effectiveParent) continue
       const parentRect = getNodeRect(effectiveParent)
       const childRect = getNodeRect(block.id)
@@ -306,7 +344,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     }
 
     setLines(result)
-  }, [mapBlocks, session.blocks, zoom])
+  }, [mapBlocks, effectiveParentMap, zoom])
 
   /* Merge computed layout with user drag positions; init from computedLayout */
   const mergedPositions = useMemo(() => {

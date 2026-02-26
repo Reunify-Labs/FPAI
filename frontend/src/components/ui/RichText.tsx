@@ -455,6 +455,7 @@ function renderLineWithHighlights(
       {segments.map((seg, idx) => {
         const text = line.slice(seg.start, seg.end)
         if (!seg.blockId) return <InlineRich key={idx} text={text} variant={variant} />
+        /* Highlight only: no layout or style change — just a subtle underline so the phrase is marked. */
         return (
           <span
             key={idx}
@@ -468,11 +469,15 @@ function renderLineWithHighlights(
               }
             }}
             style={{
-              background: "rgba(196,117,0,0.16)",
-              borderRadius: "1px",
-              padding: "0 1px",
+              padding: 0,
+              margin: 0,
               cursor: "pointer",
               display: "inline",
+              font: "inherit",
+              color: "inherit",
+              lineHeight: "inherit",
+              background: "transparent",
+              borderBottom: "2px solid rgba(196,117,0,0.35)",
             }}
             title="Jump to sub-block"
           >
