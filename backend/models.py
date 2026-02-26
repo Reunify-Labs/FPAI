@@ -801,52 +801,27 @@ class SessionStore:
                 )
 
         try:
-            # The GSI does not project `is_hidden`, so we cannot filter on
-            # it in the query.  Instead: query the GSI for candidate IDs,
-            # then do a cheap batch lookup on the base table to exclude
-            # soft-deleted sessions.  Deletions are rare so the extra read
-            # is almost always a no-op.
             collected: List[Dict[str, Any]] = []
             _MAX_ITERATIONS = 5  # safety cap
 
             for _ in range(_MAX_ITERATIONS):
                 kwargs: Dict[str, Any] = {
-                    "IndexName": "owner_user_id-updated_at-index",
+                    "IndexName": "owner_user_id-updated_at-index-v2",
                     "KeyConditionExpression": Key("owner_user_id").eq(user_id),
                     "ScanIndexForward": False,  # newest first (descending updated_at)
-                    "Limit": limit * 2,  # over-fetch to account for any hidden items
+                    "Limit": limit,
                     "ProjectionExpression": "#sid, title, created_at, updated_at, owner_user_id",
+                    "FilterExpression": "attribute_not_exists(is_hidden) OR is_hidden = :false",
                     "ExpressionAttributeNames": {"#sid": "id"},
+                    "ExpressionAttributeValues": {":false": False},
                 }
                 if exclusive_start_key:
                     kwargs["ExclusiveStartKey"] = exclusive_start_key
 
                 resp = self.table.query(**kwargs)
-                gsi_items = resp.get("Items") or []
-
-                # Check is_hidden on the base table for the returned batch.
-                hidden_ids: set = set()
-                if gsi_items:
-                    try:
-                        for it in gsi_items:
-                            sid = it.get("id")
-                            if not sid:
-                                continue
-                            base_item = self.table.get_item(
-                                Key={"id": sid},
-                                ProjectionExpression="id, is_hidden",
-                                ConsistentRead=True,
-                            ).get("Item")
-                            if base_item and base_item.get("is_hidden", False):
-                                hidden_ids.add(sid)
-                    except Exception as exc:
-                        logger.warning("list_by_user: hidden check failed: %s", exc)
-
-                for it in gsi_items:
-                    if it.get("id") not in hidden_ids:
-                        collected.append(it)
-
+                collected.extend(resp.get("Items") or [])
                 exclusive_start_key = resp.get("LastEvaluatedKey")
+
                 if len(collected) >= limit or not exclusive_start_key:
                     break
 
@@ -862,7 +837,7 @@ class SessionStore:
             code = e.response.get("Error", {}).get("Code", "")
             if code == "ResourceNotFoundException":
                 logger.error(
-                    "list_by_user: GSI 'owner_user_id-updated_at-index' not found — "
+                    "list_by_user: GSI 'owner_user_id-updated_at-index-v2' not found — "
                     "deploy the updated template.yaml first. user_id=%s",
                     user_id,
                 )
