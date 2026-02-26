@@ -801,9 +801,11 @@ class SessionStore:
                 )
 
         try:
-            # Soft-deleted sessions are rare, so a simple approach works:
-            # query the GSI (which includes is_hidden after template update),
-            # filter in application code, and loop if the page is short.
+            # The GSI does not project `is_hidden`, so we cannot filter on
+            # it in the query.  Instead: query the GSI for candidate IDs,
+            # then do a cheap batch lookup on the base table to exclude
+            # soft-deleted sessions.  Deletions are rare so the extra read
+            # is almost always a no-op.
             collected: List[Dict[str, Any]] = []
             _MAX_ITERATIONS = 5  # safety cap
 
@@ -822,11 +824,26 @@ class SessionStore:
                 resp = self.table.query(**kwargs)
                 gsi_items = resp.get("Items") or []
 
-                # Filter out hidden sessions.  If `is_hidden` is not yet
-                # projected onto the GSI (pre-template-update), the attribute
-                # will be absent and the item is treated as visible.
+                # Check is_hidden on the base table for the returned batch.
+                hidden_ids: set = set()
+                if gsi_items:
+                    try:
+                        for it in gsi_items:
+                            sid = it.get("id")
+                            if not sid:
+                                continue
+                            base_item = self.table.get_item(
+                                Key={"id": sid},
+                                ProjectionExpression="id, is_hidden",
+                                ConsistentRead=True,
+                            ).get("Item")
+                            if base_item and base_item.get("is_hidden", False):
+                                hidden_ids.add(sid)
+                    except Exception as exc:
+                        logger.warning("list_by_user: hidden check failed: %s", exc)
+
                 for it in gsi_items:
-                    if not it.get("is_hidden", False):
+                    if it.get("id") not in hidden_ids:
                         collected.append(it)
 
                 exclusive_start_key = resp.get("LastEvaluatedKey")
