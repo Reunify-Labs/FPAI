@@ -243,30 +243,27 @@ function ContentNodeView({
       )
     }
 
+    /* Render as a single inline flow so highlights don't break layout (markdown-style highlight only). */
     return (
       <div style={{ marginBottom: "16px", textAlign: "left" }}>
-        {segments.map((seg, i) =>
-          seg.type === "text" ? (
-            seg.content ? (
-              <MarkdownContentWithMedia
+        <span style={{ display: "inline" }}>
+          {segments.map((seg, i) =>
+            seg.type === "text" ? (
+              seg.content ? (
+                <InlineRich key={i} text={seg.content} variant={variant} />
+              ) : null
+            ) : (
+              <ChildLinkSpan
                 key={i}
-                content={seg.content}
+                id={`highlight-${seg.child.id}`}
+                text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
+                onClick={() => onNavigateToChild(seg.child.id)}
+                COLORS={COLORS}
                 variant={variant}
-                blockHasMedia={blockHasMedia}
-                onAnalyzeTable={onAnalyzeTable}
               />
-            ) : null
-          ) : (
-            <ChildLinkSpan
-              key={i}
-              id={`highlight-${seg.child.id}`}
-              text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
-              onClick={() => onNavigateToChild(seg.child.id)}
-              COLORS={COLORS}
-              variant={variant}
-            />
-          ),
-        )}
+            ),
+          )}
+        </span>
       </div>
     )
   }
@@ -386,7 +383,7 @@ function MarkdownContentWithMedia({
   )
 }
 
-/** Paper-like highlight overlay — preserves original text formatting, only adds background. No centering. */
+/** Inline highlight only — same font/flow as surrounding text, no box or layout change. */
 export function ChildLinkSpan({
   text,
   onClick,
@@ -410,10 +407,10 @@ export function ChildLinkSpan({
         fontSize: "inherit",
         fontWeight: "inherit",
         color: "inherit",
-        background: "rgba(196,117,0,0.2)",
+        background: "rgba(196,117,0,0.18)",
         border: "none",
-        borderRadius: "2px",
-        padding: "0 2px",
+        borderRadius: "1px",
+        padding: "0 1px",
         cursor: "pointer",
         display: "inline",
         margin: 0,
@@ -424,6 +421,7 @@ export function ChildLinkSpan({
         WebkitAppearance: "none",
         minHeight: "unset",
         verticalAlign: "baseline",
+        boxSizing: "border-box",
       }}
       title="Jump to sub-block"
     >

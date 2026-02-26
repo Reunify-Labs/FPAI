@@ -145,18 +145,22 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       const resolvedParent = allBlocksById.get(resolvedParentId)
       /* Correct parent depth: use as-is. */
       if (resolvedParent && resolvedParent.depth === block.depth - 1) return resolvedParentId
-      /* Legacy/wrong: D2 linked to D0. Infer D1 parent = last D1 before this block under same ancestor. */
+      /* Legacy/wrong: D2 linked to D0. Infer correct parent = nearest same-depth-1 block under same ancestor. */
       if (resolvedParent && block.depth >= 2 && resolvedParent.depth < block.depth - 1) {
         const myIdx = blockIndex.get(block.id) ?? -1
         const candidates = mapBlocks.filter(
           (b) => b.depth === block.depth - 1 && resolveAncestorInMap(b) === resolvedParentId,
         )
-        let best: Block | null = null
+        if (candidates.length === 0) return resolvedParentId
+        /* Prefer last D1 before this block; if none (e.g. backend order), use first D1 after. */
+        let bestBefore: Block | null = null
+        let bestAfter: Block | null = null
         for (const c of candidates) {
           const idx = blockIndex.get(c.id) ?? -1
-          if (idx < myIdx && (!best || (blockIndex.get(best.id) ?? -1) < idx)) best = c
+          if (idx < myIdx && (!bestBefore || (blockIndex.get(bestBefore.id) ?? -1) < idx)) bestBefore = c
+          if (idx > myIdx && (!bestAfter || idx < (blockIndex.get(bestAfter.id) ?? Infinity))) bestAfter = c
         }
-        return best?.id ?? resolvedParentId
+        return (bestBefore ?? bestAfter)?.id ?? resolvedParentId
       }
       return resolvedParentId
     }
