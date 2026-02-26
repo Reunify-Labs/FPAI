@@ -63,14 +63,15 @@ function extractMessageAttachments(message: Record<string, unknown>): PreBlockMe
         toText(record.url).trim()
         || toText(record.data_url).trim()
         || toText(record.file_url).trim()
-      if (!name || !url) return null
+      if (!name) return null
       return {
         name,
-        url,
+        ...(url ? { url } : {}),
         type: toText(record.type).trim() || "application/octet-stream",
+        ...(typeof record.size_bytes === "number" ? { size: Number(record.size_bytes) } : {}),
       }
     })
-    .filter((value): value is { name: string; url: string; type: string } => Boolean(value))
+    .filter((value): value is { name: string; type: string; url?: string; size?: number } => Boolean(value))
 
   return attachments.length > 0 ? attachments : undefined
 }

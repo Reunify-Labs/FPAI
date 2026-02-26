@@ -27,6 +27,7 @@ import {
   fetchBackendSession,
   updateBackendSessionTitle,
   deleteBackendSession,
+  getPresignedUrl,
 } from "@/lib/api"
 import { normalizeSessionFacingText } from "@/lib/sessionText"
 import { useAuth } from "@/context/AuthContext"
@@ -535,12 +536,39 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "ADD_MESSAGE", conversationId, message: userMessage })
       dispatch({ type: "ADD_MESSAGE", conversationId, message: assistantPlaceholder })
 
-      const filesForApi = attachments?.map((a) => {
-        const base64 = a.url?.startsWith("data:") ? a.url.split(",")[1] : ""
-        return { name: a.name, type: a.type, content: base64 }
-      }).filter((f) => f.content)
-
       try {
+        const filesForApi = await Promise.all(
+          (attachments || []).map(async (a) => {
+            const sourceBlob =
+              a.file
+              || (a.url ? await fetch(a.url).then((resp) => resp.blob()) : null)
+            if (!sourceBlob) {
+              throw new Error(`Missing file data for attachment: ${a.name}`)
+            }
+            const fileType = a.type || sourceBlob.type || "application/octet-stream"
+            const sizeBytes = Number(a.size || sourceBlob.size || 0)
+            if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+              throw new Error(`Missing file size for attachment: ${a.name}`)
+            }
+
+            // Get a pre-signed URL for the upload
+            const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(a.name, fileType, sizeBytes)
+
+            // Upload directly to S3
+            const uploadResp = await fetch(upload_url, {
+              method: "PUT",
+              body: sourceBlob,
+              headers: { "Content-Type": fileType },
+            })
+
+            if (!uploadResp.ok) {
+              throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
+            }
+
+            return { name: a.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
+          }),
+        )
+
         let streamedContent = ""
         let streamedThinking = ""
         const reply = await requestAssistantReply({

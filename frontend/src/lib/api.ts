@@ -206,11 +206,39 @@ interface RequestAssistantReplyInput {
   sessionId?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
-  /** Base64-encoded file contents for AI context */
-  files?: { name: string; type: string; content: string }[]
+  /** File references sent to backend for retrieval/indexing. */
+  files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
+}
+
+interface PresignedUrlResponse {
+  success: boolean
+  upload_url: string
+  s3_key: string
+  s3_bucket: string
+  error?: string
+}
+
+export async function getPresignedUrl(
+  filename: string,
+  fileType: string,
+  sizeBytes: number,
+  signal?: AbortSignal,
+): Promise<PresignedUrlResponse> {
+  const data = await fetchJson<PresignedUrlResponse>("/uploads/presigned", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename, file_type: fileType, size_bytes: sizeBytes }),
+    signal,
+  })
+
+  if (!data.success) {
+    throw new Error(data.error || "Failed to get presigned URL")
+  }
+
+  return data
 }
 
 interface StartBackendSessionInput {
@@ -218,8 +246,8 @@ interface StartBackendSessionInput {
   learnerContext?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
-  /** Base64-encoded file contents for AI context */
-  files?: { name: string; type: string; content: string }[]
+  /** File references sent to backend for retrieval/indexing. */
+  files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
@@ -234,8 +262,8 @@ interface ContinueBackendSessionInput {
   highlightContext?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
-  /** Base64-encoded file contents for AI context */
-  files?: { name: string; type: string; content: string }[]
+  /** File references sent to backend for retrieval/indexing. */
+  files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal

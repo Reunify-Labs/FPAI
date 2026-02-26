@@ -205,6 +205,36 @@ def _convert_tools_for_responses(tools: List[Dict[str, Any]] | None) -> List[Dic
     return converted
 
 
+def _ensure_file_search_tool(
+    tools: List[Dict[str, Any]],
+    *,
+    enable_file_search: bool,
+    vector_store_id: str | None,
+) -> List[Dict[str, Any]]:
+    if not enable_file_search:
+        return tools
+
+    updated = list(tools)
+    existing_idx = None
+    for idx, tool in enumerate(updated):
+        if isinstance(tool, dict) and tool.get("type") == "file_search":
+            existing_idx = idx
+            break
+
+    if existing_idx is None:
+        if vector_store_id:
+            updated.append({"type": "file_search", "vector_store_ids": [vector_store_id]})
+        else:
+            updated.append({"type": "file_search"})
+        return updated
+
+    existing = dict(updated[existing_idx])
+    if vector_store_id and not existing.get("vector_store_ids"):
+        existing["vector_store_ids"] = [vector_store_id]
+    updated[existing_idx] = existing
+    return updated
+
+
 def _convert_messages_to_responses_input(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Convert chat-completions style message history into Responses API input items.
@@ -574,6 +604,8 @@ def openai_chat(
     tools=None,
     tool_choice=None,
     enable_web_search=False,
+    enable_file_search=False,
+    vector_store_id=None,
     include_reasoning=True,
 ):
     """
@@ -625,6 +657,12 @@ def openai_chat(
         for tool in converted_tools
     ):
         converted_tools.append({"type": "web_search"})
+
+    converted_tools = _ensure_file_search_tool(
+        converted_tools,
+        enable_file_search=enable_file_search,
+        vector_store_id=vector_store_id,
+    )
     if converted_tools:
         request_payload["tools"] = converted_tools
     if tool_choice:
@@ -677,6 +715,8 @@ def openai_chat_stream(
     tools=None,
     tool_choice=None,
     enable_web_search=False,
+    enable_file_search=False,
+    vector_store_id=None,
     include_reasoning=True,
     on_text_delta: Optional[Callable[[str], None]] = None,
     on_reasoning_delta: Optional[Callable[[str], None]] = None,
@@ -712,6 +752,12 @@ def openai_chat_stream(
         for tool in converted_tools
     ):
         converted_tools.append({"type": "web_search"})
+
+    converted_tools = _ensure_file_search_tool(
+        converted_tools,
+        enable_file_search=enable_file_search,
+        vector_store_id=vector_store_id,
+    )
     if converted_tools:
         request_payload["tools"] = converted_tools
     if tool_choice:
@@ -824,3 +870,126 @@ def wait_for_hf_model(model, timeout=60, interval=3, token=None):
                 continue
             return False
     return False
+
+
+def openai_upload_file(content_bytes: bytes, filename: str, api_key: str | None = None) -> str:
+    """
+    Upload a file to OpenAI with purpose='assistants'.
+    Returns the file_id.
+    """
+    api_key = api_key or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise LLMError("Missing OPENAI_API_KEY")
+
+    try:
+        from openai import OpenAI
+        import io
+    except Exception as exc:
+        raise LLMError(f"OpenAI SDK or io import failed: {exc}") from exc
+
+    client = OpenAI(api_key=api_key)
+    try:
+        # Use io.BytesIO to treat bytes as a file-like object
+        file_obj = io.BytesIO(content_bytes)
+        # OpenAI SDK expects the file-like object to have a 'name' attribute for some purposes
+        # but for files.create, passing a tuple (filename, file_obj) is often cleaner.
+        response = client.files.create(
+            file=(filename, file_obj),
+            purpose="assistants"
+        )
+        return response.id
+    except Exception as exc:
+        raise LLMError(f"OpenAI file upload failed: {exc}") from exc
+
+
+def openai_create_vector_store(name: str, file_ids: List[str] | None = None, api_key: str | None = None) -> str:
+    """
+    Create an OpenAI Vector Store for the File Search tool.
+    Returns the vector_store_id.
+    """
+    api_key = api_key or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise LLMError("Missing OPENAI_API_KEY")
+
+    try:
+        from openai import OpenAI
+    except Exception as exc:
+        raise LLMError(f"OpenAI SDK import failed: {exc}") from exc
+
+    client = OpenAI(api_key=api_key)
+    try:
+        vs = client.vector_stores.create(
+            name=name,
+            file_ids=file_ids or []
+        )
+        return vs.id
+    except Exception as exc:
+        raise LLMError(f"OpenAI vector store creation failed: {exc}") from exc
+
+
+def openai_add_files_to_vector_store(vector_store_id: str, file_ids: List[str], api_key: str | None = None) -> Dict[str, Dict[str, str]]:
+    """
+    Add files to an existing OpenAI Vector Store using file batches.
+    Returns per-file indexing status keyed by original OpenAI file_id.
+    """
+    results: Dict[str, Dict[str, str]] = {}
+    if not file_ids:
+        return results
+    api_key = api_key or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise LLMError("Missing OPENAI_API_KEY")
+
+    try:
+        from openai import OpenAI
+    except Exception as exc:
+        raise LLMError(f"OpenAI SDK import failed: {exc}") from exc
+
+    client = OpenAI(api_key=api_key)
+    try:
+        batch_files = [
+            {"file_id": fid, "attributes": {"source_file_id": fid}}
+            for fid in file_ids
+        ]
+        batch = client.vector_stores.file_batches.create_and_poll(
+            vector_store_id=vector_store_id,
+            files=batch_files,
+        )
+        batch_id = getattr(batch, "id", None)
+        if not batch_id:
+            for fid in file_ids:
+                results[fid] = {"status": "indexed"}
+            return results
+
+        cursor = client.vector_stores.file_batches.list_files(
+            batch_id=batch_id,
+            vector_store_id=vector_store_id,
+            limit=100,
+        )
+        for vs_file in cursor:
+            attrs = getattr(vs_file, "attributes", None) or {}
+            source_file_id = attrs.get("source_file_id") if isinstance(attrs, dict) else None
+            if not source_file_id:
+                continue
+
+            status = str(getattr(vs_file, "status", "") or "").lower()
+            last_error = getattr(vs_file, "last_error", None)
+            error_message = ""
+            if last_error is not None:
+                maybe_msg = getattr(last_error, "message", None)
+                if isinstance(maybe_msg, str):
+                    error_message = maybe_msg
+            if status == "completed":
+                results[source_file_id] = {"status": "indexed"}
+            elif status in {"failed", "cancelled"}:
+                payload = {"status": "failed"}
+                if error_message:
+                    payload["error"] = error_message
+                results[source_file_id] = payload
+            else:
+                results[source_file_id] = {"status": "pending"}
+
+        for fid in file_ids:
+            results.setdefault(fid, {"status": "indexed"})
+        return results
+    except Exception as exc:
+        raise LLMError(f"OpenAI vector store update failed: {exc}") from exc

@@ -258,6 +258,89 @@ def test_images_invalid_limit_query_param():
     assert "limit" in body.get("error", "")
 
 
+def test_get_presigned_url_requires_size_bytes():
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/presigned",
+        "body": json.dumps({"filename": "doc.pdf", "file_type": "application/pdf"}),
+    }
+
+    response = handler(event, None)
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "size_bytes" in body.get("error", "")
+
+
+def test_get_presigned_url_rejects_oversized_image():
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/presigned",
+        "body": json.dumps(
+            {
+                "filename": "photo.png",
+                "file_type": "image/png",
+                "size_bytes": (50 * 1024 * 1024) + 1,
+            }
+        ),
+    }
+
+    with patch.dict("os.environ", {"ASSETS_BUCKET": "bucket"}):
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "50MB" in body.get("error", "")
+
+
+def test_get_presigned_url_rejects_oversized_non_image():
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/presigned",
+        "body": json.dumps(
+            {
+                "filename": "big.bin",
+                "file_type": "application/octet-stream",
+                "size_bytes": (500 * 1024 * 1024) + 1,
+            }
+        ),
+    }
+
+    with patch.dict("os.environ", {"ASSETS_BUCKET": "bucket"}):
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "500MB" in body.get("error", "")
+
+
+def test_get_presigned_url_success_includes_s3_refs():
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/presigned",
+        "body": json.dumps(
+            {
+                "filename": "notes.md",
+                "file_type": "text/markdown",
+                "size_bytes": 1024,
+            }
+        ),
+    }
+
+    with patch.dict("os.environ", {"ASSETS_BUCKET": "bucket"}), patch("lambda_handler.boto3.client") as mock_boto_client:
+        mock_s3 = MagicMock()
+        mock_s3.generate_presigned_url.return_value = "https://example.com/upload"
+        mock_boto_client.return_value = mock_s3
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["upload_url"] == "https://example.com/upload"
+    assert body["s3_bucket"] == "bucket"
+    assert body["s3_key"].startswith("uploads/")
+
+
 def test_images_invalid_limit_post_body():
     """Invalid POST limit should return 400."""
     event = {

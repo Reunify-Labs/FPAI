@@ -602,7 +602,7 @@ export function Hero() {
       try {
         sessionStorage.setItem(
           "fp-landing-attachments",
-          JSON.stringify(files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl, base64: f.base64 }))),
+          JSON.stringify(files.map((f) => ({ id: f.id, name: f.name, type: f.type, size: f.size, dataUrl: f.dataUrl, base64: f.base64 }))),
         )
       } catch {
         /* Ignore quota errors */

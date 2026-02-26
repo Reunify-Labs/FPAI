@@ -167,7 +167,7 @@ def upload_to_s3(file_path: str, content_type: str = "video/mp4", forced_s3_key:
         
         If S3 is not configured, returns {"video_url": file_path}
     """
-    bucket_name = os.getenv("VIDEO_BUCKET")
+    bucket_name = os.getenv("ASSETS_BUCKET")
     if not bucket_name:
         return {"video_url": file_path}
         
@@ -355,7 +355,7 @@ def create_math_animation(topic: str, model: Optional[str] = None, provider: Opt
     """
     try:
         is_lambda = os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
-        bucket_name = os.getenv("VIDEO_BUCKET")
+        bucket_name = os.getenv("ASSETS_BUCKET")
         output_dir = "/tmp" if is_lambda else "media"
         if not os.path.exists(output_dir):
             os.makedirs(output_dir, exist_ok=True)

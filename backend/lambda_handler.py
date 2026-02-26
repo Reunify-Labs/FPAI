@@ -109,7 +109,7 @@ _ALLOWED_ORIGIN_SUFFIXES = (
 ALLOWED_MODELS = {"gpt-5.2"}
 
 # Maximum length of the question/message field (characters)
-_MAX_QUESTION_CHARS = 50000
+_MAX_QUESTION_CHARS = 100000
 
 # Module-level CORS origin for the current request (safe: Lambda = 1 request per instance)
 _current_cors_origin = ""
@@ -178,6 +178,8 @@ _IMAGE_ATTACHMENT_EXTENSIONS = {
 _MAX_ATTACHMENTS_PER_REQUEST = 8
 _MAX_ATTACHMENT_CHARS = 12000
 _MAX_TOTAL_ATTACHMENT_CHARS = 50000
+_MAX_IMAGE_BYTES = 50 * 1024 * 1024
+_MAX_FILE_BYTES = 500 * 1024 * 1024
 _SUBBLOCK_CONTEXT_SUMMARY_INPUT_MAX_CHARS = 8000
 _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS = 1200
 _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS = 800
@@ -782,6 +784,20 @@ def _infer_image_mime_type(name, mime):
     return "image/png"
 
 
+def _sanitize_filename_for_key(filename: str) -> str:
+    """
+    Keep S3 key segments safe and bounded.
+    """
+    value = str(filename or "").strip()
+    if not value:
+        return "file"
+    value = value.replace("\\", "/").split("/")[-1]
+    value = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._")
+    if not value:
+        value = "file"
+    return value[:180]
+
+
 def _normalize_text_attachments(raw_attachments):
     if not isinstance(raw_attachments, list):
         return []
@@ -1002,18 +1018,73 @@ def _get_client_ip(event: Dict[str, Any]) -> str:
     ip = str(identity.get("sourceIp") or "").strip()
     if ip:
         return ip[:128]
+    return "0.0.0.0"
 
-    http_ctx = request_context.get("http") or {}
-    ip = str(http_ctx.get("sourceIp") or "").strip()
-    if ip:
-        return ip[:128]
 
-    forwarded = _get_header(event, "X-Forwarded-For")
-    if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first[:128]
-    return ""
+def handle_get_presigned_url(event):
+    """
+    Generate a presigned URL for uploading a file to S3.
+    POST /uploads/presigned
+    Body: { "filename": "example.pdf", "file_type": "application/pdf", "size_bytes": 12345 }
+    """
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except json.JSONDecodeError:
+        return create_response(400, {"error": "Invalid JSON body"})
+
+    filename = str(body.get("filename") or "").strip()
+    file_type = str(body.get("file_type") or "").strip().lower()
+    raw_size_bytes = body.get("size_bytes")
+
+    if not filename or not file_type:
+        return create_response(400, {"error": "filename and file_type are required"})
+
+    try:
+        size_bytes = int(raw_size_bytes)
+    except (TypeError, ValueError):
+        return create_response(400, {"error": "size_bytes must be an integer"})
+    if size_bytes <= 0:
+        return create_response(400, {"error": "size_bytes must be greater than 0"})
+
+    is_image = _is_image_attachment(filename, file_type)
+    max_allowed = _MAX_IMAGE_BYTES if is_image else _MAX_FILE_BYTES
+    if size_bytes > max_allowed:
+        limit_mb = int(max_allowed / (1024 * 1024))
+        label = "images" if is_image else "files"
+        return create_response(400, {"error": f"{label} max size is {limit_mb}MB"})
+
+    bucket_name = os.getenv("ASSETS_BUCKET")
+    if not bucket_name:
+        return create_response(500, {"error": "ASSETS_BUCKET not configured"})
+
+    auth_user = _get_authenticated_user(event)
+    user_id = auth_user.user_id
+
+    # Create a unique key for the file
+    file_id = str(uuid.uuid4())
+    safe_filename = _sanitize_filename_for_key(filename)
+    s3_key = f"uploads/{user_id}/{file_id}/{safe_filename}"
+
+    s3 = boto3.client("s3")
+    try:
+        presigned_url = s3.generate_presigned_url(
+            "put_object",
+            Params={
+                "Bucket": bucket_name,
+                "Key": s3_key,
+                "ContentType": file_type,
+            },
+            ExpiresIn=3600,  # 1 hour
+        )
+        return create_response(200, {
+            "success": True,
+            "upload_url": presigned_url,
+            "s3_key": s3_key,
+            "s3_bucket": bucket_name,
+        })
+    except Exception as e:
+        logger.error(f"Error generating presigned URL: {e}")
+        return create_response(500, {"error": str(e)})
 
 
 def handle_waitlist_signup(event):
@@ -1125,7 +1196,7 @@ def handle_chat(event):
     if validated_profile:
         _persist_user_profile(auth_user.user_id, validated_profile, email=auth_user.email)
     
-    files = body.get("files")  # Optional: [{name, type, content: base64}]
+    files = body.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}] (legacy content still accepted)
     
     web_search = bool(body.get("web_search"))
 
@@ -1261,7 +1332,7 @@ def handle_continue(event):
     
     question_with_attachments = _merge_question_with_attachments(question, attachments)
     
-    files = body.get("files")  # Optional: [{name, type, content: base64}]
+    files = body.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}] (legacy content still accepted)
     highlight_context = body.get("highlight_context")  # Text user highlighted for subblock
     context_block_id = body.get("context_block_id")  # For threaded: block whose context to use (parent_block_id = tree attach)
 
@@ -2038,7 +2109,7 @@ def process_async_job(event):
     parent_block_id = event.get("parent_block_id")
     context_block_id = event.get("context_block_id")  # For threaded: block for context (parent_block_id = tree attach)
     action = event.get("action")
-    files = event.get("files")  # Optional: [{name, type, content: base64}]
+    files = event.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}]
     highlight_context = event.get("highlight_context")  # Text user highlighted
     web_search = bool(event.get("web_search"))
     topic_name = event.get("topic_name")
@@ -2048,31 +2119,124 @@ def process_async_job(event):
     
     # Enhance user_message with text-file content and forward image files for multimodal input.
     image_files = []
+    attachment_metadata = []
+    # Documents staged for OpenAI File Search.
+    searchable_files = []  # [{filename: str, content: bytes, type: str, attachment_index: int}]
+
     if files and isinstance(files, list):
         parts = [user_message]
+        s3 = boto3.client("s3") if any(f.get("s3_key") for f in files if isinstance(f, dict)) else None
+
         for f in files[:_MAX_ATTACHMENTS_PER_REQUEST]:
             if not isinstance(f, dict):
                 continue
-            name = f.get("name") or "file"
+            name = str(f.get("name") or "file")
             ftype = str(f.get("type") or "").lower()
             content_b64 = f.get("content")
-            if content_b64 and _is_text_attachment(name, ftype):
+            s3_key = str(f.get("s3_key") or "").strip() or None
+            s3_bucket = str(f.get("s3_bucket") or "").strip() or None
+            declared_size = f.get("size_bytes")
+            try:
+                declared_size_bytes = int(declared_size) if declared_size is not None else None
+            except (TypeError, ValueError):
+                declared_size_bytes = None
+
+            attachment_entry = {
+                "name": name,
+                "type": ftype or "application/octet-stream",
+            }
+            if s3_key:
+                attachment_entry["s3_key"] = s3_key
+            if s3_bucket:
+                attachment_entry["s3_bucket"] = s3_bucket
+            if isinstance(declared_size_bytes, int) and declared_size_bytes > 0:
+                attachment_entry["size_bytes"] = declared_size_bytes
+            attachment_index = len(attachment_metadata)
+            attachment_metadata.append(attachment_entry)
+
+            content_bytes = None
+            if s3_key and s3_bucket:
                 try:
-                    decoded = base64.b64decode(content_b64).decode("utf-8", errors="replace")
+                    content_bytes = s3.get_object(Bucket=s3_bucket, Key=s3_key)["Body"].read()
+                except Exception as e:
+                    print(f"Error downloading {s3_key} from {s3_bucket}: {e}")
+            elif content_b64:
+                try:
+                    content_bytes = base64.b64decode(content_b64)
+                except Exception:
+                    pass
+
+            if content_bytes is None:
+                attachment_entry["index_status"] = "failed"
+                attachment_entry["index_error"] = "Missing file content."
+                parts.append(f"\n\n[Attached file: {name} (missing content)]")
+                continue
+
+            actual_size = len(content_bytes)
+            attachment_entry["size_bytes"] = actual_size
+
+            # Identify if it's a document for File Search vs an Image for Vision
+            is_text = _is_text_attachment(name, ftype)
+            is_image = _is_image_attachment(name, ftype)
+
+            max_allowed = _MAX_IMAGE_BYTES if is_image else _MAX_FILE_BYTES
+            if actual_size > max_allowed:
+                attachment_entry["index_status"] = "skipped_oversize"
+                attachment_entry["index_error"] = (
+                    f"File exceeds max size of {int(max_allowed / (1024 * 1024))}MB."
+                )
+                parts.append(f"\n\n[Attached file: {name} (skipped: too large)]")
+                continue
+
+            if is_text:
+                try:
+                    decoded = content_bytes.decode("utf-8", errors="replace")
                     parts.append(f"\n\n[Attached file: {name}]\n{decoded[:15000]}{'...' if len(decoded) > 15000 else ''}")
+                    # If it's a document, stage it for OpenAI File Search
+                    searchable_files.append(
+                        {
+                            "filename": name,
+                            "content": content_bytes,
+                            "type": ftype,
+                            "attachment_index": attachment_index,
+                        }
+                    )
+                    attachment_entry["index_status"] = "pending"
                 except Exception:
                     parts.append(f"\n\n[Attached file: {name} (could not decode)]")
-            elif content_b64 and _is_image_attachment(name, ftype):
+                    searchable_files.append(
+                        {
+                            "filename": name,
+                            "content": content_bytes,
+                            "type": ftype,
+                            "attachment_index": attachment_index,
+                        }
+                    )
+                    attachment_entry["index_status"] = "pending"
+            elif is_image:
+                # If it's an image, keep it as base64 for the agent loop's multimodal input
+                img_b64 = base64.b64encode(content_bytes).decode("utf-8") if content_bytes else content_b64
                 image_files.append(
                     {
                         "name": str(name),
                         "type": _infer_image_mime_type(name, ftype),
-                        "content": str(content_b64).strip(),
+                        "content": img_b64,
                     }
                 )
                 parts.append(f"\n\n[Attached image: {name}]")
             else:
+                # Other files (PDF, etc.) for File Search
+                searchable_files.append(
+                    {
+                        "filename": name,
+                        "content": content_bytes,
+                        "type": ftype,
+                        "attachment_index": attachment_index,
+                    }
+                )
+                attachment_entry["index_status"] = "pending"
                 parts.append(f"\n\n[Attached file: {name}]")
+
         user_message = "".join(parts)
     
     table = get_jobs_table()
@@ -2222,6 +2386,8 @@ def process_async_job(event):
             user_message=user_message,
             model=model,
             files=image_files,
+            searchable_files=searchable_files,
+            attachment_metadata=attachment_metadata,
             web_search=web_search,
             verbose=True,
             extra_system_message=extra_system_message,
@@ -2634,6 +2800,8 @@ def handler(event, context):
         return handle_update_session(event)
     elif path == "/session" and method == "DELETE":
         return handle_delete_session(event)
+    elif path == "/uploads/presigned" and method == "POST":
+        return handle_get_presigned_url(event)
     elif path == "/memory" and method == "GET":
         return handle_get_memory(event)
     elif path == "/memory" and method == "PUT":
