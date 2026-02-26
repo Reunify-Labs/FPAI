@@ -1305,48 +1305,12 @@ def run_agent_with_session(
     response_block = Block(**block_kwargs)
     generation_tracker = _new_generation_tracker()
 
-
-    # --- Pre-Flight Check ---
-    # Only if this is a main block generation (depth 0)
-    import models
-    is_main_block = False
-    if hasattr(session, 'blocks') and session.blocks:
-        if block_id:
-            for b in session.blocks:
-                if b.id == block_id and b.depth == 0:
-                    is_main_block = True
-                    break
-        else:
-             # Assume new block is main if block_id is none and no persist_block?
-             is_main_block = True
-    else:
-        is_main_block = True
-
-    if is_main_block:
-        is_ready, pre_flight_content = assess_context_or_answer_simple(
-            session,
-            user_message,
-            model,
-            web_search,
-            usage_tracker=generation_tracker,
-            session_messages=messages,
-        )
-        if not is_ready:
-            response_block.content = pre_flight_content
-            response_block.metadata["response_kind"] = "clarification"
-            _finalize_generation_usage(session, response_block, generation_tracker, model)
-            session.add_assistant_message(pre_flight_content)
-            if persist_block:
-                session.add_block(response_block)
-            return response_block
-            
-    # ------------------------
     # ---------------------------------------------------------
-    # OpenAI File Search Setup
+    # OpenAI File Search Setup (must happen before pre-flight)
     # ---------------------------------------------------------
     vector_store_id = getattr(session, "openai_vector_store_id", None)
     enable_file_search = False
-    
+
     if searchable_files and model.startswith("gpt"):
         upload_records = []
         for sf in searchable_files:
@@ -1394,7 +1358,7 @@ def run_agent_with_session(
                     index_status="failed",
                     index_error=str(e),
                 )
-        
+
         if upload_records:
             try:
                 if not vector_store_id:
@@ -1409,7 +1373,7 @@ def run_agent_with_session(
                         index_error=f"Vector store creation failed: {e}",
                     )
                 upload_records = []
-        
+
         if upload_records and vector_store_id:
             try:
                 file_ids = [record["file_id"] for record in upload_records]
@@ -1450,9 +1414,53 @@ def run_agent_with_session(
                         file_search_file_id=record.get("file_id"),
                         index_error=str(e),
                     )
-        
+
     if vector_store_id:
         enable_file_search = True
+        _insert_system_instruction(
+            messages,
+            (
+                "File search context is available for this session. "
+                "When the user asks about uploaded documents, use file_search results first. "
+                "Do not ask the user to paste the document text unless retrieval fails."
+            ),
+        )
+
+    # --- Pre-Flight Check ---
+    # Only if this is a main block generation (depth 0)
+    import models
+    is_main_block = False
+    if hasattr(session, 'blocks') and session.blocks:
+        if block_id:
+            for b in session.blocks:
+                if b.id == block_id and b.depth == 0:
+                    is_main_block = True
+                    break
+        else:
+             # Assume new block is main if block_id is none and no persist_block?
+             is_main_block = True
+    else:
+        is_main_block = True
+
+    # If file_search is available, skip pre-flight clarification gating so document Q&A
+    # can proceed directly in this turn.
+    if is_main_block and not enable_file_search:
+        is_ready, pre_flight_content = assess_context_or_answer_simple(
+            session,
+            user_message,
+            model,
+            web_search,
+            usage_tracker=generation_tracker,
+            session_messages=messages,
+        )
+        if not is_ready:
+            response_block.content = pre_flight_content
+            response_block.metadata["response_kind"] = "clarification"
+            _finalize_generation_usage(session, response_block, generation_tracker, model)
+            session.add_assistant_message(pre_flight_content)
+            if persist_block:
+                session.add_block(response_block)
+            return response_block
 
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
@@ -1536,23 +1544,32 @@ def run_agent_with_session(
                     response_block.metadata["explanation_depth"] = depth_val
                 assistant_message_content = response_block.content
             else:
-                missing_ctx = _context_missing_fields(session.user_profile or {})
-                # Depth control: fallback to direct content if depth is 'Short' or if AI wrote a long explanation correctly.
-                is_short = (session.user_profile or {}).get("explanation_depth") == "Short"
-                if (is_short or not missing_ctx) and not _is_concise_clarification(content or ""):
+                if enable_file_search:
                     response_block.content = content or ""
                     response_block.metadata["response_kind"] = "answer"
-                    response_block.metadata["fallback_answer"] = True
+                    response_block.metadata["file_search_answer"] = True
                     if is_main_block:
                         depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
                         response_block.metadata["explanation_depth"] = depth_val
                     assistant_message_content = response_block.content
                 else:
-                    response_block.content = _sanitize_clarification_response(content or "", session=session)
-                    response_block.metadata["response_kind"] = "clarification"
-                    response_block.metadata["clarification_sanitized"] = True
-                    response_block.metadata["clarification_missing_context"] = missing_ctx
-                    assistant_message_content = response_block.content
+                    missing_ctx = _context_missing_fields(session.user_profile or {})
+                    # Depth control: fallback to direct content if depth is 'Short' or if AI wrote a long explanation correctly.
+                    is_short = (session.user_profile or {}).get("explanation_depth") == "Short"
+                    if (is_short or not missing_ctx) and not _is_concise_clarification(content or ""):
+                        response_block.content = content or ""
+                        response_block.metadata["response_kind"] = "answer"
+                        response_block.metadata["fallback_answer"] = True
+                        if is_main_block:
+                            depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
+                            response_block.metadata["explanation_depth"] = depth_val
+                        assistant_message_content = response_block.content
+                    else:
+                        response_block.content = _sanitize_clarification_response(content or "", session=session)
+                        response_block.metadata["response_kind"] = "clarification"
+                        response_block.metadata["clarification_sanitized"] = True
+                        response_block.metadata["clarification_missing_context"] = missing_ctx
+                        assistant_message_content = response_block.content
             _finalize_generation_usage(session, response_block, generation_tracker, model)
             session.add_assistant_message(assistant_message_content)
             if persist_block:

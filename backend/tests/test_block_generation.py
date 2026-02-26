@@ -257,6 +257,81 @@ def test_run_agent_with_session_keeps_persisted_user_message_text_shape():
     assert session.messages[0]["content"] == "Explain CPU"
 
 
+def test_run_agent_with_session_skips_preflight_when_vector_store_exists():
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session(openai_vector_store_id="vs_existing")
+
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+        mock_chat.return_value = {"content": "This PDF explains transformers at a high level.", "tool_calls": None}
+        block = run_agent_with_session(
+            session=session,
+            user_message="summarize the uploaded pdf",
+            model="gpt-5.2",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert mock_preflight.call_count == 0
+    assert block.metadata.get("response_kind") == "answer"
+    assert block.metadata.get("file_search_answer") is True
+    assert block.content.startswith("This PDF explains transformers")
+    assert mock_chat.call_args.kwargs.get("enable_file_search") is True
+    assert mock_chat.call_args.kwargs.get("vector_store_id") == "vs_existing"
+
+
+def test_run_agent_with_session_indexes_files_before_preflight():
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session()
+    attachment_metadata = [{"name": "paper.pdf", "type": "application/pdf"}]
+    searchable_files = [
+        {
+            "filename": "paper.pdf",
+            "type": "application/pdf",
+            "content": b"%PDF-1.4 test bytes",
+            "attachment_index": 0,
+        }
+    ]
+
+    with patch("agent.openai_upload_file") as mock_upload, patch(
+        "agent.openai_create_vector_store"
+    ) as mock_create_store, patch(
+        "agent.openai_add_files_to_vector_store"
+    ) as mock_add_files, patch(
+        "agent.assess_context_or_answer_simple"
+    ) as mock_preflight, patch("agent.openai_chat") as mock_chat:
+        mock_upload.return_value = "file_1"
+        mock_create_store.return_value = "vs_new"
+        mock_add_files.return_value = {"file_1": {"status": "indexed"}}
+        mock_chat.return_value = {"content": "Summary of the uploaded paper.", "tool_calls": None}
+
+        block = run_agent_with_session(
+            session=session,
+            user_message="what's in this paper?",
+            model="gpt-5.2",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+            searchable_files=searchable_files,
+            attachment_metadata=attachment_metadata,
+        )
+
+    assert mock_preflight.call_count == 0
+    assert session.openai_vector_store_id == "vs_new"
+    assert block.metadata.get("response_kind") == "answer"
+    assert block.metadata.get("file_search_answer") is True
+    assert mock_chat.call_args.kwargs.get("enable_file_search") is True
+    assert mock_chat.call_args.kwargs.get("vector_store_id") == "vs_new"
+
+    saved_attachments = session.messages[0].get("attachments") or []
+    assert saved_attachments[0].get("index_status") == "indexed"
+    assert saved_attachments[0].get("file_search_file_id") == "file_1"
+
+
 def test_update_learner_profile_marks_familiarity_slot_even_when_level_unchanged():
     """Calling update_learner_profile with knowledge_level should capture familiarity slot."""
     from agent import execute_tool
