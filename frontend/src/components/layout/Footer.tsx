@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { usePathname } from "next/navigation"
 import Link from "next/link"
 import { useIsMobile } from "@/hooks/useIsMobile"
@@ -230,7 +230,7 @@ function getMusicState(): SharedMusicState | null {
     window.__fpaiMusicState = {
       audio,
       muted: persisted.muted,
-      hasStartedThisSession: persisted.hasStartedThisSession || persisted.currentTime > 0,
+      hasStartedThisSession: false,
       wasPlayingBeforeAppRoute: persisted.wasPlayingBeforeAppRoute || persisted.wasPlaying,
     }
   }
@@ -241,6 +241,7 @@ export function Footer() {
   const pathname = usePathname()
   const isMobile = useIsMobile(900)
   const isAppRoute = pathname.startsWith("/app") || pathname.startsWith("/session")
+  const hasBeenOnAppRouteRef = useRef(false)
 
   const [muted, setMuted] = useState(false)
   const [contactHovered, setContactHovered] = useState(false)
@@ -311,6 +312,7 @@ export function Footer() {
     }
 
     if (isAppRoute) {
+      hasBeenOnAppRouteRef.current = true
       if (!audio.paused) {
         state.wasPlayingBeforeAppRoute = true
         audio.pause()
@@ -319,11 +321,21 @@ export function Footer() {
       return
     }
 
-    /* Non-app route (home, about, team): start once or resume after app, never restart */
-    if (!state.hasStartedThisSession && !state.muted) {
-      tryPlay()
-    } else if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
-      tryPlay()
+    const cameFromApp = hasBeenOnAppRouteRef.current
+
+    /* Non-app route (home, about, team) */
+    if (cameFromApp) {
+      /* Came from app: only resume if was playing before, never add listeners */
+      if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
+        tryPlay()
+      }
+    } else {
+      /* Fresh load (refresh or first visit on home/about/team): start on first interaction */
+      if (!state.hasStartedThisSession && !state.muted) {
+        tryPlay()
+      } else if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
+        tryPlay()
+      }
     }
     /* If already playing (e.g. switched home <-> about <-> team): do nothing */
 
