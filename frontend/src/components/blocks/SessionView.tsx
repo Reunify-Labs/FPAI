@@ -589,17 +589,22 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     if (options?.scrollToChildId) {
       setTemporaryHighlightChildId(options.scrollToChildId)
       setTemporaryHighlightFading(false)
+    } else {
+      /* Any other navigation clears temp highlight so parent never shows a stuck highlight. */
+      setTemporaryHighlightChildId(null)
+      setTemporaryHighlightFading(false)
     }
     setSession((prev) => ({ ...prev, activeBlockId: id }))
   }, [])
 
+  /* Temporary highlight: full for ~1.2s, then fade out over 0.8s, gone at 2s. */
   useEffect(() => {
     if (!temporaryHighlightChildId) return
-    const t1 = setTimeout(() => setTemporaryHighlightFading(true), 2500)
+    const t1 = setTimeout(() => setTemporaryHighlightFading(true), 1200)
     const t2 = setTimeout(() => {
       setTemporaryHighlightChildId(null)
       setTemporaryHighlightFading(false)
-    }, 3000)
+    }, 2000)
     return () => {
       clearTimeout(t1)
       clearTimeout(t2)

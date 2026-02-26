@@ -456,37 +456,22 @@ function renderLineWithHighlights(
       {segments.map((seg, idx) => {
         const text = line.slice(seg.start, seg.end)
         if (!seg.blockId) return <InlineRich key={idx} text={text} variant={variant} />
-        /* Temporary highlight when returning from child — id for scroll, fade out over 0.5s. */
+        /* Temporary highlight only when returning from child — id for scroll, then fade out. */
         return (
           <span
             key={idx}
             id={`highlight-${seg.blockId}`}
-            role={onNavigateToChild ? "button" : undefined}
-            tabIndex={onNavigateToChild ? 0 : undefined}
-            onClick={onNavigateToChild ? () => onNavigateToChild(seg.blockId!) : undefined}
-            onKeyDown={
-              onNavigateToChild
-                ? (e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault()
-                      onNavigateToChild(seg.blockId!)
-                    }
-                  }
-                : undefined
-            }
             style={{
               padding: 0,
               margin: 0,
-              cursor: onNavigateToChild ? "pointer" : "default",
               display: "inline",
               font: "inherit",
               color: "inherit",
               lineHeight: "inherit",
-              background: "rgba(196,117,0,0.2)",
-              transition: "opacity 0.5s ease-out",
+              background: "rgba(196,117,0,0.28)",
+              transition: "opacity 0.8s ease-out",
               opacity: highlightFading ? 0 : 1,
             }}
-            title={onNavigateToChild ? "Jump to sub-block" : undefined}
           >
             <InlineRich text={text} variant={variant} />
           </span>
