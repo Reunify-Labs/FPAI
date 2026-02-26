@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react"
 import type { Session, Block } from "@/types/block"
+import { getSiblings } from "@/lib/blockNavigation"
 import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 
@@ -86,6 +87,21 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       }),
     [session.blocks],
   )
+
+  const mapBlockIds = useMemo(() => new Set(mapBlocks.map((b) => b.id)), [mapBlocks])
+
+  /* Block to highlight on the map: if the active block is a threaded response
+   * (not in mapBlocks), use the thread root (first block in getSiblings) so
+   * the same sub-block stays highlighted while scrolling the thread. */
+  const mapHighlightBlockId = useMemo(() => {
+    if (!session.activeBlockId) return null
+    if (mapBlockIds.has(session.activeBlockId)) return session.activeBlockId
+    const activeBlock = session.blocks.find((b) => b.id === session.activeBlockId)
+    if (!activeBlock) return null
+    const siblings = getSiblings(session.blocks, activeBlock)
+    const threadRoot = siblings[0]
+    return threadRoot && mapBlockIds.has(threadRoot.id) ? threadRoot.id : null
+  }, [session.blocks, session.activeBlockId, mapBlockIds])
 
   /* ════════════════════════════════════════════
    *  Dynamic tree layout:
@@ -504,7 +520,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
 
           {/* Main blocks + sub-blocks */}
           {mapBlocks.map((block) => {
-            const isActive = block.id === session.activeBlockId
+            const isActive = block.id === mapHighlightBlockId
             const isHovered = block.id === hoveredNode
             const pos = mergedPositions[block.id]
             if (!pos) return null

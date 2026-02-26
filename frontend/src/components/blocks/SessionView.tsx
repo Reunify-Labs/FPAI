@@ -523,7 +523,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     async (
       sessionId: string,
       preferredActiveBlockId?: string,
-      blockPatch?: { blockId?: string; patch: Partial<Pick<Block, "highlightContext" | "sourceBlockId">> },
+      blockPatch?: { blockId?: string; patch: Partial<Pick<Block, "highlightContext" | "sourceBlockId" | "parentId">> },
     ) => {
       const backendSession = await fetchBackendSession(sessionId)
 
@@ -746,7 +746,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       if (run.sessionId !== backendId) setBackendId(run.sessionId)
       await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, {
         blockId: run.blockId,
-        patch: { highlightContext: highlightedText, sourceBlockId: activeBlock.id },
+        patch: {
+          highlightContext: highlightedText,
+          sourceBlockId: activeBlock.id,
+          parentId: activeBlock.id,
+        },
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error"
