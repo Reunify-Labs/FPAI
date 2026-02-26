@@ -109,7 +109,8 @@ def test_session_store(monkeypatch):
     store = SessionStore()
     
     # Create
-    session = store.create(system_message="Sys")
+    session = store.create(system_message="Sys", owner_user_id="user-1")
+    assert session.user_id == "user-1"
     assert session.id in store.list_all()
     assert len(session.messages) == 1
     assert session.messages[0]["role"] == "system"
@@ -123,9 +124,10 @@ def test_session_store(monkeypatch):
     store.save(session)
     assert len(store.get(session.id).messages) == 2
     
-    # Delete
+    # Delete (soft)
     assert store.delete(session.id) is True
-    assert store.get(session.id) is None
+    assert store.get(session.id).is_hidden is True
+    assert session.id not in [s["id"] for s in store.list_by_user(session.user_id)["sessions"]]
     assert store.delete("nonexistent") is False
 
 

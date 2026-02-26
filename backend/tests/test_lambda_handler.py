@@ -358,6 +358,7 @@ def test_session_endpoint_blocks_cross_user_access(monkeypatch):
     with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
         mock_verify.return_value = {"uid": "user-a"}
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.user_id = "user-b"
         mock_store.get.return_value = mock_session
 
@@ -379,6 +380,7 @@ def test_update_session_title_endpoint(monkeypatch):
     with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
         mock_verify.return_value = {"uid": "user-a"}
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         mock_session.user_id = "user-a"
         mock_session.title = "Old title"
@@ -406,6 +408,7 @@ def test_delete_session_endpoint(monkeypatch):
     with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
         mock_verify.return_value = {"uid": "user-a"}
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         mock_session.user_id = "user-a"
         mock_store.get.return_value = mock_session
@@ -473,6 +476,7 @@ def test_chat_attachments_added_to_async_job_message():
 
     with patch("lambda_handler.session_store"), patch("lambda_handler.create_async_job") as mock_create_async_job:
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         lambda_handler.session_store.create.return_value = mock_session
         mock_create_async_job.return_value = "job-1"
@@ -499,6 +503,7 @@ def test_chat_web_search_flag_forwarded_to_async_job():
 
     with patch("lambda_handler.session_store"), patch("lambda_handler.create_async_job") as mock_create_async_job:
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         lambda_handler.session_store.create.return_value = mock_session
         mock_create_async_job.return_value = "job-1"
@@ -532,6 +537,7 @@ def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
         }
         mock_user_store.get.return_value = mock_user
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         mock_session_store.create.return_value = mock_session
         mock_create_async_job.return_value = "job-1"
@@ -567,6 +573,7 @@ def test_continue_update_profile_persists_to_user_store(monkeypatch):
     ) as mock_persist:
         mock_verify.return_value = {"uid": "user-1", "email": "u@example.com"}
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         mock_session.user_id = "user-1"
         mock_session.user_profile = {}
@@ -603,6 +610,7 @@ def test_continue_accepts_user_profile_alias_and_refreshes_system_prompt(monkeyp
         mock_prompt.return_value = "refreshed-system-prompt"
 
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         mock_session.user_id = "user-1"
         mock_session.user_profile = {"explanation_depth": "Medium"}
@@ -634,6 +642,7 @@ def test_chat_async_success():
          patch('lambda_handler.get_jobs_table'):
         # Mock session creation
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "new-session-id"
         lambda_handler.session_store.create.return_value = mock_session
         
@@ -661,6 +670,7 @@ def test_continue_async_success():
         # Mock session retrieval — user_id must match the auth-bypass user so
         # _enforce_session_owner doesn't reject the request with a 403.
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "test-session-id"
         mock_session.user_id = "auth-bypass-user"
         mock_session.user_profile = {}

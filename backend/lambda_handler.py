@@ -1224,7 +1224,7 @@ def handle_continue(event):
     
     # Retrieve the session
     session = session_store.get(session_id)
-    if not session:
+    if not session or session.is_hidden:
         return create_response(404, {
             "success": False,
             "error": f"Session not found: {session_id}",
@@ -1399,7 +1399,7 @@ def handle_session(event):
         return create_response(400, {"error": "Missing 'id' parameter"})
     
     session = session_store.get(session_id)
-    if not session:
+    if not session or session.is_hidden:
         return create_response(404, {
             "success": False,
             "error": f"Session not found: {session_id}",
@@ -1464,7 +1464,7 @@ def handle_update_session(event):
 
     auth_user = _get_authenticated_user(event)
     session = session_store.get(session_id)
-    if not session:
+    if not session or session.is_hidden:
         return create_response(404, {
             "success": False,
             "error": f"Session not found: {session_id}",
@@ -1489,7 +1489,7 @@ def handle_update_session(event):
 
 def handle_delete_session(event):
     """
-    Delete a session and all its events.
+    Soft-delete a session (mark as hidden).
 
     DELETE /session?id=uuid
     """
@@ -1499,7 +1499,7 @@ def handle_delete_session(event):
 
     auth_user = _get_authenticated_user(event)
     session = session_store.get(session_id)
-    if not session:
+    if not session or session.is_hidden:
         return create_response(404, {
             "success": False,
             "error": f"Session not found: {session_id}",
