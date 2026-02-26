@@ -282,6 +282,36 @@ def test_run_agent_with_session_keeps_preflight_when_vector_store_exists():
     assert mock_preflight.call_args.kwargs.get("vector_store_id") == "vs_existing"
 
 
+def test_run_agent_with_session_sanitizes_file_access_failure_from_preflight():
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session(openai_vector_store_id="vs_existing")
+
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+        mock_preflight.return_value = (
+            False,
+            (
+                "Please paste the paper title and abstract. "
+                "I can't read the attached PDF directly from your message."
+            ),
+        )
+        block = run_agent_with_session(
+            session=session,
+            user_message="summary",
+            model="gpt-5.2",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert mock_chat.call_count == 0
+    assert block.metadata.get("response_kind") == "clarification"
+    assert block.metadata.get("file_search_clarification") is True
+    assert "uploaded file directly" in block.content.lower()
+    assert session.messages[-1]["content"] == block.content
+
+
 def test_run_agent_with_session_indexes_files_before_preflight():
     from agent import run_agent_with_session
     from models import Session

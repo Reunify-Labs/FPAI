@@ -1496,10 +1496,20 @@ def run_agent_with_session(
             vector_store_id=vector_store_id,
         )
         if not is_ready:
-            response_block.content = pre_flight_content
-            response_block.metadata["response_kind"] = "clarification"
+            if enable_file_search and _looks_like_file_access_failure(pre_flight_content or ""):
+                response_block.content = (
+                    "I can use your uploaded file directly. "
+                    "Do you want a high-level summary, a detailed section-by-section summary, "
+                    "or only key takeaways?"
+                )
+                response_block.metadata["response_kind"] = "clarification"
+                response_block.metadata["clarification_sanitized"] = True
+                response_block.metadata["file_search_clarification"] = True
+            else:
+                response_block.content = pre_flight_content
+                response_block.metadata["response_kind"] = "clarification"
             _finalize_generation_usage(session, response_block, generation_tracker, model)
-            session.add_assistant_message(pre_flight_content)
+            session.add_assistant_message(response_block.content)
             if persist_block:
                 session.add_block(response_block)
             return response_block
