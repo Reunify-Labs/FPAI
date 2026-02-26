@@ -801,10 +801,9 @@ class SessionStore:
                 )
 
         try:
-            # DynamoDB FilterExpression is applied *after* Limit, so a single
-            # query may return fewer than `limit` visible items if hidden
-            # sessions are scattered in the results.  We loop until we
-            # collect enough or exhaust the GSI partition.
+            # Soft-deleted sessions are rare, so a simple approach works:
+            # query the GSI (which includes is_hidden after template update),
+            # filter in application code, and loop if the page is short.
             collected: List[Dict[str, Any]] = []
             _MAX_ITERATIONS = 5  # safety cap
 
@@ -813,19 +812,24 @@ class SessionStore:
                     "IndexName": "owner_user_id-updated_at-index",
                     "KeyConditionExpression": Key("owner_user_id").eq(user_id),
                     "ScanIndexForward": False,  # newest first (descending updated_at)
-                    "Limit": limit,
+                    "Limit": limit * 2,  # over-fetch to account for any hidden items
                     "ProjectionExpression": "#sid, title, created_at, updated_at, owner_user_id",
-                    "FilterExpression": "attribute_not_exists(is_hidden) OR is_hidden = :false",
                     "ExpressionAttributeNames": {"#sid": "id"},
-                    "ExpressionAttributeValues": {":false": False},
                 }
                 if exclusive_start_key:
                     kwargs["ExclusiveStartKey"] = exclusive_start_key
 
                 resp = self.table.query(**kwargs)
-                collected.extend(resp.get("Items") or [])
-                exclusive_start_key = resp.get("LastEvaluatedKey")
+                gsi_items = resp.get("Items") or []
 
+                # Filter out hidden sessions.  If `is_hidden` is not yet
+                # projected onto the GSI (pre-template-update), the attribute
+                # will be absent and the item is treated as visible.
+                for it in gsi_items:
+                    if not it.get("is_hidden", False):
+                        collected.append(it)
+
+                exclusive_start_key = resp.get("LastEvaluatedKey")
                 if len(collected) >= limit or not exclusive_start_key:
                     break
 

@@ -280,6 +280,7 @@ Resources:
               - created_at
               - updated_at
               - owner_user_id
+              - is_hidden
 
   # DynamoDB Table for Session Items (messages + blocks as append-only events)
   SessionItemsTable:
