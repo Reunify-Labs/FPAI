@@ -110,6 +110,12 @@ const fontStyle: React.CSSProperties = {
   color: "#FFFFFF",
 }
 
+const APP_ROUTE_PREFIXES = ["/app", "/session", "/blocks", "/feedback", "/profile", "/settings"]
+
+function isAppRoutePath(path: string): boolean {
+  return APP_ROUTE_PREFIXES.some((p) => path.startsWith(p))
+}
+
 const socials = [
   { label: "@", href: "mailto:wjustinliao@gmail.com", title: "Email" },
   { label: "X", href: "https://x.com/reunifylabs", title: "X / Twitter" },
@@ -226,7 +232,7 @@ function getMusicState(): SharedMusicState | null {
 export function Footer() {
   const pathname = usePathname()
   const isMobile = useIsMobile(900)
-  const isAppRoute = pathname.startsWith("/app") || pathname.startsWith("/session")
+  const isAppRoute = isAppRoutePath(pathname)
   const hasBeenOnAppRouteRef = useRef(false)
 
   const [muted, setMuted] = useState(false)
@@ -291,7 +297,7 @@ export function Footer() {
 
     const tryPlay = () => {
       const path = typeof window !== "undefined" ? window.location.pathname : ""
-      if (path.startsWith("/app") || path.startsWith("/session")) return
+      if (isAppRoutePath(path)) return
       const latest = getMusicState()
       if (!latest || latest.muted) return
       if (!latest.audio.paused || latest.audio.ended) return
@@ -350,6 +356,17 @@ export function Footer() {
       document.removeEventListener("visibilitychange", persistOnVisibilityChange)
     }
   }, [isAppRoute])
+
+  /* Chrome can pause audio during client-side navigation; resume when on landing page */
+  useEffect(() => {
+    if (isAppRoute || hasBeenOnAppRouteRef.current) return
+    const state = getMusicState()
+    if (!state || state.muted) return
+    const { audio, hasStartedThisSession } = state
+    if (hasStartedThisSession && !audio.ended && audio.paused) {
+      audio.play().catch(() => {})
+    }
+  }, [isAppRoute, pathname])
 
   useEffect(() => {
     const state = getMusicState()
