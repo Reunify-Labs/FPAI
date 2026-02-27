@@ -54,7 +54,8 @@ export function ThemeToggle() {
   const TRACK_H = 36
   const PILL_PAD = 3
   const segmentCount = THEME_OPTIONS.length
-  const pillWidthPct = `calc(${100 / segmentCount}% - ${PILL_PAD * 2 / segmentCount}px)`
+  /* Pill width keeps left/right padding symmetric: so right segment doesn't overlap right margin */
+  const pillWidthPct = `calc(${100 / segmentCount}% - ${PILL_PAD * 2}px)`
   const pillLeftPct = `calc(${(activeIdx * 100) / segmentCount}% + ${PILL_PAD}px)`
 
   const trackBg = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"
