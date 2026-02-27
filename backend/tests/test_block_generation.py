@@ -392,6 +392,52 @@ def test_run_agent_with_session_sanitizes_file_access_failure_when_search_enable
     assert "uploaded file directly" in block.content.lower()
 
 
+def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_block():
+    import json
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session(openai_vector_store_id="vs_existing")
+
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+        mock_preflight.return_value = (True, "")
+        mock_chat.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "function": {
+                            "name": "create_main_block",
+                            "arguments": json.dumps(
+                                {
+                                    "title": "summary",
+                                    "content": (
+                                        "I don't currently have access to the PDF's contents from the attachment in this chat. "
+                                        "Please paste the text."
+                                    ),
+                                }
+                            ),
+                        },
+                    }
+                ],
+            },
+            {"content": "done", "tool_calls": None},
+        ]
+        block = run_agent_with_session(
+            session=session,
+            user_message="summary",
+            model="gpt-5.2",
+            max_turns=2,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert block.metadata.get("response_kind") == "clarification"
+    assert block.metadata.get("file_search_clarification") is True
+    assert "uploaded file directly" in block.content.lower()
+
+
 def test_update_learner_profile_marks_familiarity_slot_even_when_level_unchanged():
     """Calling update_learner_profile with knowledge_level should capture familiarity slot."""
     from agent import execute_tool

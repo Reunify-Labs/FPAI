@@ -594,10 +594,13 @@ def _looks_like_file_access_failure(text):
         "cannot read",
         "can't access",
         "cannot access",
+        "don't have access",
+        "do not have access",
         "paste",
         "title and abstract",
         "upload a screenshot",
         "attached pdf directly",
+        "attachment in this chat",
         "need that text",
     ]
     return any(token in cleaned for token in indicators)
@@ -1579,21 +1582,31 @@ def run_agent_with_session(
             assistant_message_content = content or ""
             if isinstance(created_main_block, dict):
                 response_block.content = str(created_main_block.get("content") or "")
-                if created_main_block.get("title"):
-                    response_block.metadata["generated_title"] = created_main_block["title"]
-                if created_main_block.get("summary"):
-                    response_block.metadata["generated_summary"] = created_main_block["summary"]
-                # Assemble structured content_nodes from tool output + media.
-                content_nodes = _build_content_nodes(
-                    created_main_block,
-                    response_block.metadata.get("tool_results", []),
-                )
-                if content_nodes:
-                    response_block.metadata["content_nodes"] = content_nodes
-                response_block.metadata["response_kind"] = "answer"
-                if is_main_block:
-                    depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
-                    response_block.metadata["explanation_depth"] = depth_val
+                if enable_file_search and _looks_like_file_access_failure(response_block.content or ""):
+                    response_block.content = (
+                        "I can use your uploaded file directly. "
+                        "Do you want a high-level summary, a detailed section-by-section summary, "
+                        "or only key takeaways?"
+                    )
+                    response_block.metadata["response_kind"] = "clarification"
+                    response_block.metadata["clarification_sanitized"] = True
+                    response_block.metadata["file_search_clarification"] = True
+                else:
+                    if created_main_block.get("title"):
+                        response_block.metadata["generated_title"] = created_main_block["title"]
+                    if created_main_block.get("summary"):
+                        response_block.metadata["generated_summary"] = created_main_block["summary"]
+                    # Assemble structured content_nodes from tool output + media.
+                    content_nodes = _build_content_nodes(
+                        created_main_block,
+                        response_block.metadata.get("tool_results", []),
+                    )
+                    if content_nodes:
+                        response_block.metadata["content_nodes"] = content_nodes
+                    response_block.metadata["response_kind"] = "answer"
+                    if is_main_block:
+                        depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
+                        response_block.metadata["explanation_depth"] = depth_val
                 assistant_message_content = response_block.content
             else:
                 if enable_file_search and _looks_like_file_access_failure(content or ""):

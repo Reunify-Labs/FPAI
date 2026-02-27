@@ -531,6 +531,15 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         const mapped = toUiSession(backendSession, { questionFallback: previous.question })
         let merged = mergeMessagesFromPrevious(previous, mapped)
 
+        // Guard against transient empty backend snapshots (eventual consistency).
+        // Keeping prior blocks avoids dropping activeBlockId and blanking the view.
+        if (merged.blocks.length === 0 && previous.blocks.length > 0) {
+          merged = {
+            ...merged,
+            blocks: previous.blocks,
+          }
+        }
+
         if (blockPatch?.blockId && blockPatch.patch) {
           merged = {
             ...merged,
