@@ -341,6 +341,101 @@ def test_get_presigned_url_success_includes_s3_refs():
     assert body["s3_key"].startswith("uploads/")
 
 
+def test_documents_endpoint_lists_non_image_attachments():
+    event = {
+        "httpMethod": "GET",
+        "path": "/documents",
+    }
+
+    with patch("lambda_handler.session_store") as mock_store:
+        mock_store.list_by_user.return_value = {
+            "sessions": [{"id": "session-1"}],
+            "next_cursor": None,
+        }
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.title = "Roadmap notes"
+        mock_session.updated_at = "2026-02-27T00:00:00"
+        mock_session.messages = [
+            {
+                "role": "user",
+                "attachments": [
+                    {
+                        "name": "paper.pdf",
+                        "type": "application/pdf",
+                        "s3_key": "uploads/u/paper.pdf",
+                        "s3_bucket": "bucket",
+                        "size_bytes": 1024,
+                        "index_status": "indexed",
+                        "preview_text": "Paper abstract preview",
+                    },
+                    {
+                        "name": "photo.png",
+                        "type": "image/png",
+                        "s3_key": "uploads/u/photo.png",
+                        "s3_bucket": "bucket",
+                    },
+                ],
+            }
+        ]
+        mock_store.get.return_value = mock_session
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert len(body["documents"]) == 1
+    assert body["documents"][0]["name"] == "paper.pdf"
+    assert body["documents"][0]["preview_text"] == "Paper abstract preview"
+    assert body["documents"][0]["index_status"] == "indexed"
+
+
+def test_documents_endpoint_builds_preview_from_s3_text_file():
+    event = {
+        "httpMethod": "GET",
+        "path": "/documents",
+    }
+
+    with patch("lambda_handler.session_store") as mock_store, patch("lambda_handler.boto3.client") as mock_boto_client:
+        mock_store.list_by_user.return_value = {
+            "sessions": [{"id": "session-1"}],
+            "next_cursor": None,
+        }
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.title = "Notes"
+        mock_session.updated_at = "2026-02-27T00:00:00"
+        mock_session.messages = [
+            {
+                "role": "user",
+                "attachments": [
+                    {
+                        "name": "notes.md",
+                        "type": "text/markdown",
+                        "s3_key": "uploads/u/notes.md",
+                        "s3_bucket": "bucket",
+                        "size_bytes": 64,
+                    }
+                ],
+            }
+        ]
+        mock_store.get.return_value = mock_session
+
+        mock_s3 = MagicMock()
+        mock_s3.get_object.return_value = {"Body": MagicMock(read=MagicMock(return_value=b"# Hello world\nThis is a test."))}
+        mock_boto_client.return_value = mock_s3
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert len(body["documents"]) == 1
+    preview = body["documents"][0].get("preview_text", "")
+    assert "Hello world" in preview
+    assert "This is a test." in preview
+
+
 def test_images_invalid_limit_post_body():
     """Invalid POST limit should return 400."""
     event = {

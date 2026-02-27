@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 import os
 import io
+import html
 import json
 import uuid
 import time
@@ -39,6 +40,8 @@ import random
 import traceback
 import hashlib
 import logging
+import zipfile
+import zlib
 from typing import Dict, Any, Tuple, Optional, List
 from datetime import datetime, timezone, timedelta
 
@@ -180,6 +183,10 @@ _MAX_ATTACHMENT_CHARS = 12000
 _MAX_TOTAL_ATTACHMENT_CHARS = 50000
 _MAX_IMAGE_BYTES = 50 * 1024 * 1024
 _MAX_FILE_BYTES = 500 * 1024 * 1024
+_DOC_PREVIEW_MAX_CHARS = 1200
+_DOC_PREVIEW_DOWNLOAD_BYTES = 2 * 1024 * 1024
+_MAX_DOCUMENTS_LIST_LIMIT = 200
+_MAX_DOCUMENTS_SESSION_SCAN = 500
 _SUBBLOCK_CONTEXT_SUMMARY_INPUT_MAX_CHARS = 8000
 _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS = 1200
 _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS = 800
@@ -782,6 +789,143 @@ def _infer_image_mime_type(name, mime):
             return f"image/{extension}"
 
     return "image/png"
+
+
+def _file_extension(name: str) -> str:
+    value = str(name or "").strip().lower()
+    if "." not in value:
+        return ""
+    return value.rsplit(".", 1)[-1]
+
+
+def _is_pdf_attachment(name, mime):
+    return _file_extension(name) == "pdf" or str(mime or "").strip().lower() == "application/pdf"
+
+
+def _is_docx_attachment(name, mime):
+    normalized_mime = str(mime or "").strip().lower()
+    if _file_extension(name) == "docx":
+        return True
+    return normalized_mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def _looks_binary(content_bytes: bytes) -> bool:
+    sample = bytes(content_bytes[:4096])
+    if not sample:
+        return False
+    if b"\x00" in sample:
+        return True
+    text_chars = set(b"\n\r\t\f\b") | set(range(32, 127))
+    non_text = sum(1 for byte in sample if byte not in text_chars)
+    return (non_text / len(sample)) > 0.30
+
+
+def _clean_preview_text(value: str, max_chars: int = _DOC_PREVIEW_MAX_CHARS) -> str:
+    normalized = re.sub(r"\s+", " ", str(value or "")).strip()
+    if len(normalized) <= max_chars:
+        return normalized
+    clipped = normalized[:max_chars]
+    if " " in clipped:
+        clipped = clipped.rsplit(" ", 1)[0]
+    return clipped.rstrip() + "..."
+
+
+def _extract_pdf_preview(content_bytes: bytes) -> str:
+    snippets: List[str] = []
+
+    def collect(pdf_blob: bytes):
+        try:
+            decoded = pdf_blob.decode("latin-1", errors="ignore")
+        except Exception:
+            return
+        matches = re.findall(r"\(([^()]*)\)\s*T[Jj]", decoded)
+        for raw in matches[:400]:
+            cleaned = (
+                raw.replace("\\n", " ")
+                .replace("\\r", " ")
+                .replace("\\t", " ")
+            )
+            cleaned = re.sub(r"\\([()\\])", r"\1", cleaned)
+            cleaned = cleaned.strip()
+            if cleaned:
+                snippets.append(cleaned)
+
+    collect(content_bytes)
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", content_bytes, flags=re.DOTALL):
+        stream_bytes = match.group(1)
+        collect(stream_bytes)
+        for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
+            try:
+                inflated = zlib.decompress(stream_bytes, wbits)
+            except Exception:
+                continue
+            collect(inflated)
+            break
+        if len(" ".join(snippets)) >= (_DOC_PREVIEW_MAX_CHARS * 2):
+            break
+
+    if snippets:
+        return _clean_preview_text(" ".join(snippets))
+
+    # Fallback: recover printable tokens when direct Tj/TJ extraction misses.
+    decoded = content_bytes.decode("latin-1", errors="ignore")
+    words = re.findall(r"[A-Za-z][A-Za-z0-9,.;:()'\"/-]{2,}", decoded)
+    if words:
+        return _clean_preview_text(" ".join(words[:300]))
+    return ""
+
+
+def _extract_docx_preview(content_bytes: bytes) -> str:
+    try:
+        with zipfile.ZipFile(io.BytesIO(content_bytes)) as archive:
+            xml_payload = archive.read("word/document.xml")
+    except Exception:
+        return ""
+
+    xml_text = xml_payload.decode("utf-8", errors="ignore")
+    xml_text = re.sub(r"</w:p>", "\n", xml_text)
+    xml_text = re.sub(r"<[^>]+>", " ", xml_text)
+    xml_text = html.unescape(xml_text)
+    return _clean_preview_text(xml_text)
+
+
+def _extract_document_preview(name, mime, content_bytes: bytes) -> str:
+    if not isinstance(content_bytes, (bytes, bytearray)):
+        return ""
+
+    payload = bytes(content_bytes)
+    if not payload:
+        return ""
+
+    if _is_pdf_attachment(name, mime):
+        return _extract_pdf_preview(payload)
+
+    if _is_docx_attachment(name, mime):
+        return _extract_docx_preview(payload)
+
+    if _looks_binary(payload) and not _is_text_attachment(name, mime):
+        return ""
+
+    decoded = payload.decode("utf-8", errors="replace")
+    return _clean_preview_text(decoded)
+
+
+def _download_s3_preview_bytes(s3_client, bucket: str, key: str) -> bytes:
+    if not s3_client or not bucket or not key:
+        return b""
+    try:
+        response = s3_client.get_object(
+            Bucket=bucket,
+            Key=key,
+            Range=f"bytes=0-{_DOC_PREVIEW_DOWNLOAD_BYTES - 1}",
+        )
+        return response["Body"].read()
+    except Exception:
+        try:
+            response = s3_client.get_object(Bucket=bucket, Key=key)
+            return response["Body"].read(_DOC_PREVIEW_DOWNLOAD_BYTES)
+        except Exception:
+            return b""
 
 
 def _sanitize_filename_for_key(filename: str) -> str:
@@ -1449,6 +1593,142 @@ def handle_list_sessions(event):
         "success": True,
         "sessions": result["sessions"],
         "next_cursor": result["next_cursor"],
+    })
+
+
+def handle_list_documents(event):
+    """
+    List non-image document attachments uploaded by the authenticated user.
+
+    GET /documents?limit=100&include_preview=true
+    """
+    auth_user = _get_authenticated_user(event)
+    params = event.get("queryStringParameters") or {}
+
+    limit = _parse_bounded_int(
+        params.get("limit"),
+        default=100,
+        minimum=1,
+        maximum=_MAX_DOCUMENTS_LIST_LIMIT,
+    )
+    include_preview = str(params.get("include_preview", "true")).strip().lower() not in _FALSEY_ENV_VALUES
+
+    seen_keys = set()
+    documents: List[Dict[str, Any]] = []
+    cursor = params.get("cursor") or None
+    scanned_sessions = 0
+    s3_client = boto3.client("s3") if include_preview else None
+
+    try:
+        while len(documents) < limit and scanned_sessions < _MAX_DOCUMENTS_SESSION_SCAN:
+            page_size = min(100, max(limit * 2, 20))
+            page = session_store.list_by_user(auth_user.user_id, limit=page_size, cursor=cursor)
+            sessions = page.get("sessions") if isinstance(page, dict) else []
+            if not isinstance(sessions, list) or not sessions:
+                break
+
+            for session_meta in sessions:
+                if len(documents) >= limit or scanned_sessions >= _MAX_DOCUMENTS_SESSION_SCAN:
+                    break
+
+                session_id = str((session_meta or {}).get("id") or "").strip()
+                if not session_id:
+                    continue
+                scanned_sessions += 1
+
+                session = session_store.get(session_id)
+                if not session or getattr(session, "is_hidden", False):
+                    continue
+
+                session_title = str(getattr(session, "title", "") or "").strip()
+                session_updated_at = str(getattr(session, "updated_at", "") or "").strip()
+                messages = getattr(session, "messages", [])
+                if not isinstance(messages, list):
+                    continue
+
+                for msg in messages:
+                    if not isinstance(msg, dict) or msg.get("role") != "user":
+                        continue
+                    attachments = msg.get("attachments")
+                    if not isinstance(attachments, list):
+                        continue
+
+                    for attachment in attachments:
+                        if len(documents) >= limit:
+                            break
+                        if not isinstance(attachment, dict):
+                            continue
+
+                        name = str(attachment.get("name") or "").strip()
+                        mime = str(attachment.get("type") or "").strip().lower()
+                        if not name:
+                            continue
+                        if _is_image_attachment(name, mime):
+                            continue
+
+                        s3_key = str(attachment.get("s3_key") or "").strip()
+                        s3_bucket = str(attachment.get("s3_bucket") or "").strip()
+                        if s3_key and s3_bucket:
+                            dedupe_key = f"s3::{s3_bucket}/{s3_key}"
+                        else:
+                            dedupe_key = f"local::{name.lower()}::{mime}::{attachment.get('size_bytes')}"
+                        if dedupe_key in seen_keys:
+                            continue
+                        seen_keys.add(dedupe_key)
+
+                        size_value = attachment.get("size_bytes")
+                        try:
+                            size_bytes = int(size_value) if size_value is not None else None
+                        except (TypeError, ValueError):
+                            size_bytes = None
+
+                        preview_text = str(attachment.get("preview_text") or "").strip()
+                        if include_preview and not preview_text:
+                            inline_content = attachment.get("content")
+                            if isinstance(inline_content, str) and inline_content.strip():
+                                preview_text = _clean_preview_text(inline_content)
+                            elif s3_bucket and s3_key:
+                                preview_bytes = _download_s3_preview_bytes(s3_client, s3_bucket, s3_key)
+                                if preview_bytes:
+                                    preview_text = _extract_document_preview(name, mime, preview_bytes)
+
+                        document = {
+                            "name": name,
+                            "type": mime or "application/octet-stream",
+                            "size_bytes": size_bytes,
+                            "session_id": session_id,
+                            "session_title": session_title,
+                            "updated_at": session_updated_at,
+                            "s3_key": s3_key or None,
+                            "s3_bucket": s3_bucket or None,
+                            "index_status": attachment.get("index_status"),
+                            "index_error": attachment.get("index_error"),
+                            "file_search_file_id": attachment.get("file_search_file_id"),
+                        }
+                        if preview_text:
+                            document["preview_text"] = preview_text
+                        documents.append(document)
+
+            cursor = page.get("next_cursor") if isinstance(page, dict) else None
+            if not cursor:
+                break
+    except ValueError as e:
+        return create_response(400, {"success": False, "error": str(e)})
+    except Exception as e:
+        logger.error(
+            "handle_list_documents: error for user_id=%s: %s",
+            auth_user.user_id,
+            e,
+            exc_info=True,
+        )
+        return create_response(500, {
+            "success": False,
+            "error": "Failed to retrieve documents. Please try again.",
+        })
+
+    return create_response(200, {
+        "success": True,
+        "documents": documents,
     })
 
 
@@ -2794,6 +3074,8 @@ def handler(event, context):
         return handle_get_job(event)
     elif path == "/sessions" and method == "GET":
         return handle_list_sessions(event)
+    elif path == "/documents" and method == "GET":
+        return handle_list_documents(event)
     elif path == "/session" and method == "GET":
         return handle_session(event)
     elif path == "/session" and method == "PUT":

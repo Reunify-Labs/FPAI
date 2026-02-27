@@ -785,6 +785,52 @@ export async function fetchUserSessions(
   }
 }
 
+export interface UserDocument {
+  name: string
+  type: string
+  size_bytes?: number | null
+  session_id?: string | null
+  session_title?: string | null
+  updated_at?: string | null
+  s3_key?: string | null
+  s3_bucket?: string | null
+  index_status?: string | null
+  index_error?: string | null
+  file_search_file_id?: string | null
+  preview_text?: string | null
+}
+
+interface ListDocumentsResponse {
+  success?: boolean
+  documents?: UserDocument[]
+  error?: string
+}
+
+export interface FetchUserDocumentsOptions {
+  limit?: number
+  includePreview?: boolean
+  signal?: AbortSignal
+}
+
+export async function fetchUserDocuments(opts: FetchUserDocumentsOptions = {}): Promise<UserDocument[]> {
+  const { limit = 100, includePreview = true, signal } = opts
+  const params = new URLSearchParams({
+    limit: String(limit),
+    include_preview: includePreview ? "true" : "false",
+  })
+
+  const data = await fetchJson<ListDocumentsResponse>(`/documents?${params.toString()}`, {
+    method: "GET",
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to list documents")
+  }
+
+  return Array.isArray(data.documents) ? data.documents : []
+}
+
 export async function fetchBackendSession(sessionId: string, signal?: AbortSignal): Promise<BackendSession> {
   const data = await fetchJson<SessionResponse>(`/session?id=${encodeURIComponent(sessionId)}`, {
     method: "GET",

@@ -1,0 +1,184 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import { useThemeColors } from "@/context/ThemeContext"
+import { FONTS } from "@/lib/constants"
+import { fetchUserDocuments, type UserDocument } from "@/lib/api"
+import { getFileTypeLabel } from "@/lib/fileUtils"
+
+function formatBytes(size?: number | null): string {
+  if (!Number.isFinite(size) || !size || size <= 0) return "-"
+  const units = ["B", "KB", "MB", "GB"]
+  let value = size
+  let unitIndex = 0
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024
+    unitIndex += 1
+  }
+  const fixed = value >= 10 || unitIndex === 0 ? 0 : 1
+  return `${value.toFixed(fixed)} ${units[unitIndex]}`
+}
+
+function formatUpdatedAt(value?: string | null): string {
+  if (!value) return "Unknown time"
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return "Unknown time"
+  return date.toLocaleString()
+}
+
+function statusLabel(status?: string | null): string {
+  const normalized = String(status || "").trim()
+  if (!normalized) return "unknown"
+  return normalized.replace(/_/g, " ")
+}
+
+export function DocumentsView() {
+  const COLORS = useThemeColors()
+  const [documents, setDocuments] = useState<UserDocument[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const loadDocuments = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true)
+    setError(null)
+    try {
+      const data = await fetchUserDocuments({ limit: 200, includePreview: true, signal })
+      setDocuments(data)
+    } catch (err) {
+      if (signal?.aborted) return
+      setError(err instanceof Error ? err.message : "Failed to load documents")
+    } finally {
+      if (!signal?.aborted) {
+        setLoading(false)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadDocuments(controller.signal)
+    return () => controller.abort()
+  }, [loadDocuments])
+
+  return (
+    <div style={{ padding: "40px", maxWidth: "960px", margin: "0 auto", width: "100%", height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}>
+      <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 8px", flexShrink: 0 }}>
+        My documents
+      </h2>
+      <p style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary, lineHeight: 1.5, flexShrink: 0 }}>
+        Uploaded non-image files with indexing status and preview.
+      </p>
+
+      <div style={{ marginBottom: "12px", flexShrink: 0 }}>
+        <button
+          onClick={() => void loadDocuments()}
+          disabled={loading}
+          style={{
+            border: `1px solid ${COLORS.border}`,
+            borderRadius: "8px",
+            background: "transparent",
+            color: loading ? COLORS.textTertiary : COLORS.textSecondary,
+            fontFamily: FONTS.sans,
+            fontSize: "12px",
+            padding: "6px 10px",
+            cursor: loading ? "not-allowed" : "pointer",
+            opacity: loading ? 0.7 : 1,
+          }}
+        >
+          {loading ? "Refreshing..." : "Refresh"}
+        </button>
+      </div>
+
+      {error && (
+        <p style={{ margin: "0 0 12px", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.danger, flexShrink: 0 }}>
+          {error}
+        </p>
+      )}
+
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px" }}>
+        {!loading && documents.length === 0 && !error && (
+          <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary }}>
+            No documents found yet.
+          </p>
+        )}
+
+        {documents.map((doc, index) => {
+          const key = doc.s3_bucket && doc.s3_key ? `${doc.s3_bucket}/${doc.s3_key}` : `${doc.name}-${index}`
+          const status = statusLabel(doc.index_status)
+          const hasError = Boolean(doc.index_error)
+          return (
+            <article
+              key={key}
+              style={{
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: "12px",
+                background: COLORS.hover,
+                padding: "14px",
+              }}
+            >
+              <div style={{ display: "flex", gap: "10px", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap" }}>
+                <div style={{ minWidth: 0 }}>
+                  <p style={{ margin: "0 0 4px", fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, wordBreak: "break-word" }}>
+                    {doc.name}
+                  </p>
+                  <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+                    {getFileTypeLabel(doc.name)} | {formatBytes(doc.size_bytes)} | {formatUpdatedAt(doc.updated_at)}
+                  </p>
+                  {doc.session_title && (
+                    <p style={{ margin: "4px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+                      Session: {doc.session_title}
+                    </p>
+                  )}
+                </div>
+
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    borderRadius: "999px",
+                    padding: "4px 10px",
+                    fontFamily: FONTS.sans,
+                    fontSize: "11px",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.03em",
+                    background: hasError ? "rgba(255,107,107,0.12)" : COLORS.bg,
+                    color: hasError ? COLORS.danger : COLORS.textSecondary,
+                    border: `1px solid ${hasError ? "rgba(255,107,107,0.28)" : COLORS.border}`,
+                  }}
+                >
+                  {status}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  marginTop: "10px",
+                  borderRadius: "8px",
+                  border: `1px solid ${COLORS.border}`,
+                  background: COLORS.bg,
+                  padding: "10px",
+                }}
+              >
+                {doc.preview_text ? (
+                  <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary, lineHeight: 1.6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                    {doc.preview_text}
+                  </p>
+                ) : (
+                  <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary }}>
+                    Preview unavailable for this file.
+                  </p>
+                )}
+              </div>
+
+              {doc.index_error && (
+                <p style={{ margin: "10px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+                  {doc.index_error}
+                </p>
+              )}
+            </article>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

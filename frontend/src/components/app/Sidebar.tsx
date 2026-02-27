@@ -10,6 +10,7 @@ import { useIsMobile } from "@/hooks/useIsMobile"
 import {
   PlusCircleIcon,
   BlocksIcon,
+  DocumentsIcon,
   SearchIcon,
   GuideIcon,
   DiscordIcon,
@@ -334,7 +335,12 @@ export const Sidebar = memo(function Sidebar() {
     return { groupedConversations: grouped, pinnedConversations: [] as Conversation[] }
   }, [conversations])
   const normPath = pathname?.replace(/\/+$/, "") || ""
-  const isOnStaticRoute = normPath === "/blocks" || normPath === "/feedback" || normPath === "/settings" || normPath === "/profile"
+  const isOnStaticRoute =
+    normPath === "/blocks" ||
+    normPath === "/documents" ||
+    normPath === "/feedback" ||
+    normPath === "/settings" ||
+    normPath === "/profile"
   const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0 && !isOnStaticRoute
 
   useEffect(() => {
@@ -372,6 +378,7 @@ export const Sidebar = memo(function Sidebar() {
 
   const STATIC_VIEW_ROUTES: Record<string, string> = {
     blocks: "/blocks",
+    documents: "/documents",
     feedback: "/feedback",
     profile: "/profile",
     settings: "/settings",
@@ -495,6 +502,7 @@ export const Sidebar = memo(function Sidebar() {
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
           <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute} onClick={() => handleNavigateToView("new")} indicator />
           <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator />
+          <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} />
           <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} />
           <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} />
