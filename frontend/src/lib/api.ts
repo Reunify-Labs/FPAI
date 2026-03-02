@@ -126,6 +126,7 @@ interface JobEventsResponse {
 interface BackendResult {
   success?: boolean
   session_id?: string
+  session_title?: string
   block?: BackendBlockNode
   parent_block_id?: string
   user_profile?: Record<string, unknown>
@@ -221,6 +222,7 @@ interface WaitlistSubmitResponse {
 
 export interface AssistantReply {
   sessionId?: string
+  sessionTitle?: string
   content: string
   thinking?: string
 }
@@ -474,9 +476,10 @@ function toAssistantReply(result: BackendResult, fallbackSessionId?: string): As
   }
 
   const sessionId = result.session_id || fallbackSessionId
+  const sessionTitle = typeof result.session_title === "string" && result.session_title.trim() ? result.session_title.trim() : undefined
   const content = result.block?.content?.trim() || "No response from assistant."
   const thinking = extractThinking(result.block?.metadata)
-  return { sessionId, content, thinking }
+  return { sessionId, sessionTitle, content, thinking }
 }
 
 function wait(ms: number, signal?: AbortSignal): Promise<void> {

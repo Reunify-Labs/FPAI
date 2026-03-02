@@ -3194,12 +3194,16 @@ def process_async_job(event):
             topic_name=topic_name,
         )
         
-        # Generate a short chat title if this is the first message and a new session
+        # Generate a short chat title from the Main Block title (ChatGPT-style)
         if action == "chat" and not parent_block_id:
             try:
+                # Prefer the generated_title from create_main_block;
+                # fall back to the raw user message if no block title exists.
+                block_title = (block.metadata.get("generated_title") or "").strip()
+                title_source = block_title if block_title else user_message[:2000]
                 title_prompt = [
                     {"role": "system", "content": "Generate a concise, descriptive title summarizing the intent of the user's message. Respond ONLY with the title, no quotes, no conversational filler, maximum 4 words."},
-                    {"role": "user", "content": user_message[:2000]}  # limit text sent for title generation
+                    {"role": "user", "content": title_source}
                 ]
                 title_response = openai_chat(
                     messages=title_prompt,
@@ -3267,6 +3271,9 @@ def process_async_job(event):
             "session_id": session.id,
             "block": block.to_dict(),
         }
+        # Include the generated session title so the frontend can update sidebar immediately
+        if session.title:
+            result_data["session_title"] = session.title
         if parent_block_id:
             result_data["parent_block_id"] = parent_block_id
         if session.user_profile:
