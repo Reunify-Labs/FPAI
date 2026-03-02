@@ -1,6 +1,11 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react"
+import {
+  SIDEBAR_WIDTH_EXPANDED,
+  SIDEBAR_WIDTH_COLLAPSED,
+  SIDEBAR_ICON_ONLY_THRESHOLD,
+} from "@/lib/constants"
 import Image from "next/image"
 import { useRouter, usePathname } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
@@ -19,13 +24,7 @@ import {
   TrashIcon,
   EditIcon,
 } from "./Icons"
-import {
-  FONTS,
-  SIDEBAR_WIDTH_EXPANDED,
-  SIDEBAR_WIDTH_COLLAPSED,
-  EASE_OUT,
-  DISCORD_URL,
-} from "@/lib/constants"
+import { FONTS, EASE_OUT, DISCORD_URL } from "@/lib/constants"
 import type { Conversation } from "@/types/chat"
 
 
@@ -298,6 +297,7 @@ export const Sidebar = memo(function Sidebar() {
   const {
     state,
     toggleSidebar,
+    setSidebarWidth,
     setActiveView,
     openSearch,
     openDeleteConfirm,
@@ -306,13 +306,55 @@ export const Sidebar = memo(function Sidebar() {
   } = useChat()
 
   const {
-    sidebarExpanded: expanded,
+    sidebarExpanded,
+    sidebarWidth,
     activeView,
     conversations,
     sessionsNextCursor,
     sessionsLoading,
     sessionsError,
   } = state
+
+  const effectiveWidth =
+    sidebarWidth ?? (sidebarExpanded ? SIDEBAR_WIDTH_EXPANDED : SIDEBAR_WIDTH_COLLAPSED)
+  const expanded = effectiveWidth >= SIDEBAR_ICON_ONLY_THRESHOLD
+
+  const [resizing, setResizing] = useState(false)
+  const resizeStartX = useRef(0)
+  const resizeStartWidth = useRef(0)
+
+  const handleResizeStart = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault()
+      setResizing(true)
+      resizeStartX.current = e.clientX
+      resizeStartWidth.current = effectiveWidth
+    },
+    [effectiveWidth],
+  )
+
+  useEffect(() => {
+    if (!resizing) return
+    const onMove = (e: MouseEvent) => {
+      const delta = e.clientX - resizeStartX.current
+      const next = Math.max(
+        SIDEBAR_WIDTH_COLLAPSED,
+        Math.min(SIDEBAR_WIDTH_EXPANDED, resizeStartWidth.current + delta),
+      )
+      setSidebarWidth(next)
+    }
+    const onUp = () => setResizing(false)
+    document.addEventListener("mousemove", onMove)
+    document.addEventListener("mouseup", onUp)
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+    return () => {
+      document.removeEventListener("mousemove", onMove)
+      document.removeEventListener("mouseup", onUp)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+  }, [resizing, setSidebarWidth])
 
   const { groupedConversations, pinnedConversations } = useMemo(() => {
     const grouped: Record<RecentBucketKey, Conversation[]> = {
@@ -436,16 +478,14 @@ export const Sidebar = memo(function Sidebar() {
             ? expanded
               ? "82vw"
               : `${SIDEBAR_WIDTH_COLLAPSED}px`
-            : expanded
-              ? `${SIDEBAR_WIDTH_EXPANDED}px`
-              : `${SIDEBAR_WIDTH_COLLAPSED}px`,
+            : `${effectiveWidth}px`,
           maxWidth: isMobile && expanded ? "320px" : undefined,
           height: "100dvh",
           background: COLORS.sidebarBg,
           borderRight: `1px solid ${COLORS.border}`,
           display: "flex",
           flexDirection: "column",
-          transition: `width 0.25s ${EASE_OUT}`,
+          transition: resizing ? "none" : `width 0.25s ${EASE_OUT}`,
           overflow: "hidden",
           flexShrink: 0,
           position: isMobile && expanded ? "fixed" : "relative",
@@ -511,11 +551,11 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Recents */}
         {expanded && (
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden" }}>
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden" }}>
             <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
               Recents
             </p>
-            <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px" }}>
+            <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px", paddingBottom: "12px" }}>
               {/* Initial loading placeholder skeleton — shown only before any real sessions are fetched */}
               {showInitialRecentSkeleton && (
                 <div
@@ -861,7 +901,30 @@ export const Sidebar = memo(function Sidebar() {
           </div>
         </div>
 
-      </aside >
+        {/* Resize handle — hover on right edge to drag (desktop only) */}
+        {!isMobile && (
+          <div
+            role="separator"
+            aria-label="Resize sidebar"
+            onMouseDown={handleResizeStart}
+            style={{
+              position: "absolute",
+              top: 0,
+              right: 0,
+              width: "6px",
+              height: "100%",
+              cursor: "col-resize",
+              zIndex: 5,
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = "rgba(255,255,255,0.06)"
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = "transparent"
+            }}
+          />
+        )}
+      </aside>
     </>
   )
 })

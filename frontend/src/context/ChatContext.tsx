@@ -19,7 +19,7 @@ import type {
   SidebarView,
   InputFeatures,
 } from "@/types/chat"
-import { generateId } from "@/lib/constants"
+import { generateId, SIDEBAR_WIDTH_EXPANDED, SIDEBAR_WIDTH_COLLAPSED, SIDEBAR_ICON_ONLY_THRESHOLD } from "@/lib/constants"
 import {
   ApiError,
   requestAssistantReply,
@@ -41,6 +41,7 @@ const initialState: ChatState = {
   conversations: [],
   activeView: "new",
   sidebarExpanded: true,
+  sidebarWidth: null,
   guideOpen: false,
   searchOpen: false,
   inputValue: "",
@@ -119,11 +120,19 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "SET_ACTIVE_VIEW":
       return { ...state, activeView: action.view }
 
-    case "TOGGLE_SIDEBAR":
-      return { ...state, sidebarExpanded: !state.sidebarExpanded }
+    case "TOGGLE_SIDEBAR": {
+      const w = state.sidebarWidth ?? (state.sidebarExpanded ? SIDEBAR_WIDTH_EXPANDED : SIDEBAR_WIDTH_COLLAPSED)
+      const expanded = w >= SIDEBAR_ICON_ONLY_THRESHOLD
+      return { ...state, sidebarExpanded: !expanded, sidebarWidth: expanded ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED }
+    }
 
     case "SET_SIDEBAR_EXPANDED":
       return { ...state, sidebarExpanded: action.expanded }
+
+    case "SET_SIDEBAR_WIDTH": {
+      const w = Math.max(SIDEBAR_WIDTH_COLLAPSED, Math.min(SIDEBAR_WIDTH_EXPANDED, action.width))
+      return { ...state, sidebarWidth: w, sidebarExpanded: w >= SIDEBAR_ICON_ONLY_THRESHOLD }
+    }
 
     case "TOGGLE_GUIDE":
       return { ...state, guideOpen: !state.guideOpen }
@@ -258,6 +267,7 @@ interface ChatContextValue {
   /* Convenience action creators */
   setActiveView: (view: SidebarView) => void
   toggleSidebar: () => void
+  setSidebarWidth: (width: number) => void
   openGuide: () => void
   closeGuide: () => void
   openSearch: () => void
@@ -414,6 +424,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const toggleSidebar = useCallback(() => dispatch({ type: "TOGGLE_SIDEBAR" }), [])
+  const setSidebarWidth = useCallback((width: number) => dispatch({ type: "SET_SIDEBAR_WIDTH", width }), [])
   const openGuide = useCallback(() => dispatch({ type: "TOGGLE_GUIDE" }), [])
   const closeGuide = useCallback(() => dispatch({ type: "CLOSE_GUIDE" }), [])
   const openSearch = useCallback(() => dispatch({ type: "OPEN_SEARCH" }), [])
@@ -694,6 +705,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         dispatch,
         setActiveView,
         toggleSidebar,
+        setSidebarWidth,
         openGuide,
         closeGuide,
         openSearch,

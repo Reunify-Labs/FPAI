@@ -69,6 +69,7 @@ export type ChatAction =
   | { type: "SET_ACTIVE_VIEW"; view: SidebarView }
   | { type: "TOGGLE_SIDEBAR" }
   | { type: "SET_SIDEBAR_EXPANDED"; expanded: boolean }
+  | { type: "SET_SIDEBAR_WIDTH"; width: number }
   | { type: "TOGGLE_GUIDE" }
   | { type: "CLOSE_GUIDE" }
   | { type: "OPEN_SEARCH" }
@@ -94,6 +95,8 @@ export interface ChatState {
   conversations: Conversation[]
   activeView: SidebarView
   sidebarExpanded: boolean
+  /** Sidebar width in px; when set, overrides expanded/collapsed. Clamped 56–260. */
+  sidebarWidth: number | null
   guideOpen: boolean
   searchOpen: boolean
   /** Current input value — lifted so it persists across view switches */

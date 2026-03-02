@@ -160,7 +160,7 @@ export function BlocksView() {
   const { conversations } = state
 
   return (
-    <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
+    <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, marginBottom: "6px", flexShrink: 0 }}>
         Blocks
       </h2>
@@ -168,7 +168,7 @@ export function BlocksView() {
         All your explorations in one place.
       </p>
 
-      <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px" }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px", paddingBottom: "24px" }}>
         {conversations.length === 0 && (
           <p style={{ color: COLORS.textTertiary, fontSize: "14px", fontFamily: FONTS.sans, marginBottom: "8px", padding: "0 4px" }}>
             No blocks yet. Start exploring to build your knowledge tree.
