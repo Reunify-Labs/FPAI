@@ -1,9 +1,10 @@
 "use client"
 
+import { useState } from "react"
 import type { CSSProperties } from "react"
 import { Sidebar } from "@/components/app/Sidebar"
-import { FONTS } from "@/lib/constants"
 import { useIsDark, useThemeColors } from "@/context/ThemeContext"
+import { BlockChatInputBar } from "@/components/blocks/SessionView"
 
 type SkeletonLineProps = {
   width?: string
@@ -32,6 +33,20 @@ export function SkeletonLine({ width = "100%", height = 12, radius = 8, style }:
         border: `1px solid ${COLORS.border}`,
         ...style,
       }}
+    />
+  )
+}
+
+/** Real input bar shown during session load — no loading animation, same UI as when loaded */
+function SessionLoadingInputBar() {
+  const [value, setValue] = useState("")
+  const onSend = (_text: string, _files: unknown[]) => false // no-op until session is loaded
+  return (
+    <BlockChatInputBar
+      value={value}
+      onChange={setValue}
+      onSend={onSend}
+      placeholder="Ask a follow-up..."
     />
   )
 }
@@ -122,25 +137,10 @@ export function SessionMainSkeleton({ insetMode = "inline" }: { insetMode?: "inl
           style={{
             borderTop: `1px solid ${COLORS.border}`,
             paddingTop: "10px",
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
           }}
         >
-          <SkeletonLine width="100%" height={44} radius={12} />
-          <SkeletonLine width="84px" height={44} radius={12} />
+          <SessionLoadingInputBar />
         </div>
-
-        <span
-          style={{
-            fontFamily: FONTS.sans,
-            fontSize: "12px",
-            color: COLORS.textTertiary,
-            opacity: 0.85,
-          }}
-        >
-          Loading workspace
-        </span>
       </div>
     </div>
   )
