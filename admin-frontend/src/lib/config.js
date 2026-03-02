@@ -8,3 +8,4 @@ export const COGNITO_SCOPE = process.env.NEXT_PUBLIC_COGNITO_SCOPE || "openid em
 
 export const AUTH_STORAGE_KEY = "fpai_admin_id_token"
 export const AUTH_VERIFIER_KEY = "fpai_admin_pkce_verifier"
+export const AUTH_VERIFIER_FALLBACK_KEY = "fpai_admin_pkce_verifier_fallback"

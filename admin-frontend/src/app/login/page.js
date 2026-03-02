@@ -2,7 +2,22 @@
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { getStoredIdToken, handleLoginCallback, isTokenExpired, startLogin } from "@/lib/auth"
+import { clearAuth, getStoredIdToken, handleLoginCallback, isTokenExpired, startLogin } from "@/lib/auth"
+import { ADMIN_API_URL } from "@/lib/config"
+
+async function hasAdminAccess(token) {
+  if (!ADMIN_API_URL || !token) return false
+  try {
+    const res = await fetch(`${ADMIN_API_URL}/admin/overview?window=15m`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
 
 export default function LoginPage() {
   const router = useRouter()
@@ -15,14 +30,22 @@ export default function LoginPage() {
       try {
         const token = getStoredIdToken()
         if (token && !isTokenExpired(token)) {
-          router.replace("/")
-          return
+          if (await hasAdminAccess(token)) {
+            router.replace("/")
+            return
+          }
+          clearAuth()
+          setError("Signed-in account is not authorized for this admin panel. Please use an allowlisted admin email.")
         }
         await handleLoginCallback()
         const fresh = getStoredIdToken()
         if (fresh && !isTokenExpired(fresh)) {
-          router.replace("/")
-          return
+          if (await hasAdminAccess(fresh)) {
+            router.replace("/")
+            return
+          }
+          clearAuth()
+          setError("Sign-in succeeded but this account is not authorized for admin access.")
         }
       } catch (e) {
         if (mounted) setError(e instanceof Error ? e.message : "Login failed")
