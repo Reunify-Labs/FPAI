@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useThemeColors } from "@/context/ThemeContext"
+import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
 import { fetchUserDocuments, type UserDocument } from "@/lib/api"
 import { getFileTypeLabel } from "@/lib/fileUtils"
@@ -37,6 +38,8 @@ export function DocumentsView() {
   const [documents, setDocuments] = useState<UserDocument[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const listScrollRef = useRef<HTMLDivElement>(null)
+  useScrollbarOnScroll(listScrollRef)
 
   const loadDocuments = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
@@ -95,7 +98,7 @@ export function DocumentsView() {
         </p>
       )}
 
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px" }}>
+      <div ref={listScrollRef} data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px" }}>
         {!loading && documents.length === 0 && !error && (
           <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary }}>
             No documents found yet.

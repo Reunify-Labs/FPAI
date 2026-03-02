@@ -1,9 +1,10 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
 
 function formatTimeAgo(updatedAt: string): string {
@@ -158,6 +159,8 @@ export function BlocksView() {
   const router = useRouter()
   const { state, setActiveView, openDeleteConfirm, renameConversation } = useChat()
   const { conversations } = state
+  const listScrollRef = useRef<HTMLDivElement>(null)
+  useScrollbarOnScroll(listScrollRef)
 
   return (
     <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -168,7 +171,7 @@ export function BlocksView() {
         All your explorations in one place.
       </p>
 
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px", paddingBottom: "24px" }}>
+      <div ref={listScrollRef} data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "2px", paddingBottom: "24px" }}>
         {conversations.length === 0 && (
           <p style={{ color: COLORS.textTertiary, fontSize: "14px", fontFamily: FONTS.sans, marginBottom: "8px", padding: "0 4px" }}>
             No blocks yet. Start exploring to build your knowledge tree.

@@ -12,6 +12,7 @@ import { useChat } from "@/context/ChatContext"
 import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { useIsMobile } from "@/hooks/useIsMobile"
+import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import {
   BlocksIcon,
   DocumentsIcon,
@@ -134,7 +135,7 @@ const MenuItem = memo(function MenuItem({
         outline: "none",
       }}
     >
-      <span style={{ flexShrink: 0, display: "flex" }}>{icon}</span>
+      <span style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{icon}</span>
       {expanded && (
         <span
           style={{
@@ -158,8 +159,8 @@ const MenuItem = memo(function MenuItem({
   )
 })
 
-/* Hover/selected: subtle gradient, rectangular with radius (match MenuItem) */
-const RECENT_ITEM_ACTIVE_BG = "linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0.18))"
+/* Hover/selected: subtle gradient, rectangular with radius; slightly brighter than before, less than original */
+const RECENT_ITEM_ACTIVE_BG = "linear-gradient(to right, rgba(255,255,255,0.08), rgba(255,255,255,0.22))"
 
 /* ═══════════════════════════════════════════════════════════
  *  RecentItem — single recent conversation row, memoized.
@@ -379,6 +380,7 @@ export const Sidebar = memo(function Sidebar() {
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
   const loadingMoreRef = useRef(false)
   const recentsScrollRef = useRef<HTMLDivElement>(null)
+  useScrollbarOnScroll(recentsScrollRef)
   const SIDEBAR_RECENTS_SCROLL_KEY = "fpai:sidebar-recents-scroll"
 
   const handleResizeStart = useCallback(
@@ -670,7 +672,7 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          <MenuItem icon={<Image src="/assets/New%20Block%20Icon.svg" alt="" width={24} height={24} style={{ flexShrink: 0 }} />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 20, height: 20, flexShrink: 0 }}><Image src="/assets/New%20Block%20Icon.svg" alt="" width={20} height={20} style={{ display: "block" }} /></span>} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
           <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
           <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : undefined} />
@@ -685,7 +687,8 @@ export const Sidebar = memo(function Sidebar() {
             <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: isDark ? "#FFFFFF" : COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
               Recents
             </p>
-            <div ref={recentsScrollRef} data-recents-scroll style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px", paddingTop: "6px", paddingBottom: "12px" }}>
+            {/* Recents list: adjust spacing via gap (between items) and each bucket's gap below */}
+            <div ref={recentsScrollRef} data-recents-scroll data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "5px", paddingTop: "6px", paddingBottom: "12px" }}>
               {/* Initial loading placeholder skeleton — shown only before any real sessions are fetched */}
               {showInitialRecentSkeleton && (
                 <div
@@ -741,7 +744,7 @@ export const Sidebar = memo(function Sidebar() {
                 if (items.length === 0) return null
 
                 return (
-                  <div key={bucket} style={{ marginBottom: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                  <div key={bucket} style={{ marginBottom: "8px", display: "flex", flexDirection: "column", gap: "5px" }}>
                     <p
                       style={{
                         fontFamily: FONTS.sans,

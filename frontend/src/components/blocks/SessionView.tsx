@@ -23,6 +23,7 @@ import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatin
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
+import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import {
   MODEL_OPTIONS,
   DEFAULT_MODEL_ID,
@@ -255,6 +256,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const [isSendingMessage, setIsSendingMessage] = useState(false)
   const [backendError, setBackendError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  useScrollbarOnScroll(scrollRef)
   const chatEndRef = useRef<HTMLDivElement>(null)
   const programmaticScrollRef = useRef(false)
   const shouldScrollToBlockRef = useRef(false)
@@ -1273,7 +1275,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         </div>
 
         {/* Scrollable body — renders ALL thread siblings in a scrollable view */}
-        <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflowX: "hidden", overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
+        <div ref={scrollRef} data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowX: "hidden", overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
           {/* ── Highlight overlay (one rect per line for accurate partial-line selection) ── */}
           {selectionPopup && selectionPopup.rects.map((rect, i) => (
             <div
