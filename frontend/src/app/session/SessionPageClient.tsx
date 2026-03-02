@@ -258,7 +258,8 @@ function SessionRouteContent() {
     ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title ?? "Untitled session"
     : "Untitled session"
 
-  if (loading) {
+  /* Only show auth loading skeleton when we don't have a session to show (e.g. from cache). Avoids glitch when switching pages. */
+  if (loading && !sessionForRender) {
     if (inShell && sessionId) {
       return (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
@@ -281,7 +282,7 @@ function SessionRouteContent() {
     return inShell ? <SessionMainSkeleton insetMode="overlay" /> : <SessionLoadingShell />
   }
 
-  if (!user) {
+  if (!user && !sessionForRender) {
     if (inShell && sessionId) {
       return (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>

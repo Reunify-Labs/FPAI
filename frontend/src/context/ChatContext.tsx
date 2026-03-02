@@ -277,6 +277,25 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "SET_SESSIONS_NEXT_CURSOR":
       return { ...state, sessionsNextCursor: action.cursor }
 
+    case "MERGE_SESSIONS_FROM_API": {
+      const incoming = action.conversations
+      const updated = state.conversations.map((prev) => {
+        const match = incoming.find((c) => c.id === prev.id || c.backendSessionId === prev.backendSessionId || c.id === prev.backendSessionId || c.backendSessionId === prev.id)
+        if (!match) return prev
+        return {
+          ...prev,
+          title: match.title ?? prev.title,
+          updatedAt: match.updatedAt ?? prev.updatedAt,
+          createdAt: match.createdAt ?? prev.createdAt,
+          cachedSession: prev.cachedSession ?? match.cachedSession,
+        }
+      })
+      const added = incoming.filter((c) => !state.conversations.some((p) => p.id === c.id || p.backendSessionId === c.backendSessionId))
+      const merged = [...updated, ...added]
+      merged.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      return { ...state, conversations: merged, sessionsNextCursor: action.nextCursor }
+    }
+
     case "ADD_CONVERSATION":
       return {
         ...state,
@@ -545,6 +564,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
     }
 
+    const hadCache = !!hasCache
     runWithBetaAccessRetry(
       () => fetchUserSessions({ limit: 20, signal: controller.signal }),
       controller.signal,
@@ -555,12 +575,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const loaded = await buildConversationsFromSessions(sessions, controller.signal)
         if (controller.signal.aborted) return
 
-        /* Use API as source of truth so deleted/renamed sessions stay in sync (no merge of stale cache) */
-        const toShow = loaded.slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
-
-        dispatch({ type: "SET_CONVERSATIONS", conversations: toShow })
-        dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
-        writeSidebarSessionsCache(toShow, nextCursor)
+        if (hadCache) {
+          /* Merge into existing list so sidebar doesn't flash/reorder (ChatGPT-style). Cache is persisted by the effect that runs when state.conversations changes. */
+          dispatch({ type: "MERGE_SESSIONS_FROM_API", conversations: loaded, nextCursor })
+        } else {
+          const toShow = loaded.slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
+          dispatch({ type: "SET_CONVERSATIONS", conversations: toShow })
+          dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
+          writeSidebarSessionsCache(toShow, nextCursor)
+        }
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return

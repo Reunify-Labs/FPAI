@@ -17,6 +17,8 @@ const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModa
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { user, loading } = useAuth()
+  const hadUserRef = useRef(false)
+  if (user) hadUserRef.current = true
 
   useEffect(() => {
     if (!loading && !user) {
@@ -25,10 +27,11 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user])
 
-  if (loading || !user) {
+  /* Don't flash full-screen gate when loading if we already had user (e.g. in-app nav / re-render). */
+  if (loading && hadUserRef.current) return <>{children}</>
+  if (!loading && !user) {
     return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
   }
-
   return <>{children}</>
 }
 

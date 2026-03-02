@@ -457,21 +457,32 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     setBackendId(backendSessionId)
   }, [backendSessionId])
 
-  /* Scroll to the active block so it sits near the top (ChatGPT-style: input stays at bottom, decent spacing below response) */
+  /* Scroll to the active block so it sits near the top (ChatGPT-style: input at bottom, decent spacing below response). Runs after layout so new block position is correct. */
   useEffect(() => {
     if (!shouldScrollToBlockRef.current) return
     shouldScrollToBlockRef.current = false
     const container = scrollRef.current
-    const el = document.getElementById(`thread-block-${session.activeBlockId}`)
-    if (container && el) {
+    const activeId = session.activeBlockId
+    if (!container || !activeId) return
+
+    const runScroll = () => {
+      const el = document.getElementById(`thread-block-${activeId}`)
+      if (!el) return
       programmaticScrollRef.current = true
       const containerRect = container.getBoundingClientRect()
       const elRect = el.getBoundingClientRect()
       const blockTopInContent = elRect.top - containerRect.top + container.scrollTop
-      /* Place block near top of viewport so response has room below and input stays at bottom */
-      container.scrollTo({ top: Math.max(0, blockTopInContent - 24), behavior: "smooth" })
+      /* Place block near top of viewport so response has room below and input stays at bottom (ChatGPT-style) */
+      const targetTop = Math.max(0, blockTopInContent - 32)
+      container.scrollTo({ top: targetTop, behavior: "auto" })
       setTimeout(() => { programmaticScrollRef.current = false }, 1500)
     }
+
+    /* Defer until after layout so the new block is positioned correctly */
+    const rafId = requestAnimationFrame(() => {
+      requestAnimationFrame(runScroll)
+    })
+    return () => cancelAnimationFrame(rafId)
   }, [session.activeBlockId])
 
   /* Scroll-based active block: meter selector — follows scroll top-to-bottom. Skip during generation so we don't jump to top. */
