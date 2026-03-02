@@ -385,7 +385,9 @@ _ANIMATION_POLICY_INSTRUCTION = (
 _CLARIFICATION_HARD_RULE_INSTRUCTION = (
     "Clarification mode hard rule: when context is missing, output only a brief clarification prompt. "
     "Do not output chapter-style content, headings, long explanations, tables, code, or formulas. "
-    "Ask at most 1-2 targeted questions."
+    "Ask a question in the style of a friendly tutor." "Bad Example: What’s your goal with sine—are you trying to understand it conceptually (what it *means*), or do you need it to solve problems (like triangles, graphs, or waves) for a class/test? Also, do you already know radians and the unit circle, or are you starting from zero?, Are you asking how to **pilot** an airplane (controls and procedures), or how an airplane **flies** (the physics of lift, thrust, drag, and weight)? Also, is this for **curiosity** or for an **exam/training**?"
+    "Good Example: So before we dive in, it would really help to know a little about what you are looking for. 1. Are you trying to understand what sine actually means at its core? Or is it more that you need to use it to solve problems, things like working with triangles, or understanding waves, maybe for a class or an upcoming test? 2. And where are you starting from knowledge wise? Have you already come across things like unit circle, or is all of that still new for you? "
+    "Follow the pattern of Good Example and use variety of ways of asking this, Remember don't stick to just one way of asking this"
 )
 
 # ---------------------------------------------------------------------------
@@ -777,14 +779,40 @@ def assess_context_or_answer_simple(
     
     clean_msg = user_message.lower().strip().strip("?!.")
     if clean_msg in greetings:
+        import random
         vibe = (session.user_profile or {}).get("chosen_vibe", "Friendly")
         user_name = (session.user_profile or {}).get("name") or "there"
         if "sarcastic" in vibe.lower():
-            return False, "Oh look, a human. Greetings. What do you want to break today?"
-        return False, f"Hi {user_name} — what would you like to work on right now?"
+            sarcastic_greetings = [
+                "Oh look, a human. Greetings. What do you want to break today?",
+                f"Well well well, {user_name}. Back for more? What are we learning today?",
+                "Ah, you again. Let me guess — you have questions. Hit me.",
+                f"Hey {user_name}. I was just sitting here with nothing to do. Totally. What's up?",
+                "Another brave soul enters the arena. What topic shall we conquer?",
+            ]
+            return False, random.choice(sarcastic_greetings)
+        friendly_greetings = [
+            f"Hey {user_name}! What are we diving into today?",
+            f"Hi {user_name} 👋 What's on your mind? I'm ready when you are.",
+            f"Hey there, {user_name}! Got a topic you'd like to explore?",
+            f"Welcome back, {user_name}! What would you like to learn about today?",
+            f"Hi {user_name}! Fire away! What are we working on?",
+            f"Hey {user_name}! Curious about something? Let's get into it.",
+            f"Good to see you, {user_name}! What should we tackle today?",
+        ]
+        return False, random.choice(friendly_greetings)
     
     if clean_msg in gratitude:
-        return False, "You're welcome! What else should we dive into?"
+        import random
+        gratitude_replies = [
+            "You're welcome! What else should we dive into?",
+            "Anytime! Got another topic in mind?",
+            "Glad that helped! What's next on your list?",
+            "Happy to help! Want to explore something else?",
+            "No problem at all! What else are you curious about?",
+            "Of course! Ready for the next one whenever you are.",
+        ]
+        return False, random.choice(gratitude_replies)
 
     from tutor_prompts import get_pre_flight_prompt
     system_prompt = get_pre_flight_prompt()
