@@ -1,5 +1,5 @@
 import { Suspense } from "react"
-import SessionPageClient from "./SessionPageClient"
+import SessionPageClient from "@/app/session/SessionPageClient"
 
 export default function SessionRoutePage() {
   return (

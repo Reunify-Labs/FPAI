@@ -15,7 +15,16 @@ import subprocess
 import uuid
 import re
 import boto3
+import threading
 from typing import Dict, Any, Optional
+
+_background_animations = []
+
+def wait_for_background_animations():
+    """Wait for all background video rendering threads to complete."""
+    for t in _background_animations:
+        t.join()
+    _background_animations.clear()
 
 # Try to import from local llm_client, but don't fail if running in lambda without it
 try:
@@ -146,7 +155,7 @@ def generate_manim_code(topic: str, model: Optional[str] = None, provider: Optio
         
     return ""
 
-def upload_to_s3(file_path: str, content_type: str = "video/mp4") -> Dict[str, str]:
+def upload_to_s3(file_path: str, content_type: str = "video/mp4", forced_s3_key: str = None) -> Dict[str, str]:
     """
     Upload a file to the configured S3 bucket.
     
@@ -158,14 +167,14 @@ def upload_to_s3(file_path: str, content_type: str = "video/mp4") -> Dict[str, s
         
         If S3 is not configured, returns {"video_url": file_path}
     """
-    bucket_name = os.getenv("VIDEO_BUCKET")
+    bucket_name = os.getenv("ASSETS_BUCKET")
     if not bucket_name:
         return {"video_url": file_path}
         
     s3 = boto3.client("s3")
     filename = os.path.basename(file_path)
     # Give it a unique name in S3 to prevent collisions
-    s3_key = f"animations/{uuid.uuid4().hex}_{filename}"
+    s3_key = forced_s3_key or f"animations/{uuid.uuid4().hex}_{filename}"
     
     try:
         s3.upload_file(
@@ -216,13 +225,14 @@ def regenerate_presigned_url(s3_bucket: str, s3_key: str, expires_in: int = 3600
         print(f"Error generating presigned URL: {e}")
         return ""
 
-def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
+def render_animation(code: str, output_dir: str = "/tmp", forced_s3_key: str = None) -> Dict[str, Any]:
     """
     Render the Manim code to a video file.
     
     Args:
         code: Python code string.
         output_dir: Directory to save output.
+        forced_s3_key: If provided, uploads the output to this specific S3 key.
     
     Returns:
         Dict with success status and file path.
@@ -305,7 +315,7 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
         
         if final_video_path:
              # Upload to S3 if configured - returns dict with s3_key, s3_bucket, video_url
-             upload_result = upload_to_s3(final_video_path)
+             upload_result = upload_to_s3(final_video_path, forced_s3_key=forced_s3_key)
              
              return {
                 "success": True,
@@ -329,29 +339,64 @@ def render_animation(code: str, output_dir: str = "/tmp") -> Dict[str, Any]:
             "error": str(e)
         }
 
+def _background_render_task(topic: str, model: Optional[str], provider: Optional[str], output_dir: str, forced_s3_key: str):
+    """The background task that generates code, renders, and uploads to S3."""
+    try:
+        code = generate_manim_code(topic, model=model, provider=provider)
+        if code:
+            render_animation(code, output_dir=output_dir, forced_s3_key=forced_s3_key)
+    except Exception as e:
+        print(f"Background render task failed: {e}")
+
 def create_math_animation(topic: str, model: Optional[str] = None, provider: Optional[str] = None) -> Dict[str, Any]:
     """
     Main entry point for the tool.
     generates code -> renders -> uploads -> returns result
     """
     try:
-        code = generate_manim_code(topic, model=model, provider=provider)
-        if not code:
-            return {"success": False, "error": "Failed to generate Manim code from LLM."}
-            
-        # Determine output directory
-        # In Lambda, only /tmp is writable. Locally, we usually prefer 'media'.
         is_lambda = os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+        bucket_name = os.getenv("ASSETS_BUCKET")
         output_dir = "/tmp" if is_lambda else "media"
-        
-        # Ensure directory exists
         if not os.path.exists(output_dir):
             os.makedirs(output_dir, exist_ok=True)
-        
-        result = render_animation(code, output_dir=output_dir)
-        
-        # Return the code too for debugging/display
-        result["code"] = code
-        return result
+            
+        # If in Lambda environment and S3 is configured, we can do this asynchronously in the background.
+        if is_lambda and bucket_name:
+            # Pre-allocate S3 Key and presigned URL
+            s3_key = f"animations/{uuid.uuid4().hex}_async.mp4"
+            s3 = boto3.client("s3")
+            presigned_url = s3.generate_presigned_url(
+                'get_object',
+                Params={'Bucket': bucket_name, 'Key': s3_key},
+                ExpiresIn=3600
+            )
+            
+            # Start background thread
+            t = threading.Thread(
+                target=_background_render_task, 
+                args=(topic, model, provider, output_dir, s3_key)
+            )
+            t.start()
+            _background_animations.append(t)
+            
+            # Return immediately so LLM is unblocked and text generation can continue
+            return {
+                "success": True,
+                "status": "Generating in background",
+                "video_url": presigned_url,
+                "s3_key": s3_key,
+                "s3_bucket": bucket_name,
+                "scene_name": "ExplanationScene",  # Placeholder
+                "code": "# Code is generating asynchronously"
+            }
+        else:
+            # Synchronous fallback for local dev or missing bucket
+            code = generate_manim_code(topic, model=model, provider=provider)
+            if not code:
+                return {"success": False, "error": "Failed to generate Manim code from LLM."}
+                
+            result = render_animation(code, output_dir=output_dir)
+            result["code"] = code
+            return result
     except Exception as e:
         return {"success": False, "error": str(e)}

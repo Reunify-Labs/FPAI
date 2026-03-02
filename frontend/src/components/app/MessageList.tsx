@@ -10,6 +10,7 @@ import { MediaPlaceholder } from "@/components/blocks/MediaPlaceholder"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { extractMediaFromText } from "@/lib/mediaFromText"
+import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 
 /* ═══════════════════════════════════════════════════════════
  *  MessageBubble — renders a single message.
@@ -24,9 +25,11 @@ const MessageBubble = memo(
     const isDark = useIsDark()
     const isUser = message.role === "user"
     const isStreaming = message.streamStatus === "streaming"
+    const streamedDisplay = useStreamingDisplay(message.content ?? "", isStreaming)
     const shouldExtractMedia = message.role === "assistant" && !!message.content && !isStreaming
     const extracted = shouldExtractMedia ? extractMediaFromText(message.content, { idPrefix: message.id }) : null
     const displayText = message.content ? extracted?.text ?? message.content : isStreaming ? "" : "Thinking..."
+    const streamingText = isStreaming ? streamedDisplay : displayText
     const media = extracted?.media ?? []
 
     return (
@@ -40,6 +43,8 @@ const MessageBubble = memo(
         role="article"
         aria-label={`${isUser ? "You" : "Assistant"} said`}
       >
+        {/* Spacer — pushes user messages to the right */}
+        {isUser && <div style={{ flex: 1, minWidth: 0 }} />}
         {/* Avatar */}
         <div
           style={{
@@ -68,15 +73,15 @@ const MessageBubble = memo(
         </div>
 
         {/* Content — attachments on top (image 2 style), then text */}
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "4px" }}>
-          <div>
+        <div style={{ flex: 1, minWidth: 0, maxWidth: isUser ? "85%" : undefined, display: "flex", flexDirection: "column", gap: "4px", alignItems: isUser ? "flex-end" : "flex-start" }}>
+          <div style={{ width: "100%" }}>
             {/* Attachments first (file box on top of input/message) */}
             {message.attachments && message.attachments.length > 0 && (
-              <div style={{ display: "flex", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: "8px", marginBottom: "8px", flexWrap: "wrap", justifyContent: isUser ? "flex-end" : "flex-start" }}>
                 {message.attachments.map((a, i) => (
                   <FileAttachmentCard
                     key={i}
-                    file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }}
+                    file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url }}
                     COLORS={COLORS}
                     removable={false}
                   />
@@ -84,7 +89,7 @@ const MessageBubble = memo(
               </div>
             )}
 
-            <div style={{ wordBreak: "break-word" }}>
+            <div style={{ wordBreak: "break-word", textAlign: isUser ? "right" : "left" }}>
               {message.role === "assistant" && !isStreaming ? (
                 <Markdownish content={displayText} variant="chat" />
               ) : (
@@ -96,9 +101,10 @@ const MessageBubble = memo(
                     margin: 0,
                     lineHeight: 1.65,
                     whiteSpace: "pre-wrap",
+                    textAlign: isUser ? "right" : "left",
                   }}
                 >
-                  <InlineRich text={displayText} variant="chat" />
+                  <InlineRich text={streamingText} variant="chat" />
                   {/* Streaming cursor */}
                   {isStreaming && (
                     <span

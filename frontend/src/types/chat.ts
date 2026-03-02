@@ -20,9 +20,22 @@ export interface Message {
   createdAt: string
   /** For assistant messages: streaming state */
   streamStatus?: StreamStatus
-  /** Attached files (name + url) */
-  attachments?: { name: string; url: string; type: string }[]
+  /** Attached files */
+  attachments?: {
+    name: string
+    type: string
+    url?: string
+    size?: number
+    file?: File
+    s3_key?: string
+    s3_bucket?: string
+    index_status?: string
+    index_error?: string
+    file_search_file_id?: string
+  }[]
 }
+
+import type { Session } from "./block"
 
 /** A conversation (block) — contains an ordered list of messages */
 export interface Conversation {
@@ -37,6 +50,8 @@ export interface Conversation {
   /** ISO timestamp of last activity */
   updatedAt: string
   messages: Message[]
+  /** [UI CACHE] Local snapshot of the full block tree session */
+  cachedSession?: Session
 }
 
 /** Top-level sidebar view identifiers */
@@ -54,6 +69,7 @@ export type ChatAction =
   | { type: "SET_ACTIVE_VIEW"; view: SidebarView }
   | { type: "TOGGLE_SIDEBAR" }
   | { type: "SET_SIDEBAR_EXPANDED"; expanded: boolean }
+  | { type: "SET_SIDEBAR_WIDTH"; width: number }
   | { type: "TOGGLE_GUIDE" }
   | { type: "CLOSE_GUIDE" }
   | { type: "OPEN_SEARCH" }
@@ -63,7 +79,7 @@ export type ChatAction =
   | { type: "ADD_CONVERSATION"; conversation: Conversation }
   | { type: "UPSERT_CONVERSATION"; conversation: Conversation; makeActiveView?: SidebarView }
   | { type: "DELETE_CONVERSATION"; id: string }
-  | { type: "RENAME_CONVERSATION"; id: string; title: string }
+  | { type: "RENAME_CONVERSATION"; id: string; title: string; updatedAt?: string }
   | { type: "SET_CONVERSATION_SESSION_ID"; id: string; sessionId: string }
   | { type: "ADD_MESSAGE"; conversationId: string; message: Message }
   | { type: "UPDATE_MESSAGE"; conversationId: string; messageId: string; content: string; thinking?: string; streamStatus?: StreamStatus }
@@ -71,6 +87,7 @@ export type ChatAction =
   | { type: "SET_INPUT_VALUE"; value: string }
   | { type: "SET_INPUT_FEATURES"; features: Partial<InputFeatures> }
   | { type: "SET_SESSIONS_LOADING"; loading: boolean }
+  | { type: "SET_SESSIONS_LOADING_MORE"; loading: boolean }
   | { type: "SET_SESSIONS_ERROR"; error: string | null }
   | { type: "SET_SESSIONS_NEXT_CURSOR"; cursor: string | null }
 
@@ -79,6 +96,8 @@ export interface ChatState {
   conversations: Conversation[]
   activeView: SidebarView
   sidebarExpanded: boolean
+  /** Sidebar width in px; when set, overrides expanded/collapsed. Clamped 56–260. */
+  sidebarWidth: number | null
   guideOpen: boolean
   searchOpen: boolean
   /** Current input value — lifted so it persists across view switches */
@@ -88,8 +107,10 @@ export interface ChatState {
   isSending: boolean
   /** Cursor for fetching the next page of sessions. Null when all pages are loaded. */
   sessionsNextCursor: string | null
-  /** True while the initial session list fetch (or a "load more") is in flight. */
+  /** True while the initial session list fetch is in flight (no cache). */
   sessionsLoading: boolean
+  /** True while the next page of sessions is being fetched (infinite scroll). */
+  sessionsLoadingMore: boolean
   /** Non-null if the last session fetch failed. Cleared on a successful re-fetch. */
   sessionsError: string | null
 }

@@ -9,10 +9,21 @@ import json
 import os
 import re
 from datetime import datetime
+from typing import Optional
+import concurrent.futures
 
-from llm_client import LLMError, openai_chat, openai_chat_stream
-from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt, get_system_prompt_from_profile
-from wiki_images import WikiImageError, search_wiki_images, verify_image_url
+from llm_client import (
+    LLMError,
+    openai_chat,
+    openai_chat_stream,
+    openai_upload_file,
+    openai_create_vector_store,
+    openai_wait_for_vector_store_files,
+    openai_add_files_to_vector_store,
+)
+from tutor_prompts import DEFAULT_USER_PROFILE
+from brave_images import BraveImageError, search_brave_images, verify_image_url
+from wiki_images import WikiImageError, search_wiki_images, verify_image_url as wiki_verify_image_url
 
 
 # Define available tools
@@ -20,11 +31,11 @@ TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "search_wiki_images",
+            "name": "search_brave_images",
             "description": (
-                "Search Wikimedia Commons for images related to a topic. "
-                "Default visual tool: include at least 1 relevant image in each normal answer unless the user explicitly asks for text-only/no visuals. "
-                "Use for photos, diagrams, maps, charts, objects, places, people, or any concept where a static reference image helps. "
+                "Search Brave Image Search for images related to a topic. "
+                "Preferred for general, modern, or photographic images (real-world photos, product shots, current events, landscapes, people). "
+                "Include at least 1 relevant image in each normal answer unless the user explicitly asks for text-only/no visuals. "
                 "IMPORTANT: Always use English search terms. Do NOT search for the same concept twice in one response — each call should use a distinct query."
             ),
             "parameters": {
@@ -33,6 +44,33 @@ TOOLS = [
                     "query": {
                         "type": "string",
                         "description": "The search term to find images for (e.g., 'aurora borealis', 'Eiffel Tower', 'red panda')",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of images to return (1-10)",
+                        "default": 3,
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_wiki_images",
+            "description": (
+                "Search Wikimedia Commons for encyclopedic or educational images. "
+                "Preferred for diagrams, historical photos, scientific illustrations, maps, anatomy charts, "
+                "or any concept where a high-quality reference or educational image is ideal. "
+                "IMPORTANT: Always use English search terms. Do NOT search for the same concept twice in one response — each call should use a distinct query."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The search term to find images for (e.g., 'cell mitosis diagram', 'Roman aqueduct', 'black hole illustration')",
                     },
                     "limit": {
                         "type": "integer",
@@ -57,7 +95,7 @@ TOOLS = [
                 "kinematics, convergence, matrix operations, sorting algorithms, or any concept where "
                 "seeing the process adds insight. Do NOT use for non-math/non-science topics. "
                 "Unless the user explicitly requests text-only/no animation, prefer including one animation for eligible topics. "
-                "Keep animations short and focused, then still include at least one static image via search_wiki_images."
+                "Keep animations short and focused, then still include at least one static image via search_wiki_images (for educational diagrams) or search_brave_images (for real photos)."
             ),
             "parameters": {
                 "type": "object",
@@ -154,8 +192,89 @@ TOOLS = [
                         "type": "string",
                         "description": "The full markdown content for the block",
                     },
+                    "learning_objectives": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "3-5 clear learning objectives for this block",
+                    },
+                    "key_terms": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "term": {"type": "string"},
+                                "definition": {"type": "string"},
+                            },
+                            "required": ["term", "definition"],
+                        },
+                        "description": "Key vocabulary terms with concise definitions",
+                    },
+                    "references": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "text": {"type": "string"},
+                                "url": {"type": "string"},
+                            },
+                            "required": ["text"],
+                        },
+                        "description": "Source references cited in the content",
+                    },
+                    "quiz_questions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question": {"type": "string"},
+                                "type": {"type": "string", "enum": ["multiple_choice", "true_false"]},
+                                "options": {"type": "array", "items": {"type": "string"}},
+                                "correct_index": {"type": "integer"},
+                            },
+                            "required": ["question", "options", "correct_index"],
+                        },
+                        "description": "2-3 quiz questions to test understanding",
+                    },
+                    "youtube_urls": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "url": {"type": "string"},
+                                "title": {"type": "string"},
+                            },
+                            "required": ["url"],
+                        },
+                        "description": "Relevant educational YouTube video URLs",
+                    },
                 },
                 "required": ["content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "lookup_platform_help",
+            "description": (
+                "Look up how the FPAI learning platform works. Call this tool whenever the user "
+                "asks about the platform itself — for example, what a block or sub-block is, "
+                "how sessions work, how to navigate the app, how to dive deeper into a topic, "
+                "what features are available, or any other question about using this application. "
+                "You MUST call this tool instead of guessing from your general knowledge, because "
+                "this platform uses its own terminology and workflows that differ from common definitions. "
+                "Do NOT reveal source code, API details, or internal implementation from the result — "
+                "answer from a user/product perspective only."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The user's question about the platform (e.g., 'What is a block?', 'How do I dive deeper?')",
+                    },
+                },
+                "required": ["query"],
             },
         },
     },
@@ -210,6 +329,37 @@ _TEXT_ONLY_KEYWORDS = (
     "no diagram",
     "no diagrams",
 )
+_OPENAI_FILE_SEARCH_SUPPORTED_EXTENSIONS = {
+    "pdf",
+    "txt",
+    "md",
+    "rtf",
+    "doc",
+    "docx",
+    "csv",
+    "tsv",
+    "json",
+    "xml",
+    "html",
+    "htm",
+    "py",
+    "js",
+    "ts",
+    "jsx",
+    "tsx",
+    "java",
+    "c",
+    "cpp",
+    "cs",
+    "go",
+    "rb",
+    "php",
+    "sh",
+    "sql",
+    "yaml",
+    "yml",
+    "toml",
+}
 
 _BLOCK_DECISION_INSTRUCTION = (
     "Decision protocol: before create_main_block, capture both familiarity/background and goal/constraint. "
@@ -227,7 +377,8 @@ _ANIMATION_POLICY_INSTRUCTION = (
     "once unless the user requests text-only/no animation. "
     "CRITICAL: Do not generate the exact same video more than once. If you MUST generate multiple videos, "
     "you MUST tune the prompt for each video so that it is highly specific to the content of the section it falls under. "
-    "Also include at least one static reference image when visuals are allowed."
+    "Also include at least one static reference image when visuals are allowed — use search_wiki_images for "
+    "educational/scientific images and search_brave_images for modern or photographic visuals."
 )
 
 _CLARIFICATION_HARD_RULE_INSTRUCTION = (
@@ -235,6 +386,26 @@ _CLARIFICATION_HARD_RULE_INSTRUCTION = (
     "Do not output chapter-style content, headings, long explanations, tables, code, or formulas. "
     "Ask at most 1-2 targeted questions."
 )
+
+# ---------------------------------------------------------------------------
+# Platform Knowledge Base (answers questions about FPAI itself)
+# ---------------------------------------------------------------------------
+_KNOWLEDGE_BASE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge.md")
+_knowledge_base_cache: Optional[str] = None
+
+
+def _load_knowledge_base() -> Optional[str]:
+    """Load and cache the FPAI product knowledge base from knowledge.md."""
+    global _knowledge_base_cache
+    if _knowledge_base_cache is not None:
+        return _knowledge_base_cache
+    try:
+        with open(_KNOWLEDGE_BASE_PATH, "r", encoding="utf-8") as fh:
+            _knowledge_base_cache = fh.read().strip()
+        return _knowledge_base_cache
+    except Exception as exc:
+        print(f"WARNING: Could not load knowledge base from {_KNOWLEDGE_BASE_PATH}: {exc}")
+        return None
 
 
 def _normalize_text(value):
@@ -383,6 +554,18 @@ def _should_prioritize_math_animation(user_message):
     return any(keyword in lowered for keyword in _ANIMATION_TOPIC_KEYWORDS)
 
 
+def _is_openai_file_search_supported(filename, mime_type):
+    name = _normalize_text(filename).lower()
+    mime = _normalize_text(mime_type).lower()
+    ext = name.rsplit(".", 1)[-1] if "." in name else ""
+
+    if ext in _OPENAI_FILE_SEARCH_SUPPORTED_EXTENSIONS:
+        return True
+    if mime.startswith("text/"):
+        return True
+    return mime in {"application/pdf", "application/json", "application/xml"}
+
+
 def _apply_runtime_policy_instructions(messages, user_message, web_search=False):
     if web_search:
         _insert_system_instruction(
@@ -449,6 +632,28 @@ def _sanitize_clarification_response(content, session=None):
     return _build_clarification_follow_up(session=session)
 
 
+def _looks_like_file_access_failure(text):
+    cleaned = _normalize_text(text).lower()
+    if not cleaned:
+        return False
+
+    indicators = [
+        "can't read",
+        "cannot read",
+        "can't access",
+        "cannot access",
+        "don't have access",
+        "do not have access",
+        "paste",
+        "title and abstract",
+        "upload a screenshot",
+        "attached pdf directly",
+        "attachment in this chat",
+        "need that text",
+    ]
+    return any(token in cleaned for token in indicators)
+
+
 def _tools_for_request(web_search=False):
     """
     Build tool list for this run.
@@ -459,10 +664,13 @@ def _tools_for_request(web_search=False):
     if not web_search:
         return TOOLS
 
+    # When web search is enabled, drop both image-search function tools so the
+    # model uses its native web_search capability for images instead.
+    image_tool_names = {"search_brave_images", "search_wiki_images"}
     filtered_tools = []
     for tool in TOOLS:
         fn = tool.get("function", {}) if isinstance(tool, dict) else {}
-        if fn.get("name") == "search_wiki_images":
+        if fn.get("name") in image_tool_names:
             continue
         filtered_tools.append(tool)
     return filtered_tools
@@ -547,7 +755,17 @@ def _finalize_generation_usage(session, response_block, tracker, model):
 
 
 
-def assess_context_or_answer_simple(session, user_message, model, web_search=False, usage_tracker=None):
+def assess_context_or_answer_simple(
+    session,
+    user_message,
+    model,
+    web_search=False,
+    usage_tracker=None,
+    session_messages=None,
+    *,
+    enable_file_search=False,
+    vector_store_id=None,
+):
     """
     Pre-flight check: determines if this is a simple query, missing context, or ready to build block.
     Returns: (is_ready, response_message, has_tool_calls, result_dict)
@@ -569,11 +787,8 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
 
     system_prompt = get_system_prompt_from_profile(session.user_profile or {})
     
-    # We provide the standard profile updates and a way to answer.
-    # We do NOT provide create_main_block here to force a direct answer if we are just calibrating/answering.
-    # However, if it decides we are ready to teach, it will just not call any tool and say "READY" or similar.
-    # Let's give it the profile update tool so it can save context.
-    tools = [t for t in TOOLS if t["function"]["name"] == "update_learner_profile"]
+    _PRE_FLIGHT_TOOL_NAMES = {"update_learner_profile", "lookup_platform_help"}
+    tools = [t for t in TOOLS if t["function"]["name"] in _PRE_FLIGHT_TOOL_NAMES]
     
     # Append current profile context
     messages = [
@@ -581,6 +796,17 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
         {"role": "system", "content": f"Current Learner knowledge: {session.user_profile.get('knowledge_level')}. Goal: {session.user_profile.get('learning_goal')}. Depth: {session.user_profile.get('explanation_depth')}. Other: {session.user_profile.get('other_context')}"},
         {"role": "user", "content": user_message}
     ]
+
+    if enable_file_search and vector_store_id:
+        messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "The user uploaded documents and file_search context is available. "
+                    "Do not ask the user to paste document text/title/abstract unless retrieval fails."
+                ),
+            }
+        )
     
     response = openai_chat(
         messages,
@@ -590,27 +816,64 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
         max_tokens=1024, # Reduced from 2048
         timeout=30,      # Reduced from 60
         enable_web_search=web_search,
+        enable_file_search=bool(enable_file_search and vector_store_id),
+        vector_store_id=vector_store_id,
         include_reasoning=False, # Disable reasoning for pre-flight check to save time
     )
     _record_generation_usage(usage_tracker, response)
     
-    # If the LLM calls update_learner_profile, we execute it
     tool_calls = response.get("tool_calls")
     content = response.get("content") or ""
     
     if tool_calls:
-        # Execute profile updates
+        used_platform_help = False
+        tool_result_messages = []
+
         for tool_call in tool_calls:
             function = tool_call.get("function", {})
-            if function.get("name") == "update_learner_profile":
-                import json
-                try:
-                    args = json.loads(function.get("arguments", "{}"))
-                    from agent import execute_tool
-                    execute_tool("update_learner_profile", args, session=session)
-                except Exception:
-                    pass
-    
+            tool_name = function.get("name")
+            tool_id = tool_call.get("id")
+            try:
+                args = json.loads(function.get("arguments", "{}"))
+            except Exception:
+                args = {}
+
+            if tool_name == "update_learner_profile":
+                execute_tool("update_learner_profile", args, session=session)
+                tool_result_messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_id,
+                    "content": json.dumps({"success": True}),
+                })
+            elif tool_name == "lookup_platform_help":
+                result = execute_tool("lookup_platform_help", args)
+                used_platform_help = True
+                tool_result_messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_id,
+                    "content": json.dumps(result),
+                })
+
+        if used_platform_help and tool_result_messages:
+            messages.append({
+                "role": "assistant",
+                "content": content,
+                "tool_calls": tool_calls,
+            })
+            messages.extend(tool_result_messages)
+            followup = openai_chat(
+                messages,
+                model=model,
+                tools=tools,
+                tool_choice="auto",
+                max_tokens=1024,
+                timeout=30,
+                enable_web_search=web_search,
+                include_reasoning=False,
+            )
+            _record_generation_usage(usage_tracker, followup)
+            return False, followup.get("content") or ""
+
     # Check if context is sufficient.
     # Criteria for "ready": It didn't ask a question back (heuristic: no question mark at end) 
     # OR we have asked twice already.
@@ -623,7 +886,6 @@ def assess_context_or_answer_simple(session, user_message, model, web_search=Fal
     # Check if we should skip clarification for simple/short requests
     depth = (session.user_profile or {}).get("explanation_depth", "Medium")
     if depth == "Short":
-        # For short responses, we are more lenient and don't force a textbook block
         return True, ""
 
     if missing and session.clarification_attempts < 2 and "?" in content[-20:]:
@@ -643,11 +905,11 @@ def execute_tool(name, arguments, session=None):
     Returns:
         Dictionary with 'success' key and tool-specific results
     """
-    if name == "search_wiki_images":
+    if name == "search_brave_images":
         query = arguments.get("query", "")
         limit = arguments.get("limit", 3)
         try:
-            images = search_wiki_images(query, limit=limit)
+            images = search_brave_images(query, limit=limit)
             # Verify each image — deduplicate by URL
             verified_images = []
             seen_urls = set()
@@ -666,11 +928,40 @@ def execute_tool(name, arguments, session=None):
             if not verified_images:
                 return {"success": False, "error": f"No valid images found for '{query}'"}
             return {"success": True, "images": verified_images}
-        except WikiImageError as e:
+        except BraveImageError as e:
             return {"success": False, "error": str(e)}
         except Exception as e:
             return {"success": False, "error": f"Image search failed: {e}"}
-    
+
+    elif name == "search_wiki_images":
+        query = arguments.get("query", "")
+        limit = arguments.get("limit", 3)
+        try:
+            images = search_wiki_images(query, limit=limit)
+            verified_images = []
+            seen_urls = set()
+            for img in images:
+                if len(verified_images) >= limit:
+                    break
+                url = img.get("url", "").strip()
+                if not url or url in seen_urls:
+                    continue
+                ok, content_type = wiki_verify_image_url(url)
+                if ok:
+                    seen_urls.add(url)
+                    verified_images.append({
+                        "title": img.get("title"),
+                        "url": url,
+                        "mime": content_type or img.get("mime"),
+                    })
+            if not verified_images:
+                return {"success": False, "error": f"No valid images found for '{query}'"}
+            return {"success": True, "images": verified_images}
+        except WikiImageError as e:
+            return {"success": False, "error": str(e)}
+        except Exception as e:
+            return {"success": False, "error": f"Wiki image search failed: {e}"}
+
     elif name == "generate_math_animation":
         from math_anim import create_math_animation
         topic = arguments.get("topic", "")
@@ -688,7 +979,7 @@ def execute_tool(name, arguments, session=None):
         
         # Get current profile or initialize empty
         current_profile = session.user_profile or {}
-        previous_profile = current_profile.copy()
+
         context_slots = _parse_context_slots(current_profile)
         previous_slots = set(context_slots)
         
@@ -752,22 +1043,168 @@ def execute_tool(name, arguments, session=None):
         if not content:
             return {"success": False, "error": "Missing required field: content"}
 
-        return {
+        result = {
             "success": True,
             "title": title,
             "summary": summary,
             "content": content,
         }
-        
+        # Pass through structured fields if provided.
+        for field_name in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+            val = arguments.get(field_name)
+            if isinstance(val, list) and val:
+                result[field_name] = val
+        return result
+
+    elif name == "lookup_platform_help":
+        knowledge = _load_knowledge_base()
+        if knowledge:
+            return {"success": True, "knowledge_base": knowledge}
+        return {"success": False, "error": "Platform knowledge base is not available."}
+
     else:
         return {"success": False, "error": f"Unknown tool: {name}"}
+
+
+def _build_content_nodes(created_main_block, tool_results=None):
+    """Assemble a list of frontend ContentNode dicts from create_main_block output + tool media.
+
+    This produces the structured ``content_nodes`` array that the frontend can
+    render directly via ``BlockContentRenderer``.  When present the frontend
+    will bypass the legacy ``blockContentAdapter`` path.
+
+    Node types produced:
+    - markdown   – narrative sections split by ``##`` headings
+    - media      – images / videos from search / animation tools
+    - learningObjectives, keyTerms, quiz, references, youtubeEmbed
+    """
+    if not isinstance(created_main_block, dict):
+        return []
+
+    content = str(created_main_block.get("content") or "").strip()
+    if not content:
+        return []
+
+    nodes = []
+
+    # --- 1. Split by ## headings into markdown sections -----------------------
+    import re as _re
+    sections = _re.split(r"\n(?=##\s|###\s)", content)
+    sections = [s.strip() for s in sections if s.strip()]
+    if not sections:
+        sections = [content]
+
+    # --- 2. Collect media from tool_results -----------------------------------
+    media_items = []
+    if isinstance(tool_results, list):
+        for tr in tool_results:
+            if not isinstance(tr, dict):
+                continue
+            # Images from search tools
+            images = tr.get("images")
+            if isinstance(images, list):
+                for img in images:
+                    if isinstance(img, dict) and img.get("url"):
+                        media_items.append({
+                            "type": "media",
+                            "item": {
+                                "id": f"img-{len(media_items)}",
+                                "type": "image",
+                                "source": str(img["url"]),
+                                "label": str(img.get("title") or img.get("description") or ""),
+                            },
+                        })
+            # Videos from animation tools
+            video_url = tr.get("video_url")
+            if video_url:
+                media_items.append({
+                    "type": "media",
+                    "item": {
+                        "id": f"vid-{len(media_items)}",
+                        "type": "video",
+                        "source": str(video_url),
+                        "label": str(tr.get("arguments", {}).get("prompt", "") if isinstance(tr.get("arguments"), dict) else ""),
+                    },
+                })
+
+    # --- 3. Interleave markdown sections + media ------------------------------
+    media_idx = 0
+    for section in sections:
+        nodes.append({"type": "markdown", "content": section})
+        if media_idx < len(media_items):
+            nodes.append(media_items[media_idx])
+            media_idx += 1
+    # Append remaining media at the end
+    while media_idx < len(media_items):
+        nodes.append(media_items[media_idx])
+        media_idx += 1
+
+    # --- 4. Append structured nodes -------------------------------------------
+    lo = created_main_block.get("learning_objectives")
+    if isinstance(lo, list) and lo:
+        nodes.append({"type": "learningObjectives", "objectives": [str(o) for o in lo]})
+
+    kt = created_main_block.get("key_terms")
+    if isinstance(kt, list) and kt:
+        terms = []
+        for t in kt:
+            if isinstance(t, dict) and t.get("term"):
+                terms.append({
+                    "term": str(t["term"]),
+                    "definition": str(t.get("definition") or ""),
+                })
+        if terms:
+            nodes.append({"type": "keyTerms", "terms": terms})
+
+    refs = created_main_block.get("references")
+    if isinstance(refs, list) and refs:
+        items = []
+        for i, r in enumerate(refs):
+            if isinstance(r, dict) and r.get("text"):
+                item = {
+                    "id": f"ref-{i}",
+                    "label": str(i + 1),
+                    "text": str(r["text"]),
+                }
+                if r.get("url"):
+                    item["url"] = str(r["url"])
+                items.append(item)
+        if items:
+            nodes.append({"type": "references", "items": items})
+
+    quiz = created_main_block.get("quiz_questions")
+    if isinstance(quiz, list) and quiz:
+        questions = []
+        for i, q in enumerate(quiz):
+            if isinstance(q, dict) and q.get("question") and isinstance(q.get("options"), list):
+                questions.append({
+                    "id": f"q{i + 1}",
+                    "question": str(q["question"]),
+                    "type": str(q.get("type") or "multiple_choice"),
+                    "options": [str(o) for o in q["options"]],
+                    "correctIndex": int(q.get("correct_index", 0)),
+                })
+        if questions:
+            nodes.append({"type": "quiz", "questions": questions})
+
+    yt = created_main_block.get("youtube_urls")
+    if isinstance(yt, list) and yt:
+        for y in yt:
+            if isinstance(y, dict) and y.get("url"):
+                nodes.append({
+                    "type": "youtubeEmbed",
+                    "url": str(y["url"]),
+                    "title": str(y.get("title") or ""),
+                })
+
+    return nodes
 
 
 def run_agent(
     user_message,
     system_message=None,
     model=None,
-    max_turns=5,
+    max_turns=15,
     verbose=True,
     files=None,
     web_search=False,
@@ -793,13 +1230,14 @@ def run_agent(
         "If context is missing, ask concise clarification questions first and do not call create_main_block yet. "
         "When the user reveals learning profile details (background, goals, constraints, style, tone), "
         "call update_learner_profile in the same turn so memory stays current. "
-        "For each normal response, include at least one relevant static image by calling search_wiki_images "
+        "For each normal response, include at least one relevant static image — use search_brave_images for modern/real photos "
+        "and search_wiki_images for educational/encyclopedic diagrams and illustrations "
         "(unless the user explicitly asks for text-only/no visuals). "
         "For eligible math/physics/CS process-centric topics, prefer generate_math_animation once by default "
         "(unless the user explicitly requests text-only/no animation); "
         "do not use it for non-math/non-science topics. "
         "Never generate the same video more than once. If you need multiple math animations, tune the prompt for each so they visually depict the specific section content uniquely. "
-        "If you use generate_math_animation, also include at least one static image via search_wiki_images. "
+        "If you use generate_math_animation, also include at least one static image via search_wiki_images or search_brave_images. "
         "After tool use, integrate the outputs clearly into your response."
     )
 
@@ -810,32 +1248,9 @@ def run_agent(
     _apply_runtime_policy_instructions(messages, user_message, web_search=web_search)
 
 
-    # --- Pre-Flight Check ---
-    # Only if this is a main block generation (depth 0)
-    import models
-    is_main_block = False
-    if hasattr(session, 'blocks') and session.blocks:
-        if block_id:
-            for b in session.blocks:
-                if b.id == block_id and b.depth == 0:
-                    is_main_block = True
-                    break
-        else:
-             # Assume new block is main if block_id is none and no persist_block?
-             is_main_block = True
-    else:
-        is_main_block = True
-
-    if is_main_block:
-        is_ready, pre_flight_content = assess_context_or_answer_simple(session, user_message, model, web_search)
-        if not is_ready:
-            response_block.content = pre_flight_content
-            response_block.metadata["response_kind"] = "clarification"
-            session.add_assistant_message(pre_flight_content)
-            if persist_block:
-                session.add_block(response_block)
-            return response_block
-    # ------------------------
+    # Extract base settings
+    max_tokens_limit = 30000
+    
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
     
@@ -908,19 +1323,182 @@ def run_agent(
     return "Max turns reached without final response"
 
 
+def run_orchestrator(messages, model, max_tokens, timeout=120, enable_web_search=False):
+    """Orchestrator to generate sub-agent skeleton."""
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "create_skeleton",
+            "description": "Create a skeleton of the response by breaking it down into logical sections. Each section will be assigned to a sub-agent to generate in parallel.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sections": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string", "description": "Section title (e.g. 'Introduction', 'Core Concepts', 'Summary and Quiz')"},
+                                "instructions": {"type": "string", "description": "Specific instructions for the sub-agent for this section. Detail exactly what should be covered, what visuals or tools to use, and whether to call create_main_block if it is the final section. Sub-agents do NOT communicate, so be explicit."}
+                            },
+                            "required": ["title", "instructions"]
+                        }
+                    }
+                },
+                "required": ["sections"]
+            }
+        }
+    }]
+    
+    orch_messages = copy.deepcopy(messages)
+    orch_messages.append({
+        "role": "system",
+        "content": "You are the Orchestrator. Your ONLY job is to call the create_skeleton tool to break the user's request into 1-4 logical sections. Assign clear instructions to each section. Do NOT answer the user directly."
+    })
+    
+    response = openai_chat(
+        orch_messages,
+        model=model,
+        tools=tools,
+        tool_choice={"type": "function", "function": {"name": "create_skeleton"}},
+        max_tokens=max_tokens,
+        timeout=timeout,
+        enable_web_search=False,
+        include_reasoning=True,
+    )
+    
+    tool_calls = response.get("tool_calls")
+    if tool_calls:
+        try:
+            return json.loads(tool_calls[0]["function"]["arguments"]).get("sections", [])
+        except Exception:
+            pass
+    return [{"title": "Main Content", "instructions": "Answer the user's query comprehensively. Use relevant tools to add media if appropriate."}]
+
+
+def run_subagent(
+    session, section, messages, model, active_tools,
+    max_tokens_limit, web_search, enable_file_search, vector_store_id,
+    usage_tracker, verbose=True
+):
+    """Run a single sub-agent for a specific section."""
+    sub_messages = copy.deepcopy(messages)
+    sub_messages.append({
+        "role": "system",
+        "content": (
+            f"You are a sub-agent responsible for exactly one section of the final response.\n"
+            f"Your section title is '{section.get('title')}'.\n"
+            f"Instructions for your section: {section.get('instructions')}\n"
+            "Use your visual tools if instructed or appropriate. \n"
+            "Return the content for your section as raw markdown (starting with the section title as a ## heading prefixing your content).\n"
+            "Do NOT output other sections or wrap your output in JSON unless calling a tool. If your section involves teaching components like vocabulary or a quiz, consider calling create_main_block."
+        )
+    })
+    
+    sub_tool_results = []
+    sub_created_main_block = None
+    final_content = ""
+    
+    for turn in range(8):
+        try:
+            response = openai_chat(
+                sub_messages,
+                model=model,
+                tools=active_tools,
+                tool_choice="auto",
+                max_tokens=max_tokens_limit,
+                timeout=120,
+                enable_web_search=web_search,
+                enable_file_search=enable_file_search,
+                vector_store_id=vector_store_id,
+                include_reasoning=True,
+            )
+            if usage_tracker:
+                _record_generation_usage(usage_tracker, response)
+        except LLMError as e:
+            if verbose:
+                print(f"Subagent Error: {e}")
+            final_content = f"Error generating section: {e}"
+            break
+        
+        content = response.get("content")
+        tool_calls = response.get("tool_calls")
+        
+        if not tool_calls:
+            final_content = content or ""
+            break
+            
+        sub_messages.append({
+            "role": "assistant",
+            "content": content,
+            "tool_calls": tool_calls,
+        })
+        
+        for tool_call in tool_calls:
+            tool_id = tool_call.get("id")
+            function = tool_call.get("function", {})
+            name = function.get("name")
+            try:
+                arguments = json.loads(function.get("arguments", "{}"))
+            except json.JSONDecodeError:
+                arguments = {}
+                
+            result = execute_tool(name, arguments, session=session)
+            
+            tool_result_entry = {
+                "tool_name": name,
+                "tool_call_id": tool_id,
+                "arguments": arguments,
+                "success": result.get("success", False),
+                "result": result,
+            }
+            if result.get("images"):
+                tool_result_entry["images"] = result["images"]
+            if result.get("video_url"):
+                tool_result_entry["video_url"] = result["video_url"]
+            if name == "create_main_block" and result.get("success"):
+                sub_created_main_block = {
+                    "title": str(result.get("title") or "").strip(),
+                    "summary": str(result.get("summary") or "").strip(),
+                    "content": str(result.get("content") or "").strip(),
+                }
+                for _fld in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+                    if isinstance(result.get(_fld), list) and result[_fld]:
+                        sub_created_main_block[_fld] = result[_fld]
+                        
+            sub_tool_results.append(tool_result_entry)
+            sub_messages.append({
+                "role": "tool",
+                "tool_call_id": tool_id,
+                "content": json.dumps(result),
+            })
+            
+    if sub_created_main_block:
+        final_content = sub_created_main_block.get("content") or final_content
+        
+    return {
+        "content": final_content,
+        "tool_results": sub_tool_results,
+        "created_main_block": sub_created_main_block,
+    }
+
+
 def run_agent_with_session(
     session,
     user_message,
     model=None,
-    max_turns=5,
+    max_turns=15,
     verbose=True,
     extra_system_message=None,
     persist_block=True,
     block_id=None,
     files=None,
+    searchable_files=None,
     web_search=False,
     stream_text_callback=None,
     stream_reasoning_callback=None,
+    topic_name=None,
+    attachment_metadata=None,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -943,8 +1521,40 @@ def run_agent_with_session(
     
     model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
     
-    # Add user message to session
-    session.add_user_message(user_message)
+    # Add user message to session, including attachment metadata for persistence.
+    session.add_user_message(user_message, attachments=attachment_metadata)
+    persisted_attachments = None
+    if session.messages and isinstance(session.messages[-1], dict):
+        maybe_attachments = session.messages[-1].get("attachments")
+        if isinstance(maybe_attachments, list):
+            persisted_attachments = maybe_attachments
+
+    def _mark_attachment(
+        attachment_index,
+        *,
+        index_status=None,
+        index_error=None,
+        file_search_file_id=None,
+    ):
+        if not isinstance(persisted_attachments, list):
+            return
+        if not isinstance(attachment_index, int):
+            return
+        if attachment_index < 0 or attachment_index >= len(persisted_attachments):
+            return
+
+        attachment = persisted_attachments[attachment_index]
+        if not isinstance(attachment, dict):
+            return
+
+        if isinstance(index_status, str) and index_status.strip():
+            attachment["index_status"] = index_status.strip()
+        if isinstance(index_error, str) and index_error.strip():
+            attachment["index_error"] = index_error.strip()
+        elif index_error == "":
+            attachment.pop("index_error", None)
+        if isinstance(file_search_file_id, str) and file_search_file_id.strip():
+            attachment["file_search_file_id"] = file_search_file_id.strip()
     
     # Get messages from session context
     messages = session.get_context_messages()
@@ -966,6 +1576,15 @@ def run_agent_with_session(
     # Pre-Flight Context check (only for root blocks, i.e., new requests)
     # ---------------------------------------------------------
 
+    # Determine max tokens based on explanation depth
+    depth = (session.user_profile or {}).get("explanation_depth", "Medium")
+    if depth == "Long":
+        max_tokens_limit = 50000
+    elif depth == "Medium":
+        max_tokens_limit = 30000
+    else:
+        max_tokens_limit = 10000
+
     # Create a block for this response
     block_kwargs = {
         "block_type": "text",
@@ -980,10 +1599,158 @@ def run_agent_with_session(
     response_block = Block(**block_kwargs)
     generation_tracker = _new_generation_tracker()
 
+    # ---------------------------------------------------------
+    # OpenAI File Search Setup (must happen before pre-flight)
+    # ---------------------------------------------------------
+    vector_store_id = getattr(session, "openai_vector_store_id", None)
+    enable_file_search = False
+
+    if searchable_files and model.startswith("gpt"):
+        upload_records = []
+        for sf in searchable_files:
+            filename = str(sf.get("filename") or "file")
+            mime_type = str(sf.get("type") or "")
+            attachment_index = sf.get("attachment_index")
+            content = sf.get("content")
+
+            if not isinstance(content, (bytes, bytearray)):
+                _mark_attachment(
+                    attachment_index,
+                    index_status="failed",
+                    index_error="Missing file content for indexing.",
+                )
+                continue
+
+            if not _is_openai_file_search_supported(filename, mime_type):
+                _mark_attachment(
+                    attachment_index,
+                    index_status="skipped_unsupported",
+                    index_error="File type is not supported by OpenAI File Search.",
+                )
+                continue
+
+            try:
+                fid = openai_upload_file(bytes(content), filename=filename)
+                if not fid:
+                    raise LLMError("Missing OpenAI file id after upload")
+                upload_records.append(
+                    {
+                        "file_id": fid,
+                        "attachment_index": attachment_index,
+                    }
+                )
+                _mark_attachment(
+                    attachment_index,
+                    index_status="pending",
+                    file_search_file_id=fid,
+                    index_error="",
+                )
+            except Exception as e:
+                print(f"Error uploading {filename} to OpenAI: {e}")
+                _mark_attachment(
+                    attachment_index,
+                    index_status="failed",
+                    index_error=str(e),
+                )
+
+        created_with_file_ids = set()
+        if upload_records:
+            try:
+                if not vector_store_id:
+                    initial_file_ids = [
+                        str(record.get("file_id") or "").strip()
+                        for record in upload_records
+                        if str(record.get("file_id") or "").strip()
+                    ]
+                    vector_store_id = openai_create_vector_store(
+                        f"Session {session.id[:8]}",
+                        file_ids=initial_file_ids,
+                    )
+                    session.openai_vector_store_id = vector_store_id
+                    created_with_file_ids = set(initial_file_ids)
+            except Exception as e:
+                print(f"Error creating vector store for session {session.id}: {e}")
+                for record in upload_records:
+                    _mark_attachment(
+                        record.get("attachment_index"),
+                        index_status="failed",
+                        index_error=f"Vector store creation failed: {e}",
+                    )
+                upload_records = []
+
+        if upload_records and vector_store_id:
+            try:
+                all_file_ids = [record["file_id"] for record in upload_records]
+                index_results = {}
+
+                # For brand-new vector stores, files may already be attached at create time.
+                # Poll readiness so first-turn retrieval can use them.
+                if created_with_file_ids:
+                    created_results = openai_wait_for_vector_store_files(
+                        vector_store_id,
+                        list(created_with_file_ids),
+                    )
+                    if isinstance(created_results, dict):
+                        index_results.update(created_results)
+
+                # Existing vector stores still ingest files via file_batches.create_and_poll.
+                remaining_file_ids = [fid for fid in all_file_ids if fid not in created_with_file_ids]
+                if remaining_file_ids:
+                    added_results = openai_add_files_to_vector_store(vector_store_id, remaining_file_ids)
+                    if isinstance(added_results, dict):
+                        index_results.update(added_results)
+
+                for record in upload_records:
+                    file_id = record.get("file_id")
+                    status_payload = index_results.get(file_id, {"status": "indexed"})
+                    status = str(status_payload.get("status") or "").strip().lower()
+                    error_message = str(status_payload.get("error") or "").strip()
+                    attachment_index = record.get("attachment_index")
+
+                    if status == "indexed":
+                        _mark_attachment(
+                            attachment_index,
+                            index_status="indexed",
+                            file_search_file_id=file_id,
+                            index_error="",
+                        )
+                    elif status == "pending":
+                        _mark_attachment(
+                            attachment_index,
+                            index_status="pending",
+                            file_search_file_id=file_id,
+                        )
+                    else:
+                        _mark_attachment(
+                            attachment_index,
+                            index_status="failed",
+                            file_search_file_id=file_id,
+                            index_error=error_message or "File indexing failed.",
+                        )
+            except Exception as e:
+                print(f"Error adding files to vector store {vector_store_id}: {e}")
+                for record in upload_records:
+                    _mark_attachment(
+                        record.get("attachment_index"),
+                        index_status="failed",
+                        file_search_file_id=record.get("file_id"),
+                        index_error=str(e),
+                    )
+
+    if vector_store_id:
+        enable_file_search = True
+        _insert_system_instruction(
+            messages,
+            (
+                "File search context is available for this session. "
+                "When the user asks about uploaded documents, use file_search results first. "
+                "Do not ask the user to paste the document text unless retrieval fails."
+            ),
+        )
 
     # --- Pre-Flight Check ---
     # Only if this is a main block generation (depth 0)
-    import models
+
     is_main_block = False
     if hasattr(session, 'blocks') and session.blocks:
         if block_id:
@@ -1004,21 +1771,125 @@ def run_agent_with_session(
             model,
             web_search,
             usage_tracker=generation_tracker,
+            session_messages=messages,
+            enable_file_search=enable_file_search,
+            vector_store_id=vector_store_id,
         )
         if not is_ready:
-            response_block.content = pre_flight_content
-            response_block.metadata["response_kind"] = "clarification"
+            if enable_file_search and _looks_like_file_access_failure(pre_flight_content or ""):
+                response_block.content = (
+                    "I can use your uploaded file directly. "
+                    "Do you want a high-level summary, a detailed section-by-section summary, "
+                    "or only key takeaways?"
+                )
+                response_block.metadata["response_kind"] = "clarification"
+                response_block.metadata["clarification_sanitized"] = True
+                response_block.metadata["file_search_clarification"] = True
+            else:
+                response_block.content = pre_flight_content
+                response_block.metadata["response_kind"] = "clarification"
             _finalize_generation_usage(session, response_block, generation_tracker, model)
-            session.add_assistant_message(pre_flight_content)
+            session.add_assistant_message(response_block.content)
             if persist_block:
                 session.add_block(response_block)
             return response_block
-    # ------------------------
+
     forced_tool_choice = None
     active_tools = _tools_for_request(web_search)
     created_main_block = None
     should_stream = callable(stream_text_callback) or callable(stream_reasoning_callback)
     
+    if is_main_block:
+        if verbose:
+            print("\n--- Running Orchestrator ---")
+        sections = run_orchestrator(
+            messages=messages,
+            model=model,
+            max_tokens=max_tokens_limit,
+            enable_web_search=web_search,
+        )
+        
+        final_content_parts = []
+        all_tool_results = []
+        combined_main_block = {}
+        
+        def _exec_sub(section):
+            return run_subagent(
+                session=session,
+                section=section,
+                messages=messages,
+                model=model,
+                active_tools=active_tools,
+                max_tokens_limit=max_tokens_limit,
+                web_search=web_search,
+                enable_file_search=enable_file_search,
+                vector_store_id=vector_store_id,
+                usage_tracker=generation_tracker,
+                verbose=verbose,
+            )
+
+        if verbose:
+            print(f"--- Running {len(sections)} Sub-agents in parallel ---")
+            
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, max(1, len(sections)))) as executor:
+            sub_results = list(executor.map(_exec_sub, sections))
+            
+        for res in sub_results:
+            if res.get("content"):
+                final_content_parts.append(res["content"])
+            if res.get("tool_results"):
+                all_tool_results.extend(res["tool_results"])
+            
+            cmb = res.get("created_main_block")
+            if cmb:
+                if cmb.get("title") and not combined_main_block.get("title"):
+                    combined_main_block["title"] = cmb["title"]
+                if cmb.get("summary") and not combined_main_block.get("summary"):
+                    combined_main_block["summary"] = cmb["summary"]
+                for _fld in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+                    if cmb.get(_fld):
+                        combined_main_block.setdefault(_fld, []).extend(cmb[_fld])
+                        
+        combined_text = "\n\n".join(final_content_parts)
+        combined_main_block["content"] = combined_text
+        response_block.content = combined_text
+        
+        if enable_file_search and _looks_like_file_access_failure(combined_text):
+            response_block.content = (
+                "I can use your uploaded file directly. "
+                "Do you want a high-level summary, a detailed section-by-section summary, "
+                "or only key takeaways?"
+            )
+            response_block.metadata["response_kind"] = "clarification"
+            response_block.metadata["clarification_sanitized"] = True
+            response_block.metadata["file_search_clarification"] = True
+        else:
+            if combined_main_block.get("title"):
+                response_block.metadata["generated_title"] = combined_main_block["title"]
+            if combined_main_block.get("summary"):
+                response_block.metadata["generated_summary"] = combined_main_block["summary"]
+            
+            content_nodes = _build_content_nodes(
+                combined_main_block,
+                all_tool_results,
+            )
+            if content_nodes:
+                response_block.metadata["content_nodes"] = content_nodes
+            
+            response_block.metadata["response_kind"] = "answer"
+            depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
+            response_block.metadata["explanation_depth"] = depth_val
+            response_block.metadata["tool_results"] = all_tool_results
+            
+            # Subagents called tools, update session messages conceptually if needed (omitted to keep context clean)
+            
+        _finalize_generation_usage(session, response_block, generation_tracker, model)
+        session.add_assistant_message(response_block.content)
+        if persist_block:
+            session.add_block(response_block)
+        return response_block
+
+    # --- Fallback for non-main blocks (threading, clarification) ---
     for turn in range(max_turns):
         if verbose:
             print(f"\n--- Turn {turn + 1} ---")
@@ -1033,6 +1904,8 @@ def run_agent_with_session(
                     max_tokens=16192,
                     timeout=120,
                     enable_web_search=web_search,
+                    enable_file_search=enable_file_search,
+                    vector_store_id=vector_store_id,
                     include_reasoning=True,
                     on_text_delta=stream_text_callback,
                     on_reasoning_delta=stream_reasoning_callback,
@@ -1046,6 +1919,8 @@ def run_agent_with_session(
                     max_tokens=16192,
                     timeout=120,
                     enable_web_search=web_search,
+                    enable_file_search=enable_file_search,
+                    vector_store_id=vector_store_id,
                     include_reasoning=True,
                 )
             _record_generation_usage(generation_tracker, response)
@@ -1075,27 +1950,61 @@ def run_agent_with_session(
             assistant_message_content = content or ""
             if isinstance(created_main_block, dict):
                 response_block.content = str(created_main_block.get("content") or "")
-                if created_main_block.get("title"):
-                    response_block.metadata["generated_title"] = created_main_block["title"]
-                if created_main_block.get("summary"):
-                    response_block.metadata["generated_summary"] = created_main_block["summary"]
-                response_block.metadata["response_kind"] = "answer"
-                assistant_message_content = response_block.content
-            else:
-                missing_ctx = _context_missing_fields(session.user_profile or {})
-                # Depth control: fallback to direct content if depth is 'Short' or if AI wrote a long explanation correctly.
-                is_short = (session.user_profile or {}).get("explanation_depth") == "Short"
-                if (is_short or not missing_ctx) and not _is_concise_clarification(content or ""):
-                    response_block.content = content or ""
-                    response_block.metadata["response_kind"] = "answer"
-                    response_block.metadata["fallback_answer"] = True
-                    assistant_message_content = response_block.content
-                else:
-                    response_block.content = _sanitize_clarification_response(content or "", session=session)
+                if enable_file_search and _looks_like_file_access_failure(response_block.content or ""):
+                    response_block.content = (
+                        "I can use your uploaded file directly. "
+                        "Do you want a high-level summary, a detailed section-by-section summary, "
+                        "or only key takeaways?"
+                    )
                     response_block.metadata["response_kind"] = "clarification"
                     response_block.metadata["clarification_sanitized"] = True
-                    response_block.metadata["clarification_missing_context"] = missing_ctx
+                    response_block.metadata["file_search_clarification"] = True
+                else:
+                    if created_main_block.get("title"):
+                        response_block.metadata["generated_title"] = created_main_block["title"]
+                    if created_main_block.get("summary"):
+                        response_block.metadata["generated_summary"] = created_main_block["summary"]
+                    # Assemble structured content_nodes from tool output + media.
+                    content_nodes = _build_content_nodes(
+                        created_main_block,
+                        response_block.metadata.get("tool_results", []),
+                    )
+                    if content_nodes:
+                        response_block.metadata["content_nodes"] = content_nodes
+                    response_block.metadata["response_kind"] = "answer"
+                    if is_main_block:
+                        depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
+                        response_block.metadata["explanation_depth"] = depth_val
+                assistant_message_content = response_block.content
+            else:
+                if enable_file_search and _looks_like_file_access_failure(content or ""):
+                    response_block.content = (
+                        "I can use your uploaded file directly. "
+                        "Do you want a high-level summary, a detailed section-by-section summary, "
+                        "or only key takeaways?"
+                    )
+                    response_block.metadata["response_kind"] = "clarification"
+                    response_block.metadata["clarification_sanitized"] = True
+                    response_block.metadata["file_search_clarification"] = True
                     assistant_message_content = response_block.content
+                else:
+                    missing_ctx = _context_missing_fields(session.user_profile or {})
+                    # Depth control: fallback to direct content if depth is 'Short' or if AI wrote a long explanation correctly.
+                    is_short = (session.user_profile or {}).get("explanation_depth") == "Short"
+                    if (is_short or not missing_ctx) and not _is_concise_clarification(content or ""):
+                        response_block.content = content or ""
+                        response_block.metadata["response_kind"] = "answer"
+                        response_block.metadata["fallback_answer"] = True
+                        if is_main_block:
+                            depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
+                            response_block.metadata["explanation_depth"] = depth_val
+                        assistant_message_content = response_block.content
+                    else:
+                        response_block.content = _sanitize_clarification_response(content or "", session=session)
+                        response_block.metadata["response_kind"] = "clarification"
+                        response_block.metadata["clarification_sanitized"] = True
+                        response_block.metadata["clarification_missing_context"] = missing_ctx
+                        assistant_message_content = response_block.content
             _finalize_generation_usage(session, response_block, generation_tracker, model)
             session.add_assistant_message(assistant_message_content)
             if persist_block:
@@ -1167,6 +2076,10 @@ def run_agent_with_session(
                     "summary": str(result.get("summary") or "").strip(),
                     "content": str(result.get("content") or "").strip(),
                 }
+                # Carry through structured fields for content_nodes assembly.
+                for _fld in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+                    if isinstance(result.get(_fld), list) and result[_fld]:
+                        created_main_block[_fld] = result[_fld]
             
             # Add video info if present (for animations)
             if result.get("video_url"):

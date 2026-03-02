@@ -40,6 +40,8 @@ export const MAX_INPUT_LINES = 2
 /** Sidebar widths */
 export const SIDEBAR_WIDTH_EXPANDED = 260
 export const SIDEBAR_WIDTH_COLLAPSED = 56
+/** Below this width, sidebar shows icons only (collapsed display) */
+export const SIDEBAR_ICON_ONLY_THRESHOLD = 80
 
 /** Transition presets */
 export const EASE_OUT = "cubic-bezier(0.4, 0, 0.2, 1)"
@@ -48,7 +50,7 @@ export const EASE_OUT = "cubic-bezier(0.4, 0, 0.2, 1)"
 export const PLACEHOLDERS = [
   /* AI / ML */
   "How to build an LLM from scratch?",
-  "How does Clawdbot work?",
+  "How does a robot arm work?",
   "What is scaling law?",
   "How does backpropagation actually work?",
   "What is retrieval augmented generation?",

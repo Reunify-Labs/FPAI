@@ -1,8 +1,7 @@
 "use client"
 
 import React, { useMemo, useCallback, useState, useRef, useEffect } from "react"
-import type { Block, ContentNode, MediaItem } from "@/types/block"
-import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
+import type { Block, MediaItem } from "@/types/block"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
@@ -39,6 +38,8 @@ interface TextbookRendererProps {
     block: Block
     childBlocks?: Block[]
     onNavigateToChild?: (blockId: string) => void
+    /** When true, show raw content (table syntax, latex) during stream; render fully when false (ChatGPT-style). */
+    isStreaming?: boolean
 }
 
 /* ── Section parsing patterns ── */
@@ -46,6 +47,12 @@ const SECTION_HEADING_RE = /^##\s+Section\s+([A-Z]):\s*(.+)$/i
 const CONCLUSION_RE = /^##\s+(Conclusion|Summary|Key Takeaways|Wrapping Up|Recap)/i
 const H1_TITLE_RE = /^#\s+(.+)$/
 const GENERIC_H2_RE = /^##\s+(.+)$/
+const H3_SUBSECTION_RE = /^###\s+(.+)$/
+
+export interface ParsedSubsection {
+    title: string
+    id: string
+}
 
 interface ParsedSection {
     type: "section" | "conclusion" | "preamble"
@@ -53,6 +60,7 @@ interface ParsedSection {
     title?: string
     content: string
     id?: string             // anchor id for TOC scroll
+    subsections?: ParsedSubsection[]
 }
 
 interface ParsedContent {
@@ -61,16 +69,9 @@ interface ParsedContent {
     sections: ParsedSection[]
 }
 
-interface ProcessedTextbookData {
-    parsed: ParsedContent
-    sectionMedia: MediaItem[][]
-    conclusionMedia: MediaItem[]
-    abstractMedia: MediaItem[]
-    additionalMedia: MediaItem[]
-}
 
 /** Parse markdown content into structured textbook sections */
-function parseTextbookContent(content: string): ParsedContent {
+export function parseTextbookContent(content: string): ParsedContent {
     const lines = content.split("\n")
     const result: ParsedContent = { bookTitle: null, abstract: "", sections: [] }
     let currentSection: ParsedSection | null = null
@@ -143,6 +144,18 @@ function parseTextbookContent(content: string): ParsedContent {
             continue
         }
 
+        // Check for ### subsection (only within a section)
+        const h3Match = trimmed.match(H3_SUBSECTION_RE)
+        if (h3Match && currentSection?.type === "section") {
+            const subTitle = h3Match[1].trim()
+            const subCount = (currentSection.subsections?.length ?? 0) + 1
+            const subId = `${currentSection.id}-${subCount}`
+            const subs = currentSection.subsections ?? []
+            currentSection.subsections = [...subs, { title: subTitle, id: subId }]
+            currentSection.content += line + "\n"
+            continue
+        }
+
         // Before first section → abstract/preamble
         if (!foundFirstSection) {
             abstractLines.push(line)
@@ -176,44 +189,160 @@ function formatDate(): string {
     })
 }
 
-/** Floating side panel TOC — collapsed: lines per section, expanded: animated section list */
-function FloatingTOCPanel({
-    sections,
+/** Flattened TOC item for sidebar: section (long bar) or subsection (short bar) */
+export interface TocEntry {
+    id: string
+    title: string
+    isSection: boolean
+    /** For subsections: scroll to parent section if subsection id not in DOM */
+    parentId?: string
+}
+
+/** Build flat TOC entries from parsed sections (for SessionFloatingTOC) */
+export function buildTocEntries(sections: ParsedSection[], blockId: string): TocEntry[] {
+    const entries: TocEntry[] = []
+    for (const s of sections) {
+        if (s.type !== "section" && s.type !== "conclusion") continue
+        const scopeId = (s.id ? (blockId ? `${blockId}-${s.id}` : s.id) : "") as string
+        if (s.type === "section" && s.title && scopeId) {
+            entries.push({ id: scopeId, title: s.title, isSection: true })
+            for (const sub of s.subsections ?? []) {
+                const subScopeId = sub.id ? (blockId ? `${blockId}-${sub.id}` : sub.id) : ""
+                if (subScopeId) entries.push({ id: subScopeId, title: sub.title, isSection: false, parentId: scopeId })
+            }
+        } else if (s.type === "conclusion" && s.title && scopeId) {
+            entries.push({ id: scopeId, title: s.title, isSection: true })
+        }
+    }
+    return entries
+}
+
+const TOC_VIEWPORT_HEIGHT = 260
+const TOC_CENTER_SLOT_HEIGHT = 44
+const TOC_ROW_HEIGHT = 36
+/** Padding so first/last entry can scroll to the center (iOS picker style) */
+const TOC_PADDING_Y = (TOC_VIEWPORT_HEIGHT - TOC_CENTER_SLOT_HEIGHT) / 2
+const TOC_MIN_WIDTH = 120
+const TOC_MAX_TEXT_WIDTH = 200
+
+/** Scroll main content to a TOC entry (section or subsection). */
+function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObject<HTMLDivElement | null>) {
+    const contentContainer = contentScrollRef?.current
+    const el = document.getElementById(entry.id)
+    if (el && contentContainer) {
+        const contRect = contentContainer.getBoundingClientRect()
+        const elRect = el.getBoundingClientRect()
+        const elTopInContent = elRect.top - contRect.top + contentContainer.scrollTop
+        contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
+    } else if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" })
+    } else if (entry.parentId) {
+        const parent = document.getElementById(entry.parentId)
+        if (parent && contentContainer) {
+            const contRect = contentContainer.getBoundingClientRect()
+            const elRect = parent.getBoundingClientRect()
+            const elTopInContent = elRect.top - contRect.top + contentContainer.scrollTop
+            contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
+        } else if (parent) {
+            parent.scrollIntoView({ behavior: "smooth", block: "start" })
+        }
+    }
+}
+
+/** Session-level floating TOC: iOS time-picker style — fixed center band, scroll/click, text visible */
+export function SessionFloatingTOC({
+    blockId,
+    entries,
+    activeEntryId,
+    contentScrollRef,
 }: {
-    sections: ParsedSection[]
+    blockId: string
+    entries: TocEntry[]
+    activeEntryId?: string | null
+    /** Ref to the main content scroll container — used for scroll-to-section and when user scrolls TOC */
+    contentScrollRef?: React.RefObject<HTMLDivElement | null>
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
-    const [isOpen, setIsOpen] = useState(false)
-    const [isHovered, setIsHovered] = useState(false)
-    const panelRef = useRef<HTMLDivElement>(null)
+    const scrollRef = React.useRef<HTMLDivElement>(null)
+    const entryRefs = React.useRef<Map<number, HTMLDivElement>>(new Map())
+    const scrollEndTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+    const isProgrammaticScrollRef = React.useRef(false)
 
-    // Close on click outside
-    useEffect(() => {
-        if (!isOpen) return
-        const handleClickOutside = (e: MouseEvent) => {
-            if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
-                setIsOpen(false)
-            }
+    /* Keep selected entry at center (iOS picker): when activeEntryId changes, scroll TOC so that entry is in the center */
+    React.useEffect(() => {
+        if (!activeEntryId || !scrollRef.current) return
+        const idx = entries.findIndex((e) => e.id === activeEntryId)
+        if (idx < 0) return
+        const scrollToCenter = () => {
+            const el = entryRefs.current.get(idx)
+            const container = scrollRef.current
+            if (!el || !container) return
+            const entryTopInContent = el.offsetTop
+            const entryCenter = entryTopInContent + el.offsetHeight / 2
+            const containerCenter = container.clientHeight / 2
+            const targetScroll = entryCenter - containerCenter
+            isProgrammaticScrollRef.current = true
+            container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
+            setTimeout(() => { isProgrammaticScrollRef.current = false }, 400)
         }
-        document.addEventListener("mousedown", handleClickOutside)
-        return () => document.removeEventListener("mousedown", handleClickOutside)
-    }, [isOpen])
+        requestAnimationFrame(() => requestAnimationFrame(scrollToCenter))
+    }, [activeEntryId, entries])
 
-    const tocItems = sections.filter((s) => s.type === "section" || s.type === "conclusion")
-    if (tocItems.length < 2) return null
+    /* When user scrolls the TOC, after scroll ends determine centered entry and scroll main content to it */
+    const handleTocScroll = React.useCallback(() => {
+        if (isProgrammaticScrollRef.current) return
+        if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current)
+        scrollEndTimerRef.current = setTimeout(() => {
+            scrollEndTimerRef.current = null
+            const container = scrollRef.current
+            if (!container || !contentScrollRef?.current) return
+            const containerCenter = container.scrollTop + container.clientHeight / 2
+            let bestIdx = 0
+            let bestDist = Infinity
+            entries.forEach((_, idx) => {
+                const el = entryRefs.current.get(idx)
+                if (!el) return
+                const entryCenter = el.offsetTop + el.offsetHeight / 2
+                const dist = Math.abs(entryCenter - containerCenter)
+                if (dist < bestDist) {
+                    bestDist = dist
+                    bestIdx = idx
+                }
+            })
+            const entry = entries[bestIdx]
+            if (entry) scrollContentToEntry(entry, contentScrollRef)
+        }, 150)
+    }, [entries, contentScrollRef])
 
-    const handleNavigate = (id: string) => {
-        const el = document.getElementById(id)
-        if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "start" })
+    React.useEffect(() => {
+        const el = scrollRef.current
+        if (!el) return
+        el.addEventListener("scroll", handleTocScroll, { passive: true })
+        return () => {
+            el.removeEventListener("scroll", handleTocScroll)
+            if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current)
         }
-        setIsOpen(false)
+    }, [handleTocScroll])
+
+    if (entries.length < 2) return null
+
+    const handleNavigate = (entry: TocEntry, idx: number) => {
+        const entryEl = entryRefs.current.get(idx)
+        const container = scrollRef.current
+        if (entryEl && container) {
+            const entryCenter = entryEl.offsetTop + entryEl.offsetHeight / 2
+            const containerCenter = container.clientHeight / 2
+            const targetScroll = entryCenter - containerCenter
+            isProgrammaticScrollRef.current = true
+            container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
+            setTimeout(() => { isProgrammaticScrollRef.current = false }, 400)
+        }
+        scrollContentToEntry(entry, contentScrollRef)
     }
 
     return (
         <div
-            ref={panelRef}
             style={{
                 position: "fixed",
                 right: "24px",
@@ -222,166 +351,138 @@ function FloatingTOCPanel({
                 zIndex: 100,
                 display: "flex",
                 flexDirection: "column",
-                alignItems: "flex-end",
+                alignItems: "stretch",
+                width: TOC_MIN_WIDTH + TOC_MAX_TEXT_WIDTH,
+                maxWidth: "min(280px, 28vw)",
+                height: TOC_VIEWPORT_HEIGHT,
+                overflow: "hidden",
+                background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)",
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: "10px",
             }}
         >
-            {/* Collapsed: one line per section */}
-            <button
-                onClick={() => setIsOpen(!isOpen)}
-                onMouseEnter={() => setIsHovered(true)}
-                onMouseLeave={() => setIsHovered(false)}
-                aria-label={isOpen ? "Close table of contents" : "Open table of contents"}
-                style={{
-                    background: "none",
-                    border: "none",
-                    cursor: "pointer",
-                    padding: "12px 10px",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "6px",
-                    alignItems: "flex-end",
-                    transition: "transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease",
-                    transform: isHovered ? "scale(1.15)" : "scale(1)",
-                    opacity: isOpen ? 0.4 : isHovered ? 1 : 0.65,
-                }}
-            >
-                {tocItems.map((_, idx) => {
-                    const maxW = 28
-                    const minW = 14
-                    const step = tocItems.length > 1 ? (maxW - minW) / (tocItems.length - 1) : 0
-                    const w = maxW - step * idx
-                    return (
-                        <div
-                            key={idx}
-                            style={{
-                                width: `${w}px`,
-                                height: "2.5px",
-                                background: isHovered ? COLORS.accent : COLORS.textSecondary,
-                                borderRadius: "2px",
-                                transition: "all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)",
-                                transform: isHovered ? `translateX(-${idx * 2}px)` : "translateX(0)",
-                                opacity: isHovered ? 1 : 0.5 + (0.5 * (tocItems.length - idx) / tocItems.length),
-                            }}
-                        />
-                    )
-                })}
-            </button>
-
-            {/* Expanded: animated section list popup */}
+            {/* Fixed center band (iOS-style selection strip) */}
             <div
+                aria-hidden
                 style={{
                     position: "absolute",
-                    right: "0",
+                    left: 0,
+                    right: 0,
                     top: "50%",
-                    pointerEvents: isOpen ? "auto" : "none",
-                    transform: isOpen
-                        ? "translateY(-50%) scale(1)"
-                        : "translateY(-50%) scale(0.85)",
-                    opacity: isOpen ? 1 : 0,
-                    transition: "transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.25s ease",
-                    transformOrigin: "right center",
+                    transform: "translateY(-50%)",
+                    height: TOC_CENTER_SLOT_HEIGHT,
+                    pointerEvents: "none",
+                    background: isDark ? "rgba(196,117,0,0.12)" : "rgba(196,117,0,0.08)",
+                    borderTop: `1px solid ${COLORS.border}`,
+                    borderBottom: `1px solid ${COLORS.border}`,
+                    zIndex: 1,
+                }}
+            />
+            <div
+                ref={scrollRef}
+                style={{
+                    flex: 1,
+                    overflowY: "auto",
+                    overflowX: "hidden",
+                    scrollBehavior: "smooth",
+                    paddingTop: TOC_PADDING_Y,
+                    paddingBottom: TOC_PADDING_Y,
+                    paddingLeft: "12px",
+                    paddingRight: "12px",
+                    scrollbarWidth: "thin",
                 }}
             >
-                <div
-                    style={{
-                        padding: "20px 24px",
-                        background: isDark ? "rgba(22,22,24,0.96)" : "rgba(255,255,255,0.97)",
-                        border: `1px solid ${isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)"}`,
-                        borderRadius: "16px",
-                        backdropFilter: "blur(16px)",
-                        minWidth: "280px",
-                        maxWidth: "340px",
-                        boxShadow: isDark
-                            ? "0 12px 48px rgba(0,0,0,0.5), 0 2px 8px rgba(0,0,0,0.3)"
-                            : "0 12px 48px rgba(0,0,0,0.14), 0 2px 8px rgba(0,0,0,0.06)",
-                    }}
-                >
-                    <p
-                        style={{
-                            fontFamily: FONTS.sans,
-                            fontSize: "11px",
-                            fontWeight: 600,
-                            textTransform: "uppercase",
-                            letterSpacing: "0.08em",
-                            color: COLORS.textTertiary,
-                            margin: "0 0 12px 4px",
-                        }}
-                    >
-                        Contents
-                    </p>
-                    {tocItems.map((s, idx) => (
-                        <button
-                            key={s.id}
-                            onClick={() => s.id && handleNavigate(s.id)}
+                {entries.map((entry, idx) => {
+                    const isSection = entry.isSection
+                    const isActive = activeEntryId === entry.id
+                    return (
+                        <div
+                            key={entry.id}
+                            ref={(el) => { if (el) entryRefs.current.set(idx, el) }}
                             style={{
+                                minHeight: TOC_ROW_HEIGHT,
                                 display: "flex",
                                 alignItems: "center",
+                                justifyContent: "flex-start",
                                 gap: "8px",
-                                width: "100%",
-                                textAlign: "left",
-                                background: "none",
-                                border: "none",
+                                paddingTop: "4px",
+                                paddingBottom: "4px",
                                 cursor: "pointer",
-                                padding: "10px 8px",
-                                fontFamily: FONTS.sans,
-                                fontSize: "15px",
-                                color: COLORS.textSecondary,
-                                lineHeight: 1.4,
-                                borderRadius: "8px",
-                                transition: "all 0.2s ease",
-                                opacity: isOpen ? 1 : 0,
-                                transform: isOpen ? "translateX(0)" : "translateX(12px)",
-                                transitionDelay: isOpen ? `${idx * 50}ms` : "0ms",
+                                paddingLeft: isSection ? 0 : "12px",
                             }}
-                            onMouseOver={(e) => {
-                                e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.04)"
-                                e.currentTarget.style.color = COLORS.accent
-                                e.currentTarget.style.transform = "translateX(4px)"
-                            }}
-                            onMouseOut={(e) => {
-                                e.currentTarget.style.background = "none"
-                                e.currentTarget.style.color = COLORS.textSecondary
-                                e.currentTarget.style.transform = "translateX(0)"
-                            }}
+                            onClick={() => handleNavigate(entry, idx)}
+                            onMouseDown={(e) => e.preventDefault()}
                         >
-                            {s.label && (
-                                <span style={{
-                                    fontWeight: 700,
-                                    color: COLORS.accent,
-                                    fontSize: "13px",
-                                    minWidth: "20px",
-                                }}>
-                                    {s.label}.
-                                </span>
-                            )}
-                            <span style={{ flex: 1 }}>{s.title}</span>
-                        </button>
-                    ))}
-                </div>
+                            {/* Bar indicator (section = longer, subsection = shorter) */}
+                            <div
+                                style={{
+                                    flexShrink: 0,
+                                    width: isSection ? 6 : 4,
+                                    height: isSection ? 14 : 10,
+                                    borderRadius: 2,
+                                    background: isActive ? COLORS.accent : COLORS.textSecondary,
+                                    opacity: isActive ? 1 : 0.5,
+                                }}
+                            />
+                            {/* Section/subsection text — always visible, truncate long */}
+                            <span
+                                title={entry.title}
+                                style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    fontFamily: FONTS.sans,
+                                    fontSize: isSection ? 13 : 12,
+                                    fontWeight: isSection ? 600 : 400,
+                                    color: isActive ? COLORS.textPrimary : COLORS.textSecondary,
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                    maxWidth: TOC_MAX_TEXT_WIDTH,
+                                }}
+                            >
+                                {entry.title}
+                            </span>
+                        </div>
+                    )
+                })}
             </div>
         </div>
     )
 }
 
-/** Table of Contents */
+/** Table of Contents (inline, with subsections) */
 function TableOfContents({
     sections,
+    blockId,
 }: {
     sections: ParsedSection[]
+    blockId?: string
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
+    const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
 
     const tocItems = sections.filter((s) => s.type === "section" || s.type === "conclusion")
 
-    if (tocItems.length < 2) return null
-
-    const handleClick = useCallback((id: string) => {
-        const el = document.getElementById(id)
+    const handleClick = useCallback((id: string, parentId?: string) => {
+        const el = document.getElementById(id) ?? (parentId ? document.getElementById(parentId) : null)
         if (el) {
             el.scrollIntoView({ behavior: "smooth", block: "start" })
         }
     }, [])
+
+    const toggleExpanded = useCallback((id: string) => {
+        setExpandedIds((prev) => {
+            const next = new Set(prev)
+            if (next.has(id)) next.delete(id)
+            else next.add(id)
+            return next
+        })
+    }, [])
+
+    const scope = (id: string) => (blockId ? `${blockId}-${id}` : id)
+
+    if (tocItems.length < 2) return null
 
     return (
         <nav
@@ -412,53 +513,139 @@ function TableOfContents({
                     margin: 0,
                     display: "flex",
                     flexDirection: "column",
-                    gap: "8px",
+                    gap: "4px",
                 }}
             >
-                {tocItems.map((s) => (
-                    <li key={s.id}>
-                        <button
-                            onClick={() => s.id && handleClick(s.id)}
-                            style={{
-                                background: "none",
-                                border: "none",
-                                cursor: "pointer",
-                                padding: "6px 12px",
-                                borderRadius: "8px",
-                                textAlign: "left",
-                                width: "100%",
-                                fontFamily: FONTS.sans,
-                                fontSize: "15px",
-                                color: COLORS.textSecondary,
-                                lineHeight: 1.5,
-                                transition: "all 0.15s ease",
-                            }}
-                            onMouseOver={(e) => {
-                                e.currentTarget.style.background = isDark
-                                    ? "rgba(255,255,255,0.05)"
-                                    : "rgba(0,0,0,0.04)"
-                                e.currentTarget.style.color = COLORS.textPrimary
-                            }}
-                            onMouseOut={(e) => {
-                                e.currentTarget.style.background = "none"
-                                e.currentTarget.style.color = COLORS.textSecondary
-                            }}
-                        >
-                            {s.label && (
-                                <span
+                {tocItems.map((s) => {
+                    const hasSubsections = s.type === "section" && (s.subsections?.length ?? 0) > 0
+                    const scopeId = s.id ? scope(s.id) : ""
+                    const isExpanded = expandedIds.has(scopeId)
+
+                    return (
+                        <li key={s.id}>
+                            <div
+                                style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "4px",
+                                }}
+                            >
+                                {hasSubsections && (
+                                    <button
+                                        type="button"
+                                        onClick={() => scopeId && toggleExpanded(scopeId)}
+                                        aria-expanded={isExpanded}
+                                        aria-label={isExpanded ? "Collapse section" : "Expand section"}
+                                        style={{
+                                            background: "none",
+                                            border: "none",
+                                            cursor: "pointer",
+                                            padding: "4px",
+                                            borderRadius: "4px",
+                                            display: "flex",
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                            color: COLORS.textSecondary,
+                                            transition: "transform 0.2s ease",
+                                            transform: isExpanded ? "rotate(90deg)" : "rotate(0deg)",
+                                        }}
+                                        onMouseOver={(e) => {
+                                            e.currentTarget.style.background = isDark
+                                                ? "rgba(255,255,255,0.05)"
+                                                : "rgba(0,0,0,0.04)"
+                                            e.currentTarget.style.color = COLORS.textPrimary
+                                        }}
+                                        onMouseOut={(e) => {
+                                            e.currentTarget.style.background = "none"
+                                            e.currentTarget.style.color = COLORS.textSecondary
+                                        }}
+                                    >
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                            <polyline points="9 18 15 12 9 6" />
+                                        </svg>
+                                    </button>
+                                )}
+                                <button
+                                    onClick={() => s.id && handleClick(scope(s.id!))}
                                     style={{
-                                        fontWeight: 700,
-                                        color: COLORS.accent,
-                                        marginRight: "8px",
+                                        background: "none",
+                                        border: "none",
+                                        cursor: "pointer",
+                                        padding: "6px 12px",
+                                        borderRadius: "8px",
+                                        textAlign: "left",
+                                        flex: 1,
+                                        fontFamily: FONTS.sans,
+                                        fontSize: "15px",
+                                        color: COLORS.textSecondary,
+                                        lineHeight: 1.5,
+                                        transition: "all 0.15s ease",
+                                    }}
+                                    onMouseOver={(e) => {
+                                        e.currentTarget.style.background = isDark
+                                            ? "rgba(255,255,255,0.05)"
+                                            : "rgba(0,0,0,0.04)"
+                                        e.currentTarget.style.color = COLORS.textPrimary
+                                    }}
+                                    onMouseOut={(e) => {
+                                        e.currentTarget.style.background = "none"
+                                        e.currentTarget.style.color = COLORS.textSecondary
                                     }}
                                 >
-                                    {s.label}.
-                                </span>
+                                    {s.label && (
+                                        <span
+                                            style={{
+                                                fontWeight: 700,
+                                                color: COLORS.accent,
+                                                marginRight: "8px",
+                                            }}
+                                        >
+                                            {s.label}.
+                                        </span>
+                                    )}
+                                    {s.title}
+                                </button>
+                            </div>
+                            {hasSubsections && isExpanded && (
+                                <ul style={{ listStyle: "none", padding: "0 0 0 28px", margin: "2px 0 0", display: "flex", flexDirection: "column", gap: "2px" }}>
+                                    {s.subsections!.map((sub) => (
+                                        <li key={sub.id}>
+                                            <button
+                                                onClick={() => handleClick(scope(sub.id), scope(s.id!))}
+                                                style={{
+                                                    background: "none",
+                                                    border: "none",
+                                                    cursor: "pointer",
+                                                    padding: "4px 12px",
+                                                    borderRadius: "6px",
+                                                    textAlign: "left",
+                                                    width: "100%",
+                                                    fontFamily: FONTS.sans,
+                                                    fontSize: "13px",
+                                                    color: COLORS.textTertiary,
+                                                    lineHeight: 1.4,
+                                                    transition: "all 0.15s ease",
+                                                }}
+                                                onMouseOver={(e) => {
+                                                    e.currentTarget.style.background = isDark
+                                                        ? "rgba(255,255,255,0.04)"
+                                                        : "rgba(0,0,0,0.03)"
+                                                    e.currentTarget.style.color = COLORS.textSecondary
+                                                }}
+                                                onMouseOut={(e) => {
+                                                    e.currentTarget.style.background = "none"
+                                                    e.currentTarget.style.color = COLORS.textTertiary
+                                                }}
+                                            >
+                                                {sub.title}
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
                             )}
-                            {s.title}
-                        </button>
-                    </li>
-                ))}
+                        </li>
+                    )
+                })}
             </ul>
         </nav>
     )
@@ -470,18 +657,21 @@ function SectionBlock({
     media,
     sectionIndex,
     totalSections,
+    blockId,
 }: {
     section: ParsedSection
     media: MediaItem[]
     sectionIndex: number
     totalSections: number
+    blockId?: string
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
     const showDivider = sectionIndex < totalSections - 1
+    const scopeId = blockId && section.id ? `${blockId}-${section.id}` : section.id
 
     return (
-        <div id={section.id} style={{ marginBottom: showDivider ? "0" : "48px", scrollMarginTop: "24px" }}>
+        <div id={scopeId} style={{ marginBottom: showDivider ? "0" : "48px", scrollMarginTop: "24px" }}>
             {/* Section heading with label badge */}
             {section.title && (
                 <div style={{ display: "flex", alignItems: "baseline", gap: "12px", margin: sectionIndex === 0 ? "0 0 20px" : "8px 0 20px" }}>
@@ -523,24 +713,43 @@ function SectionBlock({
                 </div>
             )}
 
-            {/* Section content */}
+            {/* Section content — split by ### to add subsection ids for TOC scroll; child highlights as clickable spans */}
             <div style={{ maxWidth: "100%" }}>
-                <Markdownish content={section.content} variant="textbook" />
+                {(() => {
+                    const subs = section.subsections ?? []
+                    if (subs.length === 0) {
+                        return (
+                            <Markdownish content={section.content} variant="textbook" />
+                        )
+                    }
+                    const parts = section.content.split(/(?=^###\s)/m)
+                    const intro = parts[0]?.trim()
+                    const elements: React.ReactNode[] = []
+                    if (intro) {
+                        elements.push(
+                            <Markdownish key="intro" content={intro} variant="textbook" />,
+                        )
+                    }
+                    for (let i = 0; i < subs.length; i++) {
+                        const sub = subs[i]
+                        const subScopeId = blockId && sub.id ? `${blockId}-${sub.id}` : sub.id
+                        const subContent = parts[i + 1]?.trim() ?? ""
+                        elements.push(
+                            <div key={sub.id} id={subScopeId} style={{ scrollMarginTop: "24px" }}>
+                                <Markdownish content={subContent} variant="textbook" />
+                            </div>,
+                        )
+                    }
+                    return <>{elements}</>
+                })()}
+                {media.length > 0 && (
+                    <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                        {media.map((item) => (
+                            <MediaPlaceholder key={item.id} item={item} />
+                        ))}
+                    </div>
+                )}
             </div>
-
-            {/* Media for this section */}
-            {media.length > 0 && (
-                <div style={{
-                    display: "grid",
-                    gridTemplateColumns: media.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                    gap: "16px",
-                    margin: "24px 0",
-                }}>
-                    {media.map((item) => (
-                        <MediaPlaceholder key={item.id} item={item} />
-                    ))}
-                </div>
-            )}
 
             {/* Section divider */}
             {showDivider && (
@@ -573,13 +782,22 @@ function SectionBlock({
 }
 
 /** Conclusion block with distinct background */
-function ConclusionBlock({ section, media = [] }: { section: ParsedSection; media?: MediaItem[] }) {
+function ConclusionBlock({
+    section,
+    media = [],
+    blockId,
+}: {
+    section: ParsedSection
+    media?: MediaItem[]
+    blockId?: string
+}) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
+    const scopeId = blockId && section.id ? `${blockId}-${section.id}` : section.id
 
     return (
         <div
-            id={section.id}
+            id={scopeId}
             style={{
                 margin: "48px 0 24px",
                 padding: "32px 36px",
@@ -619,20 +837,14 @@ function ConclusionBlock({ section, media = [] }: { section: ParsedSection; medi
 
             <div>
                 <Markdownish content={section.content} variant="textbook" />
+                {media.length > 0 && (
+                    <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                        {media.map((item) => (
+                            <MediaPlaceholder key={item.id} item={item} />
+                        ))}
+                    </div>
+                )}
             </div>
-
-            {media.length > 0 && (
-                <div style={{
-                    display: "grid",
-                    gridTemplateColumns: media.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                    gap: "16px",
-                    margin: "24px 0 0",
-                }}>
-                    {media.map((item) => (
-                        <MediaPlaceholder key={item.id} item={item} />
-                    ))}
-                </div>
-            )}
         </div>
     )
 }
@@ -641,43 +853,39 @@ function ConclusionBlock({ section, media = [] }: { section: ParsedSection; medi
  *  Main TextbookRenderer
  * ═══════════════════════════════════════════════════════════ */
 
-export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }: TextbookRendererProps) {
+export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, isStreaming = false }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
-    const { parsed, sectionMedia, conclusionMedia, abstractMedia, additionalMedia } = useMemo<ProcessedTextbookData>(() => {
-        const raw = block.content?.trim() || ""
-        const parsedRaw = parseTextbookContent(raw)
+    /* While streaming, show raw content (table/latex syntax) so it appears char-by-char; render when complete */
+    if (isStreaming && block.content != null) {
+        return (
+            <div
+                style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "15px",
+                    lineHeight: 1.65,
+                    color: "inherit",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    overflowWrap: "break-word",
+                }}
+            >
+                {block.content}
+            </div>
+        )
+    }
+
+    const parsed = useMemo(() => parseTextbookContent(block.content?.trim() || ""), [block.content])
+
+    const { abstractMedia, sectionMedia, conclusionMedia } = useMemo(() => {
         const seen = new Set<string>()
-
-        const dedupeBySource = (items: MediaItem[]): MediaItem[] => {
-            const unique: MediaItem[] = []
-            for (const item of items) {
+        for (const res of [
+            extractMediaFromText(parsed.abstract || "", { maxItems: 12 }),
+            ...parsed.sections.map((s) => extractMediaFromText(s.content || "", { maxItems: 12 })),
+        ]) {
+            for (const item of res.media) {
                 const key = item.source?.trim() || item.id
-                if (!key || seen.has(key)) continue
-                seen.add(key)
-                unique.push(item)
-            }
-            return unique
-        }
-
-        const abstractResult = extractMediaFromText(parsedRaw.abstract || "", { maxItems: 12 })
-        const abstractM = dedupeBySource(abstractResult.media)
-
-        const cleanedSections: ParsedSection[] = []
-        const contentSectionMedia: MediaItem[][] = []
-        let conclusionM: MediaItem[] = []
-
-        for (const section of parsedRaw.sections) {
-            const sectionResult = extractMediaFromText(section.content || "", { maxItems: 12 })
-            const cleanedSection: ParsedSection = { ...section, content: sectionResult.text }
-            const sectionUniqueMedia = dedupeBySource(sectionResult.media)
-
-            cleanedSections.push(cleanedSection)
-
-            if (section.type === "section") {
-                contentSectionMedia.push(sectionUniqueMedia)
-            } else if (section.type === "conclusion") {
-                conclusionM = sectionUniqueMedia
+                if (key) seen.add(key)
             }
         }
 
@@ -689,18 +897,23 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             extras.push(item)
         }
 
-        return {
-            parsed: {
-                ...parsedRaw,
-                abstract: abstractResult.text,
-                sections: cleanedSections,
-            },
-            sectionMedia: contentSectionMedia,
-            conclusionMedia: conclusionM,
-            abstractMedia: abstractM,
-            additionalMedia: extras,
+        const numSections = parsed.sections.filter((s) => s.type === "section").length
+        const hasConclusion = parsed.sections.some((s) => s.type === "conclusion")
+        const numSlots = 1 + numSections + (hasConclusion ? 1 : 0)
+        const slotCounts = new Array(numSlots).fill(0)
+        for (let i = 0; i < extras.length; i++) {
+            const idx = numSlots > 1 ? Math.min(Math.floor((i * (numSlots - 1)) / Math.max(1, extras.length - 1)), numSlots - 1) : 0
+            slotCounts[idx]++
         }
-    }, [block.content, block.media])
+
+        let extraIdx = 0
+        const take = (n: number) => extras.slice(extraIdx, (extraIdx += n))
+        return {
+            abstractMedia: take(slotCounts[0] ?? 0),
+            sectionMedia: Array.from({ length: numSections }, (_, i) => take(slotCounts[i + 1] ?? 0)),
+            conclusionMedia: take(slotCounts[numSlots - 1] ?? 0),
+        }
+    }, [block.content, block.media, parsed])
 
     const contentSections = parsed.sections.filter((s) => s.type === "section")
     const conclusionSection = parsed.sections.find((s) => s.type === "conclusion")
@@ -711,8 +924,6 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
     const displayTitle = parsed.bookTitle
     const shouldShowHeader = !!displayTitle || hasSections
 
-    const fallbackMedia = [...abstractMedia, ...additionalMedia]
-
     return (
         <article
             style={{
@@ -721,11 +932,6 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                 lineHeight: 1.75,
             }}
         >
-            {/* ── Floating Side Panel TOC ── */}
-            {hasSections && (
-                <FloatingTOCPanel sections={parsed.sections} />
-            )}
-
             {/* ── Big Book Title ── */}
             {shouldShowHeader && (
                 <>
@@ -762,24 +968,19 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
             {hasSections && parsed.abstract && (
                 <div style={{ marginBottom: "8px" }}>
                     <Markdownish content={parsed.abstract} variant="textbook" />
-                </div>
-            )}
-            {hasSections && abstractMedia.length > 0 && (
-                <div style={{
-                    display: "grid",
-                    gridTemplateColumns: abstractMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                    gap: "16px",
-                    margin: "24px 0",
-                }}>
-                    {abstractMedia.map((item) => (
-                        <MediaPlaceholder key={item.id} item={item} />
-                    ))}
+                    {abstractMedia.length > 0 && (
+                        <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                            {abstractMedia.map((item) => (
+                                <MediaPlaceholder key={item.id} item={item} />
+                            ))}
+                        </div>
+                    )}
                 </div>
             )}
 
             {/* ── Table of Contents ── */}
             {hasSections && (
-                <TableOfContents sections={parsed.sections} />
+                <TableOfContents sections={parsed.sections} blockId={block.id} />
             )}
 
             {/* ── Content Sections ── */}
@@ -791,20 +992,16 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
                         media={sectionMedia[i] || []}
                         sectionIndex={i}
                         totalSections={contentSections.length}
+                        blockId={block.id}
                     />
                 ))
             ) : (
                 /* Fallback: render entire content as textbook-styled markdown */
                 <div style={{ marginBottom: "32px" }}>
                     <Markdownish content={parsed.abstract} variant="textbook" />
-                    {fallbackMedia.length > 0 && (
-                        <div style={{
-                            display: "grid",
-                            gridTemplateColumns: fallbackMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                            gap: "16px",
-                            margin: "24px 0",
-                        }}>
-                            {fallbackMedia.map((item) => (
+                    {abstractMedia.length > 0 && (
+                        <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                            {abstractMedia.map((item) => (
                                 <MediaPlaceholder key={item.id} item={item} />
                             ))}
                         </div>
@@ -814,34 +1011,13 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }:
 
             {/* ── Conclusion ── */}
             {conclusionSection && (
-                <ConclusionBlock section={conclusionSection} media={conclusionMedia} />
+                <ConclusionBlock
+                    section={conclusionSection}
+                    media={conclusionMedia}
+                    blockId={block.id}
+                />
             )}
 
-            {/* ── Additional backend media (not referenced inline) ── */}
-            {hasSections && additionalMedia.length > 0 && (
-                <div style={{ marginTop: "28px" }}>
-                    <h4
-                        style={{
-                            fontFamily: FONTS.serif,
-                            fontSize: "18px",
-                            fontWeight: 700,
-                            color: COLORS.textPrimary,
-                            margin: "0 0 14px",
-                        }}
-                    >
-                        Additional Media
-                    </h4>
-                    <div style={{
-                        display: "grid",
-                        gridTemplateColumns: additionalMedia.length === 1 ? "1fr" : "repeat(auto-fit, minmax(280px, 1fr))",
-                        gap: "16px",
-                    }}>
-                        {additionalMedia.map((item) => (
-                            <MediaPlaceholder key={item.id} item={item} />
-                        ))}
-                    </div>
-                </div>
-            )}
         </article>
     )
 }

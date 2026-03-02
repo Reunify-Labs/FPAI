@@ -1,11 +1,11 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
-import { useState, useEffect, useRef } from "react"
+import { usePathname, useRouter } from "next/navigation"
+import { useState, useEffect, useRef, useCallback } from "react"
 import Image from "next/image"
 import { useIsMobile } from "@/hooks/useIsMobile"
-import { openWaitlistModal } from "@/components/layout/WaitlistModal"
+import { useAuth } from "@/context/AuthContext"
 
 const navLinks = [
   { href: "/", label: "HOME" },
@@ -15,11 +15,23 @@ const navLinks = [
 
 export function Navbar() {
   const pathname = usePathname()
+  const router = useRouter()
   const isMobile = useIsMobile(900)
+  const { user, loading, openLoginModal } = useAuth()
   const [scrolled, setScrolled] = useState(false)
   const [mounted, setMounted] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const lastScrollY = useRef(0)
+
+  const handleExplore = useCallback(() => {
+    setMenuOpen(false)
+    if (loading) return
+    if (!user) {
+      openLoginModal("Sign in to explore First Principle.", "/app")
+      return
+    }
+    router.push("/app")
+  }, [loading, user, openLoginModal, router])
 
   /* Hide on app-shell routes — these pages render their own chrome */
   const isAppRoute = pathname.startsWith("/app") || pathname.startsWith("/session")
@@ -112,32 +124,8 @@ export function Navbar() {
 
         {isMobile ? (
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            {/* <Link
-              href="/app"
-              onClick={() => setMenuOpen(false)}
-              style={{
-                height: "36px",
-                padding: "0 14px",
-                borderRadius: "999px",
-                background: "rgba(255, 255, 255, 0.88)",
-                border: "1px solid #BCBCBC",
-                fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
-                fontSize: "12px",
-                fontWeight: 600,
-                color: "#000000",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              EXPLORE
-            </Link> */}
             <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false)
-                openWaitlistModal({ source: "navbar-mobile" })
-              }}
+              onClick={handleExplore}
               style={{
                 height: "36px",
                 padding: "0 14px",
@@ -154,7 +142,7 @@ export function Navbar() {
                 cursor: "pointer",
               }}
             >
-              WAITLIST
+              EXPLORE
             </button>
             <button
               onClick={() => setMenuOpen((v) => !v)}
@@ -276,8 +264,8 @@ export function Navbar() {
               </div>
             </nav>
 
-            {/* <Link
-              href="/app"
+            <button
+              onClick={handleExplore}
               className="group relative flex items-center justify-center h-[45px] rounded-[55px] transition-all duration-200 ease-out"
               style={{
                 width: "105px",
@@ -288,6 +276,7 @@ export function Navbar() {
                 fontWeight: 600,
                 lineHeight: "20px",
                 color: "#000000",
+                cursor: "pointer",
               }}
               onMouseEnter={(e) => {
                 const el = e.currentTarget
@@ -318,52 +307,6 @@ export function Navbar() {
               </svg>
               <span className="transition-transform duration-200 group-hover:translate-x-[6px]">
                 EXPLORE
-              </span>
-            </Link> */}
-            <button
-              type="button"
-              className="group relative flex items-center justify-center h-[45px] rounded-[55px] transition-all duration-200 ease-out"
-              style={{
-                width: "105px",
-                background: "rgba(255, 255, 255, 0.8)",
-                border: "1px solid #BCBCBC",
-                fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
-                fontSize: "15px",
-                fontWeight: 600,
-                lineHeight: "20px",
-                color: "#000000",
-                cursor: "pointer",
-              }}
-              onClick={() => openWaitlistModal({ source: "navbar-desktop" })}
-              onMouseEnter={(e) => {
-                const el = e.currentTarget
-                el.style.width = "120px"
-                el.style.background = "#FFFFFF"
-                el.style.boxShadow = "0px 0px 8px 2px rgba(255, 255, 255, 0.25)"
-              }}
-              onMouseLeave={(e) => {
-                const el = e.currentTarget
-                el.style.width = "105px"
-                el.style.background = "rgba(255, 255, 255, 0.8)"
-                el.style.boxShadow = "none"
-              }}
-            >
-              <svg
-                className="absolute opacity-0 group-hover:opacity-100 transition-opacity duration-200"
-                style={{ left: "16px" }}
-                width="9"
-                height="9"
-                viewBox="0 0 10 10"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path
-                  d="M5 0.5L9.33 2.75V7.25L5 9.5L0.67 7.25V2.75L5 0.5Z"
-                  fill="#000000"
-                />
-              </svg>
-              <span className="transition-transform duration-200 group-hover:translate-x-[6px]">
-                WAITLIST
               </span>
             </button>
           </div>

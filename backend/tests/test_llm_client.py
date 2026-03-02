@@ -6,6 +6,7 @@ from llm_client import (
     _convert_messages_to_responses_input,
     _extract_reasoning_summary,
     gemini_chat,
+    openai_add_files_to_vector_store,
     openai_chat,
     openai_chat_stream,
 )
@@ -153,6 +154,70 @@ def test_openai_chat_includes_web_search_tool_and_reasoning_payload(monkeypatch)
     assert result["usage"]["total_tokens"] == 150
 
 
+def test_openai_chat_omits_temperature_when_none(monkeypatch):
+    class FakeResponses:
+        def __init__(self):
+            self.payload = None
+
+        def create(self, **kwargs):
+            self.payload = kwargs
+            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.2", usage={})
+
+    class FakeOpenAI:
+        instances = []
+
+        def __init__(self, **_kwargs):
+            self.responses = FakeResponses()
+            FakeOpenAI.instances.append(self)
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    openai_chat(
+        messages=[{"role": "user", "content": "latest news"}],
+        model="gpt-5-mini",
+        api_key="test-key",
+        temperature=None,
+    )
+
+    payload = FakeOpenAI.instances[-1].responses.payload
+    assert "temperature" not in payload
+
+
+def test_openai_chat_includes_file_search_tool_with_vector_store_ids(monkeypatch):
+    class FakeResponses:
+        def __init__(self):
+            self.payload = None
+
+        def create(self, **kwargs):
+            self.payload = kwargs
+            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.2", usage={})
+
+    class FakeOpenAI:
+        instances = []
+
+        def __init__(self, **_kwargs):
+            self.responses = FakeResponses()
+            FakeOpenAI.instances.append(self)
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    openai_chat(
+        messages=[{"role": "user", "content": "Use file search"}],
+        model="gpt-5.2",
+        api_key="test-key",
+        enable_file_search=True,
+        vector_store_id="vs_123",
+    )
+
+    payload = FakeOpenAI.instances[-1].responses.payload
+    file_search_tools = [tool for tool in payload.get("tools", []) if tool.get("type") == "file_search"]
+    assert len(file_search_tools) == 1
+    assert file_search_tools[0]["vector_store_ids"] == ["vs_123"]
+    assert "tool_resources" not in payload
+
+
 def test_gemini_chat_uses_google_genai_sdk(monkeypatch):
     class FakeModels:
         def __init__(self):
@@ -264,3 +329,42 @@ def test_openai_chat_stream_emits_text_and_reasoning_deltas(monkeypatch):
     assert "".join(reasoning_chunks) == "Compare options. Pick simplest."
     payload = FakeOpenAI.instances[-1].responses.payload
     assert payload["reasoning"] == {"summary": "auto"}
+
+
+def test_openai_add_files_to_vector_store_returns_per_file_status(monkeypatch):
+    class FakeVectorStoreFile:
+        def __init__(self, source_file_id, status, error=None):
+            self.attributes = {"source_file_id": source_file_id}
+            self.status = status
+            self.last_error = SimpleNamespace(message=error) if error else None
+
+    class FakeFileBatches:
+        def create_and_poll(self, **_kwargs):
+            return SimpleNamespace(id="batch-1")
+
+        def list_files(self, **_kwargs):
+            return [
+                FakeVectorStoreFile("file_a", "completed"),
+                FakeVectorStoreFile("file_b", "failed", error="unsupported file"),
+            ]
+
+    class FakeVectorStores:
+        def __init__(self):
+            self.file_batches = FakeFileBatches()
+
+    class FakeOpenAI:
+        def __init__(self, **_kwargs):
+            self.vector_stores = FakeVectorStores()
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    result = openai_add_files_to_vector_store(
+        vector_store_id="vs_123",
+        file_ids=["file_a", "file_b"],
+        api_key="test-key",
+    )
+
+    assert result["file_a"]["status"] == "indexed"
+    assert result["file_b"]["status"] == "failed"
+    assert "unsupported file" in result["file_b"]["error"]

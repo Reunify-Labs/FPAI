@@ -8,6 +8,7 @@ sys.path.insert(0, '.')
 from tutor_prompts import (
     get_system_prompt,
     get_system_prompt_from_profile,
+    get_threaded_response_system_prompt,
     get_topic_calibration_prompt,
     validate_profile,
     DEFAULT_USER_PROFILE,
@@ -52,6 +53,46 @@ def test_get_topic_calibration_prompt():
     assert "Use Case" in prompt
     assert "Barrier" in prompt
     assert "TOPIC CALIBRATION" in prompt
+
+
+def test_get_subblock_system_prompt():
+    """Test generating the dedicated subblock prompt."""
+    prompt = get_subblock_system_prompt(
+        parent_topic="CPU architecture",
+        parent_summary="Pipelines improve throughput but branch misses stall execution.",
+        highlight_context="branch prediction",
+    )
+
+    assert "DELICATE SUBBLOCK TUTOR PROMPT" in prompt
+    assert "CPU architecture" in prompt
+    assert "branch prediction" in prompt
+    assert "Do NOT run onboarding, calibration, or profile discovery." in prompt
+    assert "Parent block summary (for context):" in prompt
+
+
+def test_get_threaded_response_system_prompt():
+    """Test threaded response prompt (full context mode)."""
+    prompt = get_threaded_response_system_prompt(
+        parent_topic="CPU pipelines",
+        parent_content="Pipelines improve throughput. Branch prediction helps.",
+        explanation_depth="Medium",
+    )
+    assert "THREADED RESPONSE PROMPT" in prompt
+    assert "Full parent block content" in prompt
+    assert "Pipelines improve throughput" in prompt
+
+
+def test_get_subblock_system_prompt_table_analysis():
+    """Test subblock prompt when analyzing a table (raw content mode)."""
+    prompt = get_subblock_system_prompt(
+        parent_topic="Data comparison",
+        parent_summary="| A | B |\n|---|---|\n| 1 | 2 |",
+        highlight_context="the table in this section",
+        is_table_analysis=True,
+    )
+
+    assert "Parent block content (contains the table to analyze" in prompt
+    assert "| A | B |" in prompt
 
 
 def test_get_system_prompt_from_profile():

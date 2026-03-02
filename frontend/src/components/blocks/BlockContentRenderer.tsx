@@ -4,15 +4,26 @@ import React, { useMemo } from "react"
 import type { Block, ContentNode } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
-import { Markdownish } from "@/components/ui/RichText"
+import { Markdownish, InlineRich, type HighlightRange } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
+import {
+  LearningObjectivesBlock,
+  ReferencesBlock,
+  KeyTermsBlock,
+  QuizBlock,
+  TableOfContentsBlock,
+  YouTubeEmbedBlock,
+  TranslationBlock,
+  InteractiveDiagramBlock,
+  SocialPostEmbedBlock,
+} from "@/components/block-types"
 import { useThemeColors } from "@/context/ThemeContext"
 
 type Variant = "view" | "card"
 
 type ContentSegment =
   | { type: "text"; content: string }
-  | { type: "child"; child: Block; displayText?: string }
+  | { type: "child"; child: Block; displayText?: string; start: number; end: number }
 
 /** Strip markdown for matching — user selects from rendered plain text */
 function stripMarkdownForMatch(content: string): { plain: string; plainToContent: number[] } {
@@ -106,7 +117,13 @@ function splitContentByChildLinks(content: string, children: Block[]): ContentSe
   let pos = 0
   for (const m of nonOverlap) {
     if (m.start > pos) segments.push({ type: "text", content: content.slice(pos, m.start) })
-    segments.push({ type: "child", child: m.child, displayText: content.slice(m.start, m.end) })
+    segments.push({
+      type: "child",
+      child: m.child,
+      displayText: content.slice(m.start, m.end),
+      start: m.start,
+      end: m.end,
+    })
     pos = m.end
   }
   if (pos < content.length) segments.push({ type: "text", content: content.slice(pos) })
@@ -122,16 +139,51 @@ interface BlockContentRendererProps {
   childBlocks?: Block[]
   /** Callback when user clicks a child link */
   onNavigateToChild?: (blockId: string) => void
+  /** Callback when user clicks "Analyze table" — wire to backend for table explanation */
+  onAnalyzeTable?: (blockId: string) => void
+  /** When set, show temporary highlight for this child only (e.g. when returning from child via Parent button) */
+  temporaryHighlightChildId?: string
+  /** When true, highlight is fading out before removal */
+  temporaryHighlightFading?: boolean
+  /** When true, show raw content (table/latex syntax) during stream; render when complete (ChatGPT-style). */
+  isStreaming?: boolean
 }
 
 /**
  * Renders block content as interleaved text + media (inline).
  * When children have highlightContext, the matching text is rendered as a clickable, highlighted span.
  */
-export function BlockContentRenderer({ block, variant = "view", style, childBlocks = [], onNavigateToChild }: BlockContentRendererProps) {
+export function BlockContentRenderer({
+  block,
+  variant = "view",
+  style,
+  childBlocks = [],
+  onNavigateToChild,
+  onAnalyzeTable,
+  temporaryHighlightChildId,
+  temporaryHighlightFading = false,
+  isStreaming = false,
+}: BlockContentRendererProps) {
+  if (isStreaming && block.content != null) {
+    return (
+      <div
+        style={{
+          ...style,
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+          overflowWrap: "break-word",
+          lineHeight: 1.65,
+        }}
+      >
+        {block.content}
+      </div>
+    )
+  }
+
   const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
 
   const blockHasMedia = (block.media?.length ?? 0) > 0
+  const handleAnalyzeTable = onAnalyzeTable ? () => onAnalyzeTable(block.id) : undefined
   return (
     <div style={style}>
       {nodes.map((node, i) => (
@@ -142,6 +194,9 @@ export function BlockContentRenderer({ block, variant = "view", style, childBloc
           childBlocks={childBlocks}
           onNavigateToChild={onNavigateToChild}
           blockHasMedia={blockHasMedia}
+          onAnalyzeTable={handleAnalyzeTable}
+          temporaryHighlightChildId={temporaryHighlightChildId}
+          temporaryHighlightFading={temporaryHighlightFading}
         />
       ))}
     </div>
@@ -154,72 +209,165 @@ function ContentNodeView({
   childBlocks,
   onNavigateToChild,
   blockHasMedia,
+  onAnalyzeTable,
+  temporaryHighlightChildId,
+  temporaryHighlightFading = false,
 }: {
   node: ContentNode
   variant: Variant
   childBlocks: Block[]
   onNavigateToChild?: (blockId: string) => void
   blockHasMedia?: boolean
+  onAnalyzeTable?: () => void
+  temporaryHighlightChildId?: string
+  temporaryHighlightFading?: boolean
 }) {
   const COLORS = useThemeColors()
-  const segments = useMemo(
-    () => (node.type === "markdown" ? splitContentByChildLinks(node.content, childBlocks) : []),
-    [node.type, "content" in node ? node.content : "", childBlocks],
-  )
 
   if (node.type === "markdown") {
-    const hasChildLinks = segments.some((s) => s.type === "child")
     const { text: cleanText, media: extractedMedia } = extractMediaFromText(node.content, { maxItems: 12 })
-    /* Only render extracted media when block has no media — adapter shows block.media, avoid double */
     const showExtractedMedia = !blockHasMedia && extractedMedia.length > 0
 
-    if (!hasChildLinks || !onNavigateToChild) {
-      return (
-        <div style={{ marginBottom: "16px" }}>
-          <Markdownish content={cleanText} variant={variant} />
-          {showExtractedMedia && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
-              {extractedMedia.map((item) => (
-                <MediaPlaceholder key={item.id} item={item} />
-              ))}
-            </div>
-          )}
-        </div>
-      )
-    }
+    /* Root rule: no permanent highlight. Only when caller explicitly passes temporaryHighlightChildId (e.g. 2s window after Parent click) do we show one. */
+    const onlyChildForTempHighlight =
+      temporaryHighlightChildId != null
+        ? childBlocks.filter((c) => c.id === temporaryHighlightChildId)
+        : []
+    const segmentsFromClean =
+      onlyChildForTempHighlight.length > 0
+        ? splitContentByChildLinks(cleanText, onlyChildForTempHighlight)
+        : []
+    const highlightRanges: HighlightRange[] =
+      temporaryHighlightChildId != null && segmentsFromClean.length > 0
+        ? segmentsFromClean
+            .filter((s): s is Extract<ContentSegment, { type: "child" }> => s.type === "child")
+            .map((s) => ({ start: s.start, end: s.end, blockId: s.child.id }))
+        : []
 
     return (
       <div style={{ marginBottom: "16px" }}>
-        {segments.map((seg, i) =>
-          seg.type === "text" ? (
-            seg.content ? (
-              <MarkdownContentWithMedia key={i} content={seg.content} variant={variant} blockHasMedia={blockHasMedia} />
-            ) : null
-          ) : (
-            <ChildLinkSpan
-              key={i}
-              text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
-              onClick={() => onNavigateToChild(seg.child.id)}
-              COLORS={COLORS}
-            />
-          ),
+        <Markdownish
+          content={cleanText}
+          variant={variant}
+          onAnalyzeTable={onAnalyzeTable}
+          highlightRanges={highlightRanges.length > 0 ? highlightRanges : undefined}
+          highlightFading={temporaryHighlightFading}
+        />
+        {showExtractedMedia && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
+            {extractedMedia.map((item) => (
+              <MediaPlaceholder key={item.id} item={item} />
+            ))}
+          </div>
         )}
       </div>
     )
   }
-  return (
-    <div style={{ marginBottom: "16px" }}>
-      <MediaPlaceholder item={node.item} />
-    </div>
-  )
+
+  /* Structured block types */
+  if (node.type === "media") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <MediaPlaceholder item={node.item} />
+      </div>
+    )
+  }
+  if (node.type === "learningObjectives") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <LearningObjectivesBlock objectives={node.objectives} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "references") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <ReferencesBlock items={node.items} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "keyTerms") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <KeyTermsBlock terms={node.terms} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "quiz") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <QuizBlock questions={node.questions} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "tableOfContents") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <TableOfContentsBlock items={node.items} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "youtubeEmbed") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <YouTubeEmbedBlock url={node.url} title={node.title} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "translation") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <TranslationBlock
+          original={node.original}
+          translated={node.translated}
+          language={node.language}
+          variant={variant}
+          COLORS={COLORS}
+        />
+      </div>
+    )
+  }
+  if (node.type === "interactiveDiagram") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <InteractiveDiagramBlock url={node.url} title={node.title} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "socialPostEmbed") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <SocialPostEmbedBlock
+          platform={node.platform}
+          url={node.url}
+          content={node.content}
+          author={node.author}
+          variant={variant}
+          COLORS={COLORS}
+        />
+      </div>
+    )
+  }
+
+  return null
 }
 
-function MarkdownContentWithMedia({ content, variant, blockHasMedia }: { content: string; variant: Variant; blockHasMedia?: boolean }) {
+function MarkdownContentWithMedia({
+  content,
+  variant,
+  blockHasMedia,
+  onAnalyzeTable,
+}: {
+  content: string
+  variant: Variant
+  blockHasMedia?: boolean
+  onAnalyzeTable?: () => void
+}) {
   const { text: cleanText, media } = extractMediaFromText(content, { maxItems: 12 })
   const showExtractedMedia = !blockHasMedia && media.length > 0
   return (
     <>
-      <Markdownish content={cleanText} variant={variant} />
+      <Markdownish content={cleanText} variant={variant} onAnalyzeTable={onAnalyzeTable} />
       {showExtractedMedia && (
         <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
           {media.map((item) => (
@@ -231,30 +379,92 @@ function MarkdownContentWithMedia({ content, variant, blockHasMedia }: { content
   )
 }
 
-function ChildLinkSpan({ text, onClick, COLORS }: { text: string; onClick: () => void; COLORS: { accent: string; accentDim: string } }) {
+/** Inline highlight only — same font/flow as surrounding text, no box or layout change. */
+export function ChildLinkSpan({
+  text,
+  onClick,
+  COLORS,
+  id,
+  variant = "view",
+}: {
+  text: string
+  onClick: () => void
+  COLORS: { accent: string; accentDim: string }
+  id?: string
+  variant?: "textbook" | "view" | "card"
+}) {
   return (
     <button
       type="button"
+      id={id}
       onClick={onClick}
       style={{
         fontFamily: "inherit",
         fontSize: "inherit",
-        fontWeight: 600,
-        color: COLORS.accent,
-        background: "rgba(196,117,0,0.25)",
+        fontWeight: "inherit",
+        color: "inherit",
+        background: "rgba(196,117,0,0.18)",
         border: "none",
-        borderRadius: "3px",
-        padding: "1px 4px",
+        borderRadius: "1px",
+        padding: "0 1px",
         cursor: "pointer",
         display: "inline",
         margin: 0,
         lineHeight: "inherit",
-        textDecoration: "underline",
-        textUnderlineOffset: "2px",
+        textDecoration: "none",
+        textAlign: "left",
+        appearance: "none",
+        WebkitAppearance: "none",
+        minHeight: "unset",
+        verticalAlign: "baseline",
+        boxSizing: "border-box",
       }}
-      title="Dive deeper →"
+      title="Jump to sub-block"
     >
-      {text}
+      <InlineRich text={text} variant={variant} />
     </button>
+  )
+}
+
+/** Renders markdown content with child-block highlights as clickable spans. Use in TextbookRenderer sections. */
+export function MarkdownWithChildLinks({
+  content,
+  childBlocks,
+  onNavigateToChild,
+  variant = "textbook",
+}: {
+  content: string
+  childBlocks: Block[]
+  onNavigateToChild?: (blockId: string) => void
+  variant?: "textbook" | "view" | "card"
+}) {
+  const COLORS = useThemeColors()
+  const segments = useMemo(
+    () => splitContentByChildLinks(content, childBlocks),
+    [content, childBlocks],
+  )
+  const hasChildLinks = segments.some((s) => s.type === "child")
+  if (!hasChildLinks || !onNavigateToChild) {
+    return <Markdownish content={content} variant={variant} />
+  }
+  return (
+    <div style={{ textAlign: "left" }}>
+      {segments.map((seg, i) =>
+        seg.type === "text" ? (
+          seg.content ? (
+            <Markdownish key={i} content={seg.content} variant={variant} />
+          ) : null
+        ) : (
+          <ChildLinkSpan
+            key={i}
+            id={`highlight-${seg.child.id}`}
+            text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
+            onClick={() => onNavigateToChild(seg.child.id)}
+            COLORS={COLORS}
+            variant={variant}
+          />
+        ),
+      )}
+    </div>
   )
 }

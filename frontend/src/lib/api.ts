@@ -1,4 +1,5 @@
 import { firebaseAuth } from "@/lib/firebaseClient"
+import { emitAuthExpired } from "@/lib/authEvents"
 
 const DEFAULT_API_BASE = "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
 const POLL_TIMEOUT_MS = 15 * 60 * 1000
@@ -77,6 +78,7 @@ export interface BackendSession {
   messages?: Record<string, unknown>[]
   created_at?: string
   updated_at?: string
+  title?: string
   user_profile?: Record<string, unknown>
 }
 
@@ -229,10 +231,39 @@ interface RequestAssistantReplyInput {
   sessionId?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
-  /** Base64-encoded file contents for AI context */
-  files?: { name: string; type: string; content: string }[]
+  /** File references sent to backend for retrieval/indexing. */
+  files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
+  topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
+}
+
+interface PresignedUrlResponse {
+  success: boolean
+  upload_url: string
+  s3_key: string
+  s3_bucket: string
+  error?: string
+}
+
+export async function getPresignedUrl(
+  filename: string,
+  fileType: string,
+  sizeBytes: number,
+  signal?: AbortSignal,
+): Promise<PresignedUrlResponse> {
+  const data = await fetchJson<PresignedUrlResponse>("/uploads/presigned", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename, file_type: fileType, size_bytes: sizeBytes }),
+    signal,
+  })
+
+  if (!data.success) {
+    throw new Error(data.error || "Failed to get presigned URL")
+  }
+
+  return data
 }
 
 interface StartBackendSessionInput {
@@ -240,8 +271,9 @@ interface StartBackendSessionInput {
   learnerContext?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
-  /** Base64-encoded file contents for AI context */
-  files?: { name: string; type: string; content: string }[]
+  /** File references sent to backend for retrieval/indexing. */
+  files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
+  topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -250,11 +282,14 @@ interface ContinueBackendSessionInput {
   sessionId: string
   question: string
   parentBlockId?: string
+  /** For threaded response from sub-block: block whose context to use (parent_block_id = tree attach point) */
+  contextBlockId?: string
   highlightContext?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
-  /** Base64-encoded file contents for AI context */
-  files?: { name: string; type: string; content: string }[]
+  /** File references sent to backend for retrieval/indexing. */
+  files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
+  topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -283,25 +318,40 @@ function extractModel(metadata?: BackendBlockNode["metadata"]): string | undefin
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers)
-  const token = await (firebaseAuth?.currentUser?.getIdToken().catch(() => null) ?? null)
-  if (token) headers.set("Authorization", `Bearer ${token}`)
+  const perform = async (forceRefreshToken: boolean): Promise<{ response: Response; data: Record<string, unknown> }> => {
+    const headers = new Headers(init?.headers)
+    const token = await (firebaseAuth?.currentUser?.getIdToken(forceRefreshToken).catch(() => null) ?? null)
+    if (token) headers.set("Authorization", `Bearer ${token}`)
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-  })
-  const text = await response.text()
-  let data: Record<string, unknown> = {}
-  if (text) {
-    try {
-      data = JSON.parse(text) as Record<string, unknown>
-    } catch {
-      data = {}
+    const response = await fetch(`${getApiBase()}${path}`, {
+      ...init,
+      headers,
+    })
+    const text = await response.text()
+    let data: Record<string, unknown> = {}
+    if (text) {
+      try {
+        data = JSON.parse(text) as Record<string, unknown>
+      } catch {
+        data = {}
+      }
     }
+    return { response, data }
+  }
+
+  let { response, data } = await perform(false)
+
+  // Retry once on auth failure in case the cached Firebase ID token is stale.
+  if (response.status === 401 && firebaseAuth?.currentUser) {
+    const retried = await perform(true)
+    response = retried.response
+    data = retried.data
   }
 
   if (!response.ok) {
+    if (response.status === 401 && firebaseAuth?.currentUser) {
+      emitAuthExpired("Session expired, please sign in again.")
+    }
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`
     throw new ApiError(message, {
       status: response.status,
@@ -679,6 +729,7 @@ export async function continueBackendSession({
   sessionId,
   question,
   parentBlockId,
+  contextBlockId,
   highlightContext,
   webSearch,
   explanationDepth,
@@ -692,6 +743,7 @@ export async function continueBackendSession({
   }
   if (webSearch) payload.web_search = true
   if (parentBlockId) payload.parent_block_id = parentBlockId
+  if (contextBlockId) payload.context_block_id = contextBlockId
   if (highlightContext) payload.highlight_context = highlightContext
 
   if (explanationDepth) {
@@ -761,6 +813,52 @@ export async function fetchUserSessions(
     sessions: data.sessions ?? [],
     nextCursor: data.next_cursor ?? null,
   }
+}
+
+export interface UserDocument {
+  name: string
+  type: string
+  size_bytes?: number | null
+  session_id?: string | null
+  session_title?: string | null
+  updated_at?: string | null
+  s3_key?: string | null
+  s3_bucket?: string | null
+  index_status?: string | null
+  index_error?: string | null
+  file_search_file_id?: string | null
+  preview_text?: string | null
+}
+
+interface ListDocumentsResponse {
+  success?: boolean
+  documents?: UserDocument[]
+  error?: string
+}
+
+export interface FetchUserDocumentsOptions {
+  limit?: number
+  includePreview?: boolean
+  signal?: AbortSignal
+}
+
+export async function fetchUserDocuments(opts: FetchUserDocumentsOptions = {}): Promise<UserDocument[]> {
+  const { limit = 100, includePreview = true, signal } = opts
+  const params = new URLSearchParams({
+    limit: String(limit),
+    include_preview: includePreview ? "true" : "false",
+  })
+
+  const data = await fetchJson<ListDocumentsResponse>(`/documents?${params.toString()}`, {
+    method: "GET",
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to list documents")
+  }
+
+  return Array.isArray(data.documents) ? data.documents : []
 }
 
 export async function fetchBackendSession(sessionId: string, signal?: AbortSignal): Promise<BackendSession> {

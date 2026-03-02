@@ -1,7 +1,8 @@
 "use client"
 
+import { useRouter } from "next/navigation"
 import { useState, useCallback, useRef, useEffect } from "react"
-import { openWaitlistModal } from "@/components/layout/WaitlistModal"
+import { useAuth } from "@/context/AuthContext"
 
 /* ——— Feature data ——— */
 const FEATURES = [
@@ -241,11 +242,22 @@ function ShootingStars() {
 }
 
 export function FundamentalBlocks() {
+  const router = useRouter()
+  const { user, loading, openLoginModal } = useAuth()
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
   const [paused, setPaused] = useState(false)
   const [locked, setLocked] = useState(false)
   const sectionRef = useRef<HTMLElement>(null)
   const [visible, setVisible] = useState(false)
+
+  const handleExplore = useCallback(() => {
+    if (loading) return
+    if (!user) {
+      openLoginModal("Sign in to explore First Principle.", "/app")
+      return
+    }
+    router.push("/app")
+  }, [loading, user, openLoginModal, router])
 
   useEffect(() => {
     const el = sectionRef.current
@@ -381,11 +393,10 @@ export function FundamentalBlocks() {
             }}
           />
 
-          {/* EXPLORE link — centered on logo */}
+          {/* EXPLORE button — centered on logo */}
           {activeIdx === null && (
-            <>
-            {/* <Link
-              href="/app"
+            <button
+              onClick={handleExplore}
               style={{
                 position: "absolute",
                 left: "50%",
@@ -399,9 +410,11 @@ export function FundamentalBlocks() {
                 color: "#FFFFFF",
                 textShadow: "0px 4px 4px rgba(0, 0, 0, 0.25)",
                 filter: "blur(2px)",
-                textDecoration: "none",
                 transition: "filter 0.3s ease-out",
                 cursor: "pointer",
+                background: "transparent",
+                border: "none",
+                padding: 0,
               }}
               onMouseEnter={(e) => {
                 e.currentTarget.style.filter = "blur(0px)"
@@ -426,54 +439,7 @@ export function FundamentalBlocks() {
                   transition: "opacity 0.3s ease-out",
                 }}
               />
-            </Link> */}
-            <button
-              type="button"
-              style={{
-                position: "absolute",
-                left: "50%",
-                top: "50%",
-                transform: "translate(-50%, -50%)",
-                fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                fontSize: "50px",
-                fontWeight: 400,
-                lineHeight: "63px",
-                textAlign: "center",
-                color: "#FFFFFF",
-                textShadow: "0px 4px 4px rgba(0, 0, 0, 0.25)",
-                filter: "blur(2px)",
-                transition: "filter 0.3s ease-out",
-                cursor: "pointer",
-                background: "transparent",
-                border: "none",
-                padding: 0,
-              }}
-              onClick={() => openWaitlistModal({ source: "fundamental-blocks" })}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.filter = "blur(0px)"
-                const line = e.currentTarget.querySelector("span") as HTMLElement
-                if (line) line.style.opacity = "1"
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.filter = "blur(2px)"
-                const line = e.currentTarget.querySelector("span") as HTMLElement
-                if (line) line.style.opacity = "0"
-              }}
-            >
-              WAITLIST
-              <span
-                style={{
-                  display: "block",
-                  width: "98%",
-                  height: "3px",
-                  background: "#FFFFFF",
-                  margin: "4px auto 0",
-                  opacity: 0,
-                  transition: "opacity 0.3s ease-out",
-                }}
-              />
             </button>
-            </>
           )}
         </div>
 

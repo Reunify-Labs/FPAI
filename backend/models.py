@@ -94,9 +94,16 @@ class Session:
     title: str = ""
     # Usage tracking for generation requests.
     usage: Dict[str, Any] = field(default_factory=_default_usage_payload)
+    # Soft delete flag
+    is_hidden: bool = False
+    # OpenAI File Search vector store reference
+    openai_vector_store_id: Optional[str] = None
     
-    def add_user_message(self, content: str) -> None:
-        self.messages.append({"role": "user", "content": content})
+    def add_user_message(self, content: str, attachments: Optional[List[Dict[str, Any]]] = None) -> None:
+        msg: Dict[str, Any] = {"role": "user", "content": content}
+        if isinstance(attachments, list) and attachments:
+            msg["attachments"] = attachments
+        self.messages.append(msg)
         self.updated_at = datetime.utcnow().isoformat()
     
     def add_assistant_message(self, content: str, tool_calls: Optional[List] = None) -> None:
@@ -191,6 +198,8 @@ class Session:
             "user_profile": self.user_profile,
             "title": self.title,
             "usage": self.usage if isinstance(self.usage, dict) else _default_usage_payload(),
+            "is_hidden": self.is_hidden,
+            "openai_vector_store_id": self.openai_vector_store_id,
         }
     
     @classmethod
@@ -200,7 +209,7 @@ class Session:
         if isinstance(blocks_data, str):
             try:
                 blocks_data = json.loads(blocks_data)
-            except:
+            except Exception:
                 blocks_data = []
 
         blocks = [Block.from_dict(b) for b in blocks_data]
@@ -209,7 +218,7 @@ class Session:
         if isinstance(messages, str):
             try:
                 messages = json.loads(messages)
-            except:
+            except Exception:
                 messages = []
 
         # Handle user_profile which might be stored as JSON string
@@ -239,6 +248,8 @@ class Session:
             user_id=data.get("user_id", "") or data.get("owner_user_id", "") or "",
             title=data.get("title", "") or "",
             usage=usage,
+            is_hidden=bool(data.get("is_hidden", False)),
+            openai_vector_store_id=data.get("openai_vector_store_id"),
         )
 
 
@@ -507,7 +518,7 @@ class SessionStore:
     def get(self, session_id: str) -> Optional[Session]:
         if self.table:
             try:
-                response = self.table.get_item(Key={"id": session_id})
+                response = self.table.get_item(Key={"id": session_id}, ConsistentRead=True)
                 item = response.get("Item")
                 if not item:
                     return None
@@ -529,6 +540,8 @@ class SessionStore:
                     user_id=item.get("owner_user_id", "") or "",
                     title=item.get("title", "") or "",
                     usage=usage_payload,
+                    is_hidden=item.get("is_hidden", False),
+                    openai_vector_store_id=(item.get("openai_vector_store_id") or None),
                 )
 
                 # Re-hydrate system prompt as first system message (if present).
@@ -547,6 +560,7 @@ class SessionStore:
                     query_kwargs = {
                         "KeyConditionExpression": Key("session_id").eq(session_id),
                         "ScanIndexForward": True,
+                        "ConsistentRead": True,
                     }
                     if start_key:
                         query_kwargs["ExclusiveStartKey"] = start_key
@@ -610,6 +624,8 @@ class SessionStore:
                     "owner_user_id": (session.user_id or "").strip(),
                     "title": (session.title or "").strip(),
                     "usage": json.dumps(session.usage if isinstance(session.usage, dict) else _default_usage_payload()),
+                    "is_hidden": session.is_hidden,
+                    "openai_vector_store_id": session.openai_vector_store_id or "",
                 }
 
                 self.table.put_item(Item=db_item)
@@ -682,40 +698,33 @@ class SessionStore:
         return sk
     
     def delete(self, session_id: str) -> bool:
+        """
+        Soft delete: mark as hidden instead of actual deletion.
+        Data is preserved but hidden from user-facing queries.
+        """
         if self.table:
             try:
-                # Best-effort delete events first (avoid orphaned items).
-                if self.items_table:
-                    start_key = None
-                    while True:
-                        from boto3.dynamodb.conditions import Key
-
-                        query_kwargs = {
-                            "KeyConditionExpression": Key("session_id").eq(session_id),
-                            "ProjectionExpression": "session_id, sk",
-                        }
-                        if start_key:
-                            query_kwargs["ExclusiveStartKey"] = start_key
-
-                        resp = self.items_table.query(**query_kwargs)
-                        items = resp.get("Items") or []
-                        if items:
-                            with self.items_table.batch_writer() as batch:
-                                for it in items:
-                                    batch.delete_item(Key={"session_id": it["session_id"], "sk": it["sk"]})
-                        start_key = resp.get("LastEvaluatedKey")
-                        if not start_key:
-                            break
-
-                self.table.delete_item(Key={"id": session_id})
+                self.table.update_item(
+                    Key={"id": session_id},
+                    UpdateExpression="SET is_hidden = :h, updated_at = :u",
+                    ExpressionAttributeValues={
+                        ":h": True,
+                        ":u": datetime.utcnow().isoformat(),
+                    },
+                    ConditionExpression="attribute_exists(id)",
+                )
                 return True
-            except ClientError:
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                    return False  # session_id does not exist
                 return False
         else:
-            if session_id in self._local_sessions:
-                del self._local_sessions[session_id]
-                return True
-            return False
+            session = self._local_sessions.get(session_id)
+            if not session:
+                return False
+            session.is_hidden = True
+            session.updated_at = datetime.utcnow().isoformat()
+            return True
     
     def list_all(self) -> List[str]:
         if self.table:
@@ -768,7 +777,7 @@ class SessionStore:
                     "owner_user_id": s.user_id,
                 }
                 for s in self._local_sessions.values()
-                if s.user_id == user_id
+                if s.user_id == user_id and not s.is_hidden
             ]
             all_sessions.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
 
@@ -801,32 +810,43 @@ class SessionStore:
                 )
 
         try:
-            kwargs: Dict[str, Any] = {
-                "IndexName": "owner_user_id-updated_at-index",
-                "KeyConditionExpression": Key("owner_user_id").eq(user_id),
-                "ScanIndexForward": False,  # newest first (descending updated_at)
-                "Limit": limit,
-                "ProjectionExpression": "#sid, title, created_at, updated_at, owner_user_id",
-                "ExpressionAttributeNames": {"#sid": "id"},
-            }
-            if exclusive_start_key:
-                kwargs["ExclusiveStartKey"] = exclusive_start_key
+            collected: List[Dict[str, Any]] = []
+            _MAX_ITERATIONS = 5  # safety cap
 
-            resp = self.table.query(**kwargs)
-            items: List[Dict[str, Any]] = resp.get("Items") or []
-            last_key = resp.get("LastEvaluatedKey")
+            for _ in range(_MAX_ITERATIONS):
+                kwargs: Dict[str, Any] = {
+                    "IndexName": "owner_user_id-updated_at-index-v2",
+                    "KeyConditionExpression": Key("owner_user_id").eq(user_id),
+                    "ScanIndexForward": False,  # newest first (descending updated_at)
+                    "Limit": limit,
+                    "ProjectionExpression": "#sid, title, created_at, updated_at, owner_user_id",
+                    "FilterExpression": "attribute_not_exists(is_hidden) OR is_hidden = :false",
+                    "ExpressionAttributeNames": {"#sid": "id"},
+                    "ExpressionAttributeValues": {":false": False},
+                }
+                if exclusive_start_key:
+                    kwargs["ExclusiveStartKey"] = exclusive_start_key
+
+                resp = self.table.query(**kwargs)
+                collected.extend(resp.get("Items") or [])
+                exclusive_start_key = resp.get("LastEvaluatedKey")
+
+                if len(collected) >= limit or not exclusive_start_key:
+                    break
+
+            page = collected[:limit]
             next_cursor = (
-                base64.b64encode(json.dumps(last_key).encode()).decode()
-                if last_key
+                base64.b64encode(json.dumps(exclusive_start_key).encode()).decode()
+                if exclusive_start_key and len(collected) >= limit
                 else None
             )
-            return {"sessions": items, "next_cursor": next_cursor}
+            return {"sessions": page, "next_cursor": next_cursor}
 
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code", "")
             if code == "ResourceNotFoundException":
                 logger.error(
-                    "list_by_user: GSI 'owner_user_id-updated_at-index' not found — "
+                    "list_by_user: GSI 'owner_user_id-updated_at-index-v2' not found — "
                     "deploy the updated template.yaml first. user_id=%s",
                     user_id,
                 )

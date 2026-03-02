@@ -1,4 +1,4 @@
-import type { Block, BlockStatus, MediaItem, PreBlockMessage, Session } from "@/types/block"
+import type { Block, BlockStatus, ContentNode, MediaItem, PreBlockMessage, Session } from "@/types/block"
 import type { BackendBlockNode, BackendSession, BackendToolResult } from "@/lib/api"
 
 interface ToUiSessionOptions {
@@ -62,14 +62,15 @@ function extractMessageAttachments(message: Record<string, unknown>): PreBlockMe
         toText(record.url).trim()
         || toText(record.data_url).trim()
         || toText(record.file_url).trim()
-      if (!name || !url) return null
+      if (!name) return null
       return {
         name,
-        url,
+        ...(url ? { url } : {}),
         type: toText(record.type).trim() || "application/octet-stream",
+        ...(typeof record.size_bytes === "number" ? { size: Number(record.size_bytes) } : {}),
       }
     })
-    .filter((value): value is { name: string; url: string; type: string } => Boolean(value))
+    .filter((value): value is { name: string; type: string; url?: string; size?: number } => Boolean(value))
 
   return attachments.length > 0 ? attachments : undefined
 }
@@ -177,6 +178,133 @@ function deriveStatus(node: BackendBlockNode, depth: number): BlockStatus {
   return "learning"
 }
 
+function buildContentNodesFromMetadata(
+  metadata: Record<string, unknown> | undefined,
+): ContentNode[] | undefined {
+  const raw = metadata?.content_nodes
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+
+  const nodes: ContentNode[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue
+    const node = item as Record<string, unknown>
+    const nodeType = typeof node.type === "string" ? node.type : ""
+
+    switch (nodeType) {
+      case "markdown":
+        if (typeof node.content === "string") {
+          nodes.push({ type: "markdown", content: node.content })
+        }
+        break
+      case "media": {
+        const mediaItem = node.item as Record<string, unknown> | undefined
+        if (mediaItem && typeof mediaItem.source === "string") {
+          nodes.push({
+            type: "media",
+            item: {
+              id: String(mediaItem.id ?? `media-${nodes.length}`),
+              type: (String(mediaItem.type ?? "image")) as MediaItem["type"],
+              source: String(mediaItem.source),
+              label: String(mediaItem.label ?? ""),
+            },
+          })
+        }
+        break
+      }
+      case "learningObjectives":
+        if (Array.isArray(node.objectives)) {
+          nodes.push({
+            type: "learningObjectives",
+            objectives: node.objectives.filter((o): o is string => typeof o === "string"),
+          })
+        }
+        break
+      case "keyTerms":
+        if (Array.isArray(node.terms)) {
+          const terms = (node.terms as Record<string, unknown>[])
+            .filter((t) => typeof t.term === "string")
+            .map((t) => ({
+              term: String(t.term),
+              definition: String(t.definition ?? ""),
+            }))
+          if (terms.length > 0) nodes.push({ type: "keyTerms", terms })
+        }
+        break
+      case "references":
+        if (Array.isArray(node.items)) {
+          const items = (node.items as Record<string, unknown>[])
+            .filter((r) => typeof r.text === "string")
+            .map((r, i) => ({
+              id: String(r.id ?? `ref-${i}`),
+              label: String(r.label ?? i + 1),
+              text: String(r.text),
+              ...(typeof r.url === "string" && r.url ? { url: r.url } : {}),
+            }))
+          if (items.length > 0) nodes.push({ type: "references", items })
+        }
+        break
+      case "quiz":
+        if (Array.isArray(node.questions)) {
+          const questions = (node.questions as Record<string, unknown>[])
+            .filter((q) => typeof q.question === "string" && Array.isArray(q.options))
+            .map((q, i) => ({
+              id: String(q.id ?? `q${i + 1}`),
+              question: String(q.question),
+              type: (String(q.type ?? "multiple_choice")) as "multiple_choice" | "true_false",
+              options: (q.options as unknown[]).map((o) => String(o)),
+              correctIndex: typeof q.correctIndex === "number" ? q.correctIndex : 0,
+            }))
+          if (questions.length > 0) nodes.push({ type: "quiz", questions })
+        }
+        break
+      case "tableOfContents":
+        if (Array.isArray(node.items)) {
+          const items = (node.items as Record<string, unknown>[])
+            .filter((t) => typeof t.title === "string")
+            .map((t) => ({
+              id: String(t.id ?? ""),
+              title: String(t.title),
+              ...(typeof t.label === "string" ? { label: t.label } : {}),
+            }))
+          if (items.length > 0) nodes.push({ type: "tableOfContents", items })
+        }
+        break
+      case "youtubeEmbed":
+        if (typeof node.url === "string") {
+          nodes.push({
+            type: "youtubeEmbed",
+            url: node.url,
+            ...(typeof node.title === "string" ? { title: node.title } : {}),
+          })
+        }
+        break
+      case "translation":
+        if (typeof node.original === "string" && typeof node.translated === "string") {
+          nodes.push({
+            type: "translation",
+            original: node.original,
+            translated: node.translated,
+            ...(typeof node.language === "string" ? { language: node.language } : {}),
+          })
+        }
+        break
+      case "socialPostEmbed":
+        nodes.push({
+          type: "socialPostEmbed",
+          ...(typeof node.platform === "string" ? { platform: node.platform } : {}),
+          ...(typeof node.url === "string" ? { url: node.url } : {}),
+          ...(typeof node.content === "string" ? { content: node.content } : {}),
+          ...(typeof node.author === "string" ? { author: node.author } : {}),
+        })
+        break
+      default:
+        break
+    }
+  }
+
+  return nodes.length > 0 ? nodes : undefined
+}
+
 function flattenBackendBlocks(
   nodes: BackendBlockNode[],
   depth: number,
@@ -189,6 +317,9 @@ function flattenBackendBlocks(
     const media = extractMedia(node)
 
     const meta = toRecord(node.metadata)
+    const contentNodes = buildContentNodesFromMetadata(node.metadata)
+    const hasRenderableStructuredContent =
+      Boolean(contentNodes && contentNodes.length > 0) || media.length > 0
     blocks.push({
       id,
       title: deriveTitle(node, depth, index),
@@ -197,7 +328,8 @@ function flattenBackendBlocks(
       threadId: parentId ? `thread-${parentId}` : "thread-root",
       status: deriveStatus(node, depth),
       summary: deriveSummary(content),
-      content: content || "No content returned from backend.",
+      content: content || (hasRenderableStructuredContent ? "" : "No content returned from backend."),
+      ...(contentNodes ? { contentNodes } : {}),
       media,
       messages: [],
       ...(toText(meta.user_message) && { originQuestion: toText(meta.user_message) }),
@@ -207,6 +339,8 @@ function flattenBackendBlocks(
       ...(toText(meta.model) && { model: toText(meta.model) }),
       ...(toText(meta.highlight_context) && { highlightContext: toText(meta.highlight_context) }),
       ...(parentId && { sourceBlockId: parentId }),
+      ...(typeof meta.response_kind === "string" && { responseKind: meta.response_kind }),
+      ...(typeof meta.explanation_depth === "string" && { explanationDepth: meta.explanation_depth }),
     })
 
     flattenBackendBlocks(node.subblocks || [], depth + 1, id, blocks)
@@ -232,11 +366,6 @@ function derivePreBlockConversation(backend: BackendSession, flattened: Block[])
     const text = messageContentToText(record.content).trim()
     if (!text) continue
 
-    /* Once we hit the first root block question, the pre-block phase is over. */
-    if (roleRaw === "user" && rootOriginQuestions.size > 0 && rootOriginQuestions.has(normalizeForCompare(text))) {
-      break
-    }
-
     const role = roleRaw as PreBlockMessage["role"]
     const attachments = role === "user" ? extractMessageAttachments(record) : undefined
     preBlock.push(
@@ -244,6 +373,11 @@ function derivePreBlockConversation(backend: BackendSession, flattened: Block[])
         ? { role, text, attachments }
         : { role, text },
     )
+
+    /* Once we hit the first root block question, the pre-block phase is over. We include it, then stop. */
+    if (role === "user" && rootOriginQuestions.size > 0 && rootOriginQuestions.has(normalizeForCompare(text))) {
+      break
+    }
   }
 
   return preBlock.length > 0 ? preBlock : undefined

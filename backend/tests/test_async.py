@@ -1,7 +1,6 @@
 import json
 import base64
 import time
-import pytest
 from unittest.mock import patch, MagicMock
 from lambda_handler import handler
 
@@ -344,3 +343,55 @@ def test_process_async_job_forwards_web_search_flag_to_agent():
 
     assert mock_run_agent.call_args.kwargs["web_search"] is True
     mock_persist.assert_called_once()
+
+
+def test_process_async_job_marks_oversized_attachment_as_skipped(monkeypatch):
+    """Oversized files should be marked skipped_oversize before agent call."""
+    from lambda_handler import process_async_job
+    import lambda_handler
+
+    monkeypatch.setattr(lambda_handler, "_MAX_FILE_BYTES", 4)
+    payload = base64.b64encode(b"oversized-bytes").decode("ascii")
+    event = {
+        "job_id": "job-oversize",
+        "session_id": "sess-456",
+        "user_message": "analyze attachment",
+        "model": "test-model",
+        "files": [
+            {
+                "name": "archive.zip",
+                "type": "application/zip",
+                "content": payload,
+            }
+        ],
+    }
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_session_store, patch("lambda_handler.run_agent_with_session") as mock_run_agent:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-oversize",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+
+        mock_session = MagicMock()
+        mock_session.id = "sess-456"
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_session_store.items_table = None
+        mock_session_store.table = None
+
+        mock_block = MagicMock()
+        mock_block.to_dict.return_value = {"content": "response"}
+        mock_run_agent.return_value = mock_block
+
+        process_async_job(event)
+
+    attachment_metadata = mock_run_agent.call_args.kwargs.get("attachment_metadata")
+    assert isinstance(attachment_metadata, list)
+    assert attachment_metadata[0]["index_status"] == "skipped_oversize"

@@ -50,3 +50,74 @@ a:visited {
 @keyframes spin {
   to { transform: rotate(360deg) }
 }
+
+@keyframes fpSkeletonShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Delete confirmation modal — backdrop fade in */
+@keyframes fpDeleteBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Delete confirmation modal — dialog scale + fade in */
+@keyframes fpDeleteDialogIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-fp-skeleton="true"] {
+    animation: none !important;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════
+ *  FP scrollbar — thumb only (no track), right margin,
+ *  visible when scrolling to avoid overlap with buttons.
+ *  Add data-fp-scrollbar to scroll containers; use
+ *  useScrollbarOnScroll(ref) to show thumb on scroll.
+ * ═══════════════════════════════════════════════════════════ */
+[data-fp-scrollbar] {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+}
+
+[data-fp-scrollbar]::-webkit-scrollbar {
+  width: 6px;
+}
+
+[data-fp-scrollbar]::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+[data-fp-scrollbar]::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+}
+
+[data-fp-scrollbar][data-fp-scroll-visible]::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+[data-fp-scrollbar]:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+/* Theme-aware: use data-fp-scrollbar-light when container has light bg */
+[data-fp-scrollbar-light] {
+  scrollbar-color: rgba(0, 0, 0, 0.25) transparent;
+}
+[data-fp-scrollbar-light][data-fp-scroll-visible]::-webkit-scrollbar-thumb,
+[data-fp-scrollbar-light]:hover::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.25);
+}

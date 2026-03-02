@@ -1,10 +1,13 @@
 /* ═══════════════════════════════════════════════════════════
- *  File upload utilities — supported types, validation, helpers
- *  Limits per OpenAI: 20MB images, 512MB per file
+ *  File upload utilities — validation + helpers
+ *  Limits: 50MB images, 500MB per file
+ *  Policy: allow broad file input; indexability is decided server-side.
  * ═══════════════════════════════════════════════════════════ */
 
-/** Max file size: 20MB (OpenAI image limit). API Gateway may have lower payload limits. */
-export const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
+/** Max file size: 50MB per image */
+export const MAX_IMAGE_SIZE_BYTES = 50 * 1024 * 1024
+/** Max file size for non-image files: 500MB */
+export const MAX_FILE_SIZE_BYTES = 500 * 1024 * 1024
 
 /** Supported file extensions (lowercase) by category */
 export const SUPPORTED_EXTENSIONS = {
@@ -17,26 +20,8 @@ export const SUPPORTED_EXTENSIONS = {
   archives: ["zip"],
 } as const
 
-const ALL_EXTENSIONS = [
-  ...SUPPORTED_EXTENSIONS.documents,
-  ...SUPPORTED_EXTENSIONS.spreadsheets,
-  ...SUPPORTED_EXTENSIONS.presentations,
-  ...SUPPORTED_EXTENSIONS.images,
-  ...SUPPORTED_EXTENSIONS.video,
-  ...SUPPORTED_EXTENSIONS.code,
-  ...SUPPORTED_EXTENSIONS.archives,
-]
-
-/** Accept string for <input type="file"> */
-export const FILE_INPUT_ACCEPT = [
-  ".pdf", ".doc", ".docx", ".txt", ".rtf", ".md", ".tex",
-  ".csv", ".xlsx", ".xls",
-  ".pptx",
-  ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif",
-  ".mp4", ".mov", ".webm", ".mkv", ".avi",
-  ".py", ".js", ".html", ".css", ".java", ".c", ".cpp", ".cs", ".sh", ".php", ".rb", ".ts", ".json",
-  ".zip",
-].join(",")
+/** Accept string for <input type="file"> (broad input policy). */
+export const FILE_INPUT_ACCEPT = "*/*"
 
 /** Human-readable type label for display */
 export function getFileTypeLabel(filename: string): string {
@@ -83,12 +68,14 @@ export function getFileTypeLabel(filename: string): string {
 }
 
 export function isSupportedFile(file: File): boolean {
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? ""
-  return (ALL_EXTENSIONS as readonly string[]).includes(ext)
+  return Boolean(file)
 }
 
-/** Check file is under size limit (OpenAI: 20MB images, 512MB general) */
+/** Check file is under size limit (50MB images, 500MB general) */
 export function isWithinSizeLimit(file: File): boolean {
+  if (isImageFile(file)) {
+    return file.size <= MAX_IMAGE_SIZE_BYTES
+  }
   return file.size <= MAX_FILE_SIZE_BYTES
 }
 
@@ -109,8 +96,13 @@ export function fileToBase64(file: File): Promise<string> {
   })
 }
 
-/** Check if file is an image (for preview) — accepts File or filename */
-export function isImageFile(file: File | { name: string }): boolean {
+/** Check if file is an image (for preview/limits) — accepts File or filename-like objects. */
+export function isImageFile(file: File | { name: string; type?: string }): boolean {
+  const mime = typeof (file as { type?: string }).type === "string"
+    ? (file as { type?: string }).type!.toLowerCase()
+    : ""
+  if (mime.startsWith("image/")) return true
+
   const ext = file.name.split(".").pop()?.toLowerCase() ?? ""
   return (SUPPORTED_EXTENSIONS.images as readonly string[]).includes(ext)
 }

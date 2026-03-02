@@ -1,4 +1,5 @@
 import { memo } from "react"
+import { RefreshCw } from "lucide-react"
 
 /* ═══════════════════════════════════════════════════════════
  *  Memoized SVG icon components — prevents unnecessary
@@ -25,6 +26,18 @@ export const BlocksIcon = memo(function BlocksIcon({ size = 20 }: IconProps) {
       <path d="M12 2L2 7l10 5 10-5-10-5z" />
       <path d="M2 17l10 5 10-5" />
       <path d="M2 12l10 5 10-5" />
+    </svg>
+  )
+})
+
+export const DocumentsIcon = memo(function DocumentsIcon({ size = 20 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+      <path d="M14 2v6h6" />
+      <path d="M16 13H8" />
+      <path d="M16 17H8" />
+      <path d="M10 9H8" />
     </svg>
   )
 })
@@ -97,6 +110,20 @@ export const EditIcon = memo(function EditIcon({ size = 14 }: IconProps) {
       <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
     </svg>
   )
+})
+
+export const MoreVerticalIcon = memo(function MoreVerticalIcon({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="6" r="1.5" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+      <circle cx="12" cy="18" r="1.5" fill="currentColor" />
+    </svg>
+  )
+})
+
+export const RefreshIcon = memo(function RefreshIcon({ size = 18 }: IconProps) {
+  return <RefreshCw size={size} strokeWidth={2} />
 })
 
 export const CloseIcon = memo(function CloseIcon({ size = 18 }: IconProps) {

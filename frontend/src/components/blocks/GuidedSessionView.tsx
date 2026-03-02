@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useState, useCallback, useRef, useEffect } from "react"
+import { useRouter, usePathname } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import type { Conversation } from "@/types/chat"
 import type { Session } from "@/types/block"
@@ -8,13 +9,14 @@ import { FONTS } from "@/lib/constants"
 import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
-import { continueBackendSession, startBackendSession } from "@/lib/api"
+import { ApiError, continueBackendSession, getPresignedUrl, startBackendSession } from "@/lib/api"
 import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 import { attachedToMessageFormat } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { BlockChatInputBar } from "./SessionView"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { useAuth } from "@/context/AuthContext"
+import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 
 /* pre-block state machine:
    idle → (optional clarification) → generating_block → navigate to SessionView
@@ -26,9 +28,11 @@ type PreBlockStep =
 
 /* Timeline items shown during the guided flow (before navigation) */
 type TimelineItem =
-  | { id: string; type: "user"; text: string; attachments?: { name: string; url: string; type: string }[] }
+  | { id: string; type: "user"; text: string; attachments?: { name: string; type: string; url?: string; size?: number }[] }
   | { id: string; type: "thinking"; label?: string }
   | { id: string; type: "response"; subtype: "clarification"; text: string }
+
+type ApiFileRef = { name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }
 
 /* ── ID helper ── */
 let _gidCounter = 0
@@ -148,6 +152,8 @@ export function GuidedSessionView({
 }: GuidedSessionViewProps) {
   const COLORS = useThemeColors()
   const logoFilter = useLogoFilter()
+  const router = useRouter()
+  const pathname = usePathname()
   const { user, loading, openLoginModal } = useAuth()
   const { dispatch } = useChat()
   const [step, setStep] = useState<PreBlockStep>(resumeSessionId ? "clarification" : "idle")
@@ -165,7 +171,7 @@ export function GuidedSessionView({
   const [apiError, setApiError] = useState<string | null>(null)
   const [liveAnswer, setLiveAnswer] = useState("")
   const [liveThinking, setLiveThinking] = useState("")
-  const [stashedFiles, setStashedFiles] = useState<{ name: string; type: string; content: string }[]>([])
+  const [stashedFiles, setStashedFiles] = useState<ApiFileRef[]>([])
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const timelineRef = useRef<TimelineItem[]>([])
@@ -185,7 +191,7 @@ export function GuidedSessionView({
     }
   }, [loading, user, openLoginModal])
 
-  const addUserMsg = useCallback((text: string, attachments?: { name: string; url: string; type: string }[]): TimelineItem => {
+  const addUserMsg = useCallback((text: string, attachments?: { name: string; type: string; url?: string; size?: number }[]): TimelineItem => {
     const item: TimelineItem = { id: gid("u"), type: "user", text, attachments }
     setTimeline((p) => [...p, item])
     return item
@@ -218,13 +224,18 @@ export function GuidedSessionView({
     dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, ...(makeActiveView ? { makeActiveView } : {}) })
   }, [dispatch])
 
-  /** Navigate to SessionView after block generation succeeds */
+  /** Navigate to SessionView after block generation succeeds.
+   *  Uses refs to avoid stale closures from auto-submit effects. */
+  const routerRef = useRef(router)
+  routerRef.current = router
+  const pathnameRef = useRef(pathname)
+  pathnameRef.current = pathname
+
   const navigateToSession = useCallback((
     sessionId: string,
     title: string,
     currentTimeline: TimelineItem[],
   ) => {
-    /* Build pre-block conversation from timeline (user inputs + AI responses) */
     const preBlockConversation: Session["preBlockConversation"] = currentTimeline
       .filter((t): t is TimelineItem & { type: "user" | "response" } => t.type === "user" || t.type === "response")
       .map((t) =>
@@ -233,7 +244,6 @@ export function GuidedSessionView({
           : { role: "assistant" as const, text: t.text }
       )
 
-    /* Store preBlockConversation in sessionStorage for BackendBlockSessionView to pick up */
     sessionStorage.setItem(`fp-preblock-${sessionId}`, JSON.stringify(preBlockConversation))
     upsertBackendConversation(sessionId, title, `block-${sessionId}`)
     if (onSessionHydrated) {
@@ -241,7 +251,90 @@ export function GuidedSessionView({
         /* Best effort */
       })
     }
+    const dest = `/session?id=${encodeURIComponent(sessionId)}`
+    const currentPath = pathnameRef.current?.replace(/\/+$/, "") || ""
+    if (currentPath !== "/session") {
+      window.location.href = dest
+    }
   }, [upsertBackendConversation, onSessionHydrated])
+
+  const uploadAttachedFiles = useCallback(async (attachments: AttachedFile[] = []): Promise<ApiFileRef[]> => {
+    return Promise.all(
+      attachments.map(async (attachment) => {
+        const sourceBlob =
+          attachment.file
+          || (attachment.url ? await fetch(attachment.url).then((resp) => resp.blob()) : null)
+        if (!sourceBlob) throw new Error(`Missing file data for ${attachment.name}`)
+        const fileType = attachment.type || sourceBlob.type || "application/octet-stream"
+        const sizeBytes = Number(attachment.size || sourceBlob.size || 0)
+        if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+          throw new Error(`Missing file size for ${attachment.name}`)
+        }
+        const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(attachment.name, fileType, sizeBytes)
+        const uploadResp = await fetch(upload_url, {
+          method: "PUT",
+          body: sourceBlob,
+          headers: { "Content-Type": fileType },
+        })
+        if (!uploadResp.ok) throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
+        return {
+          name: attachment.name,
+          type: fileType,
+          s3_key,
+          s3_bucket,
+          size_bytes: sizeBytes,
+        }
+      }),
+    )
+  }, [])
+
+  const uploadLandingStashedFiles = useCallback(async (): Promise<ApiFileRef[] | undefined> => {
+    const stashed = sessionStorage.getItem("fp-landing-attachments")
+    if (!stashed) return undefined
+    sessionStorage.removeItem("fp-landing-attachments")
+
+    let parsed: { name: string; type: string; base64?: string; size?: number }[] = []
+    try {
+      parsed = JSON.parse(stashed) as { name: string; type: string; base64?: string; size?: number }[]
+    } catch {
+      throw new Error("Failed to parse stashed attachments.")
+    }
+    const candidates = parsed.filter((f) => f.base64)
+    if (!candidates.length) return undefined
+
+    return Promise.all(
+      candidates.map(async (f) => {
+        try {
+          const bin = atob(f.base64 as string)
+          const bytes = new Uint8Array(bin.length)
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+          const fileType = f.type || "application/octet-stream"
+          const blob = new Blob([bytes], { type: fileType })
+          const sizeBytes = Number(f.size || blob.size || 0)
+          if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+            throw new Error(`Missing file size for ${f.name}`)
+          }
+          const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(f.name, fileType, sizeBytes)
+          const uploadResp = await fetch(upload_url, {
+            method: "PUT",
+            body: blob,
+            headers: { "Content-Type": fileType },
+          })
+          if (!uploadResp.ok) throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
+          return {
+            name: f.name,
+            type: fileType,
+            s3_key,
+            s3_bucket,
+            size_bytes: sizeBytes,
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Upload failed"
+          throw new Error(`Attachment upload failed for ${f.name}: ${message}`)
+        }
+      }),
+    )
+  }, [])
 
   const generateMainBlock = useCallback(
     (
@@ -250,7 +343,7 @@ export function GuidedSessionView({
       context: string,
       objective: string,
       constraints: string,
-      filesFromSend?: { name: string; type: string; content: string }[],
+      filesFromSend?: ApiFileRef[],
       webSearchEnabled = false,
       persistLearnerContext = false,
       existingSessionId?: string,
@@ -269,25 +362,16 @@ export function GuidedSessionView({
         ? `Background: ${background}\nWhy learning: ${context}\nObjective: ${objective}\nConstraints: ${constraints}`
         : undefined
 
-      /* Use files from current send, then stashed from idle/clarification, then landing page sessionStorage */
-      let filesForApi: { name: string; type: string; content: string }[] | undefined = filesFromSend?.length ? filesFromSend : undefined
-      if (!filesForApi?.length && stashedFiles.length > 0) filesForApi = stashedFiles
-      if (!filesForApi?.length) {
-        try {
-          const stashed = sessionStorage.getItem("fp-landing-attachments")
-          if (stashed) {
-            sessionStorage.removeItem("fp-landing-attachments")
-            const parsed = JSON.parse(stashed) as { name: string; type: string; base64?: string }[]
-            filesForApi = parsed.filter((f) => f.base64).map((f) => ({ name: f.name, type: f.type, content: f.base64! }))
-          }
-        } catch {
-          /* Ignore */
-        }
-      }
-      setStashedFiles([])
-
       void (async () => {
         try {
+          /* Use files from current send, then stashed from idle/clarification, then landing page sessionStorage */
+          let filesForApi: ApiFileRef[] | undefined = filesFromSend?.length ? filesFromSend : undefined
+          if (!filesForApi?.length && stashedFiles.length > 0) filesForApi = stashedFiles
+          if (!filesForApi?.length) {
+            filesForApi = await uploadLandingStashedFiles()
+          }
+          setStashedFiles([])
+
           const run = existingSessionId
             ? await continueBackendSession({
               sessionId: existingSessionId,
@@ -321,6 +405,10 @@ export function GuidedSessionView({
               responseText || "Could you clarify your request a bit more?",
             )
             upsertBackendConversation(run.sessionId, blockTopic)
+            const curPath = pathnameRef.current?.replace(/\/+$/, "") || ""
+            if (curPath !== "/session") {
+              window.location.href = `/session?id=${encodeURIComponent(run.sessionId)}`
+            }
             setStep("clarification")
             setLiveAnswer("")
             setLiveThinking("")
@@ -332,6 +420,9 @@ export function GuidedSessionView({
           navigateToSession(run.sessionId, blockTopic, timelineRef.current)
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Request failed"
+          if (err instanceof ApiError && err.status === 401) {
+            openLoginModal("Your session expired. Please sign in again.")
+          }
           setApiError(msg)
           setLiveAnswer("")
           setLiveThinking("")
@@ -339,15 +430,15 @@ export function GuidedSessionView({
         }
       })()
     },
-    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset],
+    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, uploadLandingStashedFiles, openLoginModal],
   )
 
 
   const handleSubmit = useCallback(
     (
       textOverride?: string,
-      files?: { name: string; url: string; type: string }[],
-      filesFromSend?: { name: string; type: string; content: string }[],
+      files?: { name: string; type: string; url?: string; size?: number }[],
+      filesFromSend?: ApiFileRef[],
       webSearchEnabled = false,
     ) => {
       const text = (textOverride ?? inputValue).trim()
@@ -395,18 +486,25 @@ export function GuidedSessionView({
     [step, inputValue, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, backendSessionId, addUserMsg, generateMainBlock],
   )
 
-  const handleSend = useCallback((text?: string, attachments?: AttachedFile[], webSearchEnabled = false) => {
+  const handleSend = useCallback(async (text?: string, attachments?: AttachedFile[], webSearchEnabled = false): Promise<boolean> => {
     if (loading || !user) {
       openLoginModal("Sign in to continue.")
       return
     }
 
     const msgAttachments = attachments?.length ? attachedToMessageFormat(attachments) : undefined
-    const filesForApi = attachments?.length
-      ? attachments.map((f) => ({ name: f.name, type: f.type, content: f.base64 ?? "" })).filter((f) => f.content)
-      : undefined
+    let filesForApi: ApiFileRef[] | undefined
+    try {
+      filesForApi = attachments?.length ? await uploadAttachedFiles(attachments) : undefined
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "File upload failed"
+      setApiError(msg)
+      return false
+    }
+
     void handleSubmit(text, msgAttachments, filesForApi, webSearchEnabled)
-  }, [loading, user, openLoginModal, handleSubmit])
+    return true
+  }, [loading, user, openLoginModal, handleSubmit, uploadAttachedFiles])
 
   /* Landing-page handoff: ?q= or session storage bootstrap */
   useEffect(() => {
@@ -425,9 +523,12 @@ export function GuidedSessionView({
       handleSubmit(initialPrompt)
       onPromptConsumed?.()
     }
-  }, [initialPrompt, onPromptConsumed, resumeSessionId])
+  }, [initialPrompt, handleSubmit, onPromptConsumed, resumeSessionId])
 
   const isInputDisabled = step === "generating_block"
+  const isStreaming = step === "generating_block"
+  const streamingAnswer = useStreamingDisplay(liveAnswer, isStreaming)
+  const streamingThinking = useStreamingDisplay(liveThinking, isStreaming)
   const isDark = useIsDark()
 
   return (
@@ -467,18 +568,18 @@ export function GuidedSessionView({
                       background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
                     }}
                   >
-                    {liveAnswer && (
+                    {streamingAnswer && (
                       <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
-                        <Markdownish content={liveAnswer} variant="chat" />
+                        <Markdownish content={streamingAnswer} variant="chat" />
                       </div>
                     )}
-                    {liveThinking && (
-                      <details style={{ marginTop: liveAnswer ? "10px" : 0 }}>
+                    {streamingThinking && (
+                      <details style={{ marginTop: streamingAnswer ? "10px" : 0 }}>
                         <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
                           Show thinking (live)
                         </summary>
                         <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
-                          {liveThinking}
+                          {streamingThinking}
                         </p>
                       </details>
                     )}
@@ -508,7 +609,7 @@ export function GuidedSessionView({
             onLengthChange={setLengthPreset}
             placeholder={
               step === "idle" || step === "clarification"
-                ? 'Type your topic, e.g. "How does Clawdbot work?"'
+                ? 'Type your topic, e.g. "How does machine learning work?"'
                 : "Generating…"
             }
           />
@@ -566,13 +667,13 @@ function TimelineItemRenderer({ item, sessionId }: { item: TimelineItem; session
             alignItems: "flex-end",
           }}
         >
-          {/* File attachments on top (image 2 style) */}
+          {/* File attachments on top */}
           {item.attachments && item.attachments.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end" }}>
               {item.attachments.map((a, i) => (
                 <FileAttachmentCard
                   key={i}
-                  file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url?.startsWith("data:") ? a.url : undefined }}
+                  file={{ id: `att-${i}`, name: a.name, type: a.type, dataUrl: a.url }}
                   COLORS={COLORS}
                   removable={false}
                 />

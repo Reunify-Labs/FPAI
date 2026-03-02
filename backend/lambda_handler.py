@@ -18,18 +18,21 @@ Endpoints:
 
 import base64
 import hashlib
+import html
+import io
 import json
 import logging
 import os
 import re
-import traceback
-from dataclasses import dataclass, field
-from typing import Any, Dict, Optional
-
-logger = logging.getLogger(__name__)
-
 import time
+import traceback
 import uuid
+import zipfile
+import zlib
+from dataclasses import dataclass, field
+from datetime import datetime, timezone, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+
 import boto3
 from datetime import datetime
 from botocore.exceptions import ClientError
@@ -39,13 +42,26 @@ except Exception:  # pragma: no cover - import fallback for mocked boto3 in CI r
     Key = None
 
 from agent import run_agent_with_session, execute_tool, TOOLS
-from llm_client import LLMError
+from llm_client import openai_chat
 from models import session_store, user_store
+from math_anim import wait_for_background_animations
+
 from tutor_prompts import (
     get_system_prompt_from_profile,
-    get_topic_calibration_prompt,
+    get_subblock_system_prompt,
+    get_threaded_response_system_prompt,
     validate_profile,
 )
+
+logger = logging.getLogger(__name__)
+
+def _now_us_eastern():
+    try:
+        import zoneinfo
+        return datetime.now(zoneinfo.ZoneInfo("America/New_York"))
+    except Exception:
+        # Fallback to simple fixed offset if tzdata is missing or zoneinfo fails
+        return datetime.now(timezone(timedelta(hours=-5)))
 
 # Internal globals for lazy initialization
 _lambda_client = None
@@ -106,6 +122,7 @@ _MAX_QUESTION_CHARS = 100000
 
 # Module-level CORS origin for the current request (safe: Lambda = 1 request per instance)
 _current_cors_origin = ""
+
 _TEXT_ATTACHMENT_EXTENSIONS = {
     "txt",
     "md",
@@ -196,6 +213,17 @@ _IMAGE_ATTACHMENT_EXTENSIONS = {
 _MAX_ATTACHMENTS_PER_REQUEST = 8
 _MAX_ATTACHMENT_CHARS = 12000
 _MAX_TOTAL_ATTACHMENT_CHARS = 50000
+_MAX_IMAGE_BYTES = 50 * 1024 * 1024
+_MAX_FILE_BYTES = 500 * 1024 * 1024
+_DOC_PREVIEW_MAX_CHARS = 1200
+_DOC_PREVIEW_DOWNLOAD_BYTES = 2 * 1024 * 1024
+_MAX_DOCUMENTS_LIST_LIMIT = 200
+_MAX_DOCUMENTS_SESSION_SCAN = 500
+_SUBBLOCK_CONTEXT_SUMMARY_INPUT_MAX_CHARS = 8000
+_SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS = 1200
+_SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS = 800
+_SUBBLOCK_CONTEXT_TABLE_ANALYSIS_MAX_CHARS = 6000  # Raw content for "Analyze table" (preserves structure)
+_SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
 
 def get_lambda_client():
     global _lambda_client
@@ -581,12 +609,44 @@ def _beta_gate_bypassed(path: str, method: str) -> bool:
 
 
 def _enforce_beta_access(event: Dict[str, Any]):
-    if not _beta_gate_enabled():
-        return None
+    # Beta gate is intentionally disabled; authenticated users can access all routes.
+    return None
 
-    path = str(event.get("path", "/") or "/")
-    method = str(event.get("httpMethod", "GET") or "GET").upper()
-    if _beta_gate_bypassed(path, method):
+
+def _check_and_reset_token_usage(user) -> int:
+    # Helper to calculate and optionally reset the daily token tally
+    now_est = _now_us_eastern()
+    current_date_str = now_est.strftime("%Y-%m-%d")
+    
+    if getattr(user, "metadata", None) is None:
+        user.metadata = {}
+        
+    last_reset_date = user.metadata.get("token_reset_date", "")
+    tokens_used = int(user.metadata.get("total_tokens_used", 0))
+    
+    # If the day has changed (it's a new 12am EST cycle), reset
+    if last_reset_date != current_date_str:
+        tokens_used = 0
+        user.metadata["total_tokens_used"] = 0
+        user.metadata["token_reset_date"] = current_date_str
+        # Note: the caller should save `user` if they want the reset to persist immediately
+        
+    return tokens_used
+
+def _enforce_token_quota(event: Dict[str, Any], auth_user: AuthenticatedUser):
+    path = event.get("path", "/")
+    method = event.get("httpMethod", "GET")
+    
+    # Only check quota on generation endpoints
+    if path not in {"/chat", "/continue"} or method != "POST":
+        return None
+        
+    try:
+        user = user_store.get(auth_user.user_id)
+    except Exception:
+        return None
+        
+    if not user:
         return None
 
     auth_user = _get_authenticated_user(event)
@@ -605,6 +665,88 @@ def _enforce_beta_access(event: Dict[str, Any]):
             "reason_code": "BETA_ACCESS_REQUIRED",
         },
     )
+
+
+def _resolve_cors_origin(event: Dict[str, Any]) -> str:
+    """Validate the request Origin header against the allowlist."""
+    origin = _get_header(event, "Origin").strip()
+    if not origin:
+        return ""
+    if origin in ALLOWED_ORIGINS:
+        return origin
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse(origin)
+        host = (parsed.hostname or "").lower()
+        for suffix in _ALLOWED_ORIGIN_SUFFIXES:
+            if host == suffix.lstrip(".") or host.endswith(suffix):
+                return origin
+    except Exception:
+        pass
+    return ""
+
+
+def _enforce_single_active_job(event: Dict[str, Any], auth_user: AuthenticatedUser):
+    """Reject request if the user already has a PENDING/PROCESSING job."""
+    path = event.get("path", "/")
+    method = event.get("httpMethod", "GET")
+    if path not in {"/chat", "/continue"} or method != "POST":
+        return None
+
+    table = get_jobs_table()
+    if not table:
+        return None
+
+    try:
+        user = user_store.get(auth_user.user_id)
+        if not user:
+            return None
+
+        active_job_id = str((getattr(user, "metadata", None) or {}).get("active_job_id", "")).strip()
+        if not active_job_id:
+            return None
+
+        job_item = table.get_item(Key={"id": active_job_id}).get("Item")
+        if job_item and str(job_item.get("status", "")).upper() in {"PENDING", "PROCESSING"}:
+            return create_response(429, {
+                "success": False,
+                "error": "You already have a request being processed. Please wait for it to complete.",
+                "active_job_id": active_job_id,
+            })
+        # Job is finished or missing — clear the stale reference
+        _clear_active_job(auth_user.user_id)
+    except Exception as e:
+        logger.warning("Concurrency check failed for user %s: %s", auth_user.user_id, e)
+    return None
+
+
+def _set_active_job(user_id: str, job_id: str):
+    """Record the currently active job for a user."""
+    if not user_id or not job_id:
+        return
+    try:
+        user = user_store.get(user_id)
+        if not user:
+            user = user_store.create(user_id=user_id)
+        if not isinstance(getattr(user, "metadata", None), dict):
+            user.metadata = {}
+        user.metadata["active_job_id"] = job_id
+        user_store.save(user)
+    except Exception as e:
+        logger.warning("Failed to set active job for user %s: %s", user_id, e)
+
+
+def _clear_active_job(user_id: str):
+    """Clear the active job reference for a user."""
+    if not user_id:
+        return
+    try:
+        user = user_store.get(user_id)
+        if user and isinstance(getattr(user, "metadata", None), dict):
+            user.metadata.pop("active_job_id", None)
+            user_store.save(user)
+    except Exception as e:
+        logger.warning("Failed to clear active job for user %s: %s", user_id, e)
 
 
 def _load_saved_user_profile(user_id: str) -> Dict[str, Any]:
@@ -714,6 +856,151 @@ def _infer_image_mime_type(name, mime):
     return "image/png"
 
 
+def _file_extension(name: str) -> str:
+    value = str(name or "").strip().lower()
+    if "." not in value:
+        return ""
+    return value.rsplit(".", 1)[-1]
+
+
+def _is_pdf_attachment(name, mime):
+    return _file_extension(name) == "pdf" or str(mime or "").strip().lower() == "application/pdf"
+
+
+def _is_docx_attachment(name, mime):
+    normalized_mime = str(mime or "").strip().lower()
+    if _file_extension(name) == "docx":
+        return True
+    return normalized_mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def _looks_binary(content_bytes: bytes) -> bool:
+    sample = bytes(content_bytes[:4096])
+    if not sample:
+        return False
+    if b"\x00" in sample:
+        return True
+    text_chars = set(b"\n\r\t\f\b") | set(range(32, 127))
+    non_text = sum(1 for byte in sample if byte not in text_chars)
+    return (non_text / len(sample)) > 0.30
+
+
+def _clean_preview_text(value: str, max_chars: int = _DOC_PREVIEW_MAX_CHARS) -> str:
+    normalized = re.sub(r"\s+", " ", str(value or "")).strip()
+    if len(normalized) <= max_chars:
+        return normalized
+    clipped = normalized[:max_chars]
+    if " " in clipped:
+        clipped = clipped.rsplit(" ", 1)[0]
+    return clipped.rstrip() + "..."
+
+
+def _extract_pdf_preview(content_bytes: bytes) -> str:
+    snippets: List[str] = []
+
+    def collect(pdf_blob: bytes):
+        try:
+            decoded = pdf_blob.decode("latin-1", errors="ignore")
+        except Exception:
+            return
+        matches = re.findall(r"\(([^()]*)\)\s*T[Jj]", decoded)
+        for raw in matches[:400]:
+            cleaned = (
+                raw.replace("\\n", " ")
+                .replace("\\r", " ")
+                .replace("\\t", " ")
+            )
+            cleaned = re.sub(r"\\([()\\])", r"\1", cleaned)
+            cleaned = cleaned.strip()
+            if cleaned:
+                snippets.append(cleaned)
+
+    collect(content_bytes)
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", content_bytes, flags=re.DOTALL):
+        stream_bytes = match.group(1)
+        collect(stream_bytes)
+        for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
+            try:
+                inflated = zlib.decompress(stream_bytes, wbits)
+            except Exception:
+                continue
+            collect(inflated)
+            break
+        if len(" ".join(snippets)) >= (_DOC_PREVIEW_MAX_CHARS * 2):
+            break
+
+    if snippets:
+        return _clean_preview_text(" ".join(snippets))
+    return ""
+
+
+def _extract_docx_preview(content_bytes: bytes) -> str:
+    try:
+        with zipfile.ZipFile(io.BytesIO(content_bytes)) as archive:
+            xml_payload = archive.read("word/document.xml")
+    except Exception:
+        return ""
+
+    xml_text = xml_payload.decode("utf-8", errors="ignore")
+    xml_text = re.sub(r"</w:p>", "\n", xml_text)
+    xml_text = re.sub(r"<[^>]+>", " ", xml_text)
+    xml_text = html.unescape(xml_text)
+    return _clean_preview_text(xml_text)
+
+
+def _extract_document_preview(name, mime, content_bytes: bytes) -> str:
+    if not isinstance(content_bytes, (bytes, bytearray)):
+        return ""
+
+    payload = bytes(content_bytes)
+    if not payload:
+        return ""
+
+    if _is_pdf_attachment(name, mime):
+        return _extract_pdf_preview(payload)
+
+    if _is_docx_attachment(name, mime):
+        return _extract_docx_preview(payload)
+
+    if _looks_binary(payload) and not _is_text_attachment(name, mime):
+        return ""
+
+    decoded = payload.decode("utf-8", errors="replace")
+    return _clean_preview_text(decoded)
+
+
+def _download_s3_preview_bytes(s3_client, bucket: str, key: str) -> bytes:
+    if not s3_client or not bucket or not key:
+        return b""
+    try:
+        response = s3_client.get_object(
+            Bucket=bucket,
+            Key=key,
+            Range=f"bytes=0-{_DOC_PREVIEW_DOWNLOAD_BYTES - 1}",
+        )
+        return response["Body"].read()
+    except Exception:
+        try:
+            response = s3_client.get_object(Bucket=bucket, Key=key)
+            return response["Body"].read(_DOC_PREVIEW_DOWNLOAD_BYTES)
+        except Exception:
+            return b""
+
+
+def _sanitize_filename_for_key(filename: str) -> str:
+    """
+    Keep S3 key segments safe and bounded.
+    """
+    value = str(filename or "").strip()
+    if not value:
+        return "file"
+    value = value.replace("\\", "/").split("/")[-1]
+    value = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._")
+    if not value:
+        value = "file"
+    return value[:180]
+
+
 def _normalize_text_attachments(raw_attachments):
     if not isinstance(raw_attachments, list):
         return []
@@ -769,17 +1056,86 @@ def _merge_question_with_attachments(question, attachments):
     )
 
 
+def _trim_to_word_boundary(text: str, max_len: int) -> str:
+    value = (text or "").strip()
+    if len(value) <= max_len:
+        return value
+    clipped = value[:max_len]
+    if " " in clipped:
+        clipped = clipped.rsplit(" ", 1)[0]
+    return clipped.rstrip() + "..."
+
+
+def _build_parent_context_fallback(parent_content: str) -> str:
+    return _trim_to_word_boundary(parent_content or "", _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS)
+
+
+def _summarize_parent_block_context(parent_topic: str, parent_content: str) -> Tuple[str, int]:
+    content = (parent_content or "").strip()
+    if not content:
+        return "", 0
+
+    fallback = _build_parent_context_fallback(content)
+    summary_model = str(
+        os.getenv("SUBBLOCK_CONTEXT_SUMMARY_MODEL", _SUBBLOCK_CONTEXT_SUMMARY_MODEL)
+    ).strip() or _SUBBLOCK_CONTEXT_SUMMARY_MODEL
+
+    # Keep summarization context bounded in case parent blocks are very large.
+    content_for_summary = content[:_SUBBLOCK_CONTEXT_SUMMARY_INPUT_MAX_CHARS]
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You summarize parent learning material for downstream tutoring context.\n"
+                "Return plain text only.\n"
+                "Focus on core ideas, assumptions, and unresolved points that matter for answering follow-up questions.\n"
+                "Keep it concise."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Parent topic: {parent_topic or 'Unknown topic'}\n\n"
+                "Parent block content:\n"
+                f"{content_for_summary}\n\n"
+                "Write a concise context summary (max 6 bullet points)."
+            ),
+        },
+    ]
+
+    try:
+        response = openai_chat(
+            messages,
+            model=summary_model,
+            temperature=None,
+            max_tokens=350,
+            include_reasoning=False,
+        )
+        summary = str((response or {}).get("content") or "").strip()
+        usage_dict = (response or {}).get("usage") or {}
+        tokens = int(usage_dict.get("total_tokens", 0))
+
+        if summary:
+            return _trim_to_word_boundary(summary, _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS), tokens
+    except Exception as e:
+        logger.warning("Parent context summarization failed, falling back to excerpt: %s", e)
+
+    return fallback, 0
+
+
 def create_response(status_code, body, cors=True):
     """Create an API Gateway response with proper headers."""
     headers = {
         "Content-Type": "application/json",
     }
     if cors:
-        headers.update({
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization",
-        })
+        origin = _current_cors_origin
+        if origin:
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Vary"] = "Origin"
+        headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+        headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
     return {
         "statusCode": status_code,
         "headers": headers,
@@ -865,18 +1221,73 @@ def _get_client_ip(event: Dict[str, Any]) -> str:
     ip = str(identity.get("sourceIp") or "").strip()
     if ip:
         return ip[:128]
+    return "0.0.0.0"
 
-    http_ctx = request_context.get("http") or {}
-    ip = str(http_ctx.get("sourceIp") or "").strip()
-    if ip:
-        return ip[:128]
 
-    forwarded = _get_header(event, "X-Forwarded-For")
-    if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first[:128]
-    return ""
+def handle_get_presigned_url(event):
+    """
+    Generate a presigned URL for uploading a file to S3.
+    POST /uploads/presigned
+    Body: { "filename": "example.pdf", "file_type": "application/pdf", "size_bytes": 12345 }
+    """
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except json.JSONDecodeError:
+        return create_response(400, {"error": "Invalid JSON body"})
+
+    filename = str(body.get("filename") or "").strip()
+    file_type = str(body.get("file_type") or "").strip().lower()
+    raw_size_bytes = body.get("size_bytes")
+
+    if not filename or not file_type:
+        return create_response(400, {"error": "filename and file_type are required"})
+
+    try:
+        size_bytes = int(raw_size_bytes)
+    except (TypeError, ValueError):
+        return create_response(400, {"error": "size_bytes must be an integer"})
+    if size_bytes <= 0:
+        return create_response(400, {"error": "size_bytes must be greater than 0"})
+
+    is_image = _is_image_attachment(filename, file_type)
+    max_allowed = _MAX_IMAGE_BYTES if is_image else _MAX_FILE_BYTES
+    if size_bytes > max_allowed:
+        limit_mb = int(max_allowed / (1024 * 1024))
+        label = "images" if is_image else "files"
+        return create_response(400, {"error": f"{label} max size is {limit_mb}MB"})
+
+    bucket_name = os.getenv("ASSETS_BUCKET")
+    if not bucket_name:
+        return create_response(500, {"error": "ASSETS_BUCKET not configured"})
+
+    auth_user = _get_authenticated_user(event)
+    user_id = auth_user.user_id
+
+    # Create a unique key for the file
+    file_id = str(uuid.uuid4())
+    safe_filename = _sanitize_filename_for_key(filename)
+    s3_key = f"uploads/{user_id}/{file_id}/{safe_filename}"
+
+    s3 = boto3.client("s3")
+    try:
+        presigned_url = s3.generate_presigned_url(
+            "put_object",
+            Params={
+                "Bucket": bucket_name,
+                "Key": s3_key,
+                "ContentType": file_type,
+            },
+            ExpiresIn=3600,  # 1 hour
+        )
+        return create_response(200, {
+            "success": True,
+            "upload_url": presigned_url,
+            "s3_key": s3_key,
+            "s3_bucket": bucket_name,
+        })
+    except Exception as e:
+        logger.error(f"Error generating presigned URL: {e}")
+        return create_response(500, {"error": str(e)})
 
 
 def handle_waitlist_signup(event):
@@ -1015,12 +1426,19 @@ def handle_chat(event):
     question = body.get("question")
     if not question:
         return create_response(400, {"error": "Missing 'question' field"})
+    if isinstance(question, str) and len(question) > _MAX_QUESTION_CHARS:
+        return create_response(400, {"error": f"Question too long (max {_MAX_QUESTION_CHARS} characters)"})
     attachments = _normalize_text_attachments(body.get("attachments"))
     
     system_prompt = body.get("system_prompt")
     model = body.get("model") or os.getenv(
         "OPENAI_MODEL", "gpt-5.2"
     )
+    if model not in ALLOWED_MODELS:
+        return create_response(400, {
+            "error": f"Model '{model}' is not allowed",
+            "allowed_models": sorted(ALLOWED_MODELS),
+        })
     
     # Handle user profile for personalized tutoring.
     # For new sessions, merge explicit request fields over persisted user-level profile.
@@ -1064,7 +1482,7 @@ def handle_chat(event):
     if validated_profile:
         _persist_user_profile(auth_user.user_id, validated_profile, email=auth_user.email)
     
-    files = body.get("files")  # Optional: [{name, type, content: base64}]
+    files = body.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}] (legacy content still accepted)
     
     web_search = bool(body.get("web_search"))
 
@@ -1078,6 +1496,7 @@ def handle_chat(event):
         web_search=web_search,
         owner_user_id=auth_user.user_id,
     )
+    _set_active_job(auth_user.user_id, job_id)
     
     stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
     _emit_trace_event(
@@ -1155,18 +1574,25 @@ def handle_continue(event):
     question = body.get("question")
     if not question:
         return create_response(400, {"error": "Missing 'question' field"})
+    if isinstance(question, str) and len(question) > _MAX_QUESTION_CHARS:
+        return create_response(400, {"error": f"Question too long (max {_MAX_QUESTION_CHARS} characters)"})
     attachments = _normalize_text_attachments(body.get("attachments"))
     
     model = body.get("model") or os.getenv(
         "OPENAI_MODEL", "gpt-5.2"
     )
+    if model not in ALLOWED_MODELS:
+        return create_response(400, {
+            "error": f"Model '{model}' is not allowed",
+            "allowed_models": sorted(ALLOWED_MODELS),
+        })
     topic_name = body.get("topic_name")
     update_profile = body.get("update_profile")
     parent_block_id = body.get("parent_block_id")  # For drilling down
     
     # Retrieve the session
     session = session_store.get(session_id)
-    if not session:
+    if not session or session.is_hidden:
         return create_response(404, {
             "success": False,
             "error": f"Session not found: {session_id}",
@@ -1194,9 +1620,10 @@ def handle_continue(event):
 
     question_with_attachments = _merge_question_with_attachments(question, attachments)
     
-    files = body.get("files")  # Optional: [{name, type, content: base64}]
+    files = body.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}] (legacy content still accepted)
     highlight_context = body.get("highlight_context")  # Text user highlighted for subblock
-    
+    context_block_id = body.get("context_block_id")  # For threaded: block whose context to use (parent_block_id = tree attach)
+
     web_search = bool(body.get("web_search"))
 
     # Start async job
@@ -1206,11 +1633,13 @@ def handle_continue(event):
         model=model,
         action="continue",
         parent_block_id=parent_block_id,
+        context_block_id=context_block_id,
         files=files,
         highlight_context=highlight_context,
         web_search=web_search,
         owner_user_id=auth_user.user_id,
     )
+    _set_active_job(auth_user.user_id, job_id)
     
     stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
     _emit_trace_event(
@@ -1324,6 +1753,142 @@ def handle_list_sessions(event):
     })
 
 
+def handle_list_documents(event):
+    """
+    List non-image document attachments uploaded by the authenticated user.
+
+    GET /documents?limit=100&include_preview=true
+    """
+    auth_user = _get_authenticated_user(event)
+    params = event.get("queryStringParameters") or {}
+
+    limit = _parse_bounded_int(
+        params.get("limit"),
+        default=100,
+        minimum=1,
+        maximum=_MAX_DOCUMENTS_LIST_LIMIT,
+    )
+    include_preview = str(params.get("include_preview", "true")).strip().lower() not in _FALSEY_ENV_VALUES
+
+    seen_keys = set()
+    documents: List[Dict[str, Any]] = []
+    cursor = params.get("cursor") or None
+    scanned_sessions = 0
+    s3_client = boto3.client("s3") if include_preview else None
+
+    try:
+        while len(documents) < limit and scanned_sessions < _MAX_DOCUMENTS_SESSION_SCAN:
+            page_size = min(100, max(limit * 2, 20))
+            page = session_store.list_by_user(auth_user.user_id, limit=page_size, cursor=cursor)
+            sessions = page.get("sessions") if isinstance(page, dict) else []
+            if not isinstance(sessions, list) or not sessions:
+                break
+
+            for session_meta in sessions:
+                if len(documents) >= limit or scanned_sessions >= _MAX_DOCUMENTS_SESSION_SCAN:
+                    break
+
+                session_id = str((session_meta or {}).get("id") or "").strip()
+                if not session_id:
+                    continue
+                scanned_sessions += 1
+
+                session = session_store.get(session_id)
+                if not session or getattr(session, "is_hidden", False):
+                    continue
+
+                session_title = str(getattr(session, "title", "") or "").strip()
+                session_updated_at = str(getattr(session, "updated_at", "") or "").strip()
+                messages = getattr(session, "messages", [])
+                if not isinstance(messages, list):
+                    continue
+
+                for msg in messages:
+                    if not isinstance(msg, dict) or msg.get("role") != "user":
+                        continue
+                    attachments = msg.get("attachments")
+                    if not isinstance(attachments, list):
+                        continue
+
+                    for attachment in attachments:
+                        if len(documents) >= limit:
+                            break
+                        if not isinstance(attachment, dict):
+                            continue
+
+                        name = str(attachment.get("name") or "").strip()
+                        mime = str(attachment.get("type") or "").strip().lower()
+                        if not name:
+                            continue
+                        if _is_image_attachment(name, mime):
+                            continue
+
+                        s3_key = str(attachment.get("s3_key") or "").strip()
+                        s3_bucket = str(attachment.get("s3_bucket") or "").strip()
+                        if s3_key and s3_bucket:
+                            dedupe_key = f"s3::{s3_bucket}/{s3_key}"
+                        else:
+                            dedupe_key = f"local::{name.lower()}::{mime}::{attachment.get('size_bytes')}"
+                        if dedupe_key in seen_keys:
+                            continue
+                        seen_keys.add(dedupe_key)
+
+                        size_value = attachment.get("size_bytes")
+                        try:
+                            size_bytes = int(size_value) if size_value is not None else None
+                        except (TypeError, ValueError):
+                            size_bytes = None
+
+                        preview_text = str(attachment.get("preview_text") or "").strip()
+                        if include_preview and not preview_text:
+                            inline_content = attachment.get("content")
+                            if isinstance(inline_content, str) and inline_content.strip():
+                                preview_text = _clean_preview_text(inline_content)
+                            elif s3_bucket and s3_key:
+                                preview_bytes = _download_s3_preview_bytes(s3_client, s3_bucket, s3_key)
+                                if preview_bytes:
+                                    preview_text = _extract_document_preview(name, mime, preview_bytes)
+
+                        document = {
+                            "name": name,
+                            "type": mime or "application/octet-stream",
+                            "size_bytes": size_bytes,
+                            "session_id": session_id,
+                            "session_title": session_title,
+                            "updated_at": session_updated_at,
+                            "s3_key": s3_key or None,
+                            "s3_bucket": s3_bucket or None,
+                            "index_status": attachment.get("index_status"),
+                            "index_error": attachment.get("index_error"),
+                            "file_search_file_id": attachment.get("file_search_file_id"),
+                        }
+                        if preview_text:
+                            document["preview_text"] = preview_text
+                        documents.append(document)
+
+            cursor = page.get("next_cursor") if isinstance(page, dict) else None
+            if not cursor:
+                break
+    except ValueError as e:
+        return create_response(400, {"success": False, "error": str(e)})
+    except Exception as e:
+        logger.error(
+            "handle_list_documents: error for user_id=%s: %s",
+            auth_user.user_id,
+            e,
+            exc_info=True,
+        )
+        return create_response(500, {
+            "success": False,
+            "error": "Failed to retrieve documents. Please try again.",
+        })
+
+    return create_response(200, {
+        "success": True,
+        "documents": documents,
+    })
+
+
 def handle_session(event):
     """
     Get session information.
@@ -1342,7 +1907,7 @@ def handle_session(event):
         return create_response(400, {"error": "Missing 'id' parameter"})
     
     session = session_store.get(session_id)
-    if not session:
+    if not session or session.is_hidden:
         return create_response(404, {
             "success": False,
             "error": f"Session not found: {session_id}",
@@ -1814,7 +2379,7 @@ def handle_update_session(event):
 
     auth_user = _get_authenticated_user(event)
     session = session_store.get(session_id)
-    if not session:
+    if not session or session.is_hidden:
         return create_response(404, {
             "success": False,
             "error": f"Session not found: {session_id}",
@@ -1839,7 +2404,7 @@ def handle_update_session(event):
 
 def handle_delete_session(event):
     """
-    Delete a session and all its events.
+    Soft-delete a session (mark as hidden).
 
     DELETE /session?id=uuid
     """
@@ -1849,7 +2414,7 @@ def handle_delete_session(event):
 
     auth_user = _get_authenticated_user(event)
     session = session_store.get(session_id)
-    if not session:
+    if not session or session.is_hidden:
         return create_response(404, {
             "success": False,
             "error": f"Session not found: {session_id}",
@@ -2143,15 +2708,18 @@ def regenerate_video_urls_in_blocks(blocks):
 def handle_search_images(event):
     """
     Handle image search requests.
-    
-    GET /images?query=...&limit=3
-    POST /images  Body: {"query": "...", "limit": 3}
+
+    GET /images?query=...&limit=3&source=brave|wiki|all
+    POST /images  Body: {"query": "...", "limit": 3, "source": "brave"}
+
+    source: "brave" (default), "wiki", or "all" (merge results from both)
     """
     method = event.get("httpMethod")
     if method == "GET":
         params = event.get("queryStringParameters") or {}
         query = params.get("query", "")
         raw_limit = params.get("limit", 3)
+        source = params.get("source", "brave").lower()
     elif method == "POST":
         try:
             body = json.loads(event.get("body", "{}"))
@@ -2159,6 +2727,7 @@ def handle_search_images(event):
             return create_response(400, {"error": "Invalid JSON body"})
         query = body.get("query", "")
         raw_limit = body.get("limit", 3)
+        source = str(body.get("source", "brave")).lower()
     else:
         return create_response(405, {"error": f"Method not allowed: {method}"})
 
@@ -2166,12 +2735,33 @@ def handle_search_images(event):
         limit = int(raw_limit)
     except (TypeError, ValueError):
         return create_response(400, {"error": "Invalid 'limit' parameter; must be an integer"})
-    
+
     if not query:
         return create_response(400, {"error": "Missing 'query' parameter"})
-    
-    result = execute_tool("search_wiki_images", {"query": query, "limit": limit})
-    
+
+    if source not in {"brave", "wiki", "all"}:
+        return create_response(400, {"error": "Invalid 'source' parameter; must be 'brave', 'wiki', or 'all'"})
+
+    if source == "all":
+        # Merge results from both sources, deduplicating by URL
+        brave_result = execute_tool("search_brave_images", {"query": query, "limit": limit})
+        wiki_result = execute_tool("search_wiki_images", {"query": query, "limit": limit})
+        merged = []
+        seen = set()
+        for res in [brave_result, wiki_result]:
+            for img in res.get("images", []):
+                url = img.get("url", "")
+                if url and url not in seen:
+                    seen.add(url)
+                    merged.append(img)
+        if merged:
+            return create_response(200, {"success": True, "images": merged[:limit * 2], "source": "all"})
+        return create_response(404, {"success": False, "error": f"No valid images found for '{query}'"})
+
+    tool_name = "search_brave_images" if source == "brave" else "search_wiki_images"
+    result = execute_tool(tool_name, {"query": query, "limit": limit})
+    result["source"] = source
+
     if result.get("success"):
         return create_response(200, result)
     elif str(result.get("error", "")).startswith("No valid images found"):
@@ -2202,6 +2792,41 @@ def handle_health(event):
         "version": "1.1.0-async",
     })
 
+def handle_get_status(event):
+    """
+    Get user token usage status.
+    
+    GET /status
+    """
+    auth_user = _get_authenticated_user(event)
+    try:
+        user = user_store.get(auth_user.user_id)
+    except Exception:
+        user = None
+    
+    limit = int(os.environ.get("MAX_USER_TOKENS", "5000000"))
+    if not user:
+        return create_response(200, {
+            "success": True,
+            "usage": {
+                "total_tokens_used": 0,
+                "limit": limit,
+                "reset_date": _now_us_eastern().strftime("%Y-%m-%d")
+            }
+        })
+        
+    # Apply time-based reset checks before returning the total
+    tokens_used = _check_and_reset_token_usage(user)
+    
+    return create_response(200, {
+        "success": True,
+        "usage": {
+            "total_tokens_used": tokens_used,
+            "limit": limit,
+            "reset_date": user.metadata.get("token_reset_date", "")
+        }
+    })
+
 
 def create_async_job(
     session_id,
@@ -2209,6 +2834,7 @@ def create_async_job(
     model,
     action,
     parent_block_id=None,
+    context_block_id=None,
     files=None,
     highlight_context=None,
     web_search=False,
@@ -2251,6 +2877,7 @@ def create_async_job(
         "model": model,
         "action": action,
         "parent_block_id": parent_block_id,
+        "context_block_id": context_block_id,
         "owner_user_id": owner_user_id or "",
     }
     if files:
@@ -2293,10 +2920,13 @@ def process_async_job(event):
     user_message = event.get("user_message")
     model = event.get("model")
     parent_block_id = event.get("parent_block_id")
+    context_block_id = event.get("context_block_id")  # For threaded: block for context (parent_block_id = tree attach)
     action = event.get("action")
-    files = event.get("files")  # Optional: [{name, type, content: base64}]
+    files = event.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}]
     highlight_context = event.get("highlight_context")  # Text user highlighted
     web_search = bool(event.get("web_search"))
+    topic_name = event.get("topic_name")
+    owner_user_id = str(event.get("owner_user_id") or "").strip()
     
     started_at = time.time()
     print(f"Processing job {job_id} for session {session_id}")
@@ -2312,31 +2942,124 @@ def process_async_job(event):
     
     # Enhance user_message with text-file content and forward image files for multimodal input.
     image_files = []
+    attachment_metadata = []
+    # Documents staged for OpenAI File Search.
+    searchable_files = []  # [{filename: str, content: bytes, type: str, attachment_index: int}]
+
     if files and isinstance(files, list):
         parts = [user_message]
+        s3 = boto3.client("s3") if any(f.get("s3_key") for f in files if isinstance(f, dict)) else None
+
         for f in files[:_MAX_ATTACHMENTS_PER_REQUEST]:
             if not isinstance(f, dict):
                 continue
-            name = f.get("name") or "file"
+            name = str(f.get("name") or "file")
             ftype = str(f.get("type") or "").lower()
             content_b64 = f.get("content")
-            if content_b64 and _is_text_attachment(name, ftype):
+            s3_key = str(f.get("s3_key") or "").strip() or None
+            s3_bucket = str(f.get("s3_bucket") or "").strip() or None
+            declared_size = f.get("size_bytes")
+            try:
+                declared_size_bytes = int(declared_size) if declared_size is not None else None
+            except (TypeError, ValueError):
+                declared_size_bytes = None
+
+            attachment_entry = {
+                "name": name,
+                "type": ftype or "application/octet-stream",
+            }
+            if s3_key:
+                attachment_entry["s3_key"] = s3_key
+            if s3_bucket:
+                attachment_entry["s3_bucket"] = s3_bucket
+            if isinstance(declared_size_bytes, int) and declared_size_bytes > 0:
+                attachment_entry["size_bytes"] = declared_size_bytes
+            attachment_index = len(attachment_metadata)
+            attachment_metadata.append(attachment_entry)
+
+            content_bytes = None
+            if s3_key and s3_bucket:
                 try:
-                    decoded = base64.b64decode(content_b64).decode("utf-8", errors="replace")
+                    content_bytes = s3.get_object(Bucket=s3_bucket, Key=s3_key)["Body"].read()
+                except Exception as e:
+                    print(f"Error downloading {s3_key} from {s3_bucket}: {e}")
+            elif content_b64:
+                try:
+                    content_bytes = base64.b64decode(content_b64)
+                except Exception:
+                    pass
+
+            if content_bytes is None:
+                attachment_entry["index_status"] = "failed"
+                attachment_entry["index_error"] = "Missing file content."
+                parts.append(f"\n\n[Attached file: {name} (missing content)]")
+                continue
+
+            actual_size = len(content_bytes)
+            attachment_entry["size_bytes"] = actual_size
+
+            # Identify if it's a document for File Search vs an Image for Vision
+            is_text = _is_text_attachment(name, ftype)
+            is_image = _is_image_attachment(name, ftype)
+
+            max_allowed = _MAX_IMAGE_BYTES if is_image else _MAX_FILE_BYTES
+            if actual_size > max_allowed:
+                attachment_entry["index_status"] = "skipped_oversize"
+                attachment_entry["index_error"] = (
+                    f"File exceeds max size of {int(max_allowed / (1024 * 1024))}MB."
+                )
+                parts.append(f"\n\n[Attached file: {name} (skipped: too large)]")
+                continue
+
+            if is_text:
+                try:
+                    decoded = content_bytes.decode("utf-8", errors="replace")
                     parts.append(f"\n\n[Attached file: {name}]\n{decoded[:15000]}{'...' if len(decoded) > 15000 else ''}")
+                    # If it's a document, stage it for OpenAI File Search
+                    searchable_files.append(
+                        {
+                            "filename": name,
+                            "content": content_bytes,
+                            "type": ftype,
+                            "attachment_index": attachment_index,
+                        }
+                    )
+                    attachment_entry["index_status"] = "pending"
                 except Exception:
                     parts.append(f"\n\n[Attached file: {name} (could not decode)]")
-            elif content_b64 and _is_image_attachment(name, ftype):
+                    searchable_files.append(
+                        {
+                            "filename": name,
+                            "content": content_bytes,
+                            "type": ftype,
+                            "attachment_index": attachment_index,
+                        }
+                    )
+                    attachment_entry["index_status"] = "pending"
+            elif is_image:
+                # If it's an image, keep it as base64 for the agent loop's multimodal input
+                img_b64 = base64.b64encode(content_bytes).decode("utf-8") if content_bytes else content_b64
                 image_files.append(
                     {
                         "name": str(name),
                         "type": _infer_image_mime_type(name, ftype),
-                        "content": str(content_b64).strip(),
+                        "content": img_b64,
                     }
                 )
                 parts.append(f"\n\n[Attached image: {name}]")
             else:
+                # Other files (PDF, etc.) for File Search
+                searchable_files.append(
+                    {
+                        "filename": name,
+                        "content": content_bytes,
+                        "type": ftype,
+                        "attachment_index": attachment_index,
+                    }
+                )
+                attachment_entry["index_status"] = "pending"
                 parts.append(f"\n\n[Attached file: {name}]")
+
         user_message = "".join(parts)
     
     table = get_jobs_table()
@@ -2422,43 +3145,75 @@ def process_async_job(event):
         base_message_count = len(session.messages)
 
         extra_system_message = None
-        if parent_block_id:
-            # When drilling down into a parent block, give the model a small amount of
-            # non-persistent context so it answers directly (no calibration templates).
-            parent_block = find_block_by_id(session.blocks, parent_block_id)
+        parent_context_summary = None
+        summary_tokens = 0
+        if parent_block_id or context_block_id:
+            # For threaded from sub-block: context_block_id = block we're continuing from, parent_block_id = tree attach (grandparent)
+            block_for_context_id = (context_block_id or parent_block_id)
+            parent_block = find_block_by_id(session.blocks, block_for_context_id)
             if parent_block:
                 parent_topic = parent_block.metadata.get("topic_name", "")
                 if not parent_topic:
                     content_preview = (parent_block.content or "")[:100].strip()
                     parent_topic = content_preview if content_preview else "the current topic"
 
-                # Keep excerpt small to avoid bloating context.
-                parent_excerpt = (parent_block.content or "").strip()
-                if len(parent_excerpt) > 800:
-                    parent_excerpt = parent_excerpt[:800].rsplit(" ", 1)[0] + "..."
+                has_highlight = bool((highlight_context or "").strip())
+                explanation_depth = str((session.user_profile or {}).get("explanation_depth", "Medium"))
 
-                extra_system_message = (
-                    "SUB-BLOCK CONTEXT:\n"
-                    f"- Parent block topic: {parent_topic}\n"
-                    "- Answer the user's question directly.\n"
-                    "- Do NOT ask onboarding/calibration questions.\n"
-                    "- If something is unclear, ask at most one clarifying question.\n"
-                    "\n"
-                    f"Parent block excerpt (for context):\n{parent_excerpt}"
-                )
+                if not has_highlight:
+                    # Threaded response: use full parent context (flowchart: "use this context session")
+                    raw_content = (parent_block.content or "").strip()
+                    parent_context_summary = raw_content[:12000] + ("..." if len(raw_content) > 12000 else "")
+                    summary_tokens = 0
+                    extra_system_message = get_threaded_response_system_prompt(
+                        parent_topic=parent_topic,
+                        parent_content=raw_content,
+                        explanation_depth=explanation_depth,
+                    )
+                else:
+                    # Drill-down (sub-block): use highlighted + summary (flowchart: "highlighted context + summary")
+                    hl = (highlight_context or "").strip().lower()
+                    is_table_analysis = "table" in hl
+
+                    if is_table_analysis:
+                        raw_content = (parent_block.content or "").strip()
+                        parent_summary = _trim_to_word_boundary(
+                            raw_content, _SUBBLOCK_CONTEXT_TABLE_ANALYSIS_MAX_CHARS
+                        ) if raw_content else "No parent content available."
+                        parent_context_summary = parent_summary
+                        summary_tokens = 0
+                    else:
+                        parent_summary, summary_tokens = _summarize_parent_block_context(
+                            parent_topic=parent_topic,
+                            parent_content=parent_block.content or "",
+                        )
+                        if not parent_summary:
+                            parent_summary = "No additional parent context available."
+                        parent_context_summary = parent_summary
+
+                    extra_system_message = get_subblock_system_prompt(
+                        parent_topic=parent_topic,
+                        parent_summary=parent_summary,
+                        highlight_context=highlight_context or "",
+                        is_table_analysis=is_table_analysis,
+                    )
         
         # Run Agent
         stream_text_callback = None
         stream_reasoning_callback = None
         if stream_writer.enabled:
-            stream_text_callback = lambda delta: stream_writer.emit("answer_delta", delta)
-            stream_reasoning_callback = lambda delta: stream_writer.emit("reasoning_delta", delta)
+            def stream_text_callback(delta):
+                stream_writer.emit("answer_delta", delta)
+            def stream_reasoning_callback(delta):
+                stream_writer.emit("reasoning_delta", delta)
 
         block = run_agent_with_session(
             session=session,
             user_message=user_message,
             model=model,
             files=image_files,
+            searchable_files=searchable_files,
+            attachment_metadata=attachment_metadata,
             web_search=web_search,
             verbose=True,
             extra_system_message=extra_system_message,
@@ -2470,6 +3225,27 @@ def process_async_job(event):
             persist_block=not bool(parent_block_id),
         )
         
+        # Generate a short chat title if this is the first message and a new session
+        if action == "chat" and not parent_block_id:
+            try:
+                title_prompt = [
+                    {"role": "system", "content": "You are a helpful assistant. Provide a very short, concise chat title (maximum 5 words) for the following user message. Do not use quotes, punctuation or extra text. Just the title."},
+                    {"role": "user", "content": user_message[:2000]}  # limit text sent for title generation
+                ]
+                title_response = openai_chat(
+                    messages=title_prompt,
+                    model=model,
+                    max_tokens=15,
+                    include_reasoning=False,
+                    timeout=15
+                )
+                if title_response and title_response.get("content"):
+                    new_title = title_response["content"].strip(' \n".')
+                    if new_title:
+                        session.title = new_title
+            except Exception as e:
+                logger.error("Failed to generate session title: %s", e)
+        
         # Handle subblock attachment metadata after agent response
         if parent_block_id:
             block.metadata["parent_block_id"] = parent_block_id
@@ -2477,6 +3253,8 @@ def process_async_job(event):
             block.metadata["highlight_context"] = highlight_context
 
         # Persist the new content as an append-only event.
+        # parent_block_id = where to attach in tree. For threaded: grandparent; for drill-down: current block.
+        tree_parent_id = parent_block_id
         new_messages = session.messages[base_message_count:]
         session_store.append_event(
             session_id=session.id,
@@ -2484,7 +3262,7 @@ def process_async_job(event):
             event_created_at=job_created_at,
             messages=new_messages,
             block=block,
-            parent_block_id=parent_block_id,
+            parent_block_id=tree_parent_id,
             action=action,
             model=model,
         )
@@ -2496,6 +3274,22 @@ def process_async_job(event):
             owner_user_id = str(getattr(session, "user_id", "") or "").strip()
         _persist_user_profile(owner_user_id, session.user_profile)
         
+        # Track total tokens used by the user
+        generation_usage = block.metadata.get("generation_usage", {})
+        tokens_used = int(generation_usage.get("total_tokens", 0) or 0)
+        tokens_used += summary_tokens
+        
+        if owner_user_id:
+            try:
+                user = user_store.get(owner_user_id)
+                if user:
+                    # Enforce the daily reset boundary before adding new tokens
+                    current_total = _check_and_reset_token_usage(user)
+                    user.metadata["total_tokens_used"] = current_total + tokens_used
+                    user_store.save(user)
+            except Exception as e:
+                logger.error("Failed to update token usage for user %s: %s", owner_user_id, e)
+                
         # Prepare result
         result_data = {
             "success": True,
@@ -2569,6 +3363,18 @@ def process_async_job(event):
                     ':u': datetime.utcnow().isoformat()
                 }
             )
+    finally:
+        # Prevent lambda from freezing while manim render threads are running
+        try:
+            wait_for_background_animations()
+        except Exception as e:
+            print(f"Error waiting for background animations: {e}")
+        # Release the per-user concurrency slot
+        try:
+            if owner_user_id:
+                _clear_active_job(owner_user_id)
+        except Exception:
+            pass
 
 
 def _load_authorized_job_item(job_id: str, auth_user: AuthenticatedUser):
@@ -2817,6 +3623,10 @@ def handler(event, context):
         process_async_job(event)
         return
         
+    # Resolve validated CORS origin for this request
+    global _current_cors_origin
+    _current_cors_origin = _resolve_cors_origin(event)
+
     # Handle CORS preflight
     if event.get("httpMethod") == "OPTIONS":
         return create_response(200, "")
@@ -2842,6 +3652,14 @@ def handler(event, context):
     if beta_error:
         return beta_error
 
+    quota_error = _enforce_token_quota(event, auth_user)
+    if quota_error:
+        return quota_error
+
+    concurrency_error = _enforce_single_active_job(event, auth_user)
+    if concurrency_error:
+        return concurrency_error
+
     # Route requests
     if path == "/health" or path == "/":
         return handle_health(event)
@@ -2855,6 +3673,8 @@ def handler(event, context):
         return handle_get_job(event)
     elif path == "/sessions" and method == "GET":
         return handle_list_sessions(event)
+    elif path == "/documents" and method == "GET":
+        return handle_list_documents(event)
     elif path == "/session" and method == "GET":
         return handle_session(event)
     elif path == "/session" and method == "PUT":
@@ -2867,6 +3687,8 @@ def handler(event, context):
         return handle_list_session_shares(event)
     elif resource == "/session/shares/{token}" and method == "DELETE":
         return handle_delete_session_share(event)
+    elif path == "/uploads/presigned" and method == "POST":
+        return handle_get_presigned_url(event)
     elif path == "/memory" and method == "GET":
         return handle_get_memory(event)
     elif path == "/memory" and method == "DELETE":

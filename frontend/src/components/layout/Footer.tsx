@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { usePathname } from "next/navigation"
 import Link from "next/link"
 import { useIsMobile } from "@/hooks/useIsMobile"
@@ -110,6 +110,12 @@ const fontStyle: React.CSSProperties = {
   color: "#FFFFFF",
 }
 
+const APP_ROUTE_PREFIXES = ["/app", "/session", "/blocks", "/documents", "/feedback", "/profile", "/settings"]
+
+function isAppRoutePath(path: string): boolean {
+  return APP_ROUTE_PREFIXES.some((p) => path.startsWith(p))
+}
+
 const socials = [
   { label: "@", href: "mailto:wjustinliao@gmail.com", title: "Email" },
   { label: "X", href: "https://x.com/reunifylabs", title: "X / Twitter" },
@@ -213,24 +219,10 @@ function getMusicState(): SharedMusicState | null {
     audio.loop = false
     audio.muted = persisted.muted
 
-    const restoreTime = () => {
-      if (!Number.isFinite(persisted.currentTime) || persisted.currentTime <= 0) return
-      try {
-        audio.currentTime = persisted.currentTime
-      } catch {
-        // Ignore currentTime restoration failures.
-      }
-    }
-    if (audio.readyState >= 1) {
-      restoreTime()
-    } else {
-      audio.addEventListener("loadedmetadata", restoreTime, { once: true })
-    }
-
     window.__fpaiMusicState = {
       audio,
       muted: persisted.muted,
-      hasStartedThisSession: persisted.hasStartedThisSession || persisted.currentTime > 0,
+      hasStartedThisSession: false,
       wasPlayingBeforeAppRoute: persisted.wasPlayingBeforeAppRoute || persisted.wasPlaying,
     }
   }
@@ -240,7 +232,8 @@ function getMusicState(): SharedMusicState | null {
 export function Footer() {
   const pathname = usePathname()
   const isMobile = useIsMobile(900)
-  const isAppRoute = pathname.startsWith("/app") || pathname.startsWith("/session")
+  const isAppRoute = isAppRoutePath(pathname)
+  const hasBeenOnAppRouteRef = useRef(false)
 
   const [muted, setMuted] = useState(false)
   const [contactHovered, setContactHovered] = useState(false)
@@ -274,6 +267,16 @@ export function Footer() {
     audio.muted = state.muted
     setMuted(state.muted)
 
+    if (isAppRoute) {
+      hasBeenOnAppRouteRef.current = true
+      if (!audio.paused) {
+        state.wasPlayingBeforeAppRoute = true
+        audio.pause()
+        persistFromState()
+      }
+      return
+    }
+
     let listenersAttached = false
 
     const removeListeners = () => {
@@ -293,6 +296,8 @@ export function Footer() {
     }
 
     const tryPlay = () => {
+      const path = typeof window !== "undefined" ? window.location.pathname : ""
+      if (isAppRoutePath(path)) return
       const latest = getMusicState()
       if (!latest || latest.muted) return
       if (!latest.audio.paused || latest.audio.ended) return
@@ -310,22 +315,25 @@ export function Footer() {
       tryPlay()
     }
 
-    if (isAppRoute) {
-      if (!audio.paused) {
-        state.wasPlayingBeforeAppRoute = true
-        audio.pause()
-        persistFromState()
-      }
-      return
-    }
+    const cameFromApp = hasBeenOnAppRouteRef.current
+    const alreadyPlaying = !audio.paused && !audio.ended
 
-    /* Non-app route (home, about, team): start once or resume after app, never restart */
-    if (!state.hasStartedThisSession && !state.muted) {
-      tryPlay()
-    } else if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
-      tryPlay()
+    /* Non-app route (home, about, team) */
+    if (alreadyPlaying) {
+      /* Music already playing (e.g. switched home <-> about <-> team): do nothing, let it continue */
+    } else if (cameFromApp) {
+      /* Came from app: only resume if was playing before, never add listeners */
+      if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
+        tryPlay()
+      }
+    } else {
+      /* Fresh load (refresh or first visit on home/about/team): start on first interaction */
+      if (!state.hasStartedThisSession && !state.muted) {
+        tryPlay()
+      } else if (state.wasPlayingBeforeAppRoute && !state.muted && !audio.ended && audio.paused) {
+        tryPlay()
+      }
     }
-    /* If already playing (e.g. switched home <-> about <-> team): do nothing */
 
     const persistOnTimeUpdate = () => persistFromState()
     const persistOnVisibilityChange = () => {
@@ -348,6 +356,17 @@ export function Footer() {
       document.removeEventListener("visibilitychange", persistOnVisibilityChange)
     }
   }, [isAppRoute])
+
+  /* Chrome can pause audio during client-side navigation; resume when on landing page */
+  useEffect(() => {
+    if (isAppRoute || hasBeenOnAppRouteRef.current) return
+    const state = getMusicState()
+    if (!state || state.muted) return
+    const { audio, hasStartedThisSession } = state
+    if (hasStartedThisSession && !audio.ended && audio.paused) {
+      audio.play().catch(() => {})
+    }
+  }, [isAppRoute, pathname])
 
   useEffect(() => {
     const state = getMusicState()

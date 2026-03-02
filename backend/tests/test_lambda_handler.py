@@ -108,12 +108,13 @@ def test_cors_preflight():
     event = {
         "httpMethod": "OPTIONS",
         "path": "/chat",
+        "headers": {"Origin": "https://fpai.io"},
     }
     
     response = handler(event, None)
     
     assert response["statusCode"] == 200
-    assert "Access-Control-Allow-Origin" in response["headers"]
+    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.io"
 
 
 def test_not_found():
@@ -187,6 +188,184 @@ def test_images_invalid_limit_query_param():
     assert response["statusCode"] == 400
     body = json.loads(response["body"])
     assert "limit" in body.get("error", "")
+
+
+def test_get_presigned_url_requires_size_bytes():
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/presigned",
+        "body": json.dumps({"filename": "doc.pdf", "file_type": "application/pdf"}),
+    }
+
+    response = handler(event, None)
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "size_bytes" in body.get("error", "")
+
+
+def test_get_presigned_url_rejects_oversized_image():
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/presigned",
+        "body": json.dumps(
+            {
+                "filename": "photo.png",
+                "file_type": "image/png",
+                "size_bytes": (50 * 1024 * 1024) + 1,
+            }
+        ),
+    }
+
+    with patch.dict("os.environ", {"ASSETS_BUCKET": "bucket"}):
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "50MB" in body.get("error", "")
+
+
+def test_get_presigned_url_rejects_oversized_non_image():
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/presigned",
+        "body": json.dumps(
+            {
+                "filename": "big.bin",
+                "file_type": "application/octet-stream",
+                "size_bytes": (500 * 1024 * 1024) + 1,
+            }
+        ),
+    }
+
+    with patch.dict("os.environ", {"ASSETS_BUCKET": "bucket"}):
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "500MB" in body.get("error", "")
+
+
+def test_get_presigned_url_success_includes_s3_refs():
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/presigned",
+        "body": json.dumps(
+            {
+                "filename": "notes.md",
+                "file_type": "text/markdown",
+                "size_bytes": 1024,
+            }
+        ),
+    }
+
+    with patch.dict("os.environ", {"ASSETS_BUCKET": "bucket"}), patch("lambda_handler.boto3.client") as mock_boto_client:
+        mock_s3 = MagicMock()
+        mock_s3.generate_presigned_url.return_value = "https://example.com/upload"
+        mock_boto_client.return_value = mock_s3
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["upload_url"] == "https://example.com/upload"
+    assert body["s3_bucket"] == "bucket"
+    assert body["s3_key"].startswith("uploads/")
+
+
+def test_documents_endpoint_lists_non_image_attachments():
+    event = {
+        "httpMethod": "GET",
+        "path": "/documents",
+    }
+
+    with patch("lambda_handler.session_store") as mock_store:
+        mock_store.list_by_user.return_value = {
+            "sessions": [{"id": "session-1"}],
+            "next_cursor": None,
+        }
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.title = "Roadmap notes"
+        mock_session.updated_at = "2026-02-27T00:00:00"
+        mock_session.messages = [
+            {
+                "role": "user",
+                "attachments": [
+                    {
+                        "name": "paper.pdf",
+                        "type": "application/pdf",
+                        "s3_key": "uploads/u/paper.pdf",
+                        "s3_bucket": "bucket",
+                        "size_bytes": 1024,
+                        "index_status": "indexed",
+                        "preview_text": "Paper abstract preview",
+                    },
+                    {
+                        "name": "photo.png",
+                        "type": "image/png",
+                        "s3_key": "uploads/u/photo.png",
+                        "s3_bucket": "bucket",
+                    },
+                ],
+            }
+        ]
+        mock_store.get.return_value = mock_session
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert len(body["documents"]) == 1
+    assert body["documents"][0]["name"] == "paper.pdf"
+    assert body["documents"][0]["preview_text"] == "Paper abstract preview"
+    assert body["documents"][0]["index_status"] == "indexed"
+
+
+def test_documents_endpoint_builds_preview_from_s3_text_file():
+    event = {
+        "httpMethod": "GET",
+        "path": "/documents",
+    }
+
+    with patch("lambda_handler.session_store") as mock_store, patch("lambda_handler.boto3.client") as mock_boto_client:
+        mock_store.list_by_user.return_value = {
+            "sessions": [{"id": "session-1"}],
+            "next_cursor": None,
+        }
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.title = "Notes"
+        mock_session.updated_at = "2026-02-27T00:00:00"
+        mock_session.messages = [
+            {
+                "role": "user",
+                "attachments": [
+                    {
+                        "name": "notes.md",
+                        "type": "text/markdown",
+                        "s3_key": "uploads/u/notes.md",
+                        "s3_bucket": "bucket",
+                        "size_bytes": 64,
+                    }
+                ],
+            }
+        ]
+        mock_store.get.return_value = mock_session
+
+        mock_s3 = MagicMock()
+        mock_s3.get_object.return_value = {"Body": MagicMock(read=MagicMock(return_value=b"# Hello world\nThis is a test."))}
+        mock_boto_client.return_value = mock_s3
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert len(body["documents"]) == 1
+    preview = body["documents"][0].get("preview_text", "")
+    assert "Hello world" in preview
+    assert "This is a test." in preview
 
 
 def test_images_invalid_limit_post_body():
@@ -289,6 +468,7 @@ def test_session_endpoint_blocks_cross_user_access(monkeypatch):
     with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
         mock_verify.return_value = {"uid": "user-a"}
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.user_id = "user-b"
         mock_store.get.return_value = mock_session
 
@@ -310,6 +490,7 @@ def test_update_session_title_endpoint(monkeypatch):
     with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
         mock_verify.return_value = {"uid": "user-a"}
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         mock_session.user_id = "user-a"
         mock_session.title = "Old title"
@@ -337,6 +518,7 @@ def test_delete_session_endpoint(monkeypatch):
     with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
         mock_verify.return_value = {"uid": "user-a"}
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         mock_session.user_id = "user-a"
         mock_store.get.return_value = mock_session
@@ -354,11 +536,13 @@ def test_delete_session_endpoint(monkeypatch):
 
 def test_create_response_cors():
     """Test response creation with CORS headers."""
+    lambda_handler._current_cors_origin = "https://fpai.io"
     response = create_response(200, {"test": "data"})
+    lambda_handler._current_cors_origin = ""
     
     assert response["statusCode"] == 200
     assert "Access-Control-Allow-Origin" in response["headers"]
-    assert response["headers"]["Access-Control-Allow-Origin"] == "*"
+    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.io"
 
 
 def test_create_response_no_cors():
@@ -402,6 +586,7 @@ def test_chat_attachments_added_to_async_job_message():
 
     with patch("lambda_handler.session_store"), patch("lambda_handler.create_async_job") as mock_create_async_job:
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         lambda_handler.session_store.create.return_value = mock_session
         mock_create_async_job.return_value = "job-1"
@@ -428,6 +613,7 @@ def test_chat_web_search_flag_forwarded_to_async_job():
 
     with patch("lambda_handler.session_store"), patch("lambda_handler.create_async_job") as mock_create_async_job:
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         lambda_handler.session_store.create.return_value = mock_session
         mock_create_async_job.return_value = "job-1"
@@ -461,6 +647,7 @@ def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
         }
         mock_user_store.get.return_value = mock_user
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         mock_session_store.create.return_value = mock_session
         mock_create_async_job.return_value = "job-1"
@@ -496,6 +683,7 @@ def test_continue_update_profile_persists_to_user_store(monkeypatch):
     ) as mock_persist:
         mock_verify.return_value = {"uid": "user-1", "email": "u@example.com"}
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "session-1"
         mock_session.user_id = "user-1"
         mock_session.user_profile = {}
@@ -505,6 +693,48 @@ def test_continue_update_profile_persists_to_user_store(monkeypatch):
         response = handler(event, None)
 
     assert response["statusCode"] == 202
+    mock_persist.assert_called_once()
+
+
+def test_continue_accepts_user_profile_alias_and_refreshes_system_prompt(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "question": "continue",
+                "user_profile": {"explanation_depth": "Short"},
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.session_store"
+    ) as mock_session_store, patch("lambda_handler.create_async_job") as mock_create_async_job, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler.get_system_prompt_from_profile") as mock_prompt:
+        mock_verify.return_value = {"uid": "user-1", "email": "u@example.com"}
+        mock_prompt.return_value = "refreshed-system-prompt"
+
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.id = "session-1"
+        mock_session.user_id = "user-1"
+        mock_session.user_profile = {"explanation_depth": "Medium"}
+        mock_session.messages = [{"role": "system", "content": "old-system-prompt"}]
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    assert mock_session.user_profile["explanation_depth"] == "Short"
+    assert mock_session.system_prompt == "refreshed-system-prompt"
+    assert mock_session.messages[0]["content"] == "refreshed-system-prompt"
+    mock_session_store.save.assert_called_once_with(mock_session)
     mock_persist.assert_called_once()
 
 
@@ -522,6 +752,7 @@ def test_chat_async_success():
          patch('lambda_handler.get_jobs_table'):
         # Mock session creation
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "new-session-id"
         lambda_handler.session_store.create.return_value = mock_session
         
@@ -549,6 +780,7 @@ def test_continue_async_success():
         # Mock session retrieval — user_id must match the auth-bypass user so
         # _enforce_session_owner doesn't reject the request with a 403.
         mock_session = MagicMock()
+        mock_session.is_hidden = False
         mock_session.id = "test-session-id"
         mock_session.user_id = "auth-bypass-user"
         mock_session.user_profile = {}

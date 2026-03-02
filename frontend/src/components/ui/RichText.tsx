@@ -1,197 +1,64 @@
 "use client"
 
-import React, { useMemo, useState, useCallback } from "react"
-import katex from "katex"
-import { Highlight, themes } from "prism-react-renderer"
+import React, { useMemo } from "react"
 import { FONTS } from "@/lib/constants"
-import { useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
+import { useThemeColors, type ThemeColors } from "@/context/ThemeContext"
+import {
+  MathBlock,
+  CodeBlock,
+  ParagraphBlock,
+  TableBlock,
+  HeadingBlock,
+  BulletListBlock,
+  QuoteBlock,
+  DefinitionBlock,
+  DividerBlock,
+  ImageBlock,
+  VideoBlock,
+  LearningObjectivesBlock,
+  ReferencesBlock,
+  KeyTermsBlock,
+  QuizBlock,
+  TableOfContentsBlock,
+  YouTubeEmbedBlock,
+  getVariantStyles,
+} from "@/components/block-types"
+import { AsyncVideo } from "@/components/block-types/Video"
+import type { QuizQuestion } from "@/types/block"
+import type { BlockVariant, VariantStyle } from "@/types/block-types"
 
-type Variant = "view" | "card" | "chat" | "textbook"
-
-type VariantStyle = {
-  h2: { fontSize: string; margin: string; color: string }
-  h3: { fontSize: string; margin: string; color: string }
-  p: { fontSize: string; margin: string; color: string; lineHeight: number }
-  bullet: { fontSize: string; color: string; lineHeight: string }
-  table: { fontSize: string }
-  code: { fontSize: string }
-  math: { margin: string }
-}
-
-function getVariantStyles(C: ThemeColors): Record<Variant, VariantStyle> {
-  return {
-    view: {
-      h2: { fontSize: "20px", margin: "28px 0 10px", color: C.textPrimary },
-      h3: { fontSize: "16px", margin: "22px 0 8px", color: C.textPrimary },
-      p: { fontSize: "15px", margin: "8px 0", color: C.textPrimary, lineHeight: 1.75 },
-      bullet: { fontSize: "15px", color: C.textPrimary, lineHeight: "24px" },
-      table: { fontSize: "14px" },
-      code: { fontSize: "13px" },
-      math: { margin: "14px 0" },
-    },
-    card: {
-      h2: { fontSize: "13px", margin: "12px 0 4px", color: C.textPrimary },
-      h3: { fontSize: "12px", margin: "10px 0 3px", color: C.textSecondary },
-      p: { fontSize: "12px", margin: "4px 0", color: C.textMuted, lineHeight: 1.65 },
-      bullet: { fontSize: "12px", color: C.textMuted, lineHeight: "18px" },
-      table: { fontSize: "11px" },
-      code: { fontSize: "11px" },
-      math: { margin: "8px 0" },
-    },
-    chat: {
-      h2: { fontSize: "16px", margin: "16px 0 6px", color: C.textPrimary },
-      h3: { fontSize: "14px", margin: "12px 0 4px", color: C.textSecondary },
-      p: { fontSize: "15px", margin: "6px 0", color: C.textPrimary, lineHeight: 1.65 },
-      bullet: { fontSize: "15px", color: C.textPrimary, lineHeight: "24px" },
-      table: { fontSize: "13px" },
-      code: { fontSize: "13px" },
-      math: { margin: "10px 0" },
-    },
-    textbook: {
-      h2: { fontSize: "26px", margin: "48px 0 16px", color: C.textPrimary },
-      h3: { fontSize: "20px", margin: "36px 0 12px", color: C.textPrimary },
-      p: { fontSize: "16.5px", margin: "12px 0", color: C.textPrimary, lineHeight: 1.8 },
-      bullet: { fontSize: "16px", color: C.textPrimary, lineHeight: "28px" },
-      table: { fontSize: "14px" },
-      code: { fontSize: "13.5px" },
-      math: { margin: "20px 0" },
-    },
-  }
-}
-
-function renderKatex(tex: string, displayMode: boolean): string | null {
-  const input = tex.trim()
-  if (!input) return null
-
-  try {
-    return katex.renderToString(input, {
-      throwOnError: false,
-      displayMode,
-      strict: "ignore",
-      output: "html",
-    })
-  } catch {
-    return null
-  }
-}
-
-function KatexMath({ tex, displayMode, fallbackColor }: { tex: string; displayMode: boolean; fallbackColor: string }) {
-  const COLORS = useThemeColors()
-  const html = useMemo(() => renderKatex(tex, displayMode), [tex, displayMode])
-  if (!html) {
-    return (
-      <code
-        style={{
-          fontFamily: "monospace",
-          fontSize: "12px",
-          background: "rgba(128,128,128,0.12)",
-          padding: "1px 5px",
-          borderRadius: "3px",
-          color: fallbackColor,
-        }}
-      >
-        {tex}
-      </code>
-    )
-  }
-  return <span style={{ color: COLORS.textPrimary }} dangerouslySetInnerHTML={{ __html: html }} />
-}
-
-function CodeBlock({ code, language, variant, COLORS }: { code: string; language: string; variant: Variant; COLORS: ThemeColors }) {
-  const isDark = useIsDark()
-  const [copied, setCopied] = useState(false)
-  const theme = isDark ? themes.vsDark : themes.vsLight
-  const codeFontSize = variant === "card" ? "11px" : variant === "textbook" ? "13.5px" : variant === "chat" ? "13px" : "13px"
-  const lang = language?.trim() || "text"
-  const trimmedCode = code.trim()
-
-  const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(trimmedCode)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      /* Ignore */
-    }
-  }, [trimmedCode])
-
-  return (
-    <div style={{ position: "relative", margin: "10px 0" }}>
-      <button
-        onClick={handleCopy}
-        aria-label={copied ? "Copied!" : "Copy code"}
-        title={copied ? "Copied!" : "Copy code"}
-        style={{
-          position: "absolute",
-          top: "8px",
-          right: "8px",
-          zIndex: 1,
-          width: "32px",
-          height: "32px",
-          borderRadius: "6px",
-          border: `1px solid ${COLORS.border}`,
-          background: isDark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.9)",
-          color: copied ? COLORS.accent : COLORS.textSecondary,
-          cursor: "pointer",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          transition: "background 0.15s, color 0.15s",
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,1)"
-          e.currentTarget.style.color = COLORS.textPrimary
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.9)"
-          e.currentTarget.style.color = copied ? COLORS.accent : COLORS.textSecondary
-        }}
-      >
-        {copied ? (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="20 6 9 17 4 12" />
-          </svg>
-        ) : (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-          </svg>
-        )}
-      </button>
-      <Highlight theme={theme} code={trimmedCode} language={lang}>
-        {({ className, style, tokens, getLineProps, getTokenProps }) => (
-          <pre
-            className={className}
-            style={{
-              ...style,
-              margin: 0,
-              padding: "14px 48px 14px 16px",
-              borderRadius: "8px",
-              overflow: "auto",
-              fontSize: codeFontSize,
-              fontFamily: FONTS.mono,
-              lineHeight: 1.5,
-              border: `1px solid ${COLORS.border}`,
-              background: isDark ? "rgba(0,0,0,0.35)" : "rgba(0,0,0,0.06)",
-            }}
-          >
-            {tokens.map((line, i) => (
-              <div key={i} {...getLineProps({ line })}>
-                {line.map((token, j) => (
-                  <span key={j} {...getTokenProps({ token })} />
-                ))}
-              </div>
-            ))}
-          </pre>
-        )}
-      </Highlight>
-    </div>
-  )
-}
+type Variant = BlockVariant
 
 function findNextIndex(haystack: string, from: number, needle: string): number {
   const idx = haystack.indexOf(needle, from)
   return idx >= 0 ? idx : Number.POSITIVE_INFINITY
+}
+
+/** Find next * or _ that starts italic (not **, ***, or __) */
+function findNextItalic(text: string, from: number): number {
+  let i = from
+  while (i < text.length) {
+    if (text[i] === "*") {
+      if (text[i + 1] === "*" && text[i + 2] === "*") {
+        i += 3
+        continue
+      }
+      if (text[i + 1] === "*") {
+        i += 2
+        continue
+      }
+      return i
+    }
+    if (text[i] === "_") {
+      if (text[i + 1] === "_") {
+        i += 2
+        continue
+      }
+      return i
+    }
+    i++
+  }
+  return Number.POSITIVE_INFINITY
 }
 
 function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: Record<Variant, VariantStyle>, allowBold = true): React.ReactNode[] {
@@ -203,13 +70,26 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
 
   while (cursor < text.length) {
     const nextCode = findNextIndex(text, cursor, "`")
+    const nextBoldItalic = allowBold ? findNextIndex(text, cursor, "***") : Number.POSITIVE_INFINITY
     const nextBold = allowBold ? findNextIndex(text, cursor, "**") : Number.POSITIVE_INFINITY
+    const nextStrike = findNextIndex(text, cursor, "~~")
+    const nextItalic = findNextItalic(text, cursor)
     const nextTexParen = findNextIndex(text, cursor, "\\(")
     const nextDollar = findNextIndex(text, cursor, "$")
     const nextImgLink = findNextIndex(text, cursor, "![")
     const nextLink = findNextIndex(text, cursor, "[")
 
-    const next = Math.min(nextCode, nextBold, nextTexParen, nextDollar, nextImgLink, nextLink)
+    const next = Math.min(
+      nextCode,
+      nextBoldItalic,
+      nextBold,
+      nextStrike,
+      nextItalic,
+      nextTexParen,
+      nextDollar,
+      nextImgLink,
+      nextLink,
+    )
     if (!Number.isFinite(next)) {
       const rest = text.slice(cursor)
       if (rest) nodes.push(<span key={`t-${key++}`}>{rest}</span>)
@@ -231,18 +111,18 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
           const url = text.slice(altEnd + 2, urlEnd)
           if (isVideoUrl(url)) {
             nodes.push(
-              <video key={`vid-${key++}`} src={url} controls style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }}>
-                {alt}
-              </video>,
+              <div key={`vid-${key++}`} style={{ maxWidth: "100%", margin: "8px 0" }}>
+                <AsyncVideo src={url} controls style={{ borderRadius: "12px" }} />
+              </div>
             )
           } else if (isBrowserDisplayable(url)) {
             nodes.push(
               <img key={`img-${key++}`} src={url} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
             )
           } else {
-            // Unsupported format — render as link
+            // Unsupported format — render as link, word-break to avoid overflow
             nodes.push(
-              <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline" }}>
+              <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", wordBreak: "break-all", overflowWrap: "break-word" }}>
                 {alt || url}
               </a>,
             )
@@ -257,6 +137,45 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
       continue
     }
 
+    // [1] or [1,2] — inline citation (before link check)
+    if (cursor === nextLink && cursor !== nextImgLink) {
+      const labelEnd = text.indexOf("]", cursor + 1)
+      if (labelEnd !== -1) {
+        const inner = text.slice(cursor + 1, labelEnd)
+        const isCitation = /^\d+([,\-\s]\d+)*$/.test(inner.trim()) && text[labelEnd + 1] !== "("
+        if (isCitation) {
+          const trimmed = inner.trim()
+          const isSingle = /^\d+$/.test(trimmed)
+          const targetId = isSingle ? `ref-${trimmed}` : "references"
+          nodes.push(
+            <button
+              key={`cite-${key++}`}
+              type="button"
+              onClick={() => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              style={{
+                font: "inherit",
+                fontSize: "0.75em",
+                color: COLORS.accent,
+                marginLeft: "1px",
+                padding: 0,
+                border: "none",
+                background: "none",
+                cursor: "pointer",
+                verticalAlign: "super",
+                textDecoration: "underline",
+                textUnderlineOffset: "2px",
+              }}
+              title="Jump to references"
+            >
+              [{inner}]
+            </button>,
+          )
+          cursor = labelEnd + 1
+          continue
+        }
+      }
+    }
+
     // [text](url) — markdown link (but not image)
     if (cursor === nextLink && cursor !== nextImgLink) {
       const labelEnd = text.indexOf("]", cursor + 1)
@@ -266,7 +185,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
           const label = text.slice(cursor + 1, labelEnd)
           const url = text.slice(labelEnd + 2, urlEnd)
           nodes.push(
-            <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline" }}>
+            <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", wordBreak: "break-all", overflowWrap: "break-word" }}>
               {label}
             </a>,
           )
@@ -307,6 +226,23 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
       continue
     }
 
+    // ***bold italic***
+    if (cursor === nextBoldItalic) {
+      const end = text.indexOf("***", cursor + 3)
+      if (end === -1) {
+        nodes.push(<span key={`t-${key++}`}>{text.slice(cursor)}</span>)
+        break
+      }
+      const inner = text.slice(cursor + 3, end)
+      nodes.push(
+        <strong key={`bi-${key++}`} style={{ fontWeight: 600, color: COLORS.textPrimary, fontStyle: "italic" }}>
+          {renderInline(inner, variant, COLORS, VS, false)}
+        </strong>,
+      )
+      cursor = end + 3
+      continue
+    }
+
     // **bold**
     if (cursor === nextBold) {
       const end = text.indexOf("**", cursor + 2)
@@ -324,6 +260,42 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
       continue
     }
 
+    // ~~strikethrough~~
+    if (cursor === nextStrike) {
+      const end = text.indexOf("~~", cursor + 2)
+      if (end === -1) {
+        nodes.push(<span key={`t-${key++}`}>{text.slice(cursor)}</span>)
+        break
+      }
+      const inner = text.slice(cursor + 2, end)
+      nodes.push(
+        <span key={`s-${key++}`} style={{ textDecoration: "line-through", color: COLORS.textTertiary }}>
+          {renderInline(inner, variant, COLORS, VS, true)}
+        </span>,
+      )
+      cursor = end + 2
+      continue
+    }
+
+    // *italic* or _italic_
+    if (cursor === nextItalic) {
+      const delim = text[cursor]
+      const end = text.indexOf(delim, cursor + 1)
+      if (end === -1) {
+        nodes.push(<span key={`t-${key++}`}>{text[cursor]}</span>)
+        cursor += 1
+        continue
+      }
+      const inner = text.slice(cursor + 1, end)
+      nodes.push(
+        <em key={`i-${key++}`} style={{ fontStyle: "italic" }}>
+          {renderInline(inner, variant, COLORS, VS, true)}
+        </em>,
+      )
+      cursor = end + 1
+      continue
+    }
+
     // \( ... \) inline LaTeX
     if (cursor === nextTexParen) {
       const end = text.indexOf("\\)", cursor + 2)
@@ -332,7 +304,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         break
       }
       const expr = text.slice(cursor + 2, end)
-      nodes.push(<span key={`m-${key++}`}><KatexMath tex={expr} displayMode={false} fallbackColor={COLORS.textSecondary} /></span>)
+      nodes.push(<span key={`m-${key++}`}><MathBlock tex={expr} displayMode={false} fallbackColor={COLORS.textSecondary} /></span>)
       cursor = end + 2
       continue
     }
@@ -351,13 +323,15 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
 
       const expr = text.slice(start, end)
       // Avoid turning currency-ish strings into math (e.g. "$5 and $6")
-      if (!isDouble && /\s/.test(expr)) {
+      // but allow real LaTeX with spaces (e.g. "$L = \tfrac12 \rho v^2 C_L A$")
+      const looksLikeMath = /[\\^_{}]/.test(expr) || /[=<>≤≥≠±∞∑∫]/.test(expr)
+      if (!isDouble && /\s/.test(expr) && !looksLikeMath) {
         nodes.push(<span key={`t-${key++}`}>{text[cursor]}</span>)
         cursor += 1
         continue
       }
 
-      nodes.push(<span key={`m-${key++}`}><KatexMath tex={expr} displayMode={isDouble} fallbackColor={COLORS.textSecondary} /></span>)
+      nodes.push(<span key={`m-${key++}`}><MathBlock tex={expr} displayMode={isDouble} fallbackColor={COLORS.textSecondary} /></span>)
       cursor = end + close.length
       continue
     }
@@ -380,8 +354,11 @@ export function InlineRich({ text, variant = "view" }: { text: string; variant?:
 const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|avi|mkv)(\?|$)/i
 const IMAGE_EXTENSIONS = /\.(png|jpg|jpeg|gif|svg|webp|bmp)(\?|$)/i
 
+/** Video/animation URL: extension-based or S3/async (animations/, X-Amz-Signature, _async) */
 function isVideoUrl(url: string): boolean {
-  return VIDEO_EXTENSIONS.test(url)
+  if (VIDEO_EXTENSIONS.test(url)) return true
+  if (url.includes("animations/") || url.includes("X-Amz-Signature") || url.includes("_async")) return true
+  return false
 }
 
 function isImageUrl(url: string): boolean {
@@ -409,6 +386,15 @@ function isTableLine(line: string): boolean {
   return line.includes("|") && line.trim().startsWith("|")
 }
 
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "") || "section"
+}
+
 function isBlockMathFenceStart(trimmed: string): "dollars" | "brackets" | null {
   if (trimmed.startsWith("$$")) return "dollars"
   if (trimmed.startsWith("\\[")) return "brackets"
@@ -433,69 +419,132 @@ function extractSingleLineBlockMath(trimmed: string): { kind: "dollars" | "brack
   return null
 }
 
-export function Markdownish({ content, variant = "view" }: { content: string; variant?: Variant }) {
+export type HighlightRange = { start: number; end: number; blockId: string }
+
+function renderLineWithHighlights(
+  line: string,
+  lineStart: number,
+  lineEnd: number,
+  highlightRanges: HighlightRange[] | undefined,
+  onNavigateToChild: ((blockId: string) => void) | undefined,
+  variant: Variant,
+  COLORS: ThemeColors,
+  highlightFading?: boolean,
+  /** When true (e.g. inside Definition/Quote), avoid background so block styling isn't doubled */
+  highlightInsideBlockquote?: boolean,
+): React.ReactNode {
+  if (!highlightRanges?.length) {
+    return <InlineRich text={line} variant={variant} />
+  }
+  const overlapping = highlightRanges
+    .filter((r) => r.end > lineStart && r.start < lineEnd)
+    .map((r) => ({
+      start: Math.max(0, r.start - lineStart),
+      end: Math.min(line.length, r.end - lineStart),
+      blockId: r.blockId,
+    }))
+    .sort((a, b) => a.start - b.start)
+  if (overlapping.length === 0) return <InlineRich text={line} variant={variant} />
+  const segments: { start: number; end: number; blockId: string | null }[] = []
+  let pos = 0
+  for (const r of overlapping) {
+    if (r.start > pos) segments.push({ start: pos, end: r.start, blockId: null })
+    segments.push({ start: r.start, end: r.end, blockId: r.blockId })
+    pos = r.end
+  }
+  if (pos < line.length) segments.push({ start: pos, end: line.length, blockId: null })
+  return (
+    <>
+      {segments.map((seg, idx) => {
+        const text = line.slice(seg.start, seg.end)
+        if (!seg.blockId) return <InlineRich key={idx} text={text} variant={variant} />
+        /* Temporary highlight only when returning from child — id for scroll, then fade out. */
+        const insideBlockquote = highlightInsideBlockquote === true
+        return (
+          <span
+            key={idx}
+            id={`highlight-${seg.blockId}`}
+            style={{
+              padding: 0,
+              margin: 0,
+              display: "inline",
+              font: "inherit",
+              color: "inherit",
+              lineHeight: "inherit",
+              ...(insideBlockquote
+                ? {
+                    background: "none",
+                    borderBottom: `2px solid ${COLORS.accent}`,
+                    transition: "opacity 0.8s ease-out",
+                    opacity: highlightFading ? 0 : 1,
+                  }
+                : {
+                    background: "rgba(196,117,0,0.28)",
+                    transition: "opacity 0.8s ease-out",
+                    opacity: highlightFading ? 0 : 1,
+                  }),
+            }}
+          >
+            <InlineRich text={text} variant={variant} />
+          </span>
+        )
+      })}
+    </>
+  )
+}
+
+export function Markdownish({
+  content,
+  variant = "view",
+  onAnalyzeTable,
+  highlightRanges,
+  onNavigateToChild,
+  highlightFading,
+}: {
+  content: string
+  variant?: Variant
+  /** Optional: called when user clicks "Analyze table" — wire to backend for table explanation */
+  onAnalyzeTable?: () => void
+  /** Optional: ranges to render as temporary highlight (e.g. when returning from child) */
+  highlightRanges?: HighlightRange[]
+  onNavigateToChild?: (blockId: string) => void
+  /** When true, highlight is fading out before removal */
+  highlightFading?: boolean
+}) {
   const COLORS = useThemeColors()
   const VARIANT_STYLES = useMemo(() => getVariantStyles(COLORS), [COLORS])
   const styles = VARIANT_STYLES[variant]
   const lines = content.split("\n")
   const elements: React.ReactNode[] = []
 
+  const lineStarts = useMemo(() => {
+    const starts: number[] = [0]
+    for (let i = 0; i < lines.length - 1; i++) {
+      starts.push(starts[starts.length - 1] + lines[i].length + 1)
+    }
+    return starts
+  }, [lines])
+
   let tableRows: string[][] = []
   let inTable = false
+
+  const renderCell = (text: string) => <InlineRich text={text} variant={variant} />
 
   const flushTable = () => {
     if (tableRows.length < 2) return
     const headers = tableRows[0]
     const body = tableRows.slice(2)
-
     elements.push(
-      <div
+      <TableBlock
         key={`tbl-${elements.length}`}
-        style={{ overflowX: "auto", margin: variant === "card" ? "8px 0" : "10px 0" }}
-      >
-        <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: FONTS.sans, fontSize: styles.table.fontSize }}>
-          <thead>
-            <tr>
-              {headers.map((h, i) => (
-                <th
-                  key={i}
-                  style={{
-                    textAlign: "left",
-                    padding: variant === "card" ? "4px 8px" : "6px 10px",
-                    borderBottom: `1px solid ${COLORS.borderLight}`,
-                    color: COLORS.textSecondary,
-                    fontWeight: 600,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  <InlineRich text={h.trim()} variant={variant} />
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {body.map((row, ri) => (
-              <tr key={ri}>
-                {row.map((cell, ci) => (
-                  <td
-                    key={ci}
-                    style={{
-                      padding: variant === "card" ? "4px 8px" : "5px 10px",
-                      borderBottom: `1px solid ${COLORS.border}`,
-                      color: COLORS.textMuted,
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    <InlineRich text={cell.trim()} variant={variant} />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>,
+        headers={headers}
+        body={body}
+        variant={variant}
+        COLORS={COLORS}
+        renderCell={renderCell}
+        onAnalyze={onAnalyzeTable}
+      />,
     )
-
     tableRows = []
     inTable = false
   }
@@ -513,20 +562,12 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
       const alt = imgLineMatch[1]
       const url = imgLineMatch[2]
       if (isVideoUrl(url)) {
-        elements.push(
-          <video key={`media-${i}`} src={url} controls style={{ maxWidth: "100%", borderRadius: "12px", margin: "16px 0" }}>
-            {alt}
-          </video>,
-        )
+        elements.push(<VideoBlock key={`media-${i}`} src={url} variant={variant} />)
       } else if (isBrowserDisplayable(url)) {
         elements.push(
-          <figure key={`media-${i}`} style={{ margin: "16px 0" }}>
-            <img src={url} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px" }} />
-            {alt && <figcaption style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, marginTop: "6px", fontStyle: "italic" }}>{alt}</figcaption>}
-          </figure>,
+          <ImageBlock key={`media-${i}`} src={url} alt={alt} caption={alt} variant={variant} COLORS={COLORS} />,
         )
       } else {
-        // Unsupported format — render as link
         elements.push(
           <p key={`link-${i}`} style={{ margin: "12px 0" }}>
             <a href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", fontFamily: FONTS.sans, fontSize: "15px" }}>
@@ -542,12 +583,10 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     const rawMedia = isRawMediaUrl(trimmed)
     if (rawMedia) {
       if (rawMedia.type === "video") {
-        elements.push(
-          <video key={`media-${i}`} src={rawMedia.url} controls style={{ maxWidth: "100%", borderRadius: "12px", margin: "16px 0" }} />,
-        )
+        elements.push(<VideoBlock key={`media-${i}`} src={rawMedia.url} variant={variant} />)
       } else {
         elements.push(
-          <img key={`media-${i}`} src={rawMedia.url} alt="" style={{ maxWidth: "100%", borderRadius: "12px", margin: "16px 0" }} />,
+          <ImageBlock key={`media-${i}`} src={rawMedia.url} variant={variant} COLORS={COLORS} />,
         )
       }
       continue
@@ -558,7 +597,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     if (singleLineMath) {
       elements.push(
         <div key={`math-${i}`} style={{ overflowX: "auto", margin: styles.math.margin }}>
-          <KatexMath tex={singleLineMath.expr} displayMode={true} fallbackColor={COLORS.textSecondary} />
+          <MathBlock tex={singleLineMath.expr} displayMode={true} fallbackColor={COLORS.textSecondary} />
         </div>,
       )
       continue
@@ -585,7 +624,7 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
           i = endIndex
           elements.push(
             <div key={`math-${i}`} style={{ overflowX: "auto", margin: styles.math.margin }}>
-              <KatexMath tex={collected.join("\n")} displayMode={true} fallbackColor={COLORS.textSecondary} />
+              <MathBlock tex={collected.join("\n")} displayMode={true} fallbackColor={COLORS.textSecondary} />
             </div>,
           )
           continue
@@ -632,105 +671,271 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
     if (trimmed === "") continue
     if (/^•\s*$/.test(trimmed)) continue
 
-    /* ── Blockquote (textbook: styled sidebar; others: simple) ── */
+    /* ── Blockquote / Definition ── */
     if (trimmed.startsWith("> ")) {
       const quoteText = trimmed.replace(/^>\s*/, "")
       const isDefinition = quoteText.startsWith("**Definition") || quoteText.startsWith("**definition")
+      const lineStart = lineStarts[i]
+      const lineEnd = lineStart + line.length
+      const content = renderLineWithHighlights(
+        quoteText,
+        lineStart,
+        lineEnd,
+        highlightRanges,
+        onNavigateToChild,
+        variant,
+        COLORS,
+        highlightFading,
+        true, /* inside blockquote/definition — no background, use underline so block styling isn't doubled */
+      )
       if (variant === "textbook" && isDefinition) {
         elements.push(
-          <div
-            key={`def-${i}`}
-            style={{
-              margin: "24px 0",
-              padding: "20px 24px",
-              background: COLORS.accentDim,
-              borderLeft: `4px solid ${COLORS.accent}`,
-              borderRadius: "0 10px 10px 0",
-            }}
-          >
-            <p style={{ fontFamily: FONTS.sans, fontSize: "15.5px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.7 }}>
-              <InlineRich text={quoteText} variant={variant} />
-            </p>
-          </div>,
+          <DefinitionBlock key={`def-${i}`} variant={variant} COLORS={COLORS}>
+            {content}
+          </DefinitionBlock>,
         )
       } else {
         elements.push(
-          <blockquote
-            key={`bq-${i}`}
-            style={{
-              margin: variant === "textbook" ? "20px 0" : "10px 0",
-              padding: variant === "textbook" ? "12px 20px" : "8px 14px",
-              borderLeft: `3px solid ${COLORS.accent}`,
-              fontStyle: "italic",
-              color: COLORS.textSecondary,
-            }}
-          >
-            <p style={{ fontFamily: FONTS.sans, fontSize: styles.p.fontSize, color: COLORS.textSecondary, margin: 0, lineHeight: styles.p.lineHeight }}>
-              <InlineRich text={quoteText} variant={variant} />
-            </p>
-          </blockquote>,
+          <QuoteBlock key={`bq-${i}`} variant={variant} COLORS={COLORS}>
+            {content}
+          </QuoteBlock>,
         )
       }
       continue
     }
 
-    /* ── Headings: # / ## / ### ── */
-    const isTextbook = variant === "textbook"
-    const headingFont = isTextbook ? FONTS.serif : FONTS.sans
+    /* ── Structured sections: ## Learning Objectives, ## References, ## Key Terms ── */
+    const learningObjMatch = trimmed.match(/^##\s+Learning\s+Objectives:?\s*$/i)
+    if (learningObjMatch) {
+      const objectives: string[] = []
+      let j = i + 1
+      while (j < lines.length) {
+        const t = lines[j].trim()
+        if (!t) break
+        if (t.startsWith("## ")) break
+        const bullet = t.match(/^[-•]\s+(.+)$/) || t.match(/^\d+[.)]\s+(.+)$/)
+        if (bullet) objectives.push(bullet[1].trim())
+        j++
+      }
+      if (objectives.length > 0) {
+        elements.push(
+          <LearningObjectivesBlock
+            key={`lo-${i}`}
+            objectives={objectives}
+            variant={variant}
+            COLORS={COLORS}
+            renderObjective={(obj) => <InlineRich text={obj} variant={variant} />}
+          />,
+        )
+        i = j - 1
+        continue
+      }
+    }
 
+    const referencesMatch = trimmed.match(/^##\s+References:?\s*$/i)
+    if (referencesMatch) {
+      const items: { id: string; label?: string; text: string; url?: string }[] = []
+      let j = i + 1
+      let idx = 1
+      while (j < lines.length) {
+        const t = lines[j].trim()
+        if (!t) break
+        if (t.startsWith("## ")) break
+        const bullet = t.replace(/^[-•]\s*/, "").replace(/^\d+[.)]\s*/, "")
+        const linkMatch = bullet.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)/)
+        const refText = linkMatch ? linkMatch[1] : bullet
+        const refUrl = linkMatch ? linkMatch[2] : undefined
+        if (refText) items.push({ id: `ref-${idx}`, label: String(idx++), text: refText, url: refUrl })
+        j++
+      }
+      if (items.length > 0) {
+        elements.push(
+          <ReferencesBlock key={`ref-${i}`} items={items} variant={variant} COLORS={COLORS} />,
+        )
+        i = j - 1
+        continue
+      }
+    }
+
+    const keyTermsMatch = trimmed.match(/^##\s+Key\s+Terms:?\s*$/i)
+    if (keyTermsMatch) {
+      const terms: { term: string; definition: string }[] = []
+      let j = i + 1
+      while (j < lines.length) {
+        const t = lines[j].trim()
+        if (!t) break
+        if (t.startsWith("## ")) break
+        const bullet = t.replace(/^[-•]\s*/, "").replace(/^\d+[.)]\s*/, "")
+        const defMatch = bullet.match(/^\*\*([^*]+)\*\*[:\s—–-]+(.+)$/) || bullet.match(/^([^:]+):\s*(.+)$/)
+        if (defMatch) {
+          terms.push({ term: defMatch[1].trim(), definition: defMatch[2].trim() })
+        }
+        j++
+      }
+      if (terms.length > 0) {
+        elements.push(
+          <KeyTermsBlock
+            key={`kt-${i}`}
+            terms={terms}
+            variant={variant}
+            COLORS={COLORS}
+            renderDefinition={(def) => <InlineRich text={def} variant={variant} />}
+          />,
+        )
+        i = j - 1
+        continue
+      }
+    }
+
+    /* ## Table of Contents — bullet list: A. Section A, B. Section B */
+    const tocMatch = trimmed.match(/^##\s+Table\s+of\s+Contents:?\s*$/i)
+    if (tocMatch) {
+      const items: { id: string; label?: string; title: string }[] = []
+      let j = i + 1
+      while (j < lines.length) {
+        const t = lines[j].trim()
+        if (!t) break
+        if (t.startsWith("## ")) break
+        const bullet = t.replace(/^[-•]\s*/, "").replace(/^\d+[.)]\s*/, "")
+        const labelMatch = bullet.match(/^([A-Z])\.\s+(.+)$/)
+        const genericMatch = bullet.match(/^(.+)$/)
+        if (labelMatch) {
+          const slug = labelMatch[2]
+            .toLowerCase()
+            .replace(/\s+/g, "-")
+            .replace(/[^a-z0-9-]/g, "")
+          items.push({ id: slug || `section-${items.length}`, label: labelMatch[1], title: labelMatch[2] })
+        } else if (genericMatch && genericMatch[1]) {
+          const slug = genericMatch[1]
+            .toLowerCase()
+            .replace(/\s+/g, "-")
+            .replace(/[^a-z0-9-]/g, "")
+          items.push({ id: slug || `section-${items.length}`, title: genericMatch[1] })
+        }
+        j++
+      }
+      if (items.length >= 2) {
+        elements.push(
+          <TableOfContentsBlock key={`toc-${i}`} items={items} variant={variant} COLORS={COLORS} />,
+        )
+        i = j - 1
+        continue
+      }
+    }
+
+    /* ## Quiz — questions with bullet options, (correct) marks the right answer */
+    const quizMatch = trimmed.match(/^##\s+Quiz:?\s*$/i)
+    if (quizMatch) {
+      const questions: QuizQuestion[] = []
+      let j = i + 1
+      while (j < lines.length) {
+        const t = lines[j].trim()
+        if (!t) {
+          j++
+          continue
+        }
+        if (t.startsWith("## ")) break
+        const qNum = t.match(/^(\d+)[.)]\s+(.+)$/)
+        if (qNum) {
+          const questionText = qNum[2]
+          const options: string[] = []
+          let correctIndex = 0
+          j++
+          while (j < lines.length) {
+            const optLine = lines[j].trim()
+            if (!optLine) break
+            if (optLine.startsWith("## ") || /^\d+[.)]\s+/.test(optLine)) break
+            const bullet = optLine.replace(/^[-•]\s*/, "").trim()
+            const isCorrect = /\(correct\)$/i.test(bullet)
+            const cleanOpt = bullet.replace(/\s*\(correct\)\s*$/i, "").trim()
+            if (cleanOpt) {
+              if (isCorrect) correctIndex = options.length
+              options.push(cleanOpt)
+            }
+            j++
+          }
+          if (questionText && options.length >= 2) {
+            questions.push({
+              id: `q-${questions.length + 1}`,
+              question: questionText,
+              type: options.length === 2 && /true|false/i.test(options.join(" ")) ? "true_false" : "multiple_choice",
+              options,
+              correctIndex,
+            })
+          }
+          continue
+        }
+        j++
+      }
+      if (questions.length > 0) {
+        elements.push(
+          <QuizBlock
+            key={`quiz-${i}`}
+            questions={questions}
+            variant={variant}
+            COLORS={COLORS}
+            renderQuestion={(q) => <InlineRich text={q} variant={variant} />}
+          />,
+        )
+        i = j - 1
+        continue
+      }
+    }
+
+    /* YouTube embed on its own line: YouTube: url or [YouTube](url) */
+    const youtubeLineMatch = trimmed.match(/^(?:YouTube|Video):\s*(https?:\/\/[^\s]+)/i)
+    if (youtubeLineMatch) {
+      const url = youtubeLineMatch[1]
+      if (url.includes("youtube.com") || url.includes("youtu.be")) {
+        elements.push(
+          <YouTubeEmbedBlock key={`yt-${i}`} url={url} variant={variant} COLORS={COLORS} />,
+        )
+        continue
+      }
+    }
+    const youtubeLinkMatch = trimmed.match(/^!?\[([^\]]*[Yy]outube[^\]]*)\]\((https?:\/\/[^)]+)\)/)
+    if (youtubeLinkMatch) {
+      const url = youtubeLinkMatch[2]
+      if (url.includes("youtube.com") || url.includes("youtu.be")) {
+        elements.push(
+          <YouTubeEmbedBlock
+            key={`yt-${i}`}
+            url={url}
+            title={youtubeLinkMatch[1] || undefined}
+            variant={variant}
+            COLORS={COLORS}
+          />,
+        )
+        continue
+      }
+    }
+
+    /* ── Headings: # / ## / ### ── */
     if (trimmed.startsWith("# ") && !trimmed.startsWith("## ")) {
       elements.push(
-        <h2
-          key={i}
-          style={{
-            fontFamily: headingFont,
-            fontSize: isTextbook ? "28px" : variant === "view" ? "24px" : styles.h2.fontSize,
-            fontWeight: 700,
-            color: COLORS.textPrimary,
-            margin: isTextbook ? "48px 0 16px" : variant === "view" ? "32px 0 12px" : styles.h2.margin,
-            lineHeight: 1.3,
-          }}
-        >
+        <HeadingBlock key={i} level={1} variant={variant} COLORS={COLORS}>
           <InlineRich text={trimmed.replace(/^#\s+/, "")} variant={variant} />
-        </h2>,
+        </HeadingBlock>,
       )
       continue
     }
 
     if (trimmed.startsWith("### ")) {
+      const headingText = trimmed.replace(/^###\s+/, "")
       elements.push(
-        <h4
-          key={i}
-          style={{
-            fontFamily: isTextbook ? FONTS.serif : FONTS.sans,
-            fontSize: isTextbook ? "18px" : styles.h3.fontSize,
-            fontWeight: 600,
-            color: styles.h3.color,
-            margin: styles.h3.margin,
-            lineHeight: 1.35,
-          }}
-        >
-          <InlineRich text={trimmed.replace(/^###\s+/, "")} variant={variant} />
-        </h4>,
+        <HeadingBlock key={i} level={4} variant={variant} COLORS={COLORS} id={slugify(headingText)}>
+          <InlineRich text={headingText} variant={variant} />
+        </HeadingBlock>,
       )
       continue
     }
 
     if (trimmed.startsWith("## ")) {
+      const headingText = trimmed.replace(/^##\s+/, "")
       elements.push(
-        <h3
-          key={i}
-          style={{
-            fontFamily: headingFont,
-            fontSize: styles.h2.fontSize,
-            fontWeight: isTextbook ? 700 : 600,
-            color: styles.h2.color,
-            margin: styles.h2.margin,
-            lineHeight: 1.35,
-          }}
-        >
-          <InlineRich text={trimmed.replace(/^##\s+/, "")} variant={variant} />
-        </h3>,
+        <HeadingBlock key={i} level={2} variant={variant} COLORS={COLORS} id={slugify(headingText)}>
+          <InlineRich text={headingText} variant={variant} />
+        </HeadingBlock>,
       )
       continue
     }
@@ -740,92 +945,66 @@ export function Markdownish({ content, variant = "view" }: { content: string; va
       const label = `${ordered[1]}${ordered[2]}`
       const text = ordered[3]
       elements.push(
-        <div
+        <BulletListBlock
           key={i}
-          style={{
-            display: "flex",
-            gap: variant === "card" ? "6px" : "8px",
-            margin: variant === "card" ? "2px 0" : "3px 0",
-            paddingLeft: "4px",
-          }}
-        >
-          <span
-            style={{
-              color: COLORS.textTertiary,
-              fontSize: styles.bullet.fontSize,
-              lineHeight: styles.bullet.lineHeight,
-              flexShrink: 0,
-              minWidth: "24px",
-              textAlign: "right",
-            }}
-          >
-            {label}
-          </span>
-          <span style={{ fontFamily: FONTS.sans, fontSize: styles.bullet.fontSize, color: styles.bullet.color, lineHeight: styles.bullet.lineHeight }}>
-            <InlineRich text={text} variant={variant} />
-          </span>
-        </div>,
+          items={[{ text, label }]}
+          ordered
+          variant={variant}
+          COLORS={COLORS}
+          renderItem={(t) => <InlineRich text={t} variant={variant} />}
+        />,
       )
       continue
     }
 
     /* ── Horizontal rule ── */
     if (/^---+$/.test(trimmed) || /^\*\*\*+$/.test(trimmed)) {
-      elements.push(
-        <hr
-          key={i}
-          style={{
-            border: "none",
-            borderTop: `1px solid ${COLORS.border}`,
-            margin: variant === "view" ? "24px 0" : "12px 0",
-          }}
-        />,
-      )
+      elements.push(<DividerBlock key={i} variant={variant} COLORS={COLORS} />)
       continue
     }
 
     if (trimmed.startsWith("- ")) {
       elements.push(
-        <div key={i} style={{ display: "flex", gap: variant === "card" ? "6px" : "8px", margin: variant === "card" ? "2px 0" : "4px 0", paddingLeft: "4px" }}>
-          <span style={{ color: COLORS.textTertiary, fontSize: styles.bullet.fontSize, lineHeight: styles.bullet.lineHeight, flexShrink: 0 }}>
-            •
-          </span>
-          <span style={{ fontFamily: FONTS.sans, fontSize: styles.bullet.fontSize, color: styles.bullet.color, lineHeight: styles.bullet.lineHeight }}>
-            <InlineRich text={trimmed.replace(/^-\s+/, "")} variant={variant} />
-          </span>
-        </div>,
+        <BulletListBlock
+          key={i}
+          items={[{ text: trimmed.replace(/^-\s+/, "") }]}
+          variant={variant}
+          COLORS={COLORS}
+          renderItem={(t) => <InlineRich text={t} variant={variant} />}
+        />,
       )
       continue
     }
 
     if (trimmed.startsWith("• ")) {
       elements.push(
-        <div key={i} style={{ display: "flex", gap: variant === "card" ? "6px" : "8px", margin: variant === "card" ? "2px 0" : "4px 0", paddingLeft: "4px" }}>
-          <span style={{ color: COLORS.textTertiary, fontSize: styles.bullet.fontSize, lineHeight: styles.bullet.lineHeight, flexShrink: 0 }}>
-            •
-          </span>
-          <span style={{ fontFamily: FONTS.sans, fontSize: styles.bullet.fontSize, color: styles.bullet.color, lineHeight: styles.bullet.lineHeight }}>
-            <InlineRich text={trimmed.replace(/^•\s+/, "")} variant={variant} />
-          </span>
-        </div>,
+        <BulletListBlock
+          key={i}
+          items={[{ text: trimmed.replace(/^•\s+/, "") }]}
+          variant={variant}
+          COLORS={COLORS}
+          renderItem={(t) => <InlineRich text={t} variant={variant} />}
+        />,
       )
       continue
     }
 
+    const lineStart = lineStarts[i]
+    const lineEnd = lineStart + line.length
+    const paragraphContent = renderLineWithHighlights(
+      line,
+      lineStart,
+      lineEnd,
+      highlightRanges,
+      onNavigateToChild,
+      variant,
+      COLORS,
+      highlightFading,
+    )
     elements.push(
-      <p
-        key={i}
-        style={{
-          fontFamily: FONTS.sans,
-          fontSize: styles.p.fontSize,
-          color: styles.p.color,
-          margin: styles.p.margin,
-          lineHeight: styles.p.lineHeight,
-
-        }}
-      >
-        <InlineRich text={line} variant={variant} />
-      </p>,
+      <ParagraphBlock key={i} variant={variant} COLORS={COLORS}>
+        {paragraphContent}
+      </ParagraphBlock>,
     )
   }
 

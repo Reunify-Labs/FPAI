@@ -43,6 +43,11 @@ Parameters:
       - "false"
     Description: Enables incremental job event streaming endpoints
 
+  ApiKeysSecretId:
+    Type: String
+    Default: fpai/api-keys
+    Description: Secrets Manager secret id containing OPENAI_API_KEY, GEMINI_API_KEY, BRAVE_API_KEY, and FIREBASE_SERVICE_ACCOUNT_JSON
+
 Globals:
   Function:
     Timeout: 900
@@ -66,9 +71,10 @@ Resources:
         - x86_64
       Environment:
         Variables:
-          OPENAI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:OPENAI_API_KEY}}'
-          GEMINI_API_KEY: '{{resolve:secretsmanager:fpai/api-keys:SecretString:GEMINI_API_KEY}}'
-          FIREBASE_SERVICE_ACCOUNT_JSON: '{{resolve:secretsmanager:fpai/api-keys:SecretString:FIREBASE_SERVICE_ACCOUNT_JSON}}'
+          OPENAI_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:OPENAI_API_KEY}}'
+          GEMINI_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:GEMINI_API_KEY}}'
+          BRAVE_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:BRAVE_API_KEY}}'
+          FIREBASE_SERVICE_ACCOUNT_JSON: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:FIREBASE_SERVICE_ACCOUNT_JSON}}'
           FIREBASE_PROJECT_ID: !Ref FirebaseProjectId
           BETA_GATE_ENABLED: !Ref BetaGateEnabled
           SESSIONS_TABLE: !Ref SessionsTable
@@ -81,7 +87,7 @@ Resources:
           INVITES_TABLE: !Ref InvitesTable
           FEEDBACK_TABLE: !Ref FeedbackTable
           WAITLIST_TABLE: !Ref WaitlistTable
-          VIDEO_BUCKET: !Ref VideoBucket
+          ASSETS_BUCKET: !Ref AssetsBucket
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SessionsTable
@@ -102,7 +108,7 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref WaitlistTable
         - S3CrudPolicy:
-            BucketName: !Ref VideoBucket
+            BucketName: !Ref AssetsBucket
         - Statement:
             - Effect: Allow
               Action:
@@ -137,6 +143,12 @@ Resources:
           Type: Api
           Properties:
             Path: /sessions
+            Method: GET
+            RestApiId: !Ref FPAIApi
+        Documents:
+          Type: Api
+          Properties:
+            Path: /documents
             Method: GET
             RestApiId: !Ref FPAIApi
         Session:
@@ -241,6 +253,12 @@ Resources:
             Path: /waitlist
             Method: POST
             RestApiId: !Ref FPAIApi
+        GetPresignedUrl:
+          Type: Api
+          Properties:
+            Path: /uploads/presigned
+            Method: POST
+            RestApiId: !Ref FPAIApi
         CorsOptions:
           Type: Api
           Properties:
@@ -281,7 +299,7 @@ Resources:
           KeyType: HASH
       BillingMode: PAY_PER_REQUEST
       GlobalSecondaryIndexes:
-        - IndexName: owner_user_id-updated_at-index
+        - IndexName: owner_user_id-updated_at-index-v2
           KeySchema:
             - AttributeName: owner_user_id
               KeyType: HASH
@@ -295,6 +313,7 @@ Resources:
               - created_at
               - updated_at
               - owner_user_id
+              - is_hidden
 
   # DynamoDB Table for Session Items (messages + blocks as append-only events)
   SessionItemsTable:
@@ -472,11 +491,11 @@ Resources:
           Projection:
             ProjectionType: ALL
 
-  # S3 Bucket for Videos
-  VideoBucket:
+  # S3 Bucket for User Assets
+  AssetsBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub fpai-videos-${Environment}-${AWS::AccountId}
+      BucketName: !Sub fpai-assets-${Environment}-${AWS::AccountId}
       CorsConfiguration:
         CorsRules:
           - AllowedHeaders: ["*"]

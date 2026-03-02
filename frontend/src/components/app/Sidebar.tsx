@@ -1,15 +1,21 @@
 "use client"
 
-import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react"
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo } from "react"
+import {
+  SIDEBAR_WIDTH_EXPANDED,
+  SIDEBAR_WIDTH_COLLAPSED,
+  SIDEBAR_ICON_ONLY_THRESHOLD,
+} from "@/lib/constants"
 import Image from "next/image"
-import { useRouter } from "next/navigation"
-import { useChat, MOCK_RECENT_IDS } from "@/context/ChatContext"
-import { useTheme, useThemeColors, useLogoFilter, useIsDark, type ThemePreference } from "@/context/ThemeContext"
+import { useRouter, usePathname } from "next/navigation"
+import { useChat } from "@/context/ChatContext"
+import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { useIsMobile } from "@/hooks/useIsMobile"
+import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import {
-  PlusCircleIcon,
   BlocksIcon,
+  DocumentsIcon,
   SearchIcon,
   GuideIcon,
   DiscordIcon,
@@ -17,15 +23,11 @@ import {
   ChevronDoubleIcon,
   TrashIcon,
   EditIcon,
+  MoreVerticalIcon,
 } from "./Icons"
-import {
-  FONTS,
-  SIDEBAR_WIDTH_EXPANDED,
-  SIDEBAR_WIDTH_COLLAPSED,
-  EASE_OUT,
-  DISCORD_URL,
-} from "@/lib/constants"
+import { FONTS, EASE_OUT, DISCORD_URL } from "@/lib/constants"
 import type { Conversation } from "@/types/chat"
+
 
 type RecentBucketKey = "today" | "yesterday" | "last7Days" | "lastMonth" | "older"
 
@@ -94,6 +96,7 @@ const MenuItem = memo(function MenuItem({
   active = false,
   onClick,
   indicator = false,
+  overrideColor,
 }: {
   icon: React.ReactNode
   label: string
@@ -102,9 +105,12 @@ const MenuItem = memo(function MenuItem({
   onClick?: () => void
   /** Show polygon indicator when active (blink) or hovered (static) */
   indicator?: boolean
+  /** When set (e.g. sidebar dark mode), use this for text/icon color */
+  overrideColor?: string
 }) {
   const COLORS = useThemeColors()
   const [hovered, setHovered] = useState(false)
+  const color = overrideColor ?? (active || hovered ? COLORS.textPrimary : COLORS.textMuted)
 
   return (
     <button
@@ -123,13 +129,13 @@ const MenuItem = memo(function MenuItem({
         background: active ? COLORS.active : hovered ? COLORS.hover : "transparent",
         border: "none",
         borderRadius: "10px",
-        color: active || hovered ? COLORS.textPrimary : COLORS.textMuted,
+        color,
         cursor: "pointer",
         transition: "background 0.2s, color 0.2s",
         outline: "none",
       }}
     >
-      <span style={{ flexShrink: 0, display: "flex" }}>{icon}</span>
+      <span style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", width: 20, height: 20 }}>{icon}</span>
       {expanded && (
         <span
           style={{
@@ -153,8 +159,13 @@ const MenuItem = memo(function MenuItem({
   )
 })
 
+/* Hover/selected: dark mode = light gradient; light mode = dark gradient for contrast */
+const RECENT_ITEM_ACTIVE_BG_DARK = "linear-gradient(to right, rgba(255,255,255,0.14), rgba(255,255,255,0.32))"
+const RECENT_ITEM_ACTIVE_BG_LIGHT = "linear-gradient(to right, rgba(0,0,0,0.08), rgba(0,0,0,0.16))"
+
 /* ═══════════════════════════════════════════════════════════
  *  RecentItem — single recent conversation row, memoized.
+ *  Pill with gradient on hover/active; three-dots menu for rename/delete.
  * ═══════════════════════════════════════════════════════════ */
 const RecentItem = memo(function RecentItem({
   id,
@@ -163,20 +174,31 @@ const RecentItem = memo(function RecentItem({
   onSelect,
   onRename,
   onDelete,
+  readOnly = false,
+  overrideColor,
 }: {
   id: string
   title: string
   isActive: boolean
   onSelect: () => void
   onRename: (id: string, title: string) => void
-  onDelete: (id: string) => void
+  onDelete: (id: string, title: string) => void
+  readOnly?: boolean
+  /** When set (e.g. sidebar dark mode), use for text/icon color */
+  overrideColor?: string
 }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [hovered, setHovered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
+  const [menuOpen, setMenuOpen] = useState(false)
   const editRef = useRef<HTMLInputElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const textColor = overrideColor ?? COLORS.textSecondary
+  const iconColor = overrideColor ?? COLORS.textTertiary
+  const showGradient = isActive || hovered
+  const recentItemActiveBg = isDark ? RECENT_ITEM_ACTIVE_BG_DARK : RECENT_ITEM_ACTIVE_BG_LIGHT
 
   useEffect(() => {
     if (editing) {
@@ -185,9 +207,19 @@ const RecentItem = memo(function RecentItem({
     }
   }, [editing])
 
+  useEffect(() => {
+    if (!menuOpen) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
+    }
+    document.addEventListener("mousedown", onMouseDown)
+    return () => document.removeEventListener("mousedown", onMouseDown)
+  }, [menuOpen])
+
   const confirmRename = useCallback(() => {
     if (editValue.trim()) onRename(id, editValue.trim())
     setEditing(false)
+    setMenuOpen(false)
   }, [id, editValue, onRename])
 
   return (
@@ -203,9 +235,9 @@ const RecentItem = memo(function RecentItem({
         alignItems: "center",
         gap: "6px",
         padding: "9px 10px",
-        borderRadius: "6px",
+        borderRadius: "10px",
         cursor: "pointer",
-        background: isActive ? COLORS.hover : hovered ? (isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)") : "transparent",
+        background: showGradient ? recentItemActiveBg : "transparent",
         transition: "background 0.15s",
       }}
     >
@@ -217,7 +249,7 @@ const RecentItem = memo(function RecentItem({
           onBlur={confirmRename}
           onKeyDown={(e) => {
             if (e.key === "Enter") confirmRename()
-            if (e.key === "Escape") setEditing(false)
+            if (e.key === "Escape") { setEditing(false); setMenuOpen(false) }
           }}
           onClick={(e) => e.stopPropagation()}
           style={{
@@ -237,7 +269,8 @@ const RecentItem = memo(function RecentItem({
           style={{
             fontFamily: FONTS.sans,
             fontSize: "13px",
-            color: COLORS.textSecondary,
+            letterSpacing: "0.02em",
+            color: textColor,
             flex: 1,
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -248,186 +281,61 @@ const RecentItem = memo(function RecentItem({
         </span>
       )}
 
-      {hovered && !editing && (
-        <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
+      {!editing && !readOnly && (hovered || isActive || menuOpen) && (
+        <div ref={menuRef} style={{ position: "relative", flexShrink: 0 }}>
           <button
-            onClick={(e) => { e.stopPropagation(); setEditing(true); setEditValue(title) }}
-            style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.textPrimary)}
-            onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
-            aria-label={`Rename ${title}`}
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setMenuOpen((o) => !o) }}
+            style={{ background: "none", border: "none", color: iconColor, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = overrideColor ?? COLORS.textPrimary)}
+            onMouseLeave={(e) => (e.currentTarget.style.color = iconColor)}
+            aria-label="Options"
           >
-            <EditIcon />
+            <MoreVerticalIcon size={14} />
           </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              const firstConfirm = window.confirm(`Delete "${title}"? This cannot be undone.`)
-              if (!firstConfirm) return
-              const secondConfirm = window.confirm("Please confirm again: permanently delete this session?")
-              if (!secondConfirm) return
-              onDelete(id)
-            }}
-            style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.danger)}
-            onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
-            aria-label={`Delete ${title}`}
-          >
-            <TrashIcon />
-          </button>
+          {menuOpen && (
+            <div
+              style={{
+                position: "absolute",
+                top: "100%",
+                right: 0,
+                marginTop: "4px",
+                background: COLORS.modalBg,
+                border: `1px solid ${COLORS.borderLight}`,
+                borderRadius: "8px",
+                padding: "4px",
+                minWidth: "140px",
+                boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
+                zIndex: 50,
+              }}
+            >
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); setEditing(true); setEditValue(title) }}
+                style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%", textAlign: "left", border: "none", background: "transparent", color: COLORS.textSecondary, fontFamily: FONTS.sans, fontSize: "13px", padding: "8px 10px", borderRadius: "6px", cursor: "pointer" }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                <EditIcon size={14} />
+                Rename
+              </button>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onDelete(id, title) }}
+                style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%", textAlign: "left", border: "none", background: "transparent", color: COLORS.danger, fontFamily: FONTS.sans, fontSize: "13px", padding: "8px 10px", borderRadius: "6px", cursor: "pointer" }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                <TrashIcon size={14} />
+                Delete
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
   )
 })
-
-/* ═══════════════════════════════════════════════════════════
- *  ThemeToggle — 3-way segmented pill: Dark / System / Light.
- *  Active segment has a sliding highlight pill.
- * ═══════════════════════════════════════════════════════════ */
-const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNode }[] = [
-  {
-    key: "dark",
-    label: "Dark",
-    icon: (
-      /* Moon icon */
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-      </svg>
-    ),
-  },
-  {
-    key: "system",
-    label: "System",
-    icon: (
-      /* Monitor icon */
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-        <line x1="8" y1="21" x2="16" y2="21" />
-        <line x1="12" y1="17" x2="12" y2="21" />
-      </svg>
-    ),
-  },
-  {
-    key: "light",
-    label: "Light",
-    icon: (
-      /* Sun icon */
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="5" />
-        <line x1="12" y1="1" x2="12" y2="3" />
-        <line x1="12" y1="21" x2="12" y2="23" />
-        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-        <line x1="1" y1="12" x2="3" y2="12" />
-        <line x1="21" y1="12" x2="23" y2="12" />
-        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-      </svg>
-    ),
-  },
-]
-
-function ThemeToggle({ expanded }: { expanded: boolean }) {
-  const COLORS = useThemeColors()
-  const isDark = useIsDark()
-  const { preference, setPreference } = useTheme()
-  const activeIdx = THEME_OPTIONS.findIndex((o) => o.key === preference)
-
-  /* Pill dimensions — each segment is equal width inside the track */
-  const SEGMENT_W = expanded ? 64 : 28
-  const TRACK_H = 32
-  const PILL_PAD = 3
-
-  const trackBg = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"
-  const pillBg = isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)"
-
-  return (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "center",
-        width: "100%",
-        padding: expanded ? "0 12px" : "0",
-        boxSizing: "border-box",
-      }}
-    >
-      <div
-        style={{
-          position: "relative",
-          display: "inline-flex",
-          background: trackBg,
-          borderRadius: "10px",
-          padding: `${PILL_PAD}px`,
-          gap: "0px",
-          border: `1px solid ${COLORS.border}`,
-        }}
-        role="radiogroup"
-        aria-label="Theme"
-      >
-        {/* Sliding highlight pill */}
-        <div
-          style={{
-            position: "absolute",
-            top: `${PILL_PAD}px`,
-            left: `${PILL_PAD + activeIdx * SEGMENT_W}px`,
-            width: `${SEGMENT_W}px`,
-            height: `${TRACK_H - PILL_PAD * 2}px`,
-            borderRadius: "7px",
-            background: pillBg,
-            transition: `left 0.25s ${EASE_OUT}`,
-            pointerEvents: "none",
-          }}
-        />
-
-        {THEME_OPTIONS.map((opt) => {
-          const isActive = preference === opt.key
-          return (
-            <button
-              key={opt.key}
-              role="radio"
-              aria-checked={isActive}
-              aria-label={opt.label}
-              onClick={() => setPreference(opt.key)}
-              style={{
-                position: "relative",
-                zIndex: 1,
-                width: `${SEGMENT_W}px`,
-                height: `${TRACK_H - PILL_PAD * 2}px`,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "6px",
-                background: "transparent",
-                border: "none",
-                borderRadius: "7px",
-                color: isActive ? COLORS.textPrimary : COLORS.textTertiary,
-                cursor: "pointer",
-                transition: "color 0.2s",
-                padding: 0,
-              }}
-            >
-              <span style={{ display: "flex", flexShrink: 0 }}>{opt.icon}</span>
-              {expanded && (
-                <span
-                  style={{
-                    fontFamily: FONTS.sans,
-                    fontSize: "11px",
-                    fontWeight: isActive ? 500 : 400,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {opt.label}
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
 
 /* ═══════════════════════════════════════════════════════════
  *  Sidebar — reads all state from ChatContext.
@@ -438,27 +346,78 @@ export const Sidebar = memo(function Sidebar() {
   const isMobile = useIsMobile(900)
   const logoFilter = useLogoFilter()
   const router = useRouter()
+  const pathname = usePathname()
+  const isOnSession = pathname?.startsWith("/session") ?? false
   const { user, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const {
     state,
     toggleSidebar,
+    setSidebarWidth,
     setActiveView,
     openSearch,
-    deleteConversation,
+    openDeleteConfirm,
     renameConversation,
     loadMoreSessions,
   } = useChat()
 
   const {
-    sidebarExpanded: expanded,
+    sidebarExpanded,
+    sidebarWidth,
     activeView,
     conversations,
     sessionsNextCursor,
     sessionsLoading,
+    sessionsLoadingMore,
     sessionsError,
   } = state
+
+  const effectiveWidth =
+    sidebarWidth ?? (sidebarExpanded ? SIDEBAR_WIDTH_EXPANDED : SIDEBAR_WIDTH_COLLAPSED)
+  const expanded = effectiveWidth >= SIDEBAR_ICON_ONLY_THRESHOLD
+
+  const [resizing, setResizing] = useState(false)
+  const resizeStartX = useRef(0)
+  const resizeStartWidth = useRef(0)
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
+  const loadingMoreRef = useRef(false)
+  const recentsScrollRef = useRef<HTMLDivElement>(null)
+  useScrollbarOnScroll(recentsScrollRef)
+  const SIDEBAR_RECENTS_SCROLL_KEY = "fpai:sidebar-recents-scroll"
+
+  const handleResizeStart = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault()
+      setResizing(true)
+      resizeStartX.current = e.clientX
+      resizeStartWidth.current = effectiveWidth
+    },
+    [effectiveWidth],
+  )
+
+  useEffect(() => {
+    if (!resizing) return
+    const onMove = (e: MouseEvent) => {
+      const delta = e.clientX - resizeStartX.current
+      const next = Math.max(
+        SIDEBAR_WIDTH_COLLAPSED,
+        Math.min(SIDEBAR_WIDTH_EXPANDED, resizeStartWidth.current + delta),
+      )
+      setSidebarWidth(next)
+    }
+    const onUp = () => setResizing(false)
+    document.addEventListener("mousemove", onMove)
+    document.addEventListener("mouseup", onUp)
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+    return () => {
+      document.removeEventListener("mousemove", onMove)
+      document.removeEventListener("mouseup", onUp)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+    }
+  }, [resizing, setSidebarWidth])
 
   const { groupedConversations, pinnedConversations } = useMemo(() => {
     const grouped: Record<RecentBucketKey, Conversation[]> = {
@@ -469,9 +428,7 @@ export const Sidebar = memo(function Sidebar() {
       older: [],
     }
 
-    const pinned = conversations.filter((conversation) => MOCK_RECENT_IDS.has(conversation.id))
     const regular = conversations
-      .filter((conversation) => !MOCK_RECENT_IDS.has(conversation.id))
       .slice()
       .sort((a, b) => parseConversationTime(b) - parseConversationTime(a))
 
@@ -480,8 +437,79 @@ export const Sidebar = memo(function Sidebar() {
       grouped[bucket].push(conversation)
     }
 
-    return { groupedConversations: grouped, pinnedConversations: pinned }
+    return { groupedConversations: grouped, pinnedConversations: [] as Conversation[] }
   }, [conversations])
+  const normPath = pathname?.replace(/\/+$/, "") || ""
+  const isOnSessionPage = (pathname ?? "").startsWith("/session")
+  const isOnStaticRoute =
+    normPath === "/blocks" ||
+    normPath === "/documents" ||
+    normPath === "/feedback" ||
+    normPath === "/settings" ||
+    normPath === "/profile"
+  /* Bottom-only skeleton when fetching next page (ChatGPT-style); never cover already-loaded list. */
+  const loadingMore = sessionsLoadingMore
+
+  /* Infinite scroll: when user scrolls near bottom, load more sessions (like ChatGPT) */
+  useEffect(() => {
+    if (!expanded || !sessionsNextCursor || sessionsLoading || sessionsLoadingMore) return
+    const sentinel = loadMoreSentinelRef.current
+    if (!sentinel) return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (!entry?.isIntersecting || loadingMoreRef.current) return
+        loadingMoreRef.current = true
+        loadMoreSessions().finally(() => {
+          loadingMoreRef.current = false
+        })
+      },
+      { root: sentinel.closest("[data-recents-scroll]") ?? null, rootMargin: "200px", threshold: 0 },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [expanded, sessionsNextCursor, sessionsLoading, sessionsLoadingMore, loadMoreSessions])
+
+  /* Restore recents list scroll position before paint to avoid glitch (no flash of top of list) */
+  useLayoutEffect(() => {
+    const el = recentsScrollRef.current
+    if (!el || typeof window === "undefined") return
+    try {
+      const saved = sessionStorage.getItem(SIDEBAR_RECENTS_SCROLL_KEY)
+      if (saved !== null) {
+        const top = parseInt(saved, 10)
+        if (Number.isFinite(top)) {
+          el.scrollTop = top
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [conversations.length, expanded, pathname])
+
+  /* Persist recents scroll position on scroll (throttled) */
+  useEffect(() => {
+    const el = recentsScrollRef.current
+    if (!el) return
+    let raf = 0
+    const onScroll = () => {
+      if (raf) return
+      raf = requestAnimationFrame(() => {
+        raf = 0
+        try {
+          sessionStorage.setItem(SIDEBAR_RECENTS_SCROLL_KEY, String(el.scrollTop))
+        } catch {
+          // ignore
+        }
+      })
+    }
+    el.addEventListener("scroll", onScroll, { passive: true })
+    return () => {
+      el.removeEventListener("scroll", onScroll)
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [expanded])
 
   useEffect(() => {
     if (!profileMenuOpen) return
@@ -513,8 +541,40 @@ export const Sidebar = memo(function Sidebar() {
 
   const handleSettings = () => {
     setProfileMenuOpen(false)
-    setActiveView("settings")
+    router.push("/settings")
   }
+
+  const STATIC_VIEW_ROUTES: Record<string, string> = {
+    blocks: "/blocks",
+    documents: "/documents",
+    feedback: "/feedback",
+    profile: "/profile",
+    settings: "/settings",
+  }
+
+  const saveRecentsScroll = useCallback(() => {
+    try {
+      const el = recentsScrollRef.current
+      if (el && typeof window !== "undefined") sessionStorage.setItem(SIDEBAR_RECENTS_SCROLL_KEY, String(el.scrollTop))
+    } catch { /* ignore */ }
+  }, [])
+
+  const handleNavigateToView = useCallback((view: string) => {
+    if (view === "new") {
+      setActiveView("new")
+      saveRecentsScroll()
+      if (!pathname?.startsWith("/app")) router.push("/app")
+      return
+    }
+    const route = STATIC_VIEW_ROUTES[view]
+    if (route) {
+      setActiveView(view)
+      saveRecentsScroll()
+      router.push(route)
+    } else {
+      setActiveView(view)
+    }
+  }, [router, setActiveView, pathname, saveRecentsScroll])
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
@@ -551,16 +611,15 @@ export const Sidebar = memo(function Sidebar() {
             ? expanded
               ? "82vw"
               : `${SIDEBAR_WIDTH_COLLAPSED}px`
-            : expanded
-              ? `${SIDEBAR_WIDTH_EXPANDED}px`
-              : `${SIDEBAR_WIDTH_COLLAPSED}px`,
+            : `${effectiveWidth}px`,
           maxWidth: isMobile && expanded ? "320px" : undefined,
           height: "100dvh",
           background: COLORS.sidebarBg,
-          borderRight: `1px solid ${COLORS.border}`,
+          borderRight: "none",
+          boxShadow: "0.5px 0 0 0 rgba(255,255,255,0.3)",
           display: "flex",
           flexDirection: "column",
-          transition: `width 0.25s ${EASE_OUT}`,
+          transition: resizing ? "none" : `width 0.25s ${EASE_OUT}`,
           overflow: "hidden",
           flexShrink: 0,
           position: isMobile && expanded ? "fixed" : "relative",
@@ -569,173 +628,395 @@ export const Sidebar = memo(function Sidebar() {
           zIndex: isMobile && expanded ? 20 : 10,
         }}
       >
-      {/* Header */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: expanded ? "space-between" : "center",
-          padding: expanded ? "20px 16px 16px" : "20px 0 8px",
-          flexShrink: 0,
-          flexDirection: expanded ? "row" : "column",
-          gap: expanded ? 0 : "8px",
-        }}
-      >
-        {expanded ? (
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="First Principle" width={28} height={28} style={isDark ? logoFilter : {}} draggable={false} priority />
-            <span style={{ fontFamily: FONTS.sans, fontSize: "17px", fontWeight: 600, color: COLORS.textPrimary, whiteSpace: "nowrap" }}>
-              First Principle
-            </span>
+        {/* Header — with drop shadow separation below (50% opacity); spacing before menu */}
+        <div
+          style={{
+            flexShrink: 0,
+            boxShadow: "0 2px 2px 0 rgba(255,255,255,0.25)",
+            marginBottom: "14px",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: expanded ? "space-between" : "center",
+              padding: expanded ? "20px 16px 16px" : "20px 0 8px",
+              flexShrink: 0,
+              flexDirection: expanded ? "row" : "column",
+              gap: expanded ? 0 : "8px",
+            }}
+          >
+          {expanded ? (
+            <button
+              onClick={() => router.push("/app")}
+              style={{ display: "flex", alignItems: "center", gap: "10px", background: "none", border: "none", cursor: "pointer", padding: 0 }}
+              aria-label="Go to New Block"
+            >
+              <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="First Principle" width={28} height={28} style={isDark ? logoFilter : {}} draggable={false} priority />
+              <span style={{ fontFamily: FONTS.sans, fontSize: "17px", fontWeight: 600, color: isDark ? "#FFFFFF" : COLORS.textPrimary, whiteSpace: "nowrap" }}>
+                First Principle
+              </span>
+            </button>
+          ) : (
+            <button
+              onClick={() => router.push("/app")}
+              style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex" }}
+              aria-label="Go to New Block"
+            >
+              <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={24} height={24} style={isDark ? logoFilter : {}} draggable={false} priority />
+            </button>
+          )}
+
+          <button
+            onClick={toggleSidebar}
+            aria-label={expanded ? "Collapse sidebar" : "Expand sidebar"}
+            style={{ background: "none", border: "none", color: isDark ? "#FFFFFF" : "#1a1a1a", cursor: "pointer", padding: "4px", display: "flex", transition: "color 0.2s" }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = "#FFFFFF")}
+            onMouseLeave={(e) => (e.currentTarget.style.color = isDark ? "#FFFFFF" : "#1a1a1a")}
+          >
+            <ChevronDoubleIcon size={16} direction={expanded ? "left" : "right"} />
+          </button>
+          </div>
+        </div>
+
+        {/* Menu items */}
+        <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
+          {/* New Block icon: 36×36 for prominence. To change size, edit the width/height in the span and in the Image below. */}
+          <MenuItem icon={<span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 36, height: 36, flexShrink: 0 }}><Image src="/assets/New%20Block%20Icon.svg" alt="" width={36} height={36} style={{ display: "block", width: 36, height: 36, objectFit: "contain", ...(isDark ? {} : { filter: "invert(1)" }) }} /></span>} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks" || activeView === "blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents" || activeView === "documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={normPath === "/feedback" || activeView === "feedback"} onClick={() => handleNavigateToView("feedback")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+        </div>
+
+        {/* Recents */}
+        {expanded && (
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden" }}>
+            <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: isDark ? "#FFFFFF" : "#1a1a1a", padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
+              Recents
+            </p>
+            {/* Recents list: adjust spacing via gap (between items) and each bucket's gap below */}
+            <div ref={recentsScrollRef} data-recents-scroll data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "5px", paddingTop: "6px", paddingBottom: "12px" }}>
+              {RECENT_BUCKET_ORDER.map((bucket) => {
+                const items = groupedConversations[bucket]
+                if (items.length === 0) return null
+
+                return (
+                  <div key={bucket} style={{ marginBottom: "8px", display: "flex", flexDirection: "column", gap: "5px" }}>
+                    <p
+                      style={{
+                        fontFamily: FONTS.sans,
+                        fontSize: "11px",
+                        color: isDark ? COLORS.textTertiary : "#1a1a1a",
+                        margin: "0 0 4px 0",
+                        padding: "4px 8px",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.04em",
+                      }}
+                    >
+                      {RECENT_BUCKET_LABELS[bucket]}
+                    </p>
+                    {items.map((c) => {
+                      const isBlock = c.kind === "block"
+                      const blockSessionId = c.backendSessionId || c.id
+                      const viewKey =
+                        isBlock && c.id.startsWith("demo-")
+                          ? `block-demo-${c.id}`
+                          : isBlock
+                            ? `block-${blockSessionId}`
+                            : `chat-${c.id}`
+                      return (
+                        <RecentItem
+                          key={c.id}
+                          id={c.id}
+                          title={c.title}
+                          isActive={activeView === viewKey}
+                          onSelect={() => {
+                            if ((isBlock && c.id.startsWith("demo-")) || !isBlock) {
+                              setActiveView(viewKey)
+                              return
+                            }
+                            setActiveView(viewKey)
+                            router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                          }}
+                          onRename={renameConversation}
+                          onDelete={openDeleteConfirm}
+                          overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"}
+                        />
+                      )
+                    })}
+                  </div>
+                )
+              })}
+
+              {pinnedConversations.map((c) => {
+                const isBlock = c.kind === "block"
+                const blockSessionId = c.backendSessionId || c.id
+                const viewKey =
+                  isBlock && c.id.startsWith("demo-")
+                    ? `block-demo-${c.id}`
+                    : isBlock
+                      ? `block-${blockSessionId}`
+                      : `chat-${c.id}`
+                return (
+                  <RecentItem
+                    key={c.id}
+                    id={c.id}
+                    title={c.title}
+                    isActive={activeView === viewKey}
+                    onSelect={() => {
+                      if ((isBlock && c.id.startsWith("demo-")) || !isBlock) {
+                        setActiveView(viewKey)
+                        return
+                      }
+                      setActiveView(viewKey)
+                      router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                    }}
+                    onRename={renameConversation}
+                    onDelete={openDeleteConfirm}
+                    overrideColor={isDark ? "#FFFFFF" : undefined}
+                  />
+                )
+              })}
+
+              {/* Error message */}
+              {sessionsError && (
+                <div style={{
+                  padding: "8px 10px",
+                  borderRadius: "6px",
+                  background: "rgba(255,107,107,0.08)",
+                  border: `1px solid ${COLORS.danger}30`,
+                  marginTop: "4px",
+                }}>
+                  <p style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "12px",
+                    color: COLORS.danger,
+                    margin: 0,
+                    lineHeight: 1.4,
+                  }}>
+                    {sessionsError}
+                  </p>
+                </div>
+              )}
+
+              {/* Infinite scroll: sentinel at bottom triggers load more; show small skeleton when loading more (like ChatGPT) */}
+              {sessionsNextCursor && !sessionsError && (
+                <>
+                  {loadingMore && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "4px 0 8px" }}>
+                      {[1, 2, 3].map((i) => (
+                        <div
+                          key={`load-more-skeleton-${i}`}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            padding: "8px 10px",
+                            borderRadius: "6px",
+                          }}
+                        >
+                          <div
+                            data-fp-skeleton="true"
+                            style={{
+                              width: "14px",
+                              height: "14px",
+                              borderRadius: "4px",
+                              background: isDark
+                                ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
+                                : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
+                              backgroundSize: "220% 100%",
+                              animation: "fpSkeletonShimmer 1.2s linear infinite",
+                              border: `1px solid ${COLORS.border}`,
+                            }}
+                          />
+                          <div
+                            data-fp-skeleton="true"
+                            style={{
+                              width: `${60 + (i * 10)}%`,
+                              height: "10px",
+                              borderRadius: "999px",
+                              background: isDark
+                                ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
+                                : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
+                              backgroundSize: "220% 100%",
+                              animation: "fpSkeletonShimmer 1.2s linear infinite",
+                              border: `1px solid ${COLORS.border}`,
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div ref={loadMoreSentinelRef} style={{ height: 1, width: "100%", visibility: "hidden" }} aria-hidden="true" />
+                </>
+              )}
+            </div>
           </div>
         ) : (
           <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={24} height={24} style={isDark ? logoFilter : {}} draggable={false} priority />
         )}
 
-        <button
-          onClick={toggleSidebar}
-          aria-label={expanded ? "Collapse sidebar" : "Expand sidebar"}
-          style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "4px", display: "flex", transition: "color 0.2s" }}
-          onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.textPrimary)}
-          onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
+        {/* Profile menu */}
+        <div
+          style={{
+            flexShrink: 0,
+            marginTop: "auto",
+            borderTop: `1px solid ${COLORS.border}`,
+            padding: expanded ? "14px 12px 14px" : "14px 0 14px",
+            display: "flex",
+            justifyContent: expanded ? "flex-start" : "center",
+            position: "relative",
+          }}
         >
-          <ChevronDoubleIcon size={16} direction={expanded ? "left" : "right"} />
-        </button>
-      </div>
-
-      {/* Menu items */}
-      <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-        <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new"} onClick={() => setActiveView("new")} indicator />
-        <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={activeView === "blocks"} onClick={() => setActiveView("blocks")} indicator />
-        <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} />
-        <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => setActiveView("guide")} />
-        <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} />
-        <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={activeView === "feedback"} onClick={() => setActiveView("feedback")} indicator />
-      </div>
-
-      {/* Recents */}
-      {expanded && (
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden" }}>
-          <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
-            Recents
-          </p>
-          <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px" }}>
-            {/* Initial loading placeholder — shown only before any real sessions are fetched */}
-            {sessionsLoading && conversations.every((c) => MOCK_RECENT_IDS.has(c.id)) && (
-              <p style={{
-                fontFamily: FONTS.sans,
-                fontSize: "12px",
-                color: COLORS.textTertiary,
-                textAlign: "center",
-                padding: "12px 0",
-                margin: 0,
-              }}>
-                Loading sessions…
-              </p>
-            )}
-
-            {RECENT_BUCKET_ORDER.map((bucket) => {
-              const items = groupedConversations[bucket]
-              if (items.length === 0) return null
-
-              return (
-                <div key={bucket} style={{ marginBottom: "8px" }}>
-                  <p
-                    style={{
-                      fontFamily: FONTS.sans,
-                      fontSize: "11px",
-                      color: COLORS.textTertiary,
-                      margin: "0 0 4px 0",
-                      padding: "4px 8px",
-                      textTransform: "uppercase",
-                      letterSpacing: "0.04em",
-                    }}
-                  >
-                    {RECENT_BUCKET_LABELS[bucket]}
-                  </p>
-                  {items.map((c) => {
-                    /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
-                    const isDemo = c.id === "demo-clawdbot"
-                    const isBlock = c.kind === "block"
-                    const blockSessionId = c.backendSessionId || c.id
-                    const viewKey = isDemo
-                      ? "block-session-demo"
-                      : isBlock && c.id.startsWith("demo-")
-                      ? `block-demo-${c.id}`
-                      : isBlock
-                      ? `block-${blockSessionId}`
-                      : `chat-${c.id}`
-                    return (
-                      <RecentItem
-                        key={c.id}
-                        id={c.id}
-                        title={c.title}
-                        isActive={activeView === viewKey}
-                        onSelect={() => {
-                          if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
-                            setActiveView(viewKey)
-                            return
-                          }
-                          router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
-                        }}
-                        onRename={renameConversation}
-                        onDelete={deleteConversation}
-                      />
-                    )
-                  })}
-                </div>
-              )
-            })}
-
-            {pinnedConversations.map((c) => {
-              /* Demo block session routes: demo-clawdbot → block-session-demo; demo-* (GuidedSessionView) → block-demo-{id}; backend → /session?id={id} */
-              const isDemo = c.id === "demo-clawdbot"
-              const isBlock = c.kind === "block"
-              const blockSessionId = c.backendSessionId || c.id
-              const viewKey = isDemo
-                ? "block-session-demo"
-                : isBlock && c.id.startsWith("demo-")
-                ? `block-demo-${c.id}`
-                : isBlock
-                ? `block-${blockSessionId}`
-                : `chat-${c.id}`
-              return (
-                <RecentItem
-                  key={c.id}
-                  id={c.id}
-                  title={c.title}
-                  isActive={activeView === viewKey}
-                  onSelect={() => {
-                    if (isDemo || (isBlock && c.id.startsWith("demo-")) || !isBlock) {
-                      setActiveView(viewKey)
-                      return
-                    }
-                    router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
-                  }}
-                  onRename={renameConversation}
-                  onDelete={deleteConversation}
-                />
-              )
-            })}
-
-            {/* Error message */}
-            {sessionsError && (
-              <div style={{
-                padding: "8px 10px",
-                borderRadius: "6px",
-                background: "rgba(255,107,107,0.08)",
-                border: `1px solid ${COLORS.danger}30`,
-                marginTop: "4px",
-              }}>
-                <p style={{
+          <div ref={profileMenuRef} style={{ position: "relative", width: expanded ? "100%" : "auto" }}>
+            <button
+              onClick={handleProfileButton}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+                width: expanded ? "100%" : "42px",
+                minHeight: "42px",
+                padding: expanded ? "6px 10px" : "0",
+                background: profileMenuOpen ? COLORS.hover : "transparent",
+                border: "none",
+                borderRadius: "8px",
+                color: isDark ? "#FFFFFF" : "#1a1a1a",
+                cursor: "pointer",
+                transition: "background 0.2s, color 0.2s",
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.color = "#FFFFFF"; if (!profileMenuOpen) e.currentTarget.style.background = COLORS.hover }}
+              onMouseLeave={(e) => { e.currentTarget.style.color = isDark ? "#FFFFFF" : "#1a1a1a"; if (!profileMenuOpen) e.currentTarget.style.background = "transparent" }}
+              aria-label="Open profile menu"
+            >
+              <span
+                style={{
+                  width: "30px",
+                  height: "30px",
+                  borderRadius: "999px",
+                  overflow: "hidden",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  background: isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)",
+                  color: COLORS.textPrimary,
                   fontFamily: FONTS.sans,
                   fontSize: "12px",
-                  color: COLORS.danger,
-                  margin: 0,
-                  lineHeight: 1.4,
-                }}>
-                  {sessionsError}
-                </p>
+                  fontWeight: 700,
+                  flexShrink: 0,
+                }}
+              >
+                {user?.photoURL ? (
+                  <img src={user.photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                ) : (
+                  initials
+                )}
+              </span>
+              {expanded && (
+                <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textPrimary, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {displayName}
+                </span>
+              )}
+            </button>
+
+            {profileMenuOpen && (
+              <div
+                style={{
+                  position: "absolute",
+                  right: expanded ? 0 : -8,
+                  bottom: expanded ? "46px" : "46px",
+                  minWidth: "180px",
+                  background: COLORS.modalBg,
+                  border: `1px solid ${COLORS.border}`,
+                  borderRadius: "10px",
+                  boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
+                  padding: "6px",
+                  zIndex: 40,
+                }}
+              >
+                <button
+                  onClick={() => {
+                    setProfileMenuOpen(false)
+                    router.push("/profile")
+                  }}
+                  style={{
+                    width: "100%",
+                    textAlign: "left",
+                    border: "none",
+                    background: "transparent",
+                    color: COLORS.textSecondary,
+                    fontFamily: FONTS.sans,
+                    fontSize: "13px",
+                    borderRadius: "7px",
+                    padding: "8px 10px",
+                    cursor: "pointer",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                >
+                  Profile page
+                </button>
+                <button
+                  onClick={handleSettings}
+                  style={{
+                    width: "100%",
+                    textAlign: "left",
+                    border: "none",
+                    background: "transparent",
+                    color: COLORS.textSecondary,
+                    fontFamily: FONTS.sans,
+                    fontSize: "13px",
+                    borderRadius: "7px",
+                    padding: "8px 10px",
+                    cursor: "pointer",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                >
+                  Settings
+                </button>
+                <button
+                  onClick={handleReturnHome}
+                  style={{
+                    width: "100%",
+                    textAlign: "left",
+                    border: "none",
+                    background: "transparent",
+                    color: COLORS.textSecondary,
+                    fontFamily: FONTS.sans,
+                    fontSize: "13px",
+                    borderRadius: "7px",
+                    padding: "8px 10px",
+                    cursor: "pointer",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                >
+                  Return Home
+                </button>
+                <button
+                  onClick={() => { void handleLogout() }}
+                  style={{
+                    width: "100%",
+                    textAlign: "left",
+                    border: "none",
+                    background: "transparent",
+                    color: COLORS.danger,
+                    fontFamily: FONTS.sans,
+                    fontSize: "13px",
+                    borderRadius: "7px",
+                    padding: "8px 10px",
+                    cursor: "pointer",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                >
+                  Logout
+                </button>
               </div>
             )}
 
@@ -773,158 +1054,23 @@ export const Sidebar = memo(function Sidebar() {
         </div>
       )}
 
-      {/* Theme toggle + profile menu */}
-      <div
-        style={{
-          flexShrink: 0,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: "10px",
-          borderTop: `1px solid ${COLORS.border}`,
-          marginTop: "auto",
-          padding: "14px 0 0",
-          width: "100%",
-        }}
-      >
-        {expanded && <ThemeToggle expanded={expanded} />}
-      </div>
-      <div
-        style={{
-          flexShrink: 0,
-          padding: expanded ? "8px 12px 14px" : "8px 0 14px",
-          display: "flex",
-          justifyContent: expanded ? "flex-start" : "center",
-          position: "relative",
-        }}
-      >
-        <div ref={profileMenuRef} style={{ position: "relative", width: expanded ? "100%" : "auto" }}>
-          <button
-            onClick={handleProfileButton}
+        {/* Resize handle — hover on right edge to drag (desktop only); no visible line on hover */}
+        {!isMobile && (
+          <div
+            role="separator"
+            aria-label="Resize sidebar"
+            onMouseDown={handleResizeStart}
             style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "10px",
-              width: expanded ? "100%" : "42px",
-              minHeight: "42px",
-              padding: expanded ? "6px 10px" : "0",
-              background: profileMenuOpen ? COLORS.hover : "transparent",
-              border: "none",
-              borderRadius: "8px",
-              color: COLORS.iconDefault,
-              cursor: "pointer",
-              transition: "background 0.2s, color 0.2s",
+              position: "absolute",
+              top: 0,
+              right: 0,
+              width: "6px",
+              height: "100%",
+              cursor: "col-resize",
+              zIndex: 5,
             }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = COLORS.textPrimary; if (!profileMenuOpen) e.currentTarget.style.background = COLORS.hover }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = COLORS.iconDefault; if (!profileMenuOpen) e.currentTarget.style.background = "transparent" }}
-            aria-label="Open profile menu"
-          >
-            <span
-              style={{
-                width: "30px",
-                height: "30px",
-                borderRadius: "999px",
-                overflow: "hidden",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                background: isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)",
-                color: COLORS.textPrimary,
-                fontFamily: FONTS.sans,
-                fontSize: "12px",
-                fontWeight: 700,
-                flexShrink: 0,
-              }}
-            >
-              {user?.photoURL ? (
-                <img src={user.photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-              ) : (
-                initials
-              )}
-            </span>
-            {expanded && (
-              <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textPrimary, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                {displayName}
-              </span>
-            )}
-          </button>
-
-          {profileMenuOpen && (
-            <div
-              style={{
-                position: "absolute",
-                right: expanded ? 0 : -8,
-                bottom: expanded ? "46px" : "46px",
-                minWidth: "180px",
-                background: COLORS.modalBg,
-                border: `1px solid ${COLORS.border}`,
-                borderRadius: "10px",
-                boxShadow: "0 10px 30px rgba(0,0,0,0.35)",
-                padding: "6px",
-                zIndex: 40,
-              }}
-            >
-              <button
-                onClick={handleSettings}
-                style={{
-                  width: "100%",
-                  textAlign: "left",
-                  border: "none",
-                  background: "transparent",
-                  color: COLORS.textSecondary,
-                  fontFamily: FONTS.sans,
-                  fontSize: "13px",
-                  borderRadius: "7px",
-                  padding: "8px 10px",
-                  cursor: "pointer",
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-              >
-                Settings
-              </button>
-              <button
-                onClick={handleReturnHome}
-                style={{
-                  width: "100%",
-                  textAlign: "left",
-                  border: "none",
-                  background: "transparent",
-                  color: COLORS.textSecondary,
-                  fontFamily: FONTS.sans,
-                  fontSize: "13px",
-                  borderRadius: "7px",
-                  padding: "8px 10px",
-                  cursor: "pointer",
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-              >
-                Return Home
-              </button>
-              <button
-                onClick={() => { void handleLogout() }}
-                style={{
-                  width: "100%",
-                  textAlign: "left",
-                  border: "none",
-                  background: "transparent",
-                  color: COLORS.danger,
-                  fontFamily: FONTS.sans,
-                  fontSize: "13px",
-                  borderRadius: "7px",
-                  padding: "8px 10px",
-                  cursor: "pointer",
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
-                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-              >
-                Logout
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+          />
+        )}
       </aside>
     </>
   )

@@ -12,13 +12,13 @@ import { filesToAttached } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useAuth } from "@/context/AuthContext"
-import { openWaitlistModal } from "@/components/layout/WaitlistModal"
+import { MODEL_OPTIONS, DEFAULT_MODEL_ID, type ModelOptionId } from "@/lib/models"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
   /* AI / ML */
   "How to build an LLM from scratch?",
-  "How does Clawdbot work?",
+  "What do you want to learn?",
   "What is scaling law?",
   "How does backpropagation actually work?",
   "What is retrieval augmented generation?",
@@ -98,12 +98,10 @@ const PLACEHOLDERS = [
   "What makes reusable rockets economically viable?",
 ]
 
-const HERO_MODELS = ["Polaris Union", "GPT-4o", "Claude Opus", "Gemini Pro"]
-
-function HeroModelBadge() {
+function HeroModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: (v: ModelOptionId) => void }) {
   const [open, setOpen] = useState(false)
-  const [selected, setSelected] = useState(HERO_MODELS[0])
   const [hover, setHover] = useState(false)
+  const selected = MODEL_OPTIONS.find((o) => o.id === value) ?? MODEL_OPTIONS[0]
 
   return (
     <div style={{ position: "relative" }}>
@@ -123,36 +121,50 @@ function HeroModelBadge() {
           whiteSpace: "nowrap",
         }}
       >
-        {selected} ▾
+        {selected.label} ▾
       </button>
 
       {open && (
         <div style={{
           position: "absolute", bottom: "calc(100% + 6px)", left: "50%", transform: "translateX(-50%)",
           background: "rgba(0,0,0,0.9)", border: "1px solid rgba(255,255,255,0.1)",
-          borderRadius: "10px", padding: "4px", minWidth: "160px",
+          borderRadius: "10px", padding: "4px", minWidth: "180px",
           boxShadow: "0 8px 32px rgba(0,0,0,0.5)", zIndex: 50,
         }}>
-          {HERO_MODELS.map((m) => (
-            <button
-              key={m}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { setSelected(m); setOpen(false) }}
-              style={{
-                display: "block", width: "100%", textAlign: "left",
-                fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
-                fontSize: "12px",
-                color: m === selected ? "#C47500" : "rgba(255,255,255,0.6)",
-                background: m === selected ? "rgba(196,117,0,0.12)" : "transparent",
-                border: "none", borderRadius: "6px", padding: "7px 12px",
-                cursor: "pointer", transition: "background 0.1s", outline: "none",
-              }}
-              onMouseEnter={(e) => { if (m !== selected) e.currentTarget.style.background = "rgba(255,255,255,0.04)" }}
-              onMouseLeave={(e) => { if (m !== selected) e.currentTarget.style.background = "transparent" }}
-            >
-              {m}
-            </button>
-          ))}
+          {MODEL_OPTIONS.map((m) => {
+            const isSelected = m.id === value
+            const isUnsupported = !m.enabled
+            const canSelect = !!onChange && !isUnsupported
+            const optionLabel = isUnsupported ? `${m.label} (Coming soon)` : m.label
+            return (
+              <button
+                key={m.id}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (!canSelect || !onChange) return
+                  onChange(m.id)
+                  setOpen(false)
+                }}
+                aria-disabled={!canSelect}
+                title={isUnsupported ? "Coming soon" : undefined}
+                style={{
+                  display: "block", width: "100%", textAlign: "left",
+                  fontFamily: "var(--font-ar-one-sans), 'AR One Sans', sans-serif",
+                  fontSize: "12px",
+                  color: isSelected ? "#C47500" : isUnsupported ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.6)",
+                  background: isSelected ? "rgba(196,117,0,0.12)" : "transparent",
+                  border: "none", borderRadius: "6px", padding: "7px 12px",
+                  cursor: canSelect ? "pointer" : "not-allowed",
+                  transition: "background 0.1s", outline: "none",
+                  opacity: isUnsupported ? 0.55 : 1,
+                }}
+                onMouseEnter={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = "rgba(255,255,255,0.04)" }}
+                onMouseLeave={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = "transparent" }}
+              >
+                {optionLabel}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>
@@ -162,6 +174,7 @@ function HeroModelBadge() {
 function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActiveChange: (v: boolean) => void; onSubmit: (text: string, files?: AttachedFile[]) => void }) {
   const [inputValue, setInputValue] = useState("")
   const [typedText, setTypedText] = useState("")
+  const [model, setModel] = useState<ModelOptionId>(DEFAULT_MODEL_ID)
   const [attachHover, setAttachHover] = useState(false)
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
@@ -274,6 +287,15 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
     if (!text && attachments.length === 0) return
     const messageText = text || "See attached files."
     onSubmit(messageText, attachments.length > 0 ? attachments : undefined)
+    setInputValue("")
+    setAttachments([])
+    const ta = textareaRef.current
+    if (ta) {
+      ta.style.height = `${ROW_H}px`
+      ta.style.overflowY = "hidden"
+      const wrapper = ta.parentElement
+      if (wrapper) wrapper.style.height = `${ROW_H}px`
+    }
     setAttachments([])
   }, [inputValue, attachments, onSubmit])
 
@@ -285,6 +307,24 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
     const attached = await filesToAttached(supported)
     setAttachments((prev) => [...prev, ...attached])
     e.target.value = ""
+  }, [])
+
+  const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items
+    if (!items?.length) return
+    const files: File[] = []
+    for (const item of items) {
+      if (item.type.startsWith("image/")) {
+        const file = item.getAsFile()
+        if (file) files.push(file)
+      }
+    }
+    if (files.length === 0) return
+    e.preventDefault()
+    const supported = files.filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
+    if (supported.length === 0) return
+    const attached = await filesToAttached(supported)
+    setAttachments((prev) => [...prev, ...attached])
   }, [])
 
   const removeAttachment = useCallback((id: string) => {
@@ -342,6 +382,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
           ref={textareaRef}
           value={inputValue}
           onChange={handleInput}
+          onPaste={handlePaste}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault()
@@ -470,7 +511,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
 
         {/* Center: Model selector */}
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <HeroModelBadge />
+          <HeroModelBadge value={model} onChange={setModel} />
         </div>
 
         {/* Right icons */}
@@ -567,34 +608,47 @@ export function Hero() {
   const { user, loading } = useAuth()
   /* ——— Chat active state (hover OR typing OR textarea focused) ——— */
   const [chatActive, setChatActive] = useState(false)
-  const handleHeroSubmit = useCallback((text: string, files?: AttachedFile[]) => {
-    if (loading || !user) {
-      // openLoginModal("Sign in to start a chat session.")
-      openWaitlistModal({ source: "hero-input" })
-      return
-    }
+  const pendingSubmitRef = useRef<{ text: string; files?: AttachedFile[] } | null>(null)
 
+  const doSubmit = useCallback((text: string, files?: AttachedFile[]) => {
     const question = text.trim()
     if (!question && !files?.length) return
 
     const messageText = question || "See attached files."
     setChatActive(false)
 
-    /* Stash files in sessionStorage for GuidedSessionView to pick up */
     if (files?.length) {
       try {
         sessionStorage.setItem(
           "fp-landing-attachments",
-          JSON.stringify(files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl, base64: f.base64 }))),
+          JSON.stringify(files.map((f) => ({ id: f.id, name: f.name, type: f.type, size: f.size, dataUrl: f.dataUrl, base64: f.base64 }))),
         )
       } catch {
         /* Ignore quota errors */
       }
     }
 
-    /* Pass via URL so app triggers new-block flow (question → context → block → confirm) */
     router.push(`/app?q=${encodeURIComponent(messageText)}`)
-  }, [loading, user, router])
+  }, [router])
+
+  /* After user logs in, auto-submit any pending message */
+  useEffect(() => {
+    if (!loading && user && pendingSubmitRef.current) {
+      const { text, files } = pendingSubmitRef.current
+      pendingSubmitRef.current = null
+      doSubmit(text, files)
+    }
+  }, [loading, user, doSubmit])
+
+  const handleHeroSubmit = useCallback((text: string, files?: AttachedFile[]) => {
+    if (loading) return
+    if (!user) {
+      pendingSubmitRef.current = { text, files }
+      openLoginModal("Sign in to start a chat session.")
+      return
+    }
+    doSubmit(text, files)
+  }, [loading, user, openLoginModal, doSubmit])
 
   /* ——— Mouse parallax — direct DOM refs for performance (no React re-renders) ——— */
   const sectionRef = useRef<HTMLDivElement>(null)

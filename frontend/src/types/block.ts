@@ -27,10 +27,46 @@ export interface BlockChatMessage {
   createdAt: string
 }
 
+/* Structured block data for block-type components */
+export interface ReferenceItem {
+  id: string
+  label?: string
+  text: string
+  url?: string
+}
+
+export interface KeyTermItem {
+  term: string
+  definition: string
+}
+
+export interface QuizQuestion {
+  id: string
+  question: string
+  type: "multiple_choice" | "true_false"
+  options: string[]
+  correctIndex: number
+}
+
+export interface TocItem {
+  id: string
+  label?: string
+  title: string
+}
+
 /* Content nodes for interleaved block rendering (text + media inline) */
 export type ContentNode =
   | { type: "markdown"; content: string }
   | { type: "media"; item: MediaItem }
+  | { type: "learningObjectives"; objectives: string[] }
+  | { type: "references"; items: ReferenceItem[] }
+  | { type: "keyTerms"; terms: KeyTermItem[] }
+  | { type: "quiz"; questions: QuizQuestion[] }
+  | { type: "tableOfContents"; items: TocItem[] }
+  | { type: "youtubeEmbed"; url: string; title?: string }
+  | { type: "translation"; original: string; translated: string; language?: string }
+  | { type: "interactiveDiagram"; url?: string; title?: string }
+  | { type: "socialPostEmbed"; platform?: string; url?: string; content?: string; author?: string }
 
 export interface Block {
   id: string
@@ -56,18 +92,22 @@ export interface Block {
   thinking?: string // AI's reasoning/thinking process (shown in collapsible)
   model?: string // model used (default "Polaris Union")
   isEditable?: boolean // true while user can still edit before confirming
+  /** From backend: "clarification" = response, "answer" = main block content */
+  responseKind?: string
+  /** From backend: "Short" | "Medium" | "Long" — only for main blocks */
+  explanationDepth?: string
 }
 
 /** Pre-block conversation (user inputs + AI responses before block creation) */
 export interface PreBlockMessage {
   role: "user" | "assistant"
   text: string
-  attachments?: { name: string; url: string; type: string }[]
+  attachments?: { name: string; type: string; url?: string; size?: number }[]
 }
 
 export interface Session {
   id: string
-  question: string // e.g. "How does Clawdbot work?"
+  question: string // e.g. "How does machine learning work?"
   createdAt: string
   blocks: Block[] // forms a tree via parentId + depth + threadId
   activeBlockId: string // which block the user is currently focused on

@@ -11,8 +11,8 @@ import {
 import type { CSSProperties } from "react"
 
 /* ═══════════════════════════════════════════════════════════
- *  Theme system — supports dark / light / system preferences.
- *  Persists choice in localStorage.  Applied ONLY to the /app
+ *  Theme system — dark / light preferences.
+ *  Persists choice in localStorage. Applied ONLY to the /app
  *  page — landing / about / team etc. stay dark always.
  * ═══════════════════════════════════════════════════════════ */
 
@@ -62,7 +62,7 @@ export interface ThemeColors {
 
 export const DARK_COLORS: ThemeColors = {
   bg: "#000000",
-  sidebarBg: "#0A0A0A",
+  sidebarBg: "#000000",
   modalBg: "#0E0E0E",
   border: "rgba(255,255,255,0.06)",
   borderLight: "rgba(255,255,255,0.1)",
@@ -126,14 +126,11 @@ export function useLogoFilter(): CSSProperties {
 
 function getSystemTheme(): ResolvedTheme {
   if (typeof window === "undefined") return "dark"
-  return window.matchMedia("(prefers-color-scheme: light)").matches
-    ? "light"
-    : "dark"
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
 }
 
 function resolve(pref: ThemePreference): ResolvedTheme {
-  if (pref === "system") return getSystemTheme()
-  return pref
+  return pref === "system" ? getSystemTheme() : pref
 }
 
 /* ── Provider ── */
@@ -147,22 +144,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   /* Hydrate from localStorage after first render (client-only) */
   useEffect(() => {
     const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored === "dark" || stored === "light" || stored === "system") {
-      setPreferenceState(stored)
-      setResolved(resolve(stored))
-    }
+    const pref: ThemePreference = stored === "dark" || stored === "light" || stored === "system" ? stored : "dark"
+    setPreferenceState(pref)
+    setResolved(resolve(pref))
   }, [])
 
-  /* React to preference changes */
+  /* React to preference changes and system theme changes */
   useEffect(() => {
     setResolved(resolve(preference))
-  }, [preference])
-
-  /* Listen for OS theme changes when preference is "system" */
-  useEffect(() => {
     if (preference !== "system") return
-    const mq = window.matchMedia("(prefers-color-scheme: light)")
-    const handler = () => setResolved(resolve("system"))
+    const mq = window.matchMedia("(prefers-color-scheme: dark)")
+    const handler = () => setResolved(getSystemTheme())
     mq.addEventListener("change", handler)
     return () => mq.removeEventListener("change", handler)
   }, [preference])

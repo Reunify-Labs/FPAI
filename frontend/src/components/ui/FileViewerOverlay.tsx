@@ -108,37 +108,39 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
     setTextContent(base64ToUtf8(base64))
   }, [open, file])
 
-  if (!open || !file) return null
-
-  const fileName = file.name || "file"
-  const isImage = file.dataUrl && (file.type?.startsWith("image/") || isImageFile({ name: fileName }))
-  const typeLabel = getFileTypeLabel(fileName)
+  const fileName = file?.name || "file"
+  const isImage = file?.dataUrl && (file.type?.startsWith("image/") || isImageFile({ name: fileName }))
+  const typeLabel = file ? getFileTypeLabel(fileName) : ""
   const ext = fileName.split(".").pop()?.toLowerCase() ?? ""
   const isPdf = ext === "pdf"
-  const pdfBase64 = file.base64 ?? (file.dataUrl?.includes(",") ? file.dataUrl.split(",")[1] : null)
+  const pdfBase64 = file?.base64 ?? (file?.dataUrl?.includes(",") ? file.dataUrl.split(",")[1] : null)
   const pdfDataUrl = isPdf && pdfBase64
-    ? (file.dataUrl?.startsWith("data:application/pdf") ? file.dataUrl : `data:application/pdf;base64,${pdfBase64}`)
+    ? (file?.dataUrl?.startsWith("data:application/pdf") ? file.dataUrl : `data:application/pdf;base64,${pdfBase64}`)
     : null
   const isCsv = ["csv", "tsv"].includes(ext) || ["xlsx", "xls"].includes(ext)
   const isJson = ext === "json"
   const isCode = (SUPPORTED_EXTENSIONS.code as readonly string[]).includes(ext)
 
   const csvRows = useMemo(() => {
+    if (!open || !file) return null
     if (!isCsv || !textContent) return null
     return parseCsv(textContent)
-  }, [isCsv, textContent])
+  }, [isCsv, textContent, open, file])
 
   const jsonFormatted = useMemo(() => {
+    if (!open || !file) return null
     if (!isJson || !textContent) return null
     try {
       return JSON.stringify(JSON.parse(textContent), null, 2)
     } catch {
       return textContent
     }
-  }, [isJson, textContent])
+  }, [isJson, textContent, open, file])
 
   const isDocView = isPdf || ["doc", "docx", "txt", "rtf", "md", "tex"].includes(ext)
   const docContentHeight = isDocView ? "calc(94vh - 90px)" : "70vh"
+
+  if (!open || !file) return null
 
   const renderTextContent = () => {
     if (csvRows && csvRows.length > 0) {

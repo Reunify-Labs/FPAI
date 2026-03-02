@@ -3,6 +3,8 @@ Unit tests for data models.
 """
 
 
+from unittest.mock import MagicMock
+
 from models import Block, Session, SessionStore
 
 
@@ -109,7 +111,8 @@ def test_session_store(monkeypatch):
     store = SessionStore()
     
     # Create
-    session = store.create(system_message="Sys")
+    session = store.create(system_message="Sys", owner_user_id="user-1")
+    assert session.user_id == "user-1"
     assert session.id in store.list_all()
     assert len(session.messages) == 1
     assert session.messages[0]["role"] == "system"
@@ -123,10 +126,29 @@ def test_session_store(monkeypatch):
     store.save(session)
     assert len(store.get(session.id).messages) == 2
     
-    # Delete
+    # Delete (soft)
     assert store.delete(session.id) is True
-    assert store.get(session.id) is None
+    assert store.get(session.id).is_hidden is True
+    assert session.id not in [s["id"] for s in store.list_by_user(session.user_id)["sessions"]]
     assert store.delete("nonexistent") is False
+
+
+def test_session_store_get_hydrates_openai_vector_store_id():
+    store = SessionStore()
+    store.table = MagicMock()
+    store.items_table = None
+    store.table.get_item.return_value = {
+        "Item": {
+            "id": "session-1",
+            "created_at": "2026-02-26T00:00:00",
+            "updated_at": "2026-02-26T00:00:01",
+            "openai_vector_store_id": "vs_123",
+        }
+    }
+
+    session = store.get("session-1")
+    assert session is not None
+    assert session.openai_vector_store_id == "vs_123"
 
 
 def test_session_usage_tracking_aggregates_and_upserts_by_request_id():

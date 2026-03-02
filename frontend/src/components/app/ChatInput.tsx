@@ -70,6 +70,24 @@ const ChatInput = memo(function ChatInput() {
     e.target.value = ""
   }, [])
 
+  const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items
+    if (!items?.length) return
+    const files: File[] = []
+    for (const item of items) {
+      if (item.type.startsWith("image/")) {
+        const file = item.getAsFile()
+        if (file) files.push(file)
+      }
+    }
+    if (files.length === 0) return
+    e.preventDefault()
+    const supported = files.filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
+    if (supported.length === 0) return
+    const attached = await filesToAttached(supported)
+    setAttachments((prev) => [...prev, ...attached])
+  }, [])
+
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => prev.filter((a) => a.id !== id))
   }, [])
@@ -173,12 +191,13 @@ const ChatInput = memo(function ChatInput() {
         </div>
       )}
 
-      {/* Row 1: Input area + typewriter placeholder */}
-      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px` }}>
+      {/* Row 1: Input area + typewriter placeholder — fixed width, text wraps within box */}
+      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px`, width: "100%", minWidth: 0, overflow: "hidden" }}>
         <textarea
           ref={textareaRef}
           value={inputValue}
           onChange={handleChange}
+          onPaste={handlePaste}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault()
@@ -191,6 +210,8 @@ const ChatInput = memo(function ChatInput() {
           aria-label="Message input"
           style={{
             width: "100%",
+            maxWidth: "100%",
+            boxSizing: "border-box",
             background: "transparent",
             border: "none",
             outline: "none",
@@ -204,7 +225,11 @@ const ChatInput = memo(function ChatInput() {
             margin: 0,
             height: `${inputHeight}px`,
             maxHeight: `${ROW_HEIGHT * 2}px`,
+            overflowX: "hidden",
             overflowY: "hidden",
+            overflowWrap: "break-word",
+            wordBreak: "break-word",
+            whiteSpace: "pre-wrap",
             position: "relative",
             zIndex: 2,
           }}

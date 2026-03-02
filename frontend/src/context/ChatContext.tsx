@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
   type ReactNode,
   type Dispatch,
 } from "react"
@@ -18,7 +19,7 @@ import type {
   SidebarView,
   InputFeatures,
 } from "@/types/chat"
-import { generateId } from "@/lib/constants"
+import { generateId, SIDEBAR_WIDTH_EXPANDED, SIDEBAR_WIDTH_COLLAPSED, SIDEBAR_ICON_ONLY_THRESHOLD } from "@/lib/constants"
 import {
   ApiError,
   requestAssistantReply,
@@ -26,6 +27,7 @@ import {
   fetchBackendSession,
   updateBackendSessionTitle,
   deleteBackendSession,
+  getPresignedUrl,
 } from "@/lib/api"
 import { useAuth } from "@/context/AuthContext"
 
@@ -34,19 +36,91 @@ import { useAuth } from "@/context/AuthContext"
  *  All state transitions are explicit and traceable.
  * ═══════════════════════════════════════════════════════════ */
 
-/* Demo block session appears in both the Blocks list and Sidebar recents.
-   Its special ID "demo-clawdbot" is used to route to the block-session-demo view. */
-const MOCK_RECENTS: Conversation[] = [
-  { id: "demo-clawdbot", kind: "block", title: "How does Clawdbot work?", createdAt: "2026-02-08T10:00:00Z", updatedAt: "2026-02-08T10:00:00Z", messages: [] },
-]
+const SIDEBAR_SESSIONS_CACHE_KEY = "fpai:sidebar-sessions:v1"
+const SIDEBAR_SESSIONS_CACHE_MAX = 100
 
-/** Set of IDs that are always pinned at the bottom of the sidebar recents list. */
-export const MOCK_RECENT_IDS = new Set(MOCK_RECENTS.map((m) => m.id))
+/** Minimal conversation for cache (no messages) */
+interface CachedConversation {
+  id: string
+  kind?: "chat" | "block"
+  backendSessionId?: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
+interface SidebarSessionsCache {
+  conversations: CachedConversation[]
+  nextCursor: string | null
+  fetchedAt: number
+}
+
+function toCachedConversation(c: Conversation): CachedConversation {
+  return {
+    id: c.id,
+    kind: c.kind,
+    backendSessionId: c.backendSessionId,
+    title: c.title,
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+  }
+}
+
+function fromCachedConversation(c: CachedConversation): Conversation {
+  return {
+    ...c,
+    messages: [],
+  }
+}
+
+function readSidebarSessionsCache(): SidebarSessionsCache | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = sessionStorage.getItem(SIDEBAR_SESSIONS_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as SidebarSessionsCache
+    if (!Array.isArray(parsed.conversations)) return null
+    const list = parsed.conversations.slice(0, SIDEBAR_SESSIONS_CACHE_MAX).map((c) => ({
+      ...c,
+      id: String(c.id),
+      title: String(c.title ?? ""),
+      createdAt: String(c.createdAt ?? ""),
+      updatedAt: String(c.updatedAt ?? ""),
+    }))
+    return {
+      conversations: list,
+      nextCursor: typeof parsed.nextCursor === "string" ? parsed.nextCursor : null,
+      fetchedAt: Number(parsed.fetchedAt) || 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+function writeSidebarSessionsCache(conversations: Conversation[], nextCursor: string | null): void {
+  if (typeof window === "undefined") return
+  try {
+    const list = conversations
+      .slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
+      .map(toCachedConversation)
+    sessionStorage.setItem(
+      SIDEBAR_SESSIONS_CACHE_KEY,
+      JSON.stringify({
+        conversations: list,
+        nextCursor,
+        fetchedAt: Date.now(),
+      } as SidebarSessionsCache),
+    )
+  } catch {
+    // ignore
+  }
+}
 
 const initialState: ChatState = {
-  conversations: MOCK_RECENTS,
+  conversations: [],
   activeView: "new",
   sidebarExpanded: true,
+  sidebarWidth: null,
   guideOpen: false,
   searchOpen: false,
   inputValue: "",
@@ -54,7 +128,21 @@ const initialState: ChatState = {
   isSending: false,
   sessionsNextCursor: null,
   sessionsLoading: false,
+  sessionsLoadingMore: false,
   sessionsError: null,
+}
+
+function getInitialState(): ChatState {
+  const cached = readSidebarSessionsCache()
+  if (cached?.conversations?.length) {
+    return {
+      ...initialState,
+      conversations: cached.conversations.map(fromCachedConversation),
+      sessionsNextCursor: cached.nextCursor,
+      sessionsLoading: false,
+    }
+  }
+  return initialState
 }
 
 function sanitizeTitle(value: string): string {
@@ -124,11 +212,19 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "SET_ACTIVE_VIEW":
       return { ...state, activeView: action.view }
 
-    case "TOGGLE_SIDEBAR":
-      return { ...state, sidebarExpanded: !state.sidebarExpanded }
+    case "TOGGLE_SIDEBAR": {
+      const w = state.sidebarWidth ?? (state.sidebarExpanded ? SIDEBAR_WIDTH_EXPANDED : SIDEBAR_WIDTH_COLLAPSED)
+      const expanded = w >= SIDEBAR_ICON_ONLY_THRESHOLD
+      return { ...state, sidebarExpanded: !expanded, sidebarWidth: expanded ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED }
+    }
 
     case "SET_SIDEBAR_EXPANDED":
       return { ...state, sidebarExpanded: action.expanded }
+
+    case "SET_SIDEBAR_WIDTH": {
+      const w = Math.max(SIDEBAR_WIDTH_COLLAPSED, Math.min(SIDEBAR_WIDTH_EXPANDED, action.width))
+      return { ...state, sidebarWidth: w, sidebarExpanded: w >= SIDEBAR_ICON_ONLY_THRESHOLD }
+    }
 
     case "TOGGLE_GUIDE":
       return { ...state, guideOpen: !state.guideOpen }
@@ -142,21 +238,35 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "CLOSE_SEARCH":
       return { ...state, searchOpen: false }
 
-    case "SET_CONVERSATIONS":
-      return { ...state, conversations: action.conversations }
+    case "SET_CONVERSATIONS": {
+      const incoming = action.conversations
+      const merged = incoming.map((c) => {
+        const prev = state.conversations.find((p) => p.id === c.id || p.backendSessionId === c.id)
+        if (!prev) return c
+        const next = { ...c }
+        if (prev.cachedSession) next.cachedSession = prev.cachedSession
+        /* Client rename always wins: overwrite with our title/updatedAt so cache/API never overwrite a rename */
+        if (prev.title != null && prev.title !== "" && prev.updatedAt) {
+          next.title = prev.title
+          next.updatedAt = prev.updatedAt
+        }
+        return next
+      })
+      merged.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      return { ...state, conversations: merged }
+    }
 
     case "APPEND_CONVERSATIONS": {
-      // Separate pinned mocks from regular sessions currently in state
-      const existing = state.conversations.filter((c) => !MOCK_RECENT_IDS.has(c.id))
-      const mocks = state.conversations.filter((c) => MOCK_RECENT_IDS.has(c.id))
-      // De-duplicate: skip incoming sessions already present in state
-      const existingIds = new Set(existing.map((c) => c.id))
+      const existingIds = new Set(state.conversations.map((c) => c.id))
       const incoming = action.conversations.filter((c) => !existingIds.has(c.id))
-      return { ...state, conversations: [...existing, ...incoming, ...mocks] }
+      return { ...state, conversations: [...state.conversations, ...incoming] }
     }
 
     case "SET_SESSIONS_LOADING":
       return { ...state, sessionsLoading: action.loading }
+
+    case "SET_SESSIONS_LOADING_MORE":
+      return { ...state, sessionsLoadingMore: action.loading }
 
     case "SET_SESSIONS_ERROR":
       return { ...state, sessionsError: action.error }
@@ -172,22 +282,48 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       }
 
     case "UPSERT_CONVERSATION": {
+      const existing = state.conversations.find(
+        (c) => c.id === action.conversation.id || c.backendSessionId === action.conversation.id,
+      )
+      if (existing) {
+        /* Use newer of existing.updatedAt and incoming so recency bumps (e.g. on generation start) move session to top */
+        const incomingDate = action.conversation.updatedAt ? new Date(action.conversation.updatedAt).getTime() : 0
+        const existingDate = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0
+        const useIncomingUpdatedAt = incomingDate >= existingDate
+        const merged: Conversation = {
+          ...action.conversation,
+          title: existing.title,
+          updatedAt: useIncomingUpdatedAt ? (action.conversation.updatedAt ?? existing.updatedAt) : existing.updatedAt,
+          cachedSession: action.conversation.cachedSession ?? existing.cachedSession,
+        }
+        const filtered = state.conversations.filter(
+          (c) => c.id !== action.conversation.id && c.backendSessionId !== action.conversation.id,
+        )
+        const nextList = [merged, ...filtered]
+        nextList.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+        return {
+          ...state,
+          conversations: nextList,
+          activeView: action.makeActiveView ?? state.activeView,
+        }
+      }
       const filtered = state.conversations.filter((c) => c.id !== action.conversation.id)
+      const nextList = [action.conversation, ...filtered]
+      nextList.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
       return {
         ...state,
-        conversations: [action.conversation, ...filtered],
+        conversations: nextList,
         activeView: action.makeActiveView ?? state.activeView,
       }
     }
 
     case "DELETE_CONVERSATION": {
-      const target = state.conversations.find((c) => c.id === action.id)
-      const filtered = state.conversations.filter((c) => c.id !== action.id)
+      const target = state.conversations.find((c) => c.id === action.id || c.backendSessionId === action.id)
+      const filtered = state.conversations.filter((c) => c.id !== action.id && c.backendSessionId !== action.id)
       const wasActive =
         state.activeView === `chat-${action.id}` ||
         state.activeView === `block-${action.id}` ||
         (target?.backendSessionId && state.activeView === `block-${target.backendSessionId}`) ||
-        (state.activeView === "block-session-demo" && action.id === "demo-clawdbot") ||
         (state.activeView.startsWith("block-demo-") && action.id === state.activeView.replace("block-demo-", ""))
       return {
         ...state,
@@ -196,13 +332,22 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       }
     }
 
-    case "RENAME_CONVERSATION":
-      return {
-        ...state,
-        conversations: state.conversations.map((c) =>
-          c.id === action.id ? { ...c, title: action.title, updatedAt: new Date().toISOString() } : c,
-        ),
-      }
+    case "RENAME_CONVERSATION": {
+      const updated = action.updatedAt ?? new Date().toISOString()
+      const next = state.conversations.map((c) => {
+        if (c.id !== action.id && c.backendSessionId !== action.id) return c
+        return {
+          ...c,
+          title: action.title,
+          updatedAt: updated,
+          cachedSession: c.cachedSession
+            ? { ...c.cachedSession, question: action.title }
+            : c.cachedSession,
+        }
+      })
+      next.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      return { ...state, conversations: next }
+    }
 
     case "SET_CONVERSATION_SESSION_ID":
       return {
@@ -268,6 +413,7 @@ interface ChatContextValue {
   /* Convenience action creators */
   setActiveView: (view: SidebarView) => void
   toggleSidebar: () => void
+  setSidebarWidth: (width: number) => void
   openGuide: () => void
   closeGuide: () => void
   openSearch: () => void
@@ -275,6 +421,11 @@ interface ChatContextValue {
   addConversation: (title: string) => Conversation
   upsertConversation: (conversation: Conversation, makeActiveView?: SidebarView) => void
   deleteConversation: (id: string) => void
+  /** Pending delete target when modal is open. Null when closed. */
+  deleteConfirmTarget: { id: string; title: string } | null
+  /** Opens the delete confirmation modal. Call this instead of deleteConversation from UI. */
+  openDeleteConfirm: (id: string, title: string) => void
+  closeDeleteConfirm: () => void
   renameConversation: (id: string, title: string) => void
   sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => Promise<string | undefined>
   setInputValue: (value: string) => void
@@ -286,10 +437,11 @@ interface ChatContextValue {
 const ChatContext = createContext<ChatContextValue | null>(null)
 
 export function ChatProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(chatReducer, initialState)
+  const [state, dispatch] = useReducer(chatReducer, initialState, (): ChatState => getInitialState())
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{ id: string; title: string } | null>(null)
   const sendingRef = useRef(false)
   const hydratedSessionTitlesRef = useRef<Map<string, string>>(new Map())
-  const { user, betaAccess, betaLoading, getIdToken, refreshAccess } = useAuth()
+  const { user, getIdToken, refreshAccess, openLoginModal } = useAuth()
 
   const runWithBetaAccessRetry = useCallback(
     async <T,>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
@@ -367,7 +519,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [],
   )
 
-  /* Load sessions from the backend when the user logs in */
+  /* Load sessions: hydrate from cache first (no skeleton on in-app nav), then fetch in background */
   useEffect(() => {
     if (!user) return
     if (betaLoading || !betaAccess) {
@@ -376,9 +528,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       return
     }
     const controller = new AbortController()
+    const cached = readSidebarSessionsCache()
+    const hasCache = cached && cached.conversations.length > 0
 
-    dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
-    dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+    if (hasCache) {
+      const hydrated = cached.conversations.map(fromCachedConversation)
+      dispatch({ type: "SET_CONVERSATIONS", conversations: hydrated })
+      dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: cached.nextCursor })
+      dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
+      dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+      // Background refresh: don't set loading so sidebar keeps showing cached list
+    } else {
+      dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
+      dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+    }
 
     runWithBetaAccessRetry(
       () => fetchUserSessions({ limit: 20, signal: controller.signal }),
@@ -390,9 +553,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const loaded = await buildConversationsFromSessions(sessions, controller.signal)
         if (controller.signal.aborted) return
 
-        /* Keep the demo session pinned at the end, add loaded sessions before it */
-        dispatch({ type: "SET_CONVERSATIONS", conversations: [...loaded, ...MOCK_RECENTS] })
+        /* Use API as source of truth so deleted/renamed sessions stay in sync (no merge of stale cache) */
+        const toShow = loaded.slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
+
+        dispatch({ type: "SET_CONVERSATIONS", conversations: toShow })
         dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
+        writeSidebarSessionsCache(toShow, nextCursor)
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
@@ -408,6 +574,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     return () => controller.abort()
   }, [user, betaLoading, betaAccess, buildConversationsFromSessions, runWithBetaAccessRetry])
 
+  /* Persist sidebar list when it changes (e.g. after upsert for recency) so reload/nav shows correct order */
+  useEffect(() => {
+    if (state.conversations.length === 0) return
+    writeSidebarSessionsCache(state.conversations, state.sessionsNextCursor)
+  }, [state.conversations, state.sessionsNextCursor])
+
   const setActiveView = useCallback(
     (view: SidebarView) => {
       if (view === "guide") {
@@ -420,6 +592,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const toggleSidebar = useCallback(() => dispatch({ type: "TOGGLE_SIDEBAR" }), [])
+  const setSidebarWidth = useCallback((width: number) => dispatch({ type: "SET_SIDEBAR_WIDTH", width }), [])
   const openGuide = useCallback(() => dispatch({ type: "TOGGLE_GUIDE" }), [])
   const closeGuide = useCallback(() => dispatch({ type: "CLOSE_GUIDE" }), [])
   const openSearch = useCallback(() => dispatch({ type: "OPEN_SEARCH" }), [])
@@ -447,15 +620,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  const openDeleteConfirm = useCallback((id: string, title: string) => {
+    setDeleteConfirmTarget({ id, title })
+  }, [])
+  const closeDeleteConfirm = useCallback(() => setDeleteConfirmTarget(null), [])
+
   const deleteConversation = useCallback(
     (id: string) => {
-      const conversation = state.conversations.find((c) => c.id === id)
+      const conversation = state.conversations.find((c) => c.id === id || c.backendSessionId === id)
       if (!conversation) return
-
-      if (MOCK_RECENT_IDS.has(id)) {
-        dispatch({ type: "DELETE_CONVERSATION", id })
-        return
-      }
 
       const backendSessionId =
         typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
@@ -464,22 +637,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             ? conversation.id
             : ""
 
-      if (!backendSessionId) {
-        dispatch({ type: "DELETE_CONVERSATION", id })
-        return
-      }
+      // Optimistic update: Remove from UI/cache immediately.
+      dispatch({ type: "DELETE_CONVERSATION", id: conversation.id })
+      const nextList = state.conversations.filter((c) => c.id !== conversation.id && c.backendSessionId !== conversation.id)
+      writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
+
+      if (!backendSessionId) return
 
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
       void deleteBackendSession(backendSessionId)
-        .then(() => {
-          dispatch({ type: "DELETE_CONVERSATION", id })
-        })
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : "Failed to delete session"
           dispatch({ type: "SET_SESSIONS_ERROR", error: message })
         })
     },
-    [state.conversations],
+    [state.conversations, state.sessionsNextCursor],
   )
 
   const renameConversation = useCallback(
@@ -487,13 +659,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const cleanedTitle = sanitizeTitle(title)
       if (!cleanedTitle) return
 
-      const conversation = state.conversations.find((c) => c.id === id)
+      const conversation = state.conversations.find((c) => c.id === id || c.backendSessionId === id)
       if (!conversation) return
-
-      if (MOCK_RECENT_IDS.has(id)) {
-        dispatch({ type: "RENAME_CONVERSATION", id, title: cleanedTitle })
-        return
-      }
 
       const backendSessionId =
         typeof conversation.backendSessionId === "string" && conversation.backendSessionId.trim()
@@ -502,22 +669,43 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             ? conversation.id
             : ""
 
+      const originalTitle = conversation.title
+
+      const applyRenameToState = (newTitle: string, updatedAt: string) => {
+        dispatch({
+          type: "RENAME_CONVERSATION",
+          id: conversation.id,
+          title: newTitle,
+          updatedAt,
+        })
+        const list = state.conversations.map((c) =>
+          c.id === conversation.id || c.backendSessionId === conversation.id
+            ? { ...c, title: newTitle, updatedAt }
+            : c,
+        )
+        list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+        writeSidebarSessionsCache(list, state.sessionsNextCursor)
+      }
+
       if (!backendSessionId) {
-        dispatch({ type: "RENAME_CONVERSATION", id, title: cleanedTitle })
+        const updated = new Date().toISOString()
+        applyRenameToState(cleanedTitle, updated)
         return
       }
 
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
       void updateBackendSessionTitle(backendSessionId, cleanedTitle)
         .then((result) => {
-          dispatch({ type: "RENAME_CONVERSATION", id, title: result.title })
+          const newTitle = result.title || cleanedTitle
+          const updatedAt = result.updatedAt ?? new Date().toISOString()
+          applyRenameToState(newTitle, updatedAt)
         })
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : "Failed to rename session"
           dispatch({ type: "SET_SESSIONS_ERROR", error: message })
         })
     },
-    [state.conversations],
+    [state.conversations, state.sessionsNextCursor],
   )
 
   const sendMessage = useCallback(
@@ -547,12 +735,39 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "ADD_MESSAGE", conversationId, message: userMessage })
       dispatch({ type: "ADD_MESSAGE", conversationId, message: assistantPlaceholder })
 
-      const filesForApi = attachments?.map((a) => {
-        const base64 = a.url?.startsWith("data:") ? a.url.split(",")[1] : ""
-        return { name: a.name, type: a.type, content: base64 }
-      }).filter((f) => f.content)
-
       try {
+        const filesForApi = await Promise.all(
+          (attachments || []).map(async (a) => {
+            const sourceBlob =
+              a.file
+              || (a.url ? await fetch(a.url).then((resp) => resp.blob()) : null)
+            if (!sourceBlob) {
+              throw new Error(`Missing file data for attachment: ${a.name}`)
+            }
+            const fileType = a.type || sourceBlob.type || "application/octet-stream"
+            const sizeBytes = Number(a.size || sourceBlob.size || 0)
+            if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+              throw new Error(`Missing file size for attachment: ${a.name}`)
+            }
+
+            // Get a pre-signed URL for the upload
+            const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(a.name, fileType, sizeBytes)
+
+            // Upload directly to S3
+            const uploadResp = await fetch(upload_url, {
+              method: "PUT",
+              body: sourceBlob,
+              headers: { "Content-Type": fileType },
+            })
+
+            if (!uploadResp.ok) {
+              throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
+            }
+
+            return { name: a.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
+          }),
+        )
+
         let streamedContent = ""
         let streamedThinking = ""
         const reply = await requestAssistantReply({
@@ -613,6 +828,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         return reply.sessionId
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
+        if (error instanceof ApiError && error.status === 401) {
+          openLoginModal("Your session expired. Please sign in again.")
+        }
         dispatch({
           type: "UPDATE_MESSAGE",
           conversationId,
@@ -626,7 +844,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "SET_IS_SENDING", isSending: false })
       }
     },
-    [state.conversations, state.inputFeatures.webSearch, state.inputFeatures.lengthPreset],
+    [state.conversations, state.inputFeatures.webSearch, state.inputFeatures.lengthPreset, openLoginModal],
   )
 
   const setInputValue = useCallback(
@@ -640,9 +858,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const loadMoreSessions = useCallback(async () => {
-    if (state.sessionsLoading || !state.sessionsNextCursor || !user || betaLoading || !betaAccess) return
+    if (state.sessionsLoading || state.sessionsLoadingMore || !state.sessionsNextCursor || !user) return
 
-    dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
+    dispatch({ type: "SET_SESSIONS_LOADING_MORE", loading: true })
     dispatch({ type: "SET_SESSIONS_ERROR", error: null })
 
     try {
@@ -654,18 +872,22 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       )
 
       const loaded = await buildConversationsFromSessions(sessions)
+      const merged = [...state.conversations, ...loaded]
 
       dispatch({ type: "APPEND_CONVERSATIONS", conversations: loaded })
       dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
+      writeSidebarSessionsCache(merged, nextCursor)
     } catch (err: unknown) {
       const message = getSessionsErrorMessage(err, "Failed to load more sessions")
       dispatch({ type: "SET_SESSIONS_ERROR", error: message })
     } finally {
-      dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
+      dispatch({ type: "SET_SESSIONS_LOADING_MORE", loading: false })
     }
   }, [
     state.sessionsLoading,
+    state.sessionsLoadingMore,
     state.sessionsNextCursor,
+    state.conversations,
     user,
     betaLoading,
     betaAccess,
@@ -680,6 +902,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         dispatch,
         setActiveView,
         toggleSidebar,
+        setSidebarWidth,
         openGuide,
         closeGuide,
         openSearch,
@@ -687,6 +910,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         addConversation,
         upsertConversation,
         deleteConversation,
+        deleteConfirmTarget,
+        openDeleteConfirm,
+        closeDeleteConfirm,
         renameConversation,
         sendMessage,
         setInputValue,
