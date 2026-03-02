@@ -24,7 +24,6 @@ import io
 import json
 import logging
 import os
-import random
 import re
 import time
 import traceback
@@ -34,16 +33,6 @@ import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional, Tuple
-
-logger = logging.getLogger(__name__)
-
-def _now_us_eastern():
-    try:
-        import zoneinfo
-        return datetime.now(zoneinfo.ZoneInfo("America/New_York"))
-    except Exception:
-        # Fallback to simple fixed offset if tzdata is missing or zoneinfo fails
-        return datetime.now(timezone(timedelta(hours=-5)))
 
 import boto3
 from botocore.exceptions import ClientError
@@ -55,7 +44,7 @@ except ImportError:
     Key = None
 
 from agent import run_agent_with_session, execute_tool, TOOLS
-from llm_client import LLMError, openai_chat
+from llm_client import openai_chat
 from models import session_store, user_store
 from math_anim import wait_for_background_animations
 
@@ -63,9 +52,18 @@ from tutor_prompts import (
     get_system_prompt_from_profile,
     get_subblock_system_prompt,
     get_threaded_response_system_prompt,
-    get_topic_calibration_prompt,
     validate_profile,
 )
+
+logger = logging.getLogger(__name__)
+
+def _now_us_eastern():
+    try:
+        import zoneinfo
+        return datetime.now(zoneinfo.ZoneInfo("America/New_York"))
+    except Exception:
+        # Fallback to simple fixed offset if tzdata is missing or zoneinfo fails
+        return datetime.now(timezone(timedelta(hours=-5)))
 
 # Internal globals for lazy initialization
 _lambda_client = None
