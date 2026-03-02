@@ -486,7 +486,7 @@ export const Sidebar = memo(function Sidebar() {
     } catch {
       // ignore
     }
-  }, [conversations.length, expanded])
+  }, [conversations.length, expanded, pathname])
 
   /* Persist recents scroll position on scroll (throttled) */
   useEffect(() => {
@@ -552,22 +552,29 @@ export const Sidebar = memo(function Sidebar() {
     settings: "/settings",
   }
 
+  const saveRecentsScroll = useCallback(() => {
+    try {
+      const el = recentsScrollRef.current
+      if (el && typeof window !== "undefined") sessionStorage.setItem(SIDEBAR_RECENTS_SCROLL_KEY, String(el.scrollTop))
+    } catch { /* ignore */ }
+  }, [])
+
   const handleNavigateToView = useCallback((view: string) => {
     if (view === "new") {
-      if (pathname?.startsWith("/app")) {
-        setActiveView("new")
-      } else {
-        router.push("/app")
-      }
+      setActiveView("new")
+      saveRecentsScroll()
+      if (!pathname?.startsWith("/app")) router.push("/app")
       return
     }
     const route = STATIC_VIEW_ROUTES[view]
     if (route) {
+      setActiveView(view)
+      saveRecentsScroll()
       router.push(route)
     } else {
       setActiveView(view)
     }
-  }, [router, setActiveView, pathname])
+  }, [router, setActiveView, pathname, saveRecentsScroll])
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
@@ -677,12 +684,12 @@ export const Sidebar = memo(function Sidebar() {
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
           {/* New Block icon: 36×36 for prominence. To change size, edit the width/height in the span and in the Image below. */}
           <MenuItem icon={<span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 36, height: 36, flexShrink: 0 }}><Image src="/assets/New%20Block%20Icon.svg" alt="" width={36} height={36} style={{ display: "block", width: 36, height: 36, objectFit: "contain", ...(isDark ? {} : { filter: "invert(1)" }) }} /></span>} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
-          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
-          <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks" || activeView === "blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents" || activeView === "documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
-          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={normPath === "/feedback"} onClick={() => handleNavigateToView("feedback")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={normPath === "/feedback" || activeView === "feedback"} onClick={() => handleNavigateToView("feedback")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
         </div>
 
         {/* Recents */}

@@ -466,11 +466,12 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       const elRect = el.getBoundingClientRect()
       const offset = elRect.top - containerRect.top + container.scrollTop
       container.scrollTo({ top: offset - 12, behavior: "smooth" })
-      setTimeout(() => { programmaticScrollRef.current = false }, 800)
+      /* Keep programmatic guard long enough so scroll listener doesn't override activeBlockId during smooth scroll */
+      setTimeout(() => { programmaticScrollRef.current = false }, 1500)
     }
   }, [session.activeBlockId])
 
-  /* Scroll-based active block: meter selector — follows scroll top-to-bottom */
+  /* Scroll-based active block: meter selector — follows scroll top-to-bottom. Skip during generation so we don't jump to top. */
   useEffect(() => {
     const container = scrollRef.current
     if (!container || displayedBlocks.length <= 1) return
@@ -478,6 +479,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     let rafId: number
     const checkScroll = () => {
       if (programmaticScrollRef.current) return
+      if (isSendingMessage || isMutating) return
 
       const refY = container.scrollTop + container.clientHeight * 0.2
       let lastId: string | null = null
@@ -504,7 +506,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       container.removeEventListener("scroll", onScroll)
       cancelAnimationFrame(rafId)
     }
-  }, [displayedBlocks, activeBlock?.depth, session.activeBlockId])
+  }, [displayedBlocks, activeBlock?.depth, session.activeBlockId, isSendingMessage, isMutating])
 
   /* Scroll to child highlight when returning to parent block */
   useEffect(() => {

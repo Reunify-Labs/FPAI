@@ -1,6 +1,6 @@
 "use client"
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
@@ -52,6 +52,10 @@ function SessionRouteContent() {
   const sessionViewReadyRef = useRef(false)
   const [session, setSession] = useState<Session | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /* Keep last valid session so we never flash to skeleton during generation / conversation updates */
+  const lastSessionRef = useRef<Session | null>(null)
+  if (session && session.id === sessionId) lastSessionRef.current = session
+  const sessionForRender: Session | null = session ?? (lastSessionRef.current?.id === sessionId ? lastSessionRef.current : null)
 
   /* Navigate away when current session is deleted (e.g. from modal).
      Only run after we've loaded this session — otherwise we'd redirect on initial load
@@ -59,6 +63,7 @@ function SessionRouteContent() {
   const hasLoadedSessionRef = useRef(false)
   useEffect(() => {
     hasLoadedSessionRef.current = false
+    lastSessionRef.current = null
   }, [sessionId])
   useEffect(() => {
     if (session && session.id === sessionId) hasLoadedSessionRef.current = true
@@ -130,6 +135,12 @@ function SessionRouteContent() {
 
   const missingSessionId = !sessionId
 
+  /* Set activeView before first paint so sidebar shows this session as selected immediately (no flash). */
+  useLayoutEffect(() => {
+    if (!sessionId) return
+    setActiveView(`block-${sessionId}`)
+  }, [sessionId, setActiveView])
+
   useEffect(() => {
     // Reset bootstrap state before route-sync effect runs, so a session switch
     // doesn't redirect back to the previous block route.
@@ -141,12 +152,8 @@ function SessionRouteContent() {
     const view = state.activeView
     const targetView = `block-${sessionId}`
 
-    // Bootstrap once: force /session into its canonical block view before handling redirects.
+    // Bootstrap once: mark ready so we don't keep overwriting; redirect logic still runs from URL/state.
     if (!sessionViewReadyRef.current) {
-      if (view !== targetView) {
-        setActiveView(targetView)
-        return
-      }
       sessionViewReadyRef.current = true
       return
     }
@@ -312,7 +319,7 @@ function SessionRouteContent() {
     return inShell ? <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{surface}</div> : surface
   }
 
-  if (!session) {
+  if (!sessionForRender) {
     if (inShell && sessionId) {
       return (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
@@ -335,15 +342,15 @@ function SessionRouteContent() {
     return inShell ? <SessionMainSkeleton insetMode="overlay" /> : <SessionLoadingShell />
   }
 
-  let sessionWithPreBlock: Session = session
+  let sessionWithPreBlock: Session = sessionForRender
   try {
     const stashed = sessionStorage.getItem(`fp-preblock-${sessionId}`)
     if (stashed) {
       const preBlock = JSON.parse(stashed) as Session["preBlockConversation"]
       sessionStorage.removeItem(`fp-preblock-${sessionId}`)
       sessionWithPreBlock = {
-        ...session,
-        preBlockConversation: preBlock && preBlock.length > 0 ? preBlock : session.preBlockConversation,
+        ...sessionForRender,
+        preBlockConversation: preBlock && preBlock.length > 0 ? preBlock : sessionForRender.preBlockConversation,
       }
     }
   } catch {
