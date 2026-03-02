@@ -160,7 +160,7 @@ const MenuItem = memo(function MenuItem({
 })
 
 /* Hover/selected: subtle gradient, rectangular with radius; slightly brighter than before, less than original */
-const RECENT_ITEM_ACTIVE_BG = "linear-gradient(to right, rgba(255,255,255,0.08), rgba(255,255,255,0.22))"
+const RECENT_ITEM_ACTIVE_BG = "linear-gradient(to right, rgba(255,255,255,0.14), rgba(255,255,255,0.32))"
 
 /* ═══════════════════════════════════════════════════════════
  *  RecentItem — single recent conversation row, memoized.
