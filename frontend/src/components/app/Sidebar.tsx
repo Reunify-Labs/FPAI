@@ -13,7 +13,6 @@ import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext
 import { useAuth } from "@/context/AuthContext"
 import { useIsMobile } from "@/hooks/useIsMobile"
 import {
-  PlusCircleIcon,
   BlocksIcon,
   DocumentsIcon,
   SearchIcon,
@@ -95,6 +94,7 @@ const MenuItem = memo(function MenuItem({
   active = false,
   onClick,
   indicator = false,
+  overrideColor,
 }: {
   icon: React.ReactNode
   label: string
@@ -103,9 +103,12 @@ const MenuItem = memo(function MenuItem({
   onClick?: () => void
   /** Show polygon indicator when active (blink) or hovered (static) */
   indicator?: boolean
+  /** When set (e.g. sidebar dark mode), use this for text/icon color */
+  overrideColor?: string
 }) {
   const COLORS = useThemeColors()
   const [hovered, setHovered] = useState(false)
+  const color = overrideColor ?? (active || hovered ? COLORS.textPrimary : COLORS.textMuted)
 
   return (
     <button
@@ -124,7 +127,7 @@ const MenuItem = memo(function MenuItem({
         background: active ? COLORS.active : hovered ? COLORS.hover : "transparent",
         border: "none",
         borderRadius: "10px",
-        color: active || hovered ? COLORS.textPrimary : COLORS.textMuted,
+        color,
         cursor: "pointer",
         transition: "background 0.2s, color 0.2s",
         outline: "none",
@@ -165,6 +168,7 @@ const RecentItem = memo(function RecentItem({
   onRename,
   onDelete,
   readOnly = false,
+  overrideColor,
 }: {
   id: string
   title: string
@@ -173,6 +177,8 @@ const RecentItem = memo(function RecentItem({
   onRename: (id: string, title: string) => void
   onDelete: (id: string, title: string) => void
   readOnly?: boolean
+  /** When set (e.g. sidebar dark mode), use for text/icon color */
+  overrideColor?: string
 }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -180,6 +186,8 @@ const RecentItem = memo(function RecentItem({
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
   const editRef = useRef<HTMLInputElement>(null)
+  const textColor = overrideColor ?? COLORS.textSecondary
+  const iconColor = overrideColor ?? COLORS.textTertiary
 
   useEffect(() => {
     if (editing) {
@@ -240,7 +248,7 @@ const RecentItem = memo(function RecentItem({
           style={{
             fontFamily: FONTS.sans,
             fontSize: "13px",
-            color: COLORS.textSecondary,
+            color: textColor,
             flex: 1,
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -255,9 +263,9 @@ const RecentItem = memo(function RecentItem({
         <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
           <button
             onClick={(e) => { e.stopPropagation(); setEditing(true); setEditValue(title) }}
-            style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.textPrimary)}
-            onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
+            style={{ background: "none", border: "none", color: iconColor, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = overrideColor ?? COLORS.textPrimary)}
+            onMouseLeave={(e) => (e.currentTarget.style.color = iconColor)}
             aria-label={`Rename ${title}`}
           >
             <EditIcon />
@@ -267,9 +275,9 @@ const RecentItem = memo(function RecentItem({
               e.stopPropagation()
               onDelete(id, title)
             }}
-            style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
+            style={{ background: "none", border: "none", color: iconColor, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
             onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.danger)}
-            onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
+            onMouseLeave={(e) => (e.currentTarget.style.color = iconColor)}
             aria-label={`Delete ${title}`}
           >
             <TrashIcon />
@@ -507,7 +515,8 @@ export const Sidebar = memo(function Sidebar() {
           maxWidth: isMobile && expanded ? "320px" : undefined,
           height: "100dvh",
           background: COLORS.sidebarBg,
-          borderRight: `1px solid ${COLORS.border}`,
+          borderRight: "none",
+          boxShadow: "0.5px 0 0 0 rgba(255,255,255,0.3)",
           display: "flex",
           flexDirection: "column",
           transition: resizing ? "none" : `width 0.25s ${EASE_OUT}`,
@@ -519,18 +528,24 @@ export const Sidebar = memo(function Sidebar() {
           zIndex: isMobile && expanded ? 20 : 10,
         }}
       >
-        {/* Header */}
+        {/* Header — with drop shadow separation below */}
         <div
           style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: expanded ? "space-between" : "center",
-            padding: expanded ? "20px 16px 16px" : "20px 0 8px",
             flexShrink: 0,
-            flexDirection: expanded ? "row" : "column",
-            gap: expanded ? 0 : "8px",
+            boxShadow: "0 4px 4px 0 rgba(255,255,255,0.5)",
           }}
         >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: expanded ? "space-between" : "center",
+              padding: expanded ? "20px 16px 16px" : "20px 0 8px",
+              flexShrink: 0,
+              flexDirection: expanded ? "row" : "column",
+              gap: expanded ? 0 : "8px",
+            }}
+          >
           {expanded ? (
             <button
               onClick={() => router.push("/app")}
@@ -538,7 +553,7 @@ export const Sidebar = memo(function Sidebar() {
               aria-label="Go to New Block"
             >
               <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="First Principle" width={28} height={28} style={isDark ? logoFilter : {}} draggable={false} priority />
-              <span style={{ fontFamily: FONTS.sans, fontSize: "17px", fontWeight: 600, color: COLORS.textPrimary, whiteSpace: "nowrap" }}>
+              <span style={{ fontFamily: FONTS.sans, fontSize: "17px", fontWeight: 600, color: isDark ? "#FFFFFF" : COLORS.textPrimary, whiteSpace: "nowrap" }}>
                 First Principle
               </span>
             </button>
@@ -555,29 +570,30 @@ export const Sidebar = memo(function Sidebar() {
           <button
             onClick={toggleSidebar}
             aria-label={expanded ? "Collapse sidebar" : "Expand sidebar"}
-            style={{ background: "none", border: "none", color: COLORS.textTertiary, cursor: "pointer", padding: "4px", display: "flex", transition: "color 0.2s" }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.textPrimary)}
-            onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
+            style={{ background: "none", border: "none", color: isDark ? "#FFFFFF" : COLORS.textTertiary, cursor: "pointer", padding: "4px", display: "flex", transition: "color 0.2s" }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = "#FFFFFF")}
+            onMouseLeave={(e) => (e.currentTarget.style.color = isDark ? "#FFFFFF" : COLORS.textTertiary)}
           >
             <ChevronDoubleIcon size={16} direction={expanded ? "left" : "right"} />
           </button>
+          </div>
         </div>
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          <MenuItem icon={<PlusCircleIcon />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute} onClick={() => handleNavigateToView("new")} indicator />
-          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator />
-          <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator />
-          <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} />
-          <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} />
-          <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} />
-          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={normPath === "/feedback"} onClick={() => handleNavigateToView("feedback")} indicator />
+          <MenuItem icon={<Image src="/assets/New%20Block%20Icon.svg" alt="" width={20} height={20} style={{ flexShrink: 0 }} />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<GuideIcon />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<DiscordIcon />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={normPath === "/feedback"} onClick={() => handleNavigateToView("feedback")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
         </div>
 
         {/* Recents */}
         {expanded && (
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden" }}>
-            <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
+            <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: isDark ? "#FFFFFF" : COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
               Recents
             </p>
             <div data-recents-scroll style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px", paddingBottom: "12px" }}>
@@ -674,6 +690,7 @@ export const Sidebar = memo(function Sidebar() {
                           }}
                           onRename={renameConversation}
                           onDelete={openDeleteConfirm}
+                          overrideColor={isDark ? "#FFFFFF" : undefined}
                         />
                       )
                     })}
@@ -705,6 +722,7 @@ export const Sidebar = memo(function Sidebar() {
                     }}
                     onRename={renameConversation}
                     onDelete={openDeleteConfirm}
+                    overrideColor={isDark ? "#FFFFFF" : undefined}
                   />
                 )
               })}
@@ -810,12 +828,12 @@ export const Sidebar = memo(function Sidebar() {
                 background: profileMenuOpen ? COLORS.hover : "transparent",
                 border: "none",
                 borderRadius: "8px",
-                color: COLORS.iconDefault,
+                color: isDark ? "#FFFFFF" : COLORS.iconDefault,
                 cursor: "pointer",
                 transition: "background 0.2s, color 0.2s",
               }}
-              onMouseEnter={(e) => { e.currentTarget.style.color = COLORS.textPrimary; if (!profileMenuOpen) e.currentTarget.style.background = COLORS.hover }}
-              onMouseLeave={(e) => { e.currentTarget.style.color = COLORS.iconDefault; if (!profileMenuOpen) e.currentTarget.style.background = "transparent" }}
+              onMouseEnter={(e) => { e.currentTarget.style.color = "#FFFFFF"; if (!profileMenuOpen) e.currentTarget.style.background = COLORS.hover }}
+              onMouseLeave={(e) => { e.currentTarget.style.color = isDark ? "#FFFFFF" : COLORS.iconDefault; if (!profileMenuOpen) e.currentTarget.style.background = "transparent" }}
               aria-label="Open profile menu"
             >
               <span

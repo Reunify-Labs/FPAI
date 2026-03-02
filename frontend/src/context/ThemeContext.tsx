@@ -62,7 +62,7 @@ export interface ThemeColors {
 
 export const DARK_COLORS: ThemeColors = {
   bg: "#000000",
-  sidebarBg: "#0A0A0A",
+  sidebarBg: "#000000",
   modalBg: "#0E0E0E",
   border: "rgba(255,255,255,0.06)",
   borderLight: "rgba(255,255,255,0.1)",
