@@ -209,7 +209,7 @@ class Session:
         if isinstance(blocks_data, str):
             try:
                 blocks_data = json.loads(blocks_data)
-            except:
+            except Exception:
                 blocks_data = []
 
         blocks = [Block.from_dict(b) for b in blocks_data]
@@ -218,7 +218,7 @@ class Session:
         if isinstance(messages, str):
             try:
                 messages = json.loads(messages)
-            except:
+            except Exception:
                 messages = []
 
         # Handle user_profile which might be stored as JSON string

@@ -2642,8 +2642,10 @@ def process_async_job(event):
         stream_text_callback = None
         stream_reasoning_callback = None
         if stream_writer.enabled:
-            stream_text_callback = lambda delta: stream_writer.emit("answer_delta", delta)
-            stream_reasoning_callback = lambda delta: stream_writer.emit("reasoning_delta", delta)
+            def stream_text_callback(delta):
+                stream_writer.emit("answer_delta", delta)
+            def stream_reasoning_callback(delta):
+                stream_writer.emit("reasoning_delta", delta)
 
         block = run_agent_with_session(
             session=session,

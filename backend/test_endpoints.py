@@ -2,7 +2,6 @@
 import urllib.request
 import urllib.parse
 import json
-import sys
 
 BASE_URL = "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
 
@@ -190,7 +189,7 @@ def main():
                                 raise e
                     if not downloaded:
                         print("Timeout waiting for background video to upload.")
-                        f.write(f"\n[ERROR] Timeout waiting for background video to upload.\n")
+                        f.write("\n[ERROR] Timeout waiting for background video to upload.\n")
                 else:
                     print("No video URL found in response.")
             except Exception as e:

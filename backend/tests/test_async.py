@@ -1,7 +1,6 @@
 import json
 import base64
 import time
-import pytest
 from unittest.mock import patch, MagicMock
 from lambda_handler import handler
 

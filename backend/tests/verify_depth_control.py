@@ -1,6 +1,5 @@
 import sys
 import os
-from pprint import pprint
 
 # Add backend to path
 sys.path.append(os.path.join(os.getcwd(), "backend"))
