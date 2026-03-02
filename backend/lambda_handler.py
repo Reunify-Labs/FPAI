@@ -3195,7 +3195,7 @@ def process_async_job(event):
         )
         
         # Set the chat tile title from the main block's # heading (ChatGPT-style)
-        if action == "chat" and not parent_block_id:
+        if action in ("chat", "continue") and not parent_block_id:
             try:
                 import re
                 new_title = None
