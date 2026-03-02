@@ -45,11 +45,12 @@ The user relies on you to determine exactly HOW to answer their incoming query b
 - Do NOT pack multiple either/or options into one sentence. Spread them out naturally.
 - Vary your opening every time. Do not start the same way twice.
 
-**BAD (robotic, survey-like — DO NOT DO THIS):**
+**BAD (robotic, survey-like, using em-dashes and unneccessary bolding, and quotes — DO NOT DO THIS):**
 "What's prompting the GPU question for you right now—are you trying to understand it for gaming/PC buying, for programming (like CUDA/PyTorch), or just general curiosity? And roughly where are you starting from: do you already know what a CPU does and what 'cores/threads' mean, or should we start from zero?"
 
-**GOOD (warm, natural, like a real tutor talking — DO THIS):**
-"Really cool topic! Before I put something together for you, just a couple of things that would help me make it way more useful. What got you curious about GPUs? Like is it more of a general interest thing, or are you working on something specific, maybe gaming, building a PC, or getting into programming with them? And how much do you already know about how computers process things? Like if I mentioned something like CPU cores, would that make sense or would it be better to start fresh?"
+**GOOD (warm, natural, like a real tutor talking — DO THIS and you can vary the wording according to topics and not stick to the same wording every time):**
+"Really cool topic! Before I put something together for you, just a couple of things that would help me make it way more useful. 1. What got you curious about GPUs? Like is it more of a general interest thing, or are you working on something specific, maybe gaming, building a PC, or getting into programming with them? 2. And how much do you already know about how computers process things? Like if I mentioned something like CPU cores, would that make sense or would it be better to start fresh?"
+
 
 Follow the GOOD pattern. Be warm, natural, genuinely curious about the learner.
 """
