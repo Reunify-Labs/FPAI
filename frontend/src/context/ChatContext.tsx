@@ -588,6 +588,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       if (!backendSessionId) {
         dispatch({ type: "DELETE_CONVERSATION", id: conversation.id })
+        const nextList = state.conversations.filter((c) => c.id !== conversation.id && c.backendSessionId !== conversation.id)
+        writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
         return
       }
 
@@ -595,13 +597,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       void deleteBackendSession(backendSessionId)
         .then(() => {
           dispatch({ type: "DELETE_CONVERSATION", id: conversation.id })
+          const nextList = state.conversations.filter((c) => c.id !== conversation.id && c.backendSessionId !== conversation.id)
+          writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
         })
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : "Failed to delete session"
           dispatch({ type: "SET_SESSIONS_ERROR", error: message })
         })
     },
-    [state.conversations],
+    [state.conversations, state.sessionsNextCursor],
   )
 
   const renameConversation = useCallback(
@@ -621,6 +625,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       if (!backendSessionId) {
         dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: cleanedTitle })
+        const nextList = state.conversations.map((c) =>
+          c.id === conversation.id || c.backendSessionId === conversation.id
+            ? { ...c, title: cleanedTitle, updatedAt: new Date().toISOString() }
+            : c,
+        )
+        writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
         return
       }
 
@@ -628,13 +638,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       void updateBackendSessionTitle(backendSessionId, cleanedTitle)
         .then((result) => {
           dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: result.title })
+          const nextList = state.conversations.map((c) =>
+            c.id === conversation.id || c.backendSessionId === conversation.id
+              ? { ...c, title: result.title, updatedAt: new Date().toISOString() }
+              : c,
+          )
+          writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
         })
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : "Failed to rename session"
           dispatch({ type: "SET_SESSIONS_ERROR", error: message })
         })
     },
-    [state.conversations],
+    [state.conversations, state.sessionsNextCursor],
   )
 
   const sendMessage = useCallback(
