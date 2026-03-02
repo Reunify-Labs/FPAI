@@ -73,7 +73,7 @@ def test_create_session_share_stores_hashed_token_and_returns_url(monkeypatch):
     assert response["statusCode"] == 200
     body = json.loads(response["body"])
     assert body["success"] is True
-    assert body["share_url"].startswith("https://fpai.io/shared/")
+    assert body["share_url"].startswith("https://fpai.io/shared?token=")
 
     saved_item = mock_table.put_item.call_args.kwargs["Item"]
     assert saved_item["share_id"] == saved_item["token_hash"]

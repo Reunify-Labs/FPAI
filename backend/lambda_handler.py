@@ -2056,11 +2056,11 @@ def _serialize_share_summary(item: Dict[str, Any]) -> Dict[str, Any]:
 def _build_share_url(event: Dict[str, Any], token: str) -> str:
     origin = _get_header(event, "Origin").strip()
     if origin.startswith("http://") or origin.startswith("https://"):
-        return f"{origin.rstrip('/')}/shared/{token}"
+        return f"{origin.rstrip('/')}/shared?token={token}"
     configured = str(os.getenv("APP_PUBLIC_BASE_URL") or "").strip()
     if configured:
-        return f"{configured.rstrip('/')}/shared/{token}"
-    return f"/shared/{token}"
+        return f"{configured.rstrip('/')}/shared?token={token}"
+    return f"/shared?token={token}"
 
 
 def _share_read_rate_limited(token_hash: str) -> bool:
