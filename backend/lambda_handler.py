@@ -54,7 +54,58 @@ _job_events_table = None
 _firebase_app = None
 _invites_table = None
 _waitlist_table = None
+_session_shares_table = None
 
+logger = logging.getLogger(__name__)
+if not logger.handlers:
+    # Set up basic stream handler for standalone testing
+    import sys
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    logger.addHandler(handler)
+logger.setLevel(logging.INFO)
+
+
+def _emit_trace_event(trace_event: str, **fields) -> None:
+    """Emit structured trace events for admin monitoring/log analytics."""
+    try:
+        payload = {
+            "trace_event": str(trace_event or "").strip() or "unknown",
+            "timestamp": _utc_now_iso(),
+        }
+        for key, value in fields.items():
+            if value is None:
+                continue
+            payload[str(key)] = value
+        logger.info(json.dumps(payload, separators=(",", ":")))
+    except Exception:
+        # Trace logs are best-effort and must never break user flows.
+        pass
+
+# Allowed CORS origins (exact match)
+ALLOWED_ORIGINS = {
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "https://d1gyb6wodlq2q2.cloudfront.net",
+    "https://fpai.io",
+}
+
+# Allowed CORS origin suffixes (wildcard subdomain matching)
+_ALLOWED_ORIGIN_SUFFIXES = (
+    ".reunifylabs.com",
+    ".amplifyapp.com",
+    ".vercel.app",
+)
+
+# Allowed LLM models that users may select
+ALLOWED_MODELS = {"gpt-5.2"}
+
+# Maximum length of the question/message field (characters)
+_MAX_QUESTION_CHARS = 100000
+
+# Module-level CORS origin for the current request (safe: Lambda = 1 request per instance)
+_current_cors_origin = ""
 _TEXT_ATTACHMENT_EXTENSIONS = {
     "txt",
     "md",
@@ -184,6 +235,10 @@ _MAX_JOB_EVENT_LIMIT = 500
 _MAX_JOB_EVENT_WAIT_MS = 25000
 _DEFAULT_JOB_EVENT_WAIT_MS = 25000
 _JOB_EVENT_POLL_SLEEP_SECONDS = 0.25
+_SHARE_TOKEN_MIN_BYTES = 32
+_SHARE_READ_RATE_LIMIT_WINDOW_SECONDS = 60
+_SHARE_READ_RATE_LIMIT_MAX_REQUESTS = 120
+_share_read_access_log: Dict[str, List[float]] = {}
 
 def get_feedback_table():
     global _feedback_table
@@ -226,6 +281,19 @@ def get_invites_table():
             except Exception as e:
                 print(f"Warning: Failed to initialize invites table: {e}")
     return _invites_table
+
+
+def get_session_shares_table():
+    global _session_shares_table
+    if _session_shares_table is None:
+        table_name = os.getenv("SESSION_SHARES_TABLE")
+        if table_name:
+            try:
+                _dynamodb = boto3.resource("dynamodb")
+                _session_shares_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize session shares table: {e}")
+    return _session_shares_table
 
 
 @dataclass
@@ -346,6 +414,21 @@ def authenticate_request(event: Dict[str, Any]):
 
     email = str(claims.get("email") or "").strip()
     return AuthenticatedUser(user_id=user_id, email=email, claims=claims), None
+
+
+def authenticate_request_optional(event: Dict[str, Any]) -> Optional[AuthenticatedUser]:
+    token = _extract_bearer_token(event)
+    if not token:
+        return None
+    try:
+        claims = _verify_firebase_token(token)
+        user_id = str(claims.get("uid") or claims.get("sub") or "").strip()
+        if not user_id:
+            return None
+        email = str(claims.get("email") or "").strip()
+        return AuthenticatedUser(user_id=user_id, email=email, claims=claims)
+    except Exception:
+        return None
 
 
 def _get_authenticated_user(event: Dict[str, Any]) -> AuthenticatedUser:
@@ -997,6 +1080,19 @@ def handle_chat(event):
     )
     
     stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
+    _emit_trace_event(
+        "request_accepted",
+        route="/chat",
+        method="POST",
+        user_id=auth_user.user_id,
+        email=auth_user.email,
+        session_id=session.id,
+        job_id=job_id,
+        model=model,
+        web_search=web_search,
+        has_attachments=bool(attachments or files),
+        status="PENDING",
+    )
 
     return create_response(202, {
         "success": True,
@@ -1117,6 +1213,20 @@ def handle_continue(event):
     )
     
     stream_supported = bool(_is_job_event_streaming_enabled() and get_job_events_table())
+    _emit_trace_event(
+        "request_accepted",
+        route="/continue",
+        method="POST",
+        user_id=auth_user.user_id,
+        email=auth_user.email,
+        session_id=session.id,
+        job_id=job_id,
+        model=model,
+        web_search=web_search,
+        parent_block_id=parent_block_id or "",
+        context_block_id=context_block_id or "",
+        status="PENDING",
+    )
 
     return create_response(202, {
         "success": True,
@@ -1249,6 +1359,413 @@ def handle_session(event):
     return create_response(200, {
         "success": True,
         "session": session_dict,
+    })
+
+
+def _generate_share_token() -> str:
+    raw = os.urandom(_SHARE_TOKEN_MIN_BYTES)
+    return base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
+
+
+def _hash_share_token(token: str) -> str:
+    normalized = str(token or "").strip()
+    if not normalized:
+        return ""
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _share_token_from_event(event: Dict[str, Any]) -> str:
+    path_params = event.get("pathParameters") or {}
+    if isinstance(path_params, dict):
+        token = str(path_params.get("token") or "").strip()
+        if token:
+            return token
+    path = str(event.get("path") or "").strip()
+    marker = "/session/shares/"
+    if marker in path:
+        return path.split(marker, 1)[1].strip().split("/", 1)[0]
+    return ""
+
+
+def _session_message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: List[str] = []
+        for item in content:
+            if isinstance(item, str):
+                text = item.strip()
+                if text:
+                    parts.append(text)
+                continue
+            if isinstance(item, dict):
+                text = str(item.get("text") or "").strip()
+                if text:
+                    parts.append(text)
+                    continue
+                nested = _session_message_text(item.get("content"))
+                if nested:
+                    parts.append(nested)
+        return "\n\n".join(parts)
+    if isinstance(content, dict):
+        direct = str(content.get("text") or "").strip()
+        if direct:
+            return direct
+        return _session_message_text(content.get("content"))
+    return ""
+
+
+def _share_block_title(block: Dict[str, Any], idx: int) -> str:
+    if not isinstance(block, dict):
+        return f"Block {idx + 1}"
+    meta = block.get("metadata")
+    if isinstance(meta, dict):
+        user_message = _clean_preview_text(str(meta.get("user_message") or "").strip(), max_chars=80)
+        if user_message:
+            return user_message
+    content = str(block.get("content") or "").strip()
+    if not content:
+        return f"Block {idx + 1}"
+    heading = re.search(r"^#{1,3}\s+(.+)$", content, flags=re.MULTILINE)
+    if heading and heading.group(1).strip():
+        return _clean_preview_text(heading.group(1).strip(), max_chars=80)
+    first_line = content.splitlines()[0].strip()
+    return _clean_preview_text(first_line, max_chars=80) or f"Block {idx + 1}"
+
+
+def _sanitize_shared_block(block: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(block, dict):
+        return {}
+    metadata = block.get("metadata")
+    safe_metadata: Dict[str, Any] = {}
+    if isinstance(metadata, dict):
+        for key in ("user_message", "thinking", "reasoning_summary", "model", "response_kind"):
+            value = metadata.get(key)
+            if isinstance(value, str) and value.strip():
+                safe_metadata[key] = value
+    sanitized_subblocks = []
+    for child in block.get("subblocks") or []:
+        if isinstance(child, dict):
+            sanitized_subblocks.append(_sanitize_shared_block(child))
+    payload = {
+        "id": str(block.get("id") or ""),
+        "content": str(block.get("content") or ""),
+        "block_type": str(block.get("block_type") or "text"),
+        "created_at": str(block.get("created_at") or ""),
+        "subblocks": sanitized_subblocks,
+    }
+    if safe_metadata:
+        payload["metadata"] = safe_metadata
+    return payload
+
+
+def _build_share_preview_payload(session_dict: Dict[str, Any]) -> Dict[str, Any]:
+    blocks = session_dict.get("blocks")
+    if not isinstance(blocks, list):
+        blocks = []
+    top_blocks = []
+    for idx, block in enumerate(blocks[:20]):
+        if not isinstance(block, dict):
+            continue
+        snippet = _clean_preview_text(str(block.get("content") or ""), max_chars=220)
+        top_blocks.append({
+            "block_id": str(block.get("id") or ""),
+            "title": _share_block_title(block, idx),
+            "snippet": snippet,
+            "created_at": str(block.get("created_at") or ""),
+        })
+    return {
+        "session_id": str(session_dict.get("id") or ""),
+        "title": str(session_dict.get("title") or ""),
+        "created_at": str(session_dict.get("created_at") or ""),
+        "updated_at": str(session_dict.get("updated_at") or ""),
+        "block_count": len(blocks),
+        "top_blocks": top_blocks,
+    }
+
+
+def _build_share_full_payload(session_dict: Dict[str, Any]) -> Dict[str, Any]:
+    blocks = session_dict.get("blocks")
+    if not isinstance(blocks, list):
+        blocks = []
+    messages = session_dict.get("messages")
+    if not isinstance(messages, list):
+        messages = []
+
+    safe_messages: List[Dict[str, Any]] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = str(msg.get("role") or "").strip().lower()
+        if role not in {"user", "assistant"}:
+            continue
+        text = _session_message_text(msg.get("content"))
+        if not text.strip():
+            continue
+        safe_messages.append({
+            "role": role,
+            "content": text,
+        })
+        if len(safe_messages) >= 200:
+            break
+
+    safe_blocks = [_sanitize_shared_block(b) for b in blocks if isinstance(b, dict)]
+    return {
+        "session": {
+            "id": str(session_dict.get("id") or ""),
+            "title": str(session_dict.get("title") or ""),
+            "created_at": str(session_dict.get("created_at") or ""),
+            "updated_at": str(session_dict.get("updated_at") or ""),
+            "messages": safe_messages,
+            "blocks": safe_blocks,
+        }
+    }
+
+
+def _build_share_snapshots(session_obj: Any) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    session_dict = session_obj.to_dict() if session_obj else {}
+    if not isinstance(session_dict, dict):
+        session_dict = {}
+    session_dict["blocks"] = regenerate_video_urls_in_blocks(session_dict.get("blocks", []))
+    return _build_share_preview_payload(session_dict), _build_share_full_payload(session_dict)
+
+
+def _share_item_owner_id(item: Dict[str, Any]) -> str:
+    return str((item or {}).get("owner_user_id") or "").strip()
+
+
+def _coerce_share_payload(value: Any) -> Dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            return {}
+    return {}
+
+
+def _serialize_share_summary(item: Dict[str, Any]) -> Dict[str, Any]:
+    preview_payload = _coerce_share_payload(item.get("preview_payload"))
+    return {
+        "share_id": str(item.get("share_id") or ""),
+        "session_id": str(item.get("session_id") or ""),
+        "owner_user_id": _share_item_owner_id(item),
+        "created_at": str(item.get("created_at") or ""),
+        "revoked": bool(item.get("revoked", False)),
+        "revoked_at": str(item.get("revoked_at") or ""),
+        "version": str(item.get("version") or "v1"),
+        "title": str(preview_payload.get("title") or ""),
+    }
+
+
+def _build_share_url(event: Dict[str, Any], token: str) -> str:
+    origin = _get_header(event, "Origin").strip()
+    if origin.startswith("http://") or origin.startswith("https://"):
+        return f"{origin.rstrip('/')}/shared/?token={token}"
+    configured = str(os.getenv("APP_PUBLIC_BASE_URL") or "").strip()
+    if configured:
+        return f"{configured.rstrip('/')}/shared/?token={token}"
+    return f"/shared/?token={token}"
+
+
+def _share_read_rate_limited(token_hash: str) -> bool:
+    if not token_hash:
+        return False
+    now = time.time()
+    cutoff = now - _SHARE_READ_RATE_LIMIT_WINDOW_SECONDS
+    history = [ts for ts in _share_read_access_log.get(token_hash, []) if ts >= cutoff]
+    if len(history) >= _SHARE_READ_RATE_LIMIT_MAX_REQUESTS:
+        _share_read_access_log[token_hash] = history
+        return True
+    history.append(now)
+    _share_read_access_log[token_hash] = history
+    if len(_share_read_access_log) > 2000:
+        for key in list(_share_read_access_log.keys())[:1000]:
+            if not _share_read_access_log.get(key):
+                _share_read_access_log.pop(key, None)
+    return False
+
+
+def handle_create_session_share(event):
+    auth_user = _get_authenticated_user(event)
+    shares_table = get_session_shares_table()
+    if not shares_table:
+        return create_response(500, {"success": False, "error": "Session shares table not configured"})
+
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except (TypeError, json.JSONDecodeError):
+        return create_response(400, {"success": False, "error": "Invalid JSON body"})
+    if not isinstance(body, dict):
+        return create_response(400, {"success": False, "error": "Invalid JSON body"})
+
+    session_id = str(body.get("session_id") or "").strip()
+    if not session_id:
+        return create_response(400, {"success": False, "error": "Missing 'session_id' field"})
+
+    session = session_store.get(session_id)
+    if not session or session.is_hidden:
+        return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
+
+    preview_payload, full_payload = _build_share_snapshots(session)
+    token = _generate_share_token()
+    token_hash = _hash_share_token(token)
+    created_at = _utc_now_iso()
+
+    item = {
+        "share_id": token_hash,
+        "token_hash": token_hash,
+        "session_id": session_id,
+        "owner_user_id": auth_user.user_id,
+        "created_at": created_at,
+        "revoked": False,
+        "revoked_at": "",
+        "preview_payload": preview_payload,
+        "full_payload": full_payload,
+        "version": "v1",
+    }
+    shares_table.put_item(Item=item)
+
+    return create_response(200, {
+        "success": True,
+        "share_id": token_hash,
+        "session_id": session_id,
+        "created_at": created_at,
+        "revoked": False,
+        "share_url": _build_share_url(event, token),
+    })
+
+
+def handle_list_session_shares(event):
+    auth_user = _get_authenticated_user(event)
+    shares_table = get_session_shares_table()
+    if not shares_table:
+        return create_response(500, {"success": False, "error": "Session shares table not configured"})
+
+    params = event.get("queryStringParameters") or {}
+    session_id = str((params or {}).get("session_id") or "").strip()
+    if not session_id:
+        return create_response(400, {"success": False, "error": "Missing 'session_id' query parameter"})
+
+    session = session_store.get(session_id)
+    if not session or session.is_hidden:
+        return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
+
+    items: List[Dict[str, Any]] = []
+    if Key is not None:
+        response = shares_table.query(
+            IndexName="session_id-created_at-index",
+            KeyConditionExpression=Key("session_id").eq(session_id),
+            ScanIndexForward=False,
+            Limit=200,
+        )
+        items = response.get("Items") or []
+    else:
+        response = shares_table.scan()
+        items = [i for i in (response.get("Items") or []) if str(i.get("session_id") or "") == session_id]
+
+    summaries = [s for s in (_serialize_share_summary(i) for i in items) if s.get("owner_user_id") == auth_user.user_id]
+    return create_response(200, {"success": True, "items": summaries})
+
+
+def _load_share_item(token: str) -> Optional[Dict[str, Any]]:
+    shares_table = get_session_shares_table()
+    if not shares_table:
+        return None
+    token_hash = _hash_share_token(token)
+    if not token_hash:
+        return None
+    response = shares_table.get_item(Key={"share_id": token_hash})
+    item = response.get("Item")
+    return item if isinstance(item, dict) else None
+
+
+def handle_delete_session_share(event):
+    auth_user = _get_authenticated_user(event)
+    shares_table = get_session_shares_table()
+    if not shares_table:
+        return create_response(500, {"success": False, "error": "Session shares table not configured"})
+
+    token = _share_token_from_event(event)
+    if not token:
+        return create_response(400, {"success": False, "error": "Missing share token"})
+    token_hash = _hash_share_token(token)
+    if not token_hash:
+        return create_response(400, {"success": False, "error": "Invalid share token"})
+
+    item = _load_share_item(token)
+    if not item:
+        return create_response(404, {"success": False, "error": "Share link not found"})
+
+    if _share_item_owner_id(item) != auth_user.user_id:
+        return create_response(403, {"success": False, "error": "Forbidden: Share link does not belong to user"})
+
+    if bool(item.get("revoked", False)):
+        return create_response(200, {"success": True, "revoked": True})
+
+    shares_table.update_item(
+        Key={"share_id": token_hash},
+        UpdateExpression="SET revoked = :r, revoked_at = :ra",
+        ExpressionAttributeValues={
+            ":r": True,
+            ":ra": _utc_now_iso(),
+        },
+    )
+    return create_response(200, {"success": True, "revoked": True})
+
+
+def handle_get_session_share(event):
+    shares_table = get_session_shares_table()
+    if not shares_table:
+        return create_response(500, {"success": False, "error": "Session shares table not configured"})
+
+    token = _share_token_from_event(event)
+    if not token:
+        return create_response(404, {"success": False, "error": "Share link not found"})
+    token_hash = _hash_share_token(token)
+    if not token_hash:
+        return create_response(404, {"success": False, "error": "Share link not found"})
+
+    if _share_read_rate_limited(token_hash):
+        logger.warning("session_share_rate_limited token_hash_prefix=%s", token_hash[:12])
+        return create_response(429, {"success": False, "error": "Too many requests. Try again shortly."})
+
+    item = _load_share_item(token)
+    if not item:
+        logger.info("session_share_not_found token_hash_prefix=%s", token_hash[:12])
+        return create_response(404, {"success": False, "error": "Share link not found"})
+
+    if bool(item.get("revoked", False)):
+        logger.info("session_share_revoked token_hash_prefix=%s", token_hash[:12])
+        return create_response(410, {"success": False, "error": "Share link has been revoked"})
+
+    auth_user = authenticate_request_optional(event)
+    access_level = "full" if auth_user else "preview"
+    payload_key = "full_payload" if access_level == "full" else "preview_payload"
+    payload = _coerce_share_payload(item.get(payload_key))
+
+    logger.info(
+        "session_share_access token_hash_prefix=%s access_level=%s authed=%s",
+        token_hash[:12],
+        access_level,
+        bool(auth_user),
+    )
+    return create_response(200, {
+        "success": True,
+        "access_level": access_level,
+        "share": _serialize_share_summary(item),
+        "payload": payload,
     })
 
 
@@ -1713,6 +2230,17 @@ def create_async_job(
             "created_at": datetime.utcnow().isoformat(),
             "expiration_time": expiration
         })
+    _emit_trace_event(
+        "job_queued",
+        job_id=job_id,
+        session_id=session_id,
+        owner_user_id=owner_user_id or "",
+        action=action,
+        model=model,
+        has_files=bool(files),
+        web_search=bool(web_search),
+        status="PENDING",
+    )
     
     # 2. Invoke Lambda Asynchronously
     payload = {
@@ -1770,7 +2298,17 @@ def process_async_job(event):
     highlight_context = event.get("highlight_context")  # Text user highlighted
     web_search = bool(event.get("web_search"))
     
+    started_at = time.time()
     print(f"Processing job {job_id} for session {session_id}")
+    _emit_trace_event(
+        "async_job_started",
+        job_id=job_id,
+        session_id=session_id,
+        owner_user_id=owner_user_id,
+        action=action,
+        model=model,
+        status="PROCESSING",
+    )
     
     # Enhance user_message with text-file content and forward image files for multimodal input.
     image_files = []
@@ -1981,11 +2519,44 @@ def process_async_job(event):
                     ":u": datetime.utcnow().isoformat()
                 }
             )
+        generation_usage = block.metadata.get("generation_usage", {})
+        tool_results = block.metadata.get("tool_results", [])
+        tool_names = []
+        if isinstance(tool_results, list):
+            for tr in tool_results:
+                if isinstance(tr, dict) and tr.get("tool_name"):
+                    tool_names.append(str(tr.get("tool_name")))
+        _emit_trace_event(
+            "async_job_completed",
+            job_id=job_id,
+            session_id=session.id,
+            owner_user_id=owner_user_id,
+            status="COMPLETED",
+            action=action,
+            model=str(block.metadata.get("model") or model or ""),
+            duration_ms=int((time.time() - started_at) * 1000),
+            response_kind=str(block.metadata.get("response_kind") or ""),
+            content_chars=len(str(block.content or "")),
+            generation_llm_calls=int(block.metadata.get("generation_llm_calls", 0) or 0),
+            generation_usage=generation_usage if isinstance(generation_usage, dict) else {},
+            tool_names=tool_names,
+        )
         stream_writer.emit("done")
             
     except Exception as e:
         traceback.print_exc()
         error_msg = str(e)
+        _emit_trace_event(
+            "async_job_failed",
+            job_id=job_id,
+            session_id=session_id,
+            owner_user_id=owner_user_id,
+            status="FAILED",
+            action=action,
+            model=model,
+            duration_ms=int((time.time() - started_at) * 1000),
+            error=error_msg,
+        )
         stream_writer.emit("error", error_msg)
         if table:
             table.update_item(
@@ -2252,10 +2823,15 @@ def handler(event, context):
 
     path = event.get("path", "/")
     method = event.get("httpMethod", "GET")
+    resource = event.get("resource", path)
 
     # Public route used by marketing/landing pages.
     if path == "/waitlist" and method == "POST":
         return handle_waitlist_signup(event)
+
+    # Public share link read supports unauthenticated preview and authenticated full access.
+    if resource == "/session/shares/{token}" and method == "GET":
+        return handle_get_session_share(event)
 
     auth_user, auth_error = authenticate_request(event)
     if auth_error:
@@ -2266,9 +2842,6 @@ def handler(event, context):
     if beta_error:
         return beta_error
 
-    # Handle path parameters for /jobs/{job_id}
-    resource = event.get("resource", path)  # API Gateway uses resource pattern like /jobs/{job_id}
-    
     # Route requests
     if path == "/health" or path == "/":
         return handle_health(event)
@@ -2288,6 +2861,12 @@ def handler(event, context):
         return handle_update_session(event)
     elif path == "/session" and method == "DELETE":
         return handle_delete_session(event)
+    elif path == "/session/shares" and method == "POST":
+        return handle_create_session_share(event)
+    elif path == "/session/shares" and method == "GET":
+        return handle_list_session_shares(event)
+    elif resource == "/session/shares/{token}" and method == "DELETE":
+        return handle_delete_session_share(event)
     elif path == "/memory" and method == "GET":
         return handle_get_memory(event)
     elif path == "/memory" and method == "DELETE":

@@ -8,7 +8,7 @@ import { BlockMap } from "./BlockMap"
 import { buildSubBlockContent } from "./GuidedSessionView"
 import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
-import { continueBackendSession, fetchBackendSession, startBackendSession } from "@/lib/api"
+import { continueBackendSession, createSessionShareLink, fetchBackendSession, startBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNavigation"
 import { Markdownish } from "@/components/ui/RichText"
@@ -1341,6 +1341,8 @@ function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPd
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
   const [copied, setCopied] = useState(false)
+  const [shareUrl, setShareUrl] = useState<string | null>(null)
+  const [shareError, setShareError] = useState<string | null>(null)
   const editRef = useRef<HTMLInputElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const shareRef = useRef<HTMLDivElement>(null)
@@ -1359,29 +1361,45 @@ function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPd
     if (editing) { editRef.current?.focus(); editRef.current?.select() }
   }, [editing])
 
+  useEffect(() => {
+    setShareUrl(null)
+    setShareError(null)
+  }, [backendSessionId, session?.id])
+
   const confirmRename = () => {
     if (editValue.trim() && editValue.trim() !== title) onRename(editValue.trim())
     setEditing(false)
     setMenuOpen(false)
   }
 
-  const getShareUrl = () => {
-    if (backendSessionId) {
-      return `${typeof window !== "undefined" ? window.location.origin : ""}/session?id=${encodeURIComponent(backendSessionId)}`
-    }
+  const fallbackShareUrl = useCallback(() => {
     if (session) {
       const json = JSON.stringify(session)
       const payload = btoa(unescape(encodeURIComponent(json)))
       return `${typeof window !== "undefined" ? window.location.origin : ""}/app?session=${encodeURIComponent(payload)}`
     }
     return typeof window !== "undefined" ? window.location.href : ""
-  }
+  }, [session])
 
-  const handleShare = (id: string) => {
+  const resolveShareUrl = useCallback(async () => {
+    if (!backendSessionId) return fallbackShareUrl()
+    if (shareUrl) return shareUrl
+    const created = await createSessionShareLink(backendSessionId)
+    setShareUrl(created.shareUrl)
+    return created.shareUrl
+  }, [backendSessionId, fallbackShareUrl, shareUrl])
+
+  const handleShare = async (id: string) => {
+    setShareError(null)
     if (id === "copy") {
-      void navigator.clipboard.writeText(getShareUrl())
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      try {
+        const nextShareUrl = await resolveShareUrl()
+        await navigator.clipboard.writeText(nextShareUrl)
+        setCopied(true)
+        setTimeout(() => setCopied(false), 2000)
+      } catch (error) {
+        setShareError(error instanceof Error ? error.message : "Failed to generate share link")
+      }
       return
     }
     if (id === "pdf") {
@@ -1389,8 +1407,14 @@ function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPd
       setShareOpen(false)
       return
     }
-    const shareUrl = getShareUrl()
-    const url = encodeURIComponent(shareUrl)
+    let nextShareUrl = ""
+    try {
+      nextShareUrl = await resolveShareUrl()
+    } catch (error) {
+      setShareError(error instanceof Error ? error.message : "Failed to generate share link")
+      return
+    }
+    const url = encodeURIComponent(nextShareUrl)
     const text = encodeURIComponent(`Check out "${title}" on First Principle AI`)
     const links: Record<string, string> = {
       email: `mailto:?subject=${text}&body=${url}`,
@@ -1527,7 +1551,7 @@ function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPd
                 return (
                   <button
                     key={ch.id}
-                    onClick={() => handleShare(ch.id)}
+                    onClick={() => { void handleShare(ch.id) }}
                     style={{
                       display: "flex", alignItems: "center", gap: "10px", width: "100%",
                       fontFamily: FONTS.sans, fontSize: "13px",
@@ -1544,11 +1568,16 @@ function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPd
                   </button>
                 )
               })}
+              {shareError ? (
+                <p style={{ margin: "6px 8px 2px", color: COLORS.danger, fontSize: "12px", fontFamily: FONTS.sans }}>
+                  {shareError}
+                </p>
+              ) : null}
               {isMainBlockActive && (
                 <>
                   <div style={{ height: 1, background: COLORS.border, margin: "6px 0" }} />
                   <button
-                    onClick={() => handleShare(SHARE_PDF.id)}
+                    onClick={() => { void handleShare(SHARE_PDF.id) }}
                     style={{
                       display: "flex", alignItems: "center", gap: "10px", width: "100%",
                       fontFamily: FONTS.sans, fontSize: "13px",
