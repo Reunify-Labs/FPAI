@@ -55,7 +55,12 @@ function SessionRouteContent() {
   /* Keep last valid session so we never flash to skeleton during generation / conversation updates */
   const lastSessionRef = useRef<Session | null>(null)
   if (session && session.id === sessionId) lastSessionRef.current = session
-  const sessionForRender: Session | null = session ?? (lastSessionRef.current?.id === sessionId ? lastSessionRef.current : null)
+  /* Use cached session from context on first paint so we never show load animation when already on page / refresh */
+  const cachedForSession = sessionId
+    ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.cachedSession
+    : null
+  const sessionForRender: Session | null =
+    session ?? (cachedForSession && cachedForSession.id === sessionId ? cachedForSession : null) ?? (lastSessionRef.current?.id === sessionId ? lastSessionRef.current : null)
 
   /* Navigate away when current session is deleted (e.g. from modal).
      Only run after we've loaded this session — otherwise we'd redirect on initial load

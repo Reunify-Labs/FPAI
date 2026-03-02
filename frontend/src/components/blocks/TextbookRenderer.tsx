@@ -38,6 +38,8 @@ interface TextbookRendererProps {
     block: Block
     childBlocks?: Block[]
     onNavigateToChild?: (blockId: string) => void
+    /** When true, show raw content (table syntax, latex) during stream; render fully when false (ChatGPT-style). */
+    isStreaming?: boolean
 }
 
 /* ── Section parsing patterns ── */
@@ -215,10 +217,39 @@ export function buildTocEntries(sections: ParsedSection[], blockId: string): Toc
     return entries
 }
 
-const TOC_MAX_HEIGHT = 280
-const TOC_FADE_SIZE = 48
+const TOC_VIEWPORT_HEIGHT = 260
+const TOC_CENTER_SLOT_HEIGHT = 44
+const TOC_ROW_HEIGHT = 36
+/** Padding so first/last entry can scroll to the center (iOS picker style) */
+const TOC_PADDING_Y = (TOC_VIEWPORT_HEIGHT - TOC_CENTER_SLOT_HEIGHT) / 2
+const TOC_MIN_WIDTH = 120
+const TOC_MAX_TEXT_WIDTH = 200
 
-/** Session-level floating TOC: limited height, fade at edges, selected centered */
+/** Scroll main content to a TOC entry (section or subsection). */
+function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObject<HTMLDivElement | null>) {
+    const contentContainer = contentScrollRef?.current
+    const el = document.getElementById(entry.id)
+    if (el && contentContainer) {
+        const contRect = contentContainer.getBoundingClientRect()
+        const elRect = el.getBoundingClientRect()
+        const elTopInContent = elRect.top - contRect.top + contentContainer.scrollTop
+        contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
+    } else if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" })
+    } else if (entry.parentId) {
+        const parent = document.getElementById(entry.parentId)
+        if (parent && contentContainer) {
+            const contRect = contentContainer.getBoundingClientRect()
+            const elRect = parent.getBoundingClientRect()
+            const elTopInContent = elRect.top - contRect.top + contentContainer.scrollTop
+            contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
+        } else if (parent) {
+            parent.scrollIntoView({ behavior: "smooth", block: "start" })
+        }
+    }
+}
+
+/** Session-level floating TOC: iOS time-picker style — fixed center band, scroll/click, text visible */
 export function SessionFloatingTOC({
     blockId,
     entries,
@@ -228,16 +259,17 @@ export function SessionFloatingTOC({
     blockId: string
     entries: TocEntry[]
     activeEntryId?: string | null
-    /** Ref to the main content scroll container — used for precise scroll-to-section */
+    /** Ref to the main content scroll container — used for scroll-to-section and when user scrolls TOC */
     contentScrollRef?: React.RefObject<HTMLDivElement | null>
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
-    const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
     const scrollRef = React.useRef<HTMLDivElement>(null)
     const entryRefs = React.useRef<Map<number, HTMLDivElement>>(new Map())
+    const scrollEndTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+    const isProgrammaticScrollRef = React.useRef(false)
 
-    /* Meter behavior: center the selected entry in the visible area (like a ruler) */
+    /* Keep selected entry at center (iOS picker): when activeEntryId changes, scroll TOC so that entry is in the center */
     React.useEffect(() => {
         if (!activeEntryId || !scrollRef.current) return
         const idx = entries.findIndex((e) => e.id === activeEntryId)
@@ -246,15 +278,52 @@ export function SessionFloatingTOC({
             const el = entryRefs.current.get(idx)
             const container = scrollRef.current
             if (!el || !container) return
-            const elRect = el.getBoundingClientRect()
-            const contRect = container.getBoundingClientRect()
-            const entryTopInContent = elRect.top - contRect.top + container.scrollTop
-            const entryCenterInContent = entryTopInContent + elRect.height / 2
-            const targetScroll = entryCenterInContent - container.clientHeight / 2
+            const entryTopInContent = el.offsetTop
+            const entryCenter = entryTopInContent + el.offsetHeight / 2
+            const containerCenter = container.clientHeight / 2
+            const targetScroll = entryCenter - containerCenter
+            isProgrammaticScrollRef.current = true
             container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
+            setTimeout(() => { isProgrammaticScrollRef.current = false }, 400)
         }
         requestAnimationFrame(() => requestAnimationFrame(scrollToCenter))
     }, [activeEntryId, entries])
+
+    /* When user scrolls the TOC, after scroll ends determine centered entry and scroll main content to it */
+    const handleTocScroll = React.useCallback(() => {
+        if (isProgrammaticScrollRef.current) return
+        if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current)
+        scrollEndTimerRef.current = setTimeout(() => {
+            scrollEndTimerRef.current = null
+            const container = scrollRef.current
+            if (!container || !contentScrollRef?.current) return
+            const containerCenter = container.scrollTop + container.clientHeight / 2
+            let bestIdx = 0
+            let bestDist = Infinity
+            entries.forEach((_, idx) => {
+                const el = entryRefs.current.get(idx)
+                if (!el) return
+                const entryCenter = el.offsetTop + el.offsetHeight / 2
+                const dist = Math.abs(entryCenter - containerCenter)
+                if (dist < bestDist) {
+                    bestDist = dist
+                    bestIdx = idx
+                }
+            })
+            const entry = entries[bestIdx]
+            if (entry) scrollContentToEntry(entry, contentScrollRef)
+        }, 150)
+    }, [entries, contentScrollRef])
+
+    React.useEffect(() => {
+        const el = scrollRef.current
+        if (!el) return
+        el.addEventListener("scroll", handleTocScroll, { passive: true })
+        return () => {
+            el.removeEventListener("scroll", handleTocScroll)
+            if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current)
+        }
+    }, [handleTocScroll])
 
     if (entries.length < 2) return null
 
@@ -262,33 +331,14 @@ export function SessionFloatingTOC({
         const entryEl = entryRefs.current.get(idx)
         const container = scrollRef.current
         if (entryEl && container) {
-            const elRect = entryEl.getBoundingClientRect()
-            const contRect = container.getBoundingClientRect()
-            const entryTopInContent = elRect.top - contRect.top + container.scrollTop
-            const entryCenterInContent = entryTopInContent + elRect.height / 2
-            const targetScroll = entryCenterInContent - container.clientHeight / 2
+            const entryCenter = entryEl.offsetTop + entryEl.offsetHeight / 2
+            const containerCenter = container.clientHeight / 2
+            const targetScroll = entryCenter - containerCenter
+            isProgrammaticScrollRef.current = true
             container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
+            setTimeout(() => { isProgrammaticScrollRef.current = false }, 400)
         }
-        const el = document.getElementById(entry.id)
-        const contentContainer = contentScrollRef?.current
-        if (el && contentContainer) {
-            const contRect = contentContainer.getBoundingClientRect()
-            const elRect = el.getBoundingClientRect()
-            const elTopInContent = elRect.top - contRect.top + contentContainer.scrollTop
-            contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
-        } else if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "start" })
-        } else if (entry.parentId) {
-            const parent = document.getElementById(entry.parentId)
-            if (parent && contentContainer) {
-                const contRect = contentContainer.getBoundingClientRect()
-                const elRect = parent.getBoundingClientRect()
-                const elTopInContent = elRect.top - contRect.top + contentContainer.scrollTop
-                contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
-            } else if (parent) {
-                parent.scrollIntoView({ behavior: "smooth", block: "start" })
-            }
-        }
+        scrollContentToEntry(entry, contentScrollRef)
     }
 
     return (
@@ -301,97 +351,97 @@ export function SessionFloatingTOC({
                 zIndex: 100,
                 display: "flex",
                 flexDirection: "column",
-                alignItems: "flex-end",
-                minWidth: "56px",
-                maxHeight: TOC_MAX_HEIGHT,
+                alignItems: "stretch",
+                width: TOC_MIN_WIDTH + TOC_MAX_TEXT_WIDTH,
+                maxWidth: "min(280px, 28vw)",
+                height: TOC_VIEWPORT_HEIGHT,
                 overflow: "hidden",
-                maskImage: `linear-gradient(to bottom, transparent 0, black ${TOC_FADE_SIZE}px, black calc(100% - ${TOC_FADE_SIZE}px), transparent 100%)`,
-                WebkitMaskImage: `linear-gradient(to bottom, transparent 0, black ${TOC_FADE_SIZE}px, black calc(100% - ${TOC_FADE_SIZE}px), transparent 100%)`,
+                background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)",
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: "10px",
             }}
         >
+            {/* Fixed center band (iOS-style selection strip) */}
+            <div
+                aria-hidden
+                style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    height: TOC_CENTER_SLOT_HEIGHT,
+                    pointerEvents: "none",
+                    background: isDark ? "rgba(196,117,0,0.12)" : "rgba(196,117,0,0.08)",
+                    borderTop: `1px solid ${COLORS.border}`,
+                    borderBottom: `1px solid ${COLORS.border}`,
+                    zIndex: 1,
+                }}
+            />
             <div
                 ref={scrollRef}
                 style={{
+                    flex: 1,
                     overflowY: "auto",
                     overflowX: "hidden",
-                    maxHeight: TOC_MAX_HEIGHT,
                     scrollBehavior: "smooth",
-                    paddingTop: TOC_FADE_SIZE,
-                    paddingBottom: TOC_FADE_SIZE,
-                    marginTop: -TOC_FADE_SIZE,
-                    marginBottom: -TOC_FADE_SIZE,
+                    paddingTop: TOC_PADDING_Y,
+                    paddingBottom: TOC_PADDING_Y,
+                    paddingLeft: "12px",
+                    paddingRight: "12px",
                     scrollbarWidth: "thin",
                 }}
             >
                 {entries.map((entry, idx) => {
                     const isSection = entry.isSection
-                    const baseW = isSection ? 40 : 28
-                    const isHovered = hoveredIdx === idx
                     const isActive = activeEntryId === entry.id
-                    const isEmphasized = isHovered || isActive
-                    const scale = isEmphasized ? 1.35 : 0.9
-                    const w = Math.round(baseW * scale)
-                    const height = isEmphasized ? 4 : 2.5
-                    const opacity = isEmphasized ? 1 : 0.45
                     return (
                         <div
                             key={entry.id}
                             ref={(el) => { if (el) entryRefs.current.set(idx, el) }}
                             style={{
-                                position: "relative",
+                                minHeight: TOC_ROW_HEIGHT,
                                 display: "flex",
                                 alignItems: "center",
-                                justifyContent: "flex-end",
-                                width: "100%",
-                                paddingTop: "6px",
-                                paddingBottom: "6px",
-                                transition: "all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)",
+                                justifyContent: "flex-start",
+                                gap: "8px",
+                                paddingTop: "4px",
+                                paddingBottom: "4px",
                                 cursor: "pointer",
+                                paddingLeft: isSection ? 0 : "12px",
                             }}
-                            onMouseEnter={() => setHoveredIdx(idx)}
-                            onMouseLeave={() => setHoveredIdx(null)}
                             onClick={() => handleNavigate(entry, idx)}
+                            onMouseDown={(e) => e.preventDefault()}
                         >
+                            {/* Bar indicator (section = longer, subsection = shorter) */}
                             <div
+                                style={{
+                                    flexShrink: 0,
+                                    width: isSection ? 6 : 4,
+                                    height: isSection ? 14 : 10,
+                                    borderRadius: 2,
+                                    background: isActive ? COLORS.accent : COLORS.textSecondary,
+                                    opacity: isActive ? 1 : 0.5,
+                                }}
+                            />
+                            {/* Section/subsection text — always visible, truncate long */}
+                            <span
                                 title={entry.title}
                                 style={{
-                                    width: `${w}px`,
-                                    height: `${height}px`,
-                                    marginLeft: "auto",
-                                    background: isEmphasized ? COLORS.accent : COLORS.textSecondary,
-                                    borderRadius: "2px",
-                                    pointerEvents: "none",
-                                    opacity,
-                                    transition: "all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)",
+                                    flex: 1,
+                                    minWidth: 0,
+                                    fontFamily: FONTS.sans,
+                                    fontSize: isSection ? 13 : 12,
+                                    fontWeight: isSection ? 600 : 400,
+                                    color: isActive ? COLORS.textPrimary : COLORS.textSecondary,
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                    maxWidth: TOC_MAX_TEXT_WIDTH,
                                 }}
-                                aria-label={entry.title}
-                            />
-                            {isHovered && (
-                                <div
-                                    style={{
-                                        position: "absolute",
-                                        right: "100%",
-                                        marginRight: "12px",
-                                        padding: "10px 14px",
-                                        minWidth: "220px",
-                                        maxWidth: "360px",
-                                        background: isDark ? "rgba(22,22,24,0.96)" : "rgba(255,255,255,0.97)",
-                                        border: `1px solid ${COLORS.border}`,
-                                        borderRadius: "8px",
-                                        boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
-                                        fontFamily: FONTS.sans,
-                                        fontSize: "13px",
-                                        lineHeight: 1.45,
-                                        color: COLORS.textPrimary,
-                                        whiteSpace: "normal",
-                                        wordBreak: "break-word",
-                                        pointerEvents: "none",
-                                        zIndex: 101,
-                                    }}
-                                >
-                                    {entry.title}
-                                </div>
-                            )}
+                            >
+                                {entry.title}
+                            </span>
                         </div>
                     )
                 })}
@@ -803,8 +853,27 @@ function ConclusionBlock({
  *  Main TextbookRenderer
  * ═══════════════════════════════════════════════════════════ */
 
-export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild }: TextbookRendererProps) {
+export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, isStreaming = false }: TextbookRendererProps) {
     const COLORS = useThemeColors()
+
+    /* While streaming, show raw content (table/latex syntax) so it appears char-by-char; render when complete */
+    if (isStreaming && block.content != null) {
+        return (
+            <div
+                style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "15px",
+                    lineHeight: 1.65,
+                    color: "inherit",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    overflowWrap: "break-word",
+                }}
+            >
+                {block.content}
+            </div>
+        )
+    }
 
     const parsed = useMemo(() => parseTextbookContent(block.content?.trim() || ""), [block.content])
 

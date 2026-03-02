@@ -456,7 +456,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     setBackendId(backendSessionId)
   }, [backendSessionId])
 
-  /* Scroll to the active block only when navigating via click (button/map), not from scroll detection */
+  /* Scroll to the active block so it sits near the top (ChatGPT-style: input stays at bottom, decent spacing below response) */
   useEffect(() => {
     if (!shouldScrollToBlockRef.current) return
     shouldScrollToBlockRef.current = false
@@ -466,9 +466,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       programmaticScrollRef.current = true
       const containerRect = container.getBoundingClientRect()
       const elRect = el.getBoundingClientRect()
-      const offset = elRect.top - containerRect.top + container.scrollTop
-      container.scrollTo({ top: offset - 12, behavior: "smooth" })
-      /* Keep programmatic guard long enough so scroll listener doesn't override activeBlockId during smooth scroll */
+      const blockTopInContent = elRect.top - containerRect.top + container.scrollTop
+      /* Place block near top of viewport so response has room below and input stays at bottom */
+      container.scrollTo({ top: Math.max(0, blockTopInContent - 24), behavior: "smooth" })
       setTimeout(() => { programmaticScrollRef.current = false }, 1500)
     }
   }, [session.activeBlockId])
@@ -1124,7 +1124,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     return true
   }, [activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
 
-  const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isSendingMessage)
+  const isStreamingBlock = isSendingMessage || isMutating
+  const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isStreamingBlock)
 
   if (!activeBlock) return null
 
@@ -1503,9 +1504,10 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                       {block.depth === 0 ? (
                         <>
                           <TextbookRenderer
-                            block={block}
+                            block={block.id === activeBlock.id ? { ...block, content: streamingDisplayContent } : block}
                             childBlocks={getChildren(session.blocks, block)}
                             onNavigateToChild={navigate}
+                            isStreaming={block.id === activeBlock.id ? isStreamingBlock : false}
                           />
                           {(() => {
                             const auxNodes = block.contentNodes?.filter(
@@ -1546,6 +1548,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                               : undefined
                           }
                           temporaryHighlightFading={temporaryHighlightFading}
+                          isStreaming={block.id === activeBlock.id ? isStreamingBlock : false}
                         />
                       )}
                       {block.content && (
@@ -1613,7 +1616,12 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
       {/* ── Right-side floating TOC: one per session, magnifier for active section ── */}
       {tocBlock && tocEntries.length >= 1 && (
-        <SessionFloatingTOC blockId={tocBlock.id} entries={tocEntries} activeEntryId={activeTocEntryId} />
+        <SessionFloatingTOC
+          blockId={tocBlock.id}
+          entries={tocEntries}
+          activeEntryId={activeTocEntryId}
+          contentScrollRef={scrollRef}
+        />
       )}
 
       {/* ══════════ Chat input — anchored at bottom ══════════ */}

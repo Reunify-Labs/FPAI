@@ -145,6 +145,8 @@ interface BlockContentRendererProps {
   temporaryHighlightChildId?: string
   /** When true, highlight is fading out before removal */
   temporaryHighlightFading?: boolean
+  /** When true, show raw content (table/latex syntax) during stream; render when complete (ChatGPT-style). */
+  isStreaming?: boolean
 }
 
 /**
@@ -160,7 +162,24 @@ export function BlockContentRenderer({
   onAnalyzeTable,
   temporaryHighlightChildId,
   temporaryHighlightFading = false,
+  isStreaming = false,
 }: BlockContentRendererProps) {
+  if (isStreaming && block.content != null) {
+    return (
+      <div
+        style={{
+          ...style,
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+          overflowWrap: "break-word",
+          lineHeight: 1.65,
+        }}
+      >
+        {block.content}
+      </div>
+    )
+  }
+
   const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
 
   const blockHasMedia = (block.media?.length ?? 0) > 0
