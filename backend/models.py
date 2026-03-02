@@ -809,62 +809,97 @@ class SessionStore:
                     "list_by_user: invalid cursor ignored. user_id=%s", user_id
                 )
 
-        try:
-            collected: List[Dict[str, Any]] = []
-            _MAX_ITERATIONS = 5  # safety cap
+        _MAX_ITERATIONS = 5  # safety cap
+        index_candidates = (
+            ("owner_user_id-updated_at-index-v2", True),
+            ("owner_user_id-updated_at-index", False),
+        )
+        last_not_found_error: Optional[ClientError] = None
 
-            for _ in range(_MAX_ITERATIONS):
-                kwargs: Dict[str, Any] = {
-                    "IndexName": "owner_user_id-updated_at-index-v2",
-                    "KeyConditionExpression": Key("owner_user_id").eq(user_id),
-                    "ScanIndexForward": False,  # newest first (descending updated_at)
-                    "Limit": limit,
-                    "ProjectionExpression": "#sid, title, created_at, updated_at, owner_user_id",
-                    "FilterExpression": "attribute_not_exists(is_hidden) OR is_hidden = :false",
-                    "ExpressionAttributeNames": {"#sid": "id"},
-                    "ExpressionAttributeValues": {":false": False},
-                }
-                if exclusive_start_key:
-                    kwargs["ExclusiveStartKey"] = exclusive_start_key
+        for index_name, supports_hidden_filter in index_candidates:
+            try:
+                collected: List[Dict[str, Any]] = []
+                next_key = exclusive_start_key
 
-                resp = self.table.query(**kwargs)
-                collected.extend(resp.get("Items") or [])
-                exclusive_start_key = resp.get("LastEvaluatedKey")
+                for _ in range(_MAX_ITERATIONS):
+                    kwargs: Dict[str, Any] = {
+                        "IndexName": index_name,
+                        "KeyConditionExpression": Key("owner_user_id").eq(user_id),
+                        "ScanIndexForward": False,
+                        "Limit": limit if supports_hidden_filter else max(limit * 2, limit),
+                        "ProjectionExpression": "#sid, title, created_at, updated_at, owner_user_id",
+                        "ExpressionAttributeNames": {"#sid": "id"},
+                    }
+                    if supports_hidden_filter:
+                        kwargs["FilterExpression"] = "attribute_not_exists(is_hidden) OR is_hidden = :false"
+                        kwargs["ExpressionAttributeValues"] = {":false": False}
+                    if next_key:
+                        kwargs["ExclusiveStartKey"] = next_key
 
-                if len(collected) >= limit or not exclusive_start_key:
-                    break
+                    resp = self.table.query(**kwargs)
+                    items = resp.get("Items") or []
+                    next_key = resp.get("LastEvaluatedKey")
 
-            page = collected[:limit]
-            next_cursor = (
-                base64.b64encode(json.dumps(exclusive_start_key).encode()).decode()
-                if exclusive_start_key and len(collected) >= limit
-                else None
-            )
-            return {"sessions": page, "next_cursor": next_cursor}
+                    # Legacy index does not project `is_hidden`; hydrate to preserve hidden-session filtering.
+                    if not supports_hidden_filter and items:
+                        hydrated: List[Dict[str, Any]] = []
+                        for item in items:
+                            sid = item.get("id")
+                            if not sid:
+                                continue
+                            session_resp = self.table.get_item(
+                                Key={"id": sid},
+                                ProjectionExpression="#sid, title, created_at, updated_at, owner_user_id, is_hidden",
+                                ExpressionAttributeNames={"#sid": "id"},
+                            )
+                            session_item = session_resp.get("Item") or {}
+                            if session_item.get("is_hidden"):
+                                continue
+                            hydrated.append(
+                                {
+                                    "id": session_item.get("id"),
+                                    "title": session_item.get("title"),
+                                    "created_at": session_item.get("created_at"),
+                                    "updated_at": session_item.get("updated_at"),
+                                    "owner_user_id": session_item.get("owner_user_id"),
+                                }
+                            )
+                            if len(collected) + len(hydrated) >= limit:
+                                break
+                        items = hydrated
 
-        except ClientError as e:
-            code = e.response.get("Error", {}).get("Code", "")
-            if code == "ResourceNotFoundException":
-                logger.error(
-                    "list_by_user: GSI 'owner_user_id-updated_at-index-v2' not found — "
-                    "deploy the updated template.yaml first. user_id=%s",
-                    user_id,
+                    collected.extend(items)
+
+                    if len(collected) >= limit or not next_key:
+                        break
+
+                page = collected[:limit]
+                next_cursor = (
+                    base64.b64encode(json.dumps(next_key).encode()).decode()
+                    if next_key and len(collected) >= limit
+                    else None
                 )
-            else:
+                return {"sessions": page, "next_cursor": next_cursor}
+
+            except ClientError as e:
+                code = e.response.get("Error", {}).get("Code", "")
+                if code == "ResourceNotFoundException":
+                    last_not_found_error = e
+                    continue
                 logger.error(
                     "list_by_user: DynamoDB ClientError for user_id=%s: %s",
                     user_id,
                     e,
                     exc_info=True,
                 )
-            raise
-        except Exception:
+                raise
+
+        if last_not_found_error:
             logger.error(
-                "list_by_user: unexpected error for user_id=%s",
+                "list_by_user: no supported owner_user_id index found. user_id=%s",
                 user_id,
-                exc_info=True,
             )
-            raise
+            raise last_not_found_error
 
 
 # Global session store instance
