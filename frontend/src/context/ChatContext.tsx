@@ -436,7 +436,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{ id: string; title: string } | null>(null)
   const sendingRef = useRef(false)
   const hydratedSessionTitlesRef = useRef<Map<string, string>>(new Map())
-  const { user, getIdToken, refreshAccess } = useAuth()
+  const { user, getIdToken, refreshAccess, openLoginModal } = useAuth()
 
   const runWithBetaAccessRetry = useCallback(
     async <T,>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
@@ -812,6 +812,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         return { started: true, sessionId: reply.sessionId }
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
+        if (error instanceof ApiError && error.status === 401) {
+          openLoginModal("Your session expired. Please sign in again.")
+        }
         dispatch({
           type: "UPDATE_MESSAGE",
           conversationId,
@@ -825,7 +828,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "SET_IS_SENDING", isSending: false })
       }
     },
-    [state.conversations, state.inputFeatures.webSearch, state.inputFeatures.lengthPreset],
+    [state.conversations, state.inputFeatures.webSearch, state.inputFeatures.lengthPreset, openLoginModal],
   )
 
   const setInputValue = useCallback(

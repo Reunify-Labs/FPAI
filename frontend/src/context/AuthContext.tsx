@@ -10,6 +10,7 @@ import {
   type User,
 } from "firebase/auth"
 import { firebaseAuth, firebaseConfigured, googleAuthProvider } from "@/lib/firebaseClient"
+import { AUTH_EXPIRED_EVENT } from "@/lib/authEvents"
 
 interface AuthContextValue {
   user: User | null
@@ -317,6 +318,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loginOpen, setLoginOpen] = useState(false)
   const [loginReason, setLoginReason] = useState("Please sign in to continue.")
   const [pendingRedirect, setPendingRedirect] = useState<string | null>(null)
+  const [authBannerMessage, setAuthBannerMessage] = useState<string | null>(null)
+  const authBannerTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     if (!firebaseAuth || !firebaseConfigured) return
@@ -360,6 +363,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const closeLoginModal = useCallback(() => setLoginOpen(false), [])
 
+  const dismissAuthBanner = useCallback(() => {
+    setAuthBannerMessage(null)
+    if (typeof window !== "undefined" && authBannerTimerRef.current != null) {
+      window.clearTimeout(authBannerTimerRef.current)
+      authBannerTimerRef.current = null
+    }
+  }, [])
+
+  const showAuthBanner = useCallback((message?: string) => {
+    const next = message?.trim() || "Session expired, please sign in again."
+    setAuthBannerMessage(next)
+    if (typeof window !== "undefined") {
+      if (authBannerTimerRef.current != null) {
+        window.clearTimeout(authBannerTimerRef.current)
+      }
+      authBannerTimerRef.current = window.setTimeout(() => {
+        setAuthBannerMessage(null)
+        authBannerTimerRef.current = null
+      }, 9000)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const onAuthExpired = (event: Event) => {
+      const custom = event as CustomEvent<{ message?: string }>
+      showAuthBanner(custom.detail?.message)
+    }
+    window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired as EventListener)
+    return () => {
+      window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired as EventListener)
+    }
+  }, [showAuthBanner])
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && authBannerTimerRef.current != null) {
+        window.clearTimeout(authBannerTimerRef.current)
+      }
+    }
+  }, [])
+
   /* After successful login, navigate to pending redirect */
   useEffect(() => {
     if (user && pendingRedirect) {
@@ -396,6 +441,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider value={value}>
       {children}
+      {authBannerMessage ? (
+        <div
+          style={{
+            position: "fixed",
+            top: "76px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 2300,
+            width: "min(640px, calc(100vw - 24px))",
+            borderRadius: "10px",
+            border: "1px solid rgba(255, 170, 58, 0.45)",
+            background: "rgba(33, 24, 8, 0.94)",
+            color: "rgba(255,255,255,0.95)",
+            boxShadow: "0 12px 32px rgba(0,0,0,0.35)",
+            padding: "10px 12px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "12px",
+            backdropFilter: "blur(8px)",
+            WebkitBackdropFilter: "blur(8px)",
+          }}
+          role="status"
+          aria-live="polite"
+        >
+          <span style={{ fontFamily: fontSans, fontSize: "13px", lineHeight: 1.4 }}>{authBannerMessage}</span>
+          <button
+            type="button"
+            onClick={dismissAuthBanner}
+            aria-label="Dismiss session notice"
+            style={{
+              border: "1px solid rgba(255,255,255,0.24)",
+              background: "rgba(255,255,255,0.08)",
+              color: "rgba(255,255,255,0.95)",
+              borderRadius: "8px",
+              width: "28px",
+              height: "28px",
+              lineHeight: 1,
+              cursor: "pointer",
+              flexShrink: 0,
+            }}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
       <AuthModal open={loginOpen} reason={loginReason} onClose={closeLoginModal} />
     </AuthContext.Provider>
   )

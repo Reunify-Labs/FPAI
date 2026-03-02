@@ -322,6 +322,8 @@ function flattenBackendBlocks(
 
     const meta = toRecord(node.metadata)
     const contentNodes = buildContentNodesFromMetadata(node.metadata)
+    const hasRenderableStructuredContent =
+      Boolean(contentNodes && contentNodes.length > 0) || media.length > 0
     blocks.push({
       id,
       title: deriveTitle(node, depth, index),
@@ -330,7 +332,7 @@ function flattenBackendBlocks(
       threadId: parentId ? `thread-${parentId}` : "thread-root",
       status: deriveStatus(node, depth),
       summary: deriveSummary(content),
-      content: content || "No content returned from backend.",
+      content: content || (hasRenderableStructuredContent ? "" : "No content returned from backend."),
       ...(contentNodes ? { contentNodes } : {}),
       media,
       messages: [],

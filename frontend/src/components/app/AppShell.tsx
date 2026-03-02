@@ -34,10 +34,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 function ShellInner({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { state } = useChat()
+  const { user, loading } = useAuth()
   const { guideOpen, searchOpen } = state
   const prefetchedRef = useRef(false)
 
   useEffect(() => {
+    if (loading || !user) return
     if (prefetchedRef.current) return
     prefetchedRef.current = true
     void Promise.all([fetchUserMemory(), fetchUserStatus()])
@@ -49,7 +51,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         })
       })
       .catch(() => {})
-  }, [])
+  }, [loading, user])
 
   return (
     <AuthGate>

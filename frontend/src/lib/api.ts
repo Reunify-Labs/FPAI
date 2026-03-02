@@ -1,4 +1,5 @@
 import { firebaseAuth } from "@/lib/firebaseClient"
+import { emitAuthExpired } from "@/lib/authEvents"
 
 const POLL_TIMEOUT_MS = 15 * 60 * 1000
 const STREAM_WAIT_MS = 25_000
@@ -293,25 +294,40 @@ function extractModel(metadata?: BackendBlockNode["metadata"]): string | undefin
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers)
-  const token = await (firebaseAuth?.currentUser?.getIdToken().catch(() => null) ?? null)
-  if (token) headers.set("Authorization", `Bearer ${token}`)
+  const perform = async (forceRefreshToken: boolean): Promise<{ response: Response; data: Record<string, unknown> }> => {
+    const headers = new Headers(init?.headers)
+    const token = await (firebaseAuth?.currentUser?.getIdToken(forceRefreshToken).catch(() => null) ?? null)
+    if (token) headers.set("Authorization", `Bearer ${token}`)
 
-  const response = await fetch(`${getApiBase()}${path}`, {
-    ...init,
-    headers,
-  })
-  const text = await response.text()
-  let data: Record<string, unknown> = {}
-  if (text) {
-    try {
-      data = JSON.parse(text) as Record<string, unknown>
-    } catch {
-      data = {}
+    const response = await fetch(`${getApiBase()}${path}`, {
+      ...init,
+      headers,
+    })
+    const text = await response.text()
+    let data: Record<string, unknown> = {}
+    if (text) {
+      try {
+        data = JSON.parse(text) as Record<string, unknown>
+      } catch {
+        data = {}
+      }
     }
+    return { response, data }
+  }
+
+  let { response, data } = await perform(false)
+
+  // Retry once on auth failure in case the cached Firebase ID token is stale.
+  if (response.status === 401 && firebaseAuth?.currentUser) {
+    const retried = await perform(true)
+    response = retried.response
+    data = retried.data
   }
 
   if (!response.ok) {
+    if (response.status === 401 && firebaseAuth?.currentUser) {
+      emitAuthExpired("Session expired, please sign in again.")
+    }
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`
     throw new ApiError(message, {
       status: response.status,

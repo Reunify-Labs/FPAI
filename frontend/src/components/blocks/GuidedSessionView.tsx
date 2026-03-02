@@ -9,7 +9,7 @@ import { FONTS } from "@/lib/constants"
 import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
-import { continueBackendSession, getPresignedUrl, startBackendSession } from "@/lib/api"
+import { ApiError, continueBackendSession, getPresignedUrl, startBackendSession } from "@/lib/api"
 import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 import { attachedToMessageFormat } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
@@ -422,6 +422,9 @@ export function GuidedSessionView({
           navigateToSession(run.sessionId, blockTopic, timelineRef.current)
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Request failed"
+          if (err instanceof ApiError && err.status === 401) {
+            openLoginModal("Your session expired. Please sign in again.")
+          }
           setApiError(msg)
           setLiveAnswer("")
           setLiveThinking("")
@@ -429,7 +432,7 @@ export function GuidedSessionView({
         }
       })()
     },
-    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, uploadLandingStashedFiles],
+    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, uploadLandingStashedFiles, openLoginModal],
   )
 
 
