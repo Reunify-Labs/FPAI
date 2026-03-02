@@ -894,6 +894,12 @@ export async function fetchBackendSession(sessionId: string, signal?: AbortSigna
   return data.session
 }
 
+/** Fetch only the session title (lightweight — reuses fetchBackendSession). */
+export async function fetchSessionTitle(sessionId: string, signal?: AbortSignal): Promise<string> {
+  const session = await fetchBackendSession(sessionId, signal)
+  return (session.title ?? "").trim()
+}
+
 export async function updateBackendSessionTitle(
   sessionId: string,
   title: string,

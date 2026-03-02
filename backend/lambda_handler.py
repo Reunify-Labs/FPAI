@@ -3198,7 +3198,7 @@ def process_async_job(event):
         if action == "chat" and not parent_block_id:
             try:
                 title_prompt = [
-                    {"role": "system", "content": "You are a helpful assistant. Provide a very short, concise chat title (maximum 5 words) for the following user message. Do not use quotes, punctuation or extra text. Just the title."},
+                    {"role": "system", "content": "Generate a concise, descriptive title summarizing the intent of the user's message. Respond ONLY with the title, no quotes, no conversational filler, maximum 4 words."},
                     {"role": "user", "content": user_message[:2000]}  # limit text sent for title generation
                 ]
                 title_response = openai_chat(
