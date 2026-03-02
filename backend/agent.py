@@ -791,7 +791,7 @@ def assess_context_or_answer_simple(
             return False, random.choice(sarcastic_greetings)
         friendly_greetings = [
             f"Hey {user_name}! What are we diving into today?",
-            f"Hi {user_name} 👋 What's on your mind? I'm ready when you are.",
+            f"Hi {user_name} What's on your mind? I'm ready when you are.",
             f"Hey there, {user_name}! Got a topic you'd like to explore?",
             f"Welcome back, {user_name}! What would you like to learn about today?",
             f"Hi {user_name}! Fire away! What are we working on?",
