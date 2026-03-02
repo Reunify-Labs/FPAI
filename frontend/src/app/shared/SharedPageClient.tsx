@@ -2,27 +2,116 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { useSearchParams } from "next/navigation"
-import { fetchSharedSession, type SharedSessionFullBlock, type SharedSessionFullPayload, type SharedSessionPreviewPayload } from "@/lib/api"
+import {
+  fetchSharedSession,
+  type BackendBlockNode,
+  type BackendSession,
+  type SharedSessionFullBlock,
+  type SharedSessionFullPayload,
+  type SharedSessionPreviewPayload,
+} from "@/lib/api"
 import { useAuth } from "@/context/AuthContext"
+import { ChatProvider } from "@/context/ChatContext"
+import { SessionView } from "@/components/blocks/SessionView"
+import { toUiSession } from "@/lib/blockSession"
+import type { Block, Session } from "@/types/block"
 
-function BlockTree({ block, depth = 0 }: { block: SharedSessionFullBlock; depth?: number }) {
-  return (
-    <div style={{ marginLeft: depth > 0 ? 14 : 0, borderLeft: depth > 0 ? "1px solid rgba(255,255,255,0.12)" : "none", paddingLeft: depth > 0 ? 10 : 0 }}>
-      <div style={{ marginBottom: "6px", fontSize: "14px", color: "rgba(255,255,255,0.88)", whiteSpace: "pre-wrap" }}>
-        {block.content || "(empty block)"}
-      </div>
-      {(block.subblocks || []).map((child, idx) => (
-        <BlockTree key={child.id || `${depth}-${idx}`} block={child} depth={depth + 1} />
-      ))}
-    </div>
-  )
+function toRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {}
+}
+
+function toText(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function normalizeSharedBlock(node: SharedSessionFullBlock, index: number): BackendBlockNode {
+  const record = toRecord(node)
+  const id = toText(record.id).trim() || `shared-block-${index + 1}`
+  const content = toText(record.content)
+  const blockType = toText(record.block_type).trim()
+  const createdAt = toText(record.created_at).trim()
+  const metadata = toRecord(record.metadata)
+
+  const rawSubblocks = Array.isArray(record.subblocks) ? (record.subblocks as SharedSessionFullBlock[]) : []
+  const subblocks = rawSubblocks.map((child, childIndex) => normalizeSharedBlock(child, childIndex))
+
+  return {
+    id,
+    content,
+    ...(blockType ? { block_type: blockType } : {}),
+    ...(createdAt ? { created_at: createdAt } : {}),
+    ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+    subblocks,
+  }
+}
+
+function toBackendSession(payload: SharedSessionFullPayload): BackendSession {
+  const sessionRecord = toRecord(payload?.session)
+  const id = toText(sessionRecord.id).trim() || `shared-${Date.now().toString(36)}`
+  const title = toText(sessionRecord.title).trim()
+  const createdAt = toText(sessionRecord.created_at).trim()
+  const updatedAt = toText(sessionRecord.updated_at).trim()
+
+  const rawMessages = Array.isArray(sessionRecord.messages) ? (sessionRecord.messages as Array<Record<string, unknown>>) : []
+  const messages = rawMessages
+    .map((msg) => ({
+      role: toText(msg.role).trim() || "assistant",
+      content: toText(msg.content),
+    }))
+    .filter((msg) => msg.content.trim().length > 0)
+
+  const rawBlocks = Array.isArray(sessionRecord.blocks) ? (sessionRecord.blocks as SharedSessionFullBlock[]) : []
+  const blocks = rawBlocks.map((block, index) => normalizeSharedBlock(block, index))
+
+  return {
+    id,
+    ...(title ? { title } : {}),
+    ...(createdAt ? { created_at: createdAt } : {}),
+    ...(updatedAt ? { updated_at: updatedAt } : {}),
+    messages,
+    blocks,
+  }
+}
+
+function ensureRenderableSession(session: Session, fallbackTitle: string): Session {
+  if (session.blocks.length > 0) return session
+
+  const placeholder: Block = {
+    id: "shared-main",
+    title: fallbackTitle || "Shared Session",
+    depth: 0,
+    parentId: null,
+    threadId: "thread-root",
+    status: "confirmed",
+    content: "No block content available in this shared snapshot.",
+    messages: [],
+  }
+
+  return {
+    ...session,
+    question: fallbackTitle || session.question || "Shared Session",
+    blocks: [placeholder],
+    activeBlockId: placeholder.id,
+  }
 }
 
 export default function SharedPageClient() {
   const searchParams = useSearchParams()
   const token = useMemo(() => {
-    const raw = searchParams.get("token")
-    return raw || ""
+    const queryToken = (searchParams.get("token") || "").trim()
+    if (queryToken) return queryToken
+
+    if (typeof window !== "undefined") {
+      const match = window.location.pathname.match(/^\/shared\/([^/]+)$/)
+      if (match?.[1]) {
+        try {
+          return decodeURIComponent(match[1]).trim()
+        } catch {
+          return match[1].trim()
+        }
+      }
+    }
+    return ""
   }, [searchParams])
 
   const { user, loading: authLoading, openLoginModal } = useAuth()
@@ -65,12 +154,21 @@ export default function SharedPageClient() {
     }
   }, [token, requestKey])
 
+  const renderedSession = useMemo(() => {
+    if (!fullPayload) return null
+    const backendSession = toBackendSession(fullPayload)
+    const uiSession = toUiSession(backendSession, {
+      questionFallback: toText(fullPayload?.session?.title) || "Shared Session",
+    })
+    return ensureRenderableSession(uiSession, toText(fullPayload?.session?.title) || "Shared Session")
+  }, [fullPayload])
+
   const title = fullPayload?.session?.title || previewPayload?.title || "Shared Session"
   const shouldShowLoading = !missingToken && resolvedKey !== requestKey
   const effectiveError = missingToken ? "Invalid share token" : resolvedKey === requestKey ? error : null
 
   return (
-    <section style={{ width: "min(960px, calc(100vw - 24px))", margin: "24px auto", padding: "18px", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(255,255,255,0.02)" }}>
+    <section style={{ width: "min(1200px, calc(100vw - 24px))", margin: "24px auto" }}>
       <h1 style={{ fontSize: "24px", fontWeight: 650, marginBottom: "6px" }}>{title}</h1>
       <p style={{ marginBottom: "16px", color: "rgba(255,255,255,0.62)", fontSize: "13px" }}>
         {accessLevel === "full" ? "Authenticated full view" : "Public preview"}
@@ -95,7 +193,7 @@ export default function SharedPageClient() {
       ) : null}
 
       {!shouldShowLoading && !effectiveError && accessLevel === "preview" && previewPayload ? (
-        <div>
+        <div style={{ border: "1px solid rgba(255,255,255,0.14)", borderRadius: "12px", padding: "18px", background: "rgba(255,255,255,0.02)" }}>
           <p style={{ marginBottom: "12px", color: "rgba(255,255,255,0.75)" }}>
             Sign in to view full content. This preview only shows top-level summary snippets.
           </p>
@@ -120,30 +218,20 @@ export default function SharedPageClient() {
         </div>
       ) : null}
 
-      {!shouldShowLoading && !effectiveError && accessLevel === "full" && fullPayload ? (
-        <div style={{ display: "grid", gap: "14px" }}>
-          {(fullPayload.session.messages || []).length > 0 ? (
-            <div style={{ border: "1px solid rgba(255,255,255,0.12)", borderRadius: "10px", padding: "12px" }}>
-              <h2 style={{ marginBottom: "8px", fontSize: "16px", fontWeight: 600 }}>Conversation</h2>
-              <div style={{ display: "grid", gap: "8px" }}>
-                {(fullPayload.session.messages || []).map((msg, idx) => (
-                  <div key={`${msg.role}-${idx}`} style={{ border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "8px 10px", background: "rgba(255,255,255,0.02)" }}>
-                    <div style={{ fontSize: "12px", textTransform: "uppercase", opacity: 0.65, marginBottom: "4px" }}>{msg.role}</div>
-                    <div style={{ whiteSpace: "pre-wrap", fontSize: "14px" }}>{msg.content}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          <div style={{ border: "1px solid rgba(255,255,255,0.12)", borderRadius: "10px", padding: "12px" }}>
-            <h2 style={{ marginBottom: "8px", fontSize: "16px", fontWeight: 600 }}>Blocks</h2>
-            <div style={{ display: "grid", gap: "10px" }}>
-              {(fullPayload.session.blocks || []).map((block) => (
-                <BlockTree key={block.id} block={block} />
-              ))}
-            </div>
-          </div>
+      {!shouldShowLoading && !effectiveError && accessLevel === "full" && renderedSession ? (
+        <div
+          style={{
+            border: "1px solid rgba(255,255,255,0.14)",
+            borderRadius: "12px",
+            overflow: "hidden",
+            minHeight: "620px",
+            height: "min(860px, calc(100vh - 180px))",
+            background: "#000",
+          }}
+        >
+          <ChatProvider>
+            <SessionView initialSession={renderedSession} readOnly />
+          </ChatProvider>
         </div>
       ) : null}
     </section>

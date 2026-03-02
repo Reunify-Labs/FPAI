@@ -31,6 +31,7 @@ import uuid
 import zipfile
 import zlib
 from dataclasses import dataclass, field
+from decimal import Decimal
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -1099,6 +1100,18 @@ def _summarize_parent_block_context(parent_topic: str, parent_content: str) -> T
     return fallback, 0
 
 
+def _json_default(value: Any):
+    if isinstance(value, Decimal):
+        if value % 1 == 0:
+            return int(value)
+        return float(value)
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc).isoformat()
+        return value.isoformat()
+    return str(value)
+
+
 def create_response(status_code, body, cors=True):
     """Create an API Gateway response with proper headers."""
     headers = {
@@ -1114,7 +1127,7 @@ def create_response(status_code, body, cors=True):
     return {
         "statusCode": status_code,
         "headers": headers,
-        "body": json.dumps(body) if isinstance(body, (dict, list)) else body,
+        "body": json.dumps(body, default=_json_default) if isinstance(body, (dict, list)) else body,
     }
 
 
@@ -1856,6 +1869,16 @@ def _share_token_from_event(event: Dict[str, Any]) -> str:
     return ""
 
 
+def _is_public_share_get_request(event: Dict[str, Any], method: str, resource: str, path: str) -> bool:
+    if method != "GET":
+        return False
+    if resource == "/session/shares/{token}":
+        return True
+    if "/session/shares/" not in str(path or ""):
+        return False
+    return bool(_share_token_from_event(event))
+
+
 def _session_message_text(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -2033,11 +2056,11 @@ def _serialize_share_summary(item: Dict[str, Any]) -> Dict[str, Any]:
 def _build_share_url(event: Dict[str, Any], token: str) -> str:
     origin = _get_header(event, "Origin").strip()
     if origin.startswith("http://") or origin.startswith("https://"):
-        return f"{origin.rstrip('/')}/shared/?token={token}"
+        return f"{origin.rstrip('/')}/shared/{token}"
     configured = str(os.getenv("APP_PUBLIC_BASE_URL") or "").strip()
     if configured:
-        return f"{configured.rstrip('/')}/shared/?token={token}"
-    return f"/shared/?token={token}"
+        return f"{configured.rstrip('/')}/shared/{token}"
+    return f"/shared/{token}"
 
 
 def _share_read_rate_limited(token_hash: str) -> bool:
@@ -3588,7 +3611,7 @@ def handler(event, context):
         return handle_waitlist_signup(event)
 
     # Public share link read supports unauthenticated preview and authenticated full access.
-    if resource == "/session/shares/{token}" and method == "GET":
+    if _is_public_share_get_request(event, method, resource, path):
         return handle_get_session_share(event)
 
     auth_user, auth_error = authenticate_request(event)
@@ -3633,7 +3656,7 @@ def handler(event, context):
         return handle_create_session_share(event)
     elif path == "/session/shares" and method == "GET":
         return handle_list_session_shares(event)
-    elif resource == "/session/shares/{token}" and method == "DELETE":
+    elif (resource == "/session/shares/{token}" or (method == "DELETE" and "/session/shares/" in str(path or "") and _share_token_from_event(event))) and method == "DELETE":
         return handle_delete_session_share(event)
     elif path == "/uploads/presigned" and method == "POST":
         return handle_get_presigned_url(event)
