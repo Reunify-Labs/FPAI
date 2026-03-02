@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useRouter, useSearchParams } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
-import { SessionLoadingShell } from "@/components/app/RouteLoadingSkeleton"
+import { SessionLoadingShell, SessionMainSkeleton } from "@/components/app/RouteLoadingSkeleton"
 import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { fetchBackendSession } from "@/lib/api"
@@ -14,6 +14,7 @@ import type { Session } from "@/types/block"
 import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ChatProvider, useChat } from "@/context/ChatContext"
+import { useShellLayout } from "@/context/ShellLayoutContext"
 
 /* ——— Lazy-loaded modals (same pattern as /app/page.tsx) ——— */
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
@@ -27,6 +28,7 @@ function SessionRouteContent() {
   const { guideOpen, searchOpen } = state
   const { user, loading } = useAuth()
   const searchParams = useSearchParams()
+  const inShell = useShellLayout()?.inShell ?? false
   const sessionShellStyle = {
     position: "fixed" as const,
     inset: 0,
@@ -228,15 +230,15 @@ function SessionRouteContent() {
   }, [sessionId, user, upsertSidebarSession, state.conversations])
 
   if (loading) {
-    return <SessionLoadingShell />
+    return inShell ? <SessionMainSkeleton insetMode="overlay" /> : <SessionLoadingShell />
   }
 
   if (!user) {
-    return <SessionLoadingShell />
+    return inShell ? <SessionMainSkeleton insetMode="overlay" /> : <SessionLoadingShell />
   }
 
   if (missingSessionId) {
-    return (
+    const surface = (
       <RouteStatusSurface
         colors={COLORS}
         title="Invalid session link"
@@ -245,10 +247,11 @@ function SessionRouteContent() {
         shellStyle={gateShellStyle}
       />
     )
+    return inShell ? <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{surface}</div> : surface
   }
 
   if (error) {
-    return (
+    const surface = (
       <RouteStatusSurface
         colors={COLORS}
         title="Failed to load session"
@@ -258,10 +261,11 @@ function SessionRouteContent() {
         shellStyle={gateShellStyle}
       />
     )
+    return inShell ? <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{surface}</div> : surface
   }
 
   if (!session) {
-    return <SessionLoadingShell />
+    return inShell ? <SessionMainSkeleton insetMode="overlay" /> : <SessionLoadingShell />
   }
 
   let sessionWithPreBlock: Session = session
@@ -286,9 +290,43 @@ function SessionRouteContent() {
       ? { ...sessionWithPreBlock, question: conversationTitle }
       : sessionWithPreBlock
 
+  const mainContent = (
+    <>
+      {sessionToPass.blocks.length === 0 ? (
+        <GuidedSessionView
+          key={`guided-resume-${sessionId}`}
+          resumeSessionId={sessionId}
+          resumePreBlockConversation={sessionToPass.preBlockConversation}
+          resumeTopic={conversationTitle ?? sessionToPass.question}
+          onSessionHydrated={hydrateSession}
+        />
+      ) : (
+        <SessionView
+          key={sessionId}
+          initialSession={sessionToPass}
+          backendSessionId={sessionId}
+          conversationId={sessionId}
+          sidebarTitle={conversationTitle}
+          onRenameToSidebar={renameConversation}
+          onDeleteToSidebar={() => { }}
+          onSessionRefreshed={(refreshedSession, meta) =>
+            upsertSidebarSession(sessionId, refreshedSession, {
+              created_at: meta.created_at,
+              updated_at: meta.updated_at,
+              title: meta.title,
+            })
+          }
+        />
+      )}
+    </>
+  )
+
+  if (inShell) {
+    return <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>{mainContent}</div>
+  }
+
   return (
     <div style={sessionShellStyle}>
-      {/* Lazy-loaded modals — same as /app/page.tsx so Search and Guide work from the sidebar */}
       <Suspense fallback={null}>
         {guideOpen && <GoldenGuideModal COLORS={COLORS} />}
         {searchOpen && <SearchModal COLORS={COLORS} />}
@@ -297,38 +335,17 @@ function SessionRouteContent() {
 
       <Sidebar />
       <main style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
-        {sessionToPass.blocks.length === 0 ? (
-          <GuidedSessionView
-            key={`guided-resume-${sessionId}`}
-            resumeSessionId={sessionId}
-            resumePreBlockConversation={sessionToPass.preBlockConversation}
-            resumeTopic={conversationTitle ?? sessionToPass.question}
-            onSessionHydrated={hydrateSession}
-          />
-        ) : (
-          <SessionView
-            key={sessionId}
-            initialSession={sessionToPass}
-            backendSessionId={sessionId}
-            conversationId={sessionId}
-            sidebarTitle={conversationTitle}
-            onRenameToSidebar={renameConversation}
-            onDeleteToSidebar={() => { }}
-            onSessionRefreshed={(refreshedSession, meta) =>
-              upsertSidebarSession(sessionId, refreshedSession, {
-                created_at: meta.created_at,
-                updated_at: meta.updated_at,
-                title: meta.title,
-              })
-            }
-          />
-        )}
+        {mainContent}
       </main>
     </div>
   )
 }
 
 export default function SessionPageClient() {
+  const inShell = useShellLayout()?.inShell ?? false
+  if (inShell) {
+    return <SessionRouteContent />
+  }
   return (
     <ThemeProvider>
       <ChatProvider>

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useRef, useEffect, useCallback, useMemo, memo } from "react"
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo } from "react"
 import {
   SIDEBAR_WIDTH_EXPANDED,
   SIDEBAR_WIDTH_COLLAPSED,
@@ -469,8 +469,8 @@ export const Sidebar = memo(function Sidebar() {
     return () => observer.disconnect()
   }, [expanded, sessionsNextCursor, sessionsLoading, loadMoreSessions])
 
-  /* Restore recents list scroll position on mount (e.g. when returning to app from session) */
-  useEffect(() => {
+  /* Restore recents list scroll position before paint to avoid glitch (no flash of top of list) */
+  useLayoutEffect(() => {
     const el = recentsScrollRef.current
     if (!el || typeof window === "undefined") return
     try {
@@ -478,7 +478,7 @@ export const Sidebar = memo(function Sidebar() {
       if (saved !== null) {
         const top = parseInt(saved, 10)
         if (Number.isFinite(top)) {
-          requestAnimationFrame(() => { el.scrollTop = top })
+          el.scrollTop = top
         }
       }
     } catch {

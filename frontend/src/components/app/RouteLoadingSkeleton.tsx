@@ -74,12 +74,13 @@ export function SessionMainSkeleton({ insetMode = "inline" }: { insetMode?: "inl
           background: COLORS.bg,
         }
 
+  /* Match SessionView layout: input fixed at bottom (absolute inset 0 flex-end) so it doesn’t move when switching to loaded state */
   return (
     <div
       role="status"
       aria-live="polite"
       aria-busy="true"
-      style={shellStyle}
+      style={{ ...shellStyle, position: "relative" }}
     >
       <div
         style={{
@@ -89,6 +90,7 @@ export function SessionMainSkeleton({ insetMode = "inline" }: { insetMode?: "inl
           flexDirection: "column",
           gap: "14px",
           padding: "18px",
+          overflow: "hidden",
         }}
       >
         <div
@@ -132,16 +134,9 @@ export function SessionMainSkeleton({ insetMode = "inline" }: { insetMode?: "inl
             </div>
           ))}
         </div>
-
-        <div
-          style={{
-            borderTop: `1px solid ${COLORS.border}`,
-            paddingTop: "10px",
-            display: "flex",
-            justifyContent: "center",
-            width: "100%",
-          }}
-        >
+      </div>
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: "6px", pointerEvents: "none", zIndex: 10 }}>
+        <div style={{ pointerEvents: "auto" }}>
           <SessionLoadingInputBar />
         </div>
       </div>
