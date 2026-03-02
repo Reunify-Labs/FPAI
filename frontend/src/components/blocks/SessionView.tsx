@@ -343,12 +343,15 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const source = session.preBlockConversation ?? []
     if (source.length === 0) return source
 
-    const firstBlockContent = (() => {
-      const first = session.blocks.find((b) => b.depth === 0)
-      return first?.content?.trim() ?? ""
-    })()
+    const firstBlock = session.blocks.find((b) => b.depth === 0)
+    const firstBlockContent = firstBlock?.content?.trim() ?? ""
 
     return source.filter((msg) => {
+      /* User: skip if this message is the same as the first block's originQuestion (avoids duplicate at top for depth 0) */
+      if (msg.role === "user" && msg.text?.trim() && rootOriginQuestions.size > 0) {
+        const normalized = normalizeUserText(msg.text)
+        if (normalized && rootOriginQuestions.has(normalized)) return false
+      }
       /* Assistant: skip if this message duplicates the first block's content (avoids showing clarification twice) */
       if (msg.role === "assistant" && firstBlockContent && msg.text?.trim()) {
         const msgNorm = msg.text.trim().replace(/\s+/g, " ")
@@ -1329,8 +1332,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                       opacity: 1,
                     }}
                   >
-                    {/* ── 1. User input (ChatGPT-style: bubble on right) ── */}
-                    {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
+                    {/* ── 1. User input (ChatGPT-style: bubble on right). Only for depth 0; sub-blocks skip to avoid duplicate with context. ── */}
+                    {block.depth === 0 && (block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
                       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "6px", maxWidth: "100%", minWidth: 0 }}>
                         {block.highlightContext && (
                           <div

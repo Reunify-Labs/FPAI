@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react"
 
-const CHAR_INTERVAL_MS = 20
+const CHAR_INTERVAL_MS = 14
 
 /**
  * Returns a substring of content that catches up to full content one character at a time

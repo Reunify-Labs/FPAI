@@ -202,7 +202,8 @@ function SessionRouteContent() {
       })
       setError(null)
     } else {
-      if (!session || session.id !== sessionId) {
+      /* Clear only when we have a different session (navigate away). Do not clear when same session has no cachedSession yet (avoids blackout during streaming). */
+      if (session && session.id !== sessionId) {
         setSession(null)
       }
       setError(null)
