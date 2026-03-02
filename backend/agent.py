@@ -22,7 +22,7 @@ from llm_client import (
     openai_wait_for_vector_store_files,
     openai_add_files_to_vector_store,
 )
-from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt, get_system_prompt_from_profile
+from tutor_prompts import DEFAULT_USER_PROFILE
 from brave_images import BraveImageError, search_brave_images, verify_image_url
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url as wiki_verify_image_url
 
@@ -978,7 +978,7 @@ def execute_tool(name, arguments, session=None):
         
         # Get current profile or initialize empty
         current_profile = session.user_profile or {}
-        previous_profile = current_profile.copy()
+
         context_slots = _parse_context_slots(current_profile)
         previous_slots = set(context_slots)
         
@@ -1749,7 +1749,7 @@ def run_agent_with_session(
 
     # --- Pre-Flight Check ---
     # Only if this is a main block generation (depth 0)
-    import models
+
     is_main_block = False
     if hasattr(session, 'blocks') and session.blocks:
         if block_id:
