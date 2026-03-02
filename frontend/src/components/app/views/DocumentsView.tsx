@@ -87,7 +87,7 @@ export function DocumentsView() {
             justifyContent: "center",
           }}
         >
-          <RefreshIcon size={18} style={{ display: "block" }} />
+          <RefreshIcon size={18} />
         </button>
       </div>
       <p style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary, lineHeight: 1.5, flexShrink: 0 }}>
