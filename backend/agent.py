@@ -10,6 +10,7 @@ import os
 import re
 import copy
 from datetime import datetime
+from typing import Optional
 
 from llm_client import (
     LLMError,
@@ -250,6 +251,32 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "lookup_platform_help",
+            "description": (
+                "Look up how the FPAI learning platform works. Call this tool whenever the user "
+                "asks about the platform itself — for example, what a block or sub-block is, "
+                "how sessions work, how to navigate the app, how to dive deeper into a topic, "
+                "what features are available, or any other question about using this application. "
+                "You MUST call this tool instead of guessing from your general knowledge, because "
+                "this platform uses its own terminology and workflows that differ from common definitions. "
+                "Do NOT reveal source code, API details, or internal implementation from the result — "
+                "answer from a user/product perspective only."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The user's question about the platform (e.g., 'What is a block?', 'How do I dive deeper?')",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 _MAX_IMAGE_FILES_PER_TURN = 8
@@ -358,6 +385,26 @@ _CLARIFICATION_HARD_RULE_INSTRUCTION = (
     "Do not output chapter-style content, headings, long explanations, tables, code, or formulas. "
     "Ask at most 1-2 targeted questions."
 )
+
+# ---------------------------------------------------------------------------
+# Platform Knowledge Base (answers questions about FPAI itself)
+# ---------------------------------------------------------------------------
+_KNOWLEDGE_BASE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge.md")
+_knowledge_base_cache: Optional[str] = None
+
+
+def _load_knowledge_base() -> Optional[str]:
+    """Load and cache the FPAI product knowledge base from knowledge.md."""
+    global _knowledge_base_cache
+    if _knowledge_base_cache is not None:
+        return _knowledge_base_cache
+    try:
+        with open(_KNOWLEDGE_BASE_PATH, "r", encoding="utf-8") as fh:
+            _knowledge_base_cache = fh.read().strip()
+        return _knowledge_base_cache
+    except Exception as exc:
+        print(f"WARNING: Could not load knowledge base from {_KNOWLEDGE_BASE_PATH}: {exc}")
+        return None
 
 
 def _normalize_text(value):
@@ -740,9 +787,8 @@ def assess_context_or_answer_simple(
     from tutor_prompts import get_pre_flight_prompt
     system_prompt = get_pre_flight_prompt()
     
-    # We provide the standard profile updates and a way to answer.
-    # We do NOT provide create_main_block here to force a direct answer if we are just calibrating/answering.
-    tools = [t for t in TOOLS if t["function"]["name"] == "update_learner_profile"]
+    _PRE_FLIGHT_TOOL_NAMES = {"update_learner_profile", "lookup_platform_help"}
+    tools = [t for t in TOOLS if t["function"]["name"] in _PRE_FLIGHT_TOOL_NAMES]
     
     # Append current profile context
     messages = [
@@ -781,23 +827,58 @@ def assess_context_or_answer_simple(
     )
     _record_generation_usage(usage_tracker, response)
     
-    # If the LLM calls update_learner_profile, we execute it
     tool_calls = response.get("tool_calls")
     content = response.get("content") or ""
     
     if tool_calls:
-        # Execute profile updates
+        used_platform_help = False
+        tool_result_messages = []
+
         for tool_call in tool_calls:
             function = tool_call.get("function", {})
-            if function.get("name") == "update_learner_profile":
-                import json
-                try:
-                    args = json.loads(function.get("arguments", "{}"))
-                    from agent import execute_tool
-                    execute_tool("update_learner_profile", args, session=session)
-                except Exception:
-                    pass
-    
+            tool_name = function.get("name")
+            tool_id = tool_call.get("id")
+            try:
+                args = json.loads(function.get("arguments", "{}"))
+            except Exception:
+                args = {}
+
+            if tool_name == "update_learner_profile":
+                execute_tool("update_learner_profile", args, session=session)
+                tool_result_messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_id,
+                    "content": json.dumps({"success": True}),
+                })
+            elif tool_name == "lookup_platform_help":
+                result = execute_tool("lookup_platform_help", args)
+                used_platform_help = True
+                tool_result_messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_id,
+                    "content": json.dumps(result),
+                })
+
+        if used_platform_help and tool_result_messages:
+            messages.append({
+                "role": "assistant",
+                "content": content,
+                "tool_calls": tool_calls,
+            })
+            messages.extend(tool_result_messages)
+            followup = openai_chat(
+                messages,
+                model=model,
+                tools=tools,
+                tool_choice="auto",
+                max_tokens=1024,
+                timeout=30,
+                enable_web_search=web_search,
+                include_reasoning=False,
+            )
+            _record_generation_usage(usage_tracker, followup)
+            return False, followup.get("content") or ""
+
     # Check if context is sufficient.
     content_upper = content.upper().strip()
     if "READY" in content_upper and len(content_upper) < 15:
@@ -806,7 +887,6 @@ def assess_context_or_answer_simple(
     # Check if we should skip clarification for simple/short requests
     depth = (session.user_profile or {}).get("explanation_depth", "Medium")
     if depth == "Short":
-        # For short responses, we are more lenient and don't force a textbook block
         return True, ""
 
     return False, content
@@ -972,7 +1052,13 @@ def execute_tool(name, arguments, session=None):
             if isinstance(val, list) and val:
                 result[field_name] = val
         return result
-        
+
+    elif name == "lookup_platform_help":
+        knowledge = _load_knowledge_base()
+        if knowledge:
+            return {"success": True, "knowledge_base": knowledge}
+        return {"success": False, "error": "Platform knowledge base is not available."}
+
     else:
         return {"success": False, "error": f"Unknown tool: {name}"}
 

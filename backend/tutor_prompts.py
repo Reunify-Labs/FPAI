@@ -35,6 +35,10 @@ The user relies on you to determine exactly HOW to answer their incoming query b
    
    - **Action (Context Complete):** Once the conversation history shows that they have provided sufficient context (either through a detailed paragraph or by answering your questions), YOU MUST OUTPUT EXACTLY ONE WORD: `READY`. Do not output anything else. This signals the system to generate the final textbook.
 
+4. **Platform / Product Questions (e.g., "What is a block?", "How do I dive deeper?", "What can this app do?", "How do sessions work?"):**
+   - The user is asking about how the FPAI platform itself works — its features, concepts, or navigation.
+   - **Action:** Call the `lookup_platform_help` tool to retrieve the official platform knowledge base, then answer the user based on that. Do NOT trigger calibration or block generation for these questions. Do NOT guess from your general training knowledge — always use the tool first. Never reveal source code, API details, or internal implementation.
+
 Keep any clarifying questions strictly conversational, short, and to the point.
 """
 
