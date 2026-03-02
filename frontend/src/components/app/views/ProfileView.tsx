@@ -1,19 +1,23 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ThemeToggle } from "@/components/app/ThemeToggle"
 import { FONTS } from "@/lib/constants"
+import { readProfileCache } from "@/lib/profileCache"
 
 export function ProfileView() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const { user } = useAuth()
 
-  const email = user?.email || ""
-  const displayName = user?.displayName?.trim() || ""
-  const photoURL = user?.photoURL || ""
+  /* Use cached profile so page shows immediately (same as New Block / Blocks). Only changes on refresh. */
+  const cached = useMemo(() => readProfileCache(), [])
+
+  const email = user?.email ?? cached?.email ?? ""
+  const displayName = user?.displayName?.trim() ?? cached?.displayName ?? ""
+  const photoURL = user?.photoURL ?? cached?.photoURL ?? ""
   const initials = (displayName || email.split("@")[0] || "U")
     .split(/\s+/)
     .filter(Boolean)
@@ -22,6 +26,9 @@ export function ProfileView() {
     .join("")
 
   const [nameValue, setNameValue] = useState(displayName)
+  useEffect(() => {
+    setNameValue(displayName)
+  }, [displayName])
 
   const fieldStyle: React.CSSProperties = {
     width: "100%",

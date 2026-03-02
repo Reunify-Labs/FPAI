@@ -419,6 +419,11 @@ export const Sidebar = memo(function Sidebar() {
     }
   }, [resizing, setSidebarWidth])
 
+  /* Never show empty recents list (avoids blackout when navigating to non-first session). Use last non-empty list until we have a new one. */
+  const prevConversationsRef = useRef<Conversation[]>([])
+  const stableConversations = conversations.length > 0 ? conversations : prevConversationsRef.current
+  if (conversations.length > 0) prevConversationsRef.current = conversations
+
   const { groupedConversations, pinnedConversations } = useMemo(() => {
     const grouped: Record<RecentBucketKey, Conversation[]> = {
       today: [],
@@ -428,7 +433,7 @@ export const Sidebar = memo(function Sidebar() {
       older: [],
     }
 
-    const regular = conversations
+    const regular = stableConversations
       .slice()
       .sort((a, b) => parseConversationTime(b) - parseConversationTime(a))
 
@@ -438,7 +443,7 @@ export const Sidebar = memo(function Sidebar() {
     }
 
     return { groupedConversations: grouped, pinnedConversations: [] as Conversation[] }
-  }, [conversations])
+  }, [stableConversations])
   const normPath = pathname?.replace(/\/+$/, "") || ""
   const isOnSessionPage = (pathname ?? "").startsWith("/session")
   const isOnStaticRoute =

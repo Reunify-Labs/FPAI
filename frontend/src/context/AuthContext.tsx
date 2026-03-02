@@ -11,6 +11,7 @@ import {
 } from "firebase/auth"
 import { firebaseAuth, firebaseConfigured, googleAuthProvider } from "@/lib/firebaseClient"
 import { AUTH_EXPIRED_EVENT } from "@/lib/authEvents"
+import { writeProfileCache } from "@/lib/profileCache"
 
 interface AuthContextValue {
   user: User | null
@@ -327,6 +328,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsub = onAuthStateChanged(firebaseAuth, (nextUser) => {
       setUser(nextUser)
       setLoading(false)
+      if (nextUser) {
+        writeProfileCache({
+          displayName: nextUser.displayName?.trim() ?? "",
+          email: nextUser.email ?? "",
+          photoURL: nextUser.photoURL ?? "",
+        })
+      }
     })
 
     return () => unsub()

@@ -9,6 +9,7 @@ import { SessionView, TopBar } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
+import { readSessionCache, writeSessionCache } from "@/lib/sessionCache"
 import { normalizeSessionFacingText } from "@/lib/sessionText"
 import type { Session } from "@/types/block"
 import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
@@ -59,8 +60,16 @@ function SessionRouteContent() {
   const cachedForSession = sessionId
     ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.cachedSession
     : null
+  /* Per-session storage cache: open any recents item (not just the first) without blackout */
+  const sessionFromStorage = useMemo(
+    () => (sessionId ? readSessionCache(sessionId) : null),
+    [sessionId],
+  )
   const sessionForRender: Session | null =
-    session ?? (cachedForSession && cachedForSession.id === sessionId ? cachedForSession : null) ?? (lastSessionRef.current?.id === sessionId ? lastSessionRef.current : null)
+    session
+    ?? (cachedForSession && cachedForSession.id === sessionId ? cachedForSession : null)
+    ?? (sessionFromStorage?.id === sessionId ? sessionFromStorage : null)
+    ?? (lastSessionRef.current?.id === sessionId ? lastSessionRef.current : null)
 
   /* Navigate away when current session is deleted (e.g. from modal).
      Only run after we've loaded this session — otherwise we'd redirect on initial load
@@ -218,6 +227,7 @@ function SessionRouteContent() {
       const cacheNewer = !currentSession || fromCache.blocks.length >= currentSession.blocks.length
       if (cacheNewer) {
         setSession(fromCache)
+        writeSessionCache(sessionId, fromCache)
       }
       setError(null)
     } else {
@@ -235,6 +245,7 @@ function SessionRouteContent() {
         if (cancelled) return
         const uiSession = toUiSession(backend)
         setSession(uiSession)
+        writeSessionCache(sessionId, uiSession)
         upsertSidebarSession(sessionId, uiSession, {
           title: backend.title,
           created_at: backend.created_at,
