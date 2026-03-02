@@ -239,8 +239,15 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "CLOSE_SEARCH":
       return { ...state, searchOpen: false }
 
-    case "SET_CONVERSATIONS":
-      return { ...state, conversations: action.conversations }
+    case "SET_CONVERSATIONS": {
+      const incoming = action.conversations
+      const merged = incoming.map((c) => {
+        const prev = state.conversations.find((p) => p.id === c.id || p.backendSessionId === c.id)
+        if (prev?.cachedSession) return { ...c, cachedSession: prev.cachedSession }
+        return c
+      })
+      return { ...state, conversations: merged }
+    }
 
     case "APPEND_CONVERSATIONS": {
       const existingIds = new Set(state.conversations.map((c) => c.id))
