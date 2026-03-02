@@ -585,20 +585,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             ? conversation.id
             : ""
 
-      if (!backendSessionId) {
-        dispatch({ type: "DELETE_CONVERSATION", id: conversation.id })
-        const nextList = state.conversations.filter((c) => c.id !== conversation.id && c.backendSessionId !== conversation.id)
-        writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
-        return
-      }
+      // Optimistic update: Remove from UI/cache immediately.
+      dispatch({ type: "DELETE_CONVERSATION", id: conversation.id })
+      const nextList = state.conversations.filter((c) => c.id !== conversation.id && c.backendSessionId !== conversation.id)
+      writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
+
+      if (!backendSessionId) return
 
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
       void deleteBackendSession(backendSessionId)
-        .then(() => {
-          dispatch({ type: "DELETE_CONVERSATION", id: conversation.id })
-          const nextList = state.conversations.filter((c) => c.id !== conversation.id && c.backendSessionId !== conversation.id)
-          writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
-        })
         .catch((err: unknown) => {
           const message = err instanceof Error ? err.message : "Failed to delete session"
           dispatch({ type: "SET_SESSIONS_ERROR", error: message })
@@ -622,29 +617,43 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             ? conversation.id
             : ""
 
-      if (!backendSessionId) {
-        dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: cleanedTitle })
-        const nextList = state.conversations.map((c) =>
-          c.id === conversation.id || c.backendSessionId === conversation.id
-            ? { ...c, title: cleanedTitle, updatedAt: new Date().toISOString() }
-            : c,
-        )
-        writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
-        return
-      }
+      const originalTitle = conversation.title
+
+      // Optimistic update: Instantly apply the localized title.
+      dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: cleanedTitle })
+      const nextList = state.conversations.map((c) =>
+        c.id === conversation.id || c.backendSessionId === conversation.id
+          ? { ...c, title: cleanedTitle, updatedAt: new Date().toISOString() }
+          : c,
+      )
+      writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
+
+      if (!backendSessionId) return
 
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
       void updateBackendSessionTitle(backendSessionId, cleanedTitle)
         .then((result) => {
-          dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: result.title })
-          const nextList = state.conversations.map((c) =>
-            c.id === conversation.id || c.backendSessionId === conversation.id
-              ? { ...c, title: result.title, updatedAt: new Date().toISOString() }
-              : c,
-          )
-          writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
+          // If the backend sanitized the title differently, sync the returned value
+          if (result.title !== cleanedTitle) {
+            dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: result.title })
+            const correctedList = state.conversations.map((c) =>
+              c.id === conversation.id || c.backendSessionId === conversation.id
+                ? { ...c, title: result.title, updatedAt: new Date().toISOString() }
+                : c,
+            )
+            writeSidebarSessionsCache(correctedList, state.sessionsNextCursor)
+          }
         })
         .catch((err: unknown) => {
+          // Rollback the title update cleanly if the network fails
+          dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: originalTitle })
+          const revertedList = state.conversations.map((c) =>
+            c.id === conversation.id || c.backendSessionId === conversation.id
+              ? { ...c, title: originalTitle, updatedAt: new Date().toISOString() }
+              : c,
+          )
+          writeSidebarSessionsCache(revertedList, state.sessionsNextCursor)
+
           const message = err instanceof Error ? err.message : "Failed to rename session"
           dispatch({ type: "SET_SESSIONS_ERROR", error: message })
         })
