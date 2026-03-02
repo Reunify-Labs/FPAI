@@ -25,6 +25,7 @@ import {
   requestAssistantReply,
   fetchUserSessions,
   fetchBackendSession,
+  fetchSessionTitle,
   updateBackendSessionTitle,
   deleteBackendSession,
   getPresignedUrl,
@@ -826,14 +827,22 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           thinking: reply.thinking,
           streamStatus: "complete",
         })
-        // Apply the backend-generated session title immediately (ChatGPT-style)
-        if (reply.sessionTitle) {
-          dispatch({
-            type: "RENAME_CONVERSATION",
-            id: conversationId,
-            title: reply.sessionTitle,
-            updatedAt: new Date().toISOString(),
-          })
+        // Background: fetch the backend-generated title for new sessions (ChatGPT-style)
+        if (reply.sessionId && !existingConversation?.backendSessionId) {
+          void fetchSessionTitle(reply.sessionId)
+            .then((generatedTitle) => {
+              if (generatedTitle) {
+                dispatch({
+                  type: "RENAME_CONVERSATION",
+                  id: conversationId,
+                  title: generatedTitle,
+                  updatedAt: new Date().toISOString(),
+                })
+              }
+            })
+            .catch(() => {
+              // Silent — user can always manually rename
+            })
         }
 
         return { started: true, sessionId: reply.sessionId }

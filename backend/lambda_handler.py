@@ -3194,24 +3194,26 @@ def process_async_job(event):
             topic_name=topic_name,
         )
         
-        # Set the chat tile title from the main block's # heading (ChatGPT-style)
-        if action in ("chat", "continue") and not parent_block_id:
+        # Generate a short chat title if this is the first message and a new session
+        if action == "chat" and not parent_block_id:
             try:
-                import re
-                new_title = None
-                # 1. Extract the first # heading from the block content
-                content_text = (block.content or "").strip()
-                heading_match = re.match(r'^#\s+(.+)', content_text)
-                if heading_match:
-                    new_title = heading_match.group(1).strip()
-                # 2. Fallback: use generated_title metadata from create_main_block
-                if not new_title:
-                    new_title = (block.metadata.get("generated_title") or "").strip()
-                # 3. Apply if we found a title
-                if new_title:
-                    session.title = new_title
+                title_prompt = [
+                    {"role": "system", "content": "Generate a concise, descriptive title summarizing the intent of the user's message. Respond ONLY with the title, no quotes, no conversational filler, maximum 4 words."},
+                    {"role": "user", "content": user_message[:2000]}  # limit text sent for title generation
+                ]
+                title_response = openai_chat(
+                    messages=title_prompt,
+                    model=model,
+                    max_tokens=15,
+                    include_reasoning=False,
+                    timeout=15
+                )
+                if title_response and title_response.get("content"):
+                    new_title = title_response["content"].strip(' \n".')
+                    if new_title:
+                        session.title = new_title
             except Exception as e:
-                logger.error("Failed to set session title: %s", e)
+                logger.error("Failed to generate session title: %s", e)
         
         # Handle subblock attachment metadata after agent response
         if parent_block_id:
@@ -3265,9 +3267,6 @@ def process_async_job(event):
             "session_id": session.id,
             "block": block.to_dict(),
         }
-        # Include the generated session title so the frontend can update sidebar immediately
-        if isinstance(session.title, str) and session.title.strip():
-            result_data["session_title"] = session.title.strip()
         if parent_block_id:
             result_data["parent_block_id"] = parent_block_id
         if session.user_profile:
