@@ -1,0 +1,35 @@
+version = 0.1
+
+[default.global.parameters]
+stack_name = "fpai-admin-backend"
+region = "us-east-1"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+s3_prefix = "fpai-admin-backend"
+
+[prod.deploy.parameters]
+stack_name = "fpai-admin-backend-prod"
+parameter_overrides = "Environment=prod AdminUserPoolArn=REQUIRED AdminAllowedOrigin=https://admin.fpai.io AdminAllowedOrigins=https://admin.fpai.io AdminEmailAllowlist=REQUIRED AdminGroupAllowlist="
+confirm_changeset = false
+fail_on_empty_changeset = false
+
+[staging.deploy.parameters]
+stack_name = "fpai-admin-backend-staging"
+parameter_overrides = "Environment=staging AdminUserPoolArn=REQUIRED AdminAllowedOrigin=https://admin.fpai.io AdminAllowedOrigins=https://admin.fpai.io AdminEmailAllowlist=REQUIRED AdminGroupAllowlist="
+confirm_changeset = true
+
+[dev.deploy.parameters]
+stack_name = "fpai-admin-backend-dev"
+parameter_overrides = "Environment=dev AdminUserPoolArn=REQUIRED AdminAllowedOrigin=https://admin.fpai.io AdminAllowedOrigins=https://admin.fpai.io AdminEmailAllowlist=REQUIRED AdminGroupAllowlist="
+confirm_changeset = false
+fail_on_empty_changeset = false
