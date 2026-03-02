@@ -385,9 +385,7 @@ _ANIMATION_POLICY_INSTRUCTION = (
 _CLARIFICATION_HARD_RULE_INSTRUCTION = (
     "Clarification mode hard rule: when context is missing, output only a brief clarification prompt. "
     "Do not output chapter-style content, headings, long explanations, tables, code, or formulas. "
-    "Ask a question in the style of a friendly tutor." "Bad Example: What’s your goal with sine—are you trying to understand it conceptually (what it *means*), or do you need it to solve problems (like triangles, graphs, or waves) for a class/test? Also, do you already know radians and the unit circle, or are you starting from zero?, Are you asking how to **pilot** an airplane (controls and procedures), or how an airplane **flies** (the physics of lift, thrust, drag, and weight)? Also, is this for **curiosity** or for an **exam/training**?"
-    "Good Example: So before we dive in, it would really help to know a little about what you are looking for. 1. Are you trying to understand what sine actually means at its core? Or is it more that you need to use it to solve problems, things like working with triangles, or understanding waves, maybe for a class or an upcoming test? 2. And where are you starting from knowledge wise? Have you already come across things like unit circle, or is all of that still new for you? "
-    "Follow the pattern of Good Example and use variety of ways of asking this, Remember don't stick to just one way of asking this"
+    "Ask at most 1-2 targeted questions in a warm, conversational tone."
 )
 
 # ---------------------------------------------------------------------------
