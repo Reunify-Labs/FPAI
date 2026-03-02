@@ -243,8 +243,19 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const incoming = action.conversations
       const merged = incoming.map((c) => {
         const prev = state.conversations.find((p) => p.id === c.id || p.backendSessionId === c.id)
-        if (prev?.cachedSession) return { ...c, cachedSession: prev.cachedSession }
-        return c
+        if (!prev) return c
+        const next = { ...c }
+        if (prev.cachedSession) next.cachedSession = prev.cachedSession
+        /* Keep client-side rename: if our state has same or newer updatedAt, prefer our title */
+        if (prev.title && prev.updatedAt) {
+          const prevTime = new Date(prev.updatedAt).getTime()
+          const incTime = new Date(c.updatedAt || 0).getTime()
+          if (prevTime >= incTime) {
+            next.title = prev.title
+            next.updatedAt = prev.updatedAt
+          }
+        }
+        return next
       })
       return { ...state, conversations: merged }
     }
