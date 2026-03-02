@@ -1,6 +1,6 @@
 "use client"
 
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react"
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react"
 import { useSearchParams, useRouter, usePathname } from "next/navigation"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { Sidebar } from "@/components/app/Sidebar"
@@ -221,6 +221,13 @@ function AppContent() {
   const { activeView, guideOpen, searchOpen } = state
   const searchParams = useSearchParams()
   const router = useRouter()
+  const pathname = usePathname()
+  /* When on /app with no view param, always show New Block (avoids blank glitch when navigating from other pages). */
+  const effectiveView = (pathname === "/app" && !searchParams.get("view")) ? "new" : activeView
+
+  useLayoutEffect(() => {
+    if (pathname === "/app" && !searchParams.get("view") && activeView !== "new") setActiveView("new")
+  }, [pathname, searchParams, activeView, setActiveView])
 
   const [initialPrompt, setInitialPrompt] = useState<string | null>(null)
   const consumedRef = useRef(false)
@@ -303,16 +310,16 @@ function AppContent() {
   }, [])
 
   const content = useMemo(() => {
-    if (activeView === "new") return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} onSessionComplete={handleSessionComplete} />
-    if (activeView.startsWith("block-demo-")) {
-      const demoId = activeView.replace("block-demo-", "")
+    if (effectiveView === "new") return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} onSessionComplete={handleSessionComplete} />
+    if (effectiveView.startsWith("block-demo-")) {
+      const demoId = effectiveView.replace("block-demo-", "")
       const demoSession = demoSessions[demoId] ?? (demoId === "demo-structure" ? DUMMY_BLOCK_SESSION : undefined)
       if (demoSession) return <SessionView initialSession={demoSession} conversationId={demoSession.id} onRenameToSidebar={renameConversation} onDeleteToSidebar={deleteConversation} />
     }
-    if (activeView.startsWith("block-")) return <BackendBlockSessionView key={activeView} sessionId={activeView.replace("block-", "")} />
-    if (activeView.startsWith("chat-")) return <ChatSessionView chatId={activeView.replace("chat-", "")} />
+    if (effectiveView.startsWith("block-")) return <BackendBlockSessionView key={effectiveView} sessionId={effectiveView.replace("block-", "")} />
+    if (effectiveView.startsWith("chat-")) return <ChatSessionView chatId={effectiveView.replace("chat-", "")} />
     return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} />
-  }, [activeView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions])
+  }, [effectiveView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions])
 
   const appShell = (
     <div

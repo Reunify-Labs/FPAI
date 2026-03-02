@@ -197,16 +197,23 @@ function SessionRouteContent() {
 
     // 1. Resolve from state (conversation may have been renamed — use its title)
     const existing = state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)
+    const currentSession = session ?? (lastSessionRef.current?.id === sessionId ? lastSessionRef.current : null)
     if (!existing) {
-      setSession(null)
+      /* Don't clear session when we still have lastSessionRef for this id (avoids black screen when list temporarily doesn't have it or during generation). */
+      if (currentSession?.id !== sessionId) setSession(null)
       setError(null)
       return
     }
     if (existing.cachedSession) {
-      setSession({
+      const fromCache = {
         ...existing.cachedSession,
         question: existing.title ?? existing.cachedSession.question,
-      })
+      }
+      /* Don't overwrite with stale cache when local session has more blocks (streaming in progress). */
+      const cacheNewer = !currentSession || fromCache.blocks.length >= currentSession.blocks.length
+      if (cacheNewer) {
+        setSession(fromCache)
+      }
       setError(null)
     } else {
       /* Clear only when we have a different session (navigate away). Do not clear when same session has no cachedSession yet (avoids blackout during streaming). */

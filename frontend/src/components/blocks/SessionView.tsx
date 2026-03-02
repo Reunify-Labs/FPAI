@@ -438,7 +438,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
   /* ════════════ Auto-scroll on block change ════════════ */
 
+  /* Sync from parent session, but never overwrite during generation (avoids black screen / losing streamed content). */
   useEffect(() => {
+    if (isSendingMessage || isMutating) return
     setSession((prev) => {
       if (prev.id === initialSession.id) {
         return {
@@ -448,7 +450,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
       return initialSession
     })
-  }, [initialSession])
+  }, [initialSession, isSendingMessage, isMutating])
 
   useEffect(() => {
     setBackendId(backendSessionId)
@@ -759,6 +761,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
       setSession(prev => ({ ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: tempBlockId }))
       shouldScrollToBlockRef.current = true
+      if (onSessionRefreshed && backendId) {
+        onSessionRefreshed(session, { updated_at: new Date().toISOString() })
+      }
 
       if (!sessionId) {
         const startRun = await startBackendSession({
@@ -798,6 +803,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         },
       })
       if (run.sessionId !== backendId) setBackendId(run.sessionId)
+      programmaticScrollRef.current = true
       await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, {
         blockId: run.blockId,
         patch: {
@@ -813,7 +819,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       setIsMutating(false)
     }
     return
-  }, [selectionPopup, activeBlock, diveDeeperInput, session.blocks, session.activeBlockId, backendId, refreshFromBackend, effectiveExplanationDepth, inputModel])
+  }, [selectionPopup, activeBlock, diveDeeperInput, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel])
 
   const handleAnalyzeTable = useCallback(
     async (blockId: string) => {
@@ -843,6 +849,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       }
       setSession((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: tempBlockId }))
       shouldScrollToBlockRef.current = true
+      if (onSessionRefreshed) {
+        onSessionRefreshed(session, { updated_at: new Date().toISOString() })
+      }
       setIsMutating(true)
       setBackendError(null)
       try {
@@ -866,6 +875,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           },
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
+        programmaticScrollRef.current = true
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
@@ -874,7 +884,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         setIsMutating(false)
       }
     },
-    [backendId, isBackendMode, session.blocks, refreshFromBackend, effectiveExplanationDepth, inputModel],
+    [backendId, isBackendMode, session, session.blocks, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel],
   )
 
   /* Dismiss popup when clicking elsewhere */
@@ -940,6 +950,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     const messageText = trimmed || "See attached files."
     setBackendError(null)
     setIsSendingMessage(true)
+
+    /* Bump session to top of sidebar/blocks list when generation starts */
+    if (onSessionRefreshed && backendId) {
+      onSessionRefreshed(session, { updated_at: new Date().toISOString() })
+    }
 
     /* ── Backend mode: create via API ── */
     if (isBackendMode && backendId) {
@@ -1019,6 +1034,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           },
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
+        programmaticScrollRef.current = true
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
         return true
       } catch (error) {
@@ -1106,7 +1122,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
     setIsSendingMessage(false)
     return true
-  }, [activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
+  }, [activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
 
   const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isSendingMessage)
 
