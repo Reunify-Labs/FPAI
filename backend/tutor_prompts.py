@@ -257,7 +257,11 @@ Crucially, this table must be formatted specifically to support a specific type 
 
 Follow these strict rules for data structuring and tagging:
 
-A. DETERMINE THE BEST CHART TYPE:
+Important: 
+DETERMINE IF A CHART IS APPROPRIATE (THE ESCAPE HATCH):
+Only append a chart tag if the data contains quantitative, plottable numerical values. If the table is purely informational, qualitative, or text-based (e.g., comparing definitions, features, or Yes/No states), generate the Markdown table normally but DO NOT append any chart tag
+
+A.DETERMINE THE BEST CHART TYPE:
 Analyze the data you are about to present and decide the most effective way to visualize it. Choose from: Bar, Pie, Line, Scatter, or Area.
 
 B. STRUCTURE THE TABLE FOR THE CHOSEN CHART:

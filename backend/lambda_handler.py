@@ -2680,6 +2680,27 @@ def process_async_job(event):
             topic_name=topic_name,
         )
         
+        # Generate a short chat title if this is the first message and a new session
+        if action == "chat" and not parent_block_id:
+            try:
+                title_prompt = [
+                    {"role": "system", "content": "You are a helpful assistant. Provide a very short, concise chat title (maximum 5 words) for the following user message. Do not use quotes, punctuation or extra text. Just the title."},
+                    {"role": "user", "content": user_message[:2000]}  # limit text sent for title generation
+                ]
+                title_response = openai_chat(
+                    messages=title_prompt,
+                    model=model,
+                    max_tokens=15,
+                    include_reasoning=False,
+                    timeout=15
+                )
+                if title_response and title_response.get("content"):
+                    new_title = title_response["content"].strip(' \n".')
+                    if new_title:
+                        session.title = new_title
+            except Exception as e:
+                logger.error("Failed to generate session title: %s", e)
+        
         # Handle subblock attachment metadata after agent response
         if parent_block_id:
             block.metadata["parent_block_id"] = parent_block_id
