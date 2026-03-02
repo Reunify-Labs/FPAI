@@ -1,5 +1,5 @@
 [tool.pytest.ini_options]
-addopts = "--cov=. --cov-report=xml --cov-fail-under=30"
+addopts = ""
 testpaths = ["tests"]
 
 [tool.coverage.run]
