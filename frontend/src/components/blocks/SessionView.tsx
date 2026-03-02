@@ -1309,7 +1309,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             </div>
           )}
 
-          <div style={{ maxWidth: "720px", width: "100%", minWidth: 0, margin: "0 auto", padding: "28px 40px 24px 40px", flex: 1 }}>
+          <div style={{ maxWidth: "720px", width: "100%", minWidth: 0, margin: "0 auto", padding: "28px 40px 100px 40px", flex: 1 }}>
             {backendError && (
               <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
                 <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>

@@ -83,8 +83,8 @@ export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left
         display: "flex",
         alignItems: "center",
         gap: "6px",
-        marginTop: "8px",
-        paddingTop: "4px",
+        marginTop: "4px",
+        paddingTop: "2px",
         justifyContent: align === "right" ? "flex-end" : "flex-start",
       }}
     >

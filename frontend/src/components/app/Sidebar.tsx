@@ -26,6 +26,7 @@ import {
   MoreVerticalIcon,
 } from "./Icons"
 import { FONTS, EASE_OUT, DISCORD_URL } from "@/lib/constants"
+import { readSidebarListFromStorage } from "@/lib/sidebarCache"
 import type { Conversation } from "@/types/chat"
 
 
@@ -419,9 +420,15 @@ export const Sidebar = memo(function Sidebar() {
     }
   }, [resizing, setSidebarWidth])
 
-  /* Never show empty recents list (avoids blackout when navigating to non-first session). Use last non-empty list until we have a new one. */
-  const prevConversationsRef = useRef<Conversation[]>([])
-  const stableConversations = conversations.length > 0 ? conversations : prevConversationsRef.current
+  /* ChatGPT-style: list is cached on first load, never black out when switching to a chat session. Three-tier fallback. */
+  const cachedListFromStorage = useMemo(() => readSidebarListFromStorage(), [])
+  const prevConversationsRef = useRef<Conversation[]>(cachedListFromStorage)
+  const stableConversations =
+    conversations.length > 0
+      ? conversations
+      : prevConversationsRef.current.length > 0
+        ? prevConversationsRef.current
+        : cachedListFromStorage
   if (conversations.length > 0) prevConversationsRef.current = conversations
 
   const { groupedConversations, pinnedConversations } = useMemo(() => {
