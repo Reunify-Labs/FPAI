@@ -129,6 +129,7 @@ const initialState: ChatState = {
   isSending: false,
   sessionsNextCursor: null,
   sessionsLoading: false,
+  sessionsLoadingMore: false,
   sessionsError: null,
 }
 
@@ -266,6 +267,9 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "SET_SESSIONS_LOADING":
       return { ...state, sessionsLoading: action.loading }
 
+    case "SET_SESSIONS_LOADING_MORE":
+      return { ...state, sessionsLoadingMore: action.loading }
+
     case "SET_SESSIONS_ERROR":
       return { ...state, sessionsError: action.error }
 
@@ -284,26 +288,33 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         (c) => c.id === action.conversation.id || c.backendSessionId === action.conversation.id,
       )
       if (existing) {
-        /* Merge: keep client-side title/updatedAt (rename wins); update cachedSession and rest from incoming */
+        /* Use newer of existing.updatedAt and incoming so recency bumps (e.g. on generation start) move session to top */
+        const incomingDate = action.conversation.updatedAt ? new Date(action.conversation.updatedAt).getTime() : 0
+        const existingDate = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0
+        const useIncomingUpdatedAt = incomingDate >= existingDate
         const merged: Conversation = {
           ...action.conversation,
           title: existing.title,
-          updatedAt: existing.updatedAt,
+          updatedAt: useIncomingUpdatedAt ? (action.conversation.updatedAt ?? existing.updatedAt) : existing.updatedAt,
           cachedSession: action.conversation.cachedSession ?? existing.cachedSession,
         }
         const filtered = state.conversations.filter(
           (c) => c.id !== action.conversation.id && c.backendSessionId !== action.conversation.id,
         )
+        const nextList = [merged, ...filtered]
+        nextList.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
         return {
           ...state,
-          conversations: [merged, ...filtered],
+          conversations: nextList,
           activeView: action.makeActiveView ?? state.activeView,
         }
       }
       const filtered = state.conversations.filter((c) => c.id !== action.conversation.id)
+      const nextList = [action.conversation, ...filtered]
+      nextList.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
       return {
         ...state,
-        conversations: [action.conversation, ...filtered],
+        conversations: nextList,
         activeView: action.makeActiveView ?? state.activeView,
       }
     }
@@ -563,6 +574,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     return () => controller.abort()
   }, [user, buildConversationsFromSessions, runWithBetaAccessRetry])
+
+  /* Persist sidebar list when it changes (e.g. after upsert for recency) so reload/nav shows correct order */
+  useEffect(() => {
+    if (state.conversations.length === 0) return
+    writeSidebarSessionsCache(state.conversations, state.sessionsNextCursor)
+  }, [state.conversations, state.sessionsNextCursor])
 
   const setActiveView = useCallback(
     (view: SidebarView) => {
@@ -842,9 +859,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const loadMoreSessions = useCallback(async () => {
-    if (state.sessionsLoading || !state.sessionsNextCursor || !user) return
+    if (state.sessionsLoading || state.sessionsLoadingMore || !state.sessionsNextCursor || !user) return
 
-    dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
+    dispatch({ type: "SET_SESSIONS_LOADING_MORE", loading: true })
     dispatch({ type: "SET_SESSIONS_ERROR", error: null })
 
     try {
@@ -865,10 +882,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const message = getSessionsErrorMessage(err, "Failed to load more sessions")
       dispatch({ type: "SET_SESSIONS_ERROR", error: message })
     } finally {
-      dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
+      dispatch({ type: "SET_SESSIONS_LOADING_MORE", loading: false })
     }
   }, [
     state.sessionsLoading,
+    state.sessionsLoadingMore,
     state.sessionsNextCursor,
     state.conversations,
     user,

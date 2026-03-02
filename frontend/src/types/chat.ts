@@ -87,6 +87,7 @@ export type ChatAction =
   | { type: "SET_INPUT_VALUE"; value: string }
   | { type: "SET_INPUT_FEATURES"; features: Partial<InputFeatures> }
   | { type: "SET_SESSIONS_LOADING"; loading: boolean }
+  | { type: "SET_SESSIONS_LOADING_MORE"; loading: boolean }
   | { type: "SET_SESSIONS_ERROR"; error: string | null }
   | { type: "SET_SESSIONS_NEXT_CURSOR"; cursor: string | null }
 
@@ -106,8 +107,10 @@ export interface ChatState {
   isSending: boolean
   /** Cursor for fetching the next page of sessions. Null when all pages are loaded. */
   sessionsNextCursor: string | null
-  /** True while the initial session list fetch (or a "load more") is in flight. */
+  /** True while the initial session list fetch is in flight (no cache). */
   sessionsLoading: boolean
+  /** True while the next page of sessions is being fetched (infinite scroll). */
+  sessionsLoadingMore: boolean
   /** Non-null if the last session fetch failed. Cleared on a successful re-fetch. */
   sessionsError: string | null
 }

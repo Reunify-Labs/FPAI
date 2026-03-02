@@ -369,6 +369,7 @@ export const Sidebar = memo(function Sidebar() {
     conversations,
     sessionsNextCursor,
     sessionsLoading,
+    sessionsLoadingMore,
     sessionsError,
   } = state
 
@@ -446,13 +447,12 @@ export const Sidebar = memo(function Sidebar() {
     normPath === "/feedback" ||
     normPath === "/settings" ||
     normPath === "/profile"
-  /* Only show full-list skeleton when we have no cache (first load or refresh from home/about/team) */
-  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0
-  const loadingMore = sessionsLoading && conversations.length > 0
+  /* Bottom-only skeleton when fetching next page (ChatGPT-style); never cover already-loaded list. */
+  const loadingMore = sessionsLoadingMore
 
   /* Infinite scroll: when user scrolls near bottom, load more sessions (like ChatGPT) */
   useEffect(() => {
-    if (!expanded || !sessionsNextCursor || sessionsLoading) return
+    if (!expanded || !sessionsNextCursor || sessionsLoading || sessionsLoadingMore) return
     const sentinel = loadMoreSentinelRef.current
     if (!sentinel) return
 
@@ -469,7 +469,7 @@ export const Sidebar = memo(function Sidebar() {
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [expanded, sessionsNextCursor, sessionsLoading, loadMoreSessions])
+  }, [expanded, sessionsNextCursor, sessionsLoading, sessionsLoadingMore, loadMoreSessions])
 
   /* Restore recents list scroll position before paint to avoid glitch (no flash of top of list) */
   useLayoutEffect(() => {
@@ -700,56 +700,6 @@ export const Sidebar = memo(function Sidebar() {
             </p>
             {/* Recents list: adjust spacing via gap (between items) and each bucket's gap below */}
             <div ref={recentsScrollRef} data-recents-scroll data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "5px", paddingTop: "6px", paddingBottom: "12px" }}>
-              {/* Initial loading placeholder skeleton — shown only before any real sessions are fetched */}
-              {showInitialRecentSkeleton && (
-                <div
-                  aria-hidden="true"
-                  style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "4px 6px 8px" }}
-                >
-                  {Array.from({ length: 5 }).map((_, index) => (
-                    <div
-                      key={`recent-skeleton-${index}`}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        padding: "8px 4px",
-                        borderRadius: "6px",
-                      }}
-                    >
-                      <div
-                        data-fp-skeleton="true"
-                        style={{
-                          width: "14px",
-                          height: "14px",
-                          borderRadius: "4px",
-                          background: isDark
-                            ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
-                            : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
-                          backgroundSize: "220% 100%",
-                          animation: "fpSkeletonShimmer 1.2s linear infinite",
-                          border: `1px solid ${COLORS.border}`,
-                        }}
-                      />
-                      <div
-                        data-fp-skeleton="true"
-                        style={{
-                          width: `${70 + ((index % 3) * 8)}%`,
-                          height: "10px",
-                          borderRadius: "999px",
-                          background: isDark
-                            ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
-                            : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
-                          backgroundSize: "220% 100%",
-                          animation: "fpSkeletonShimmer 1.2s linear infinite",
-                          border: `1px solid ${COLORS.border}`,
-                        }}
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
               {RECENT_BUCKET_ORDER.map((bucket) => {
                 const items = groupedConversations[bucket]
                 if (items.length === 0) return null

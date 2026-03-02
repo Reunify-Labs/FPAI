@@ -1,9 +1,8 @@
 "use client"
 
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react"
 import { useSearchParams, useRouter, usePathname } from "next/navigation"
-import { ChatProvider, useChat } from "@/context/ChatContext"
-import { Sidebar } from "@/components/app/Sidebar"
+import { useChat } from "@/context/ChatContext"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import ChatInput from "@/components/app/ChatInput"
 import MessageList from "@/components/app/MessageList"
@@ -12,44 +11,11 @@ import { InlineSessionSkeleton } from "@/components/app/RouteLoadingSkeleton"
 import { SessionView } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { FONTS } from "@/lib/constants"
-import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
+import { useThemeColors } from "@/context/ThemeContext"
 import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { DUMMY_BLOCK_SESSION } from "@/data/dummy-block-session"
 import type { Session } from "@/types/block"
-import { useAuth } from "@/context/AuthContext"
-
-const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
-const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
-const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModal").then((m) => ({ default: m.DeleteConfirmModal }))) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
-
-function AuthGate({ children }: { children: React.ReactNode }) {
-  const router = useRouter()
-  const { user, loading } = useAuth()
-
-  useEffect(() => {
-    if (!loading && !user) {
-      try { sessionStorage.setItem("fp-auth-redirect", "/app") } catch {}
-      router.replace("/")
-    }
-  }, [loading, user, router])
-
-  if (loading || !user) {
-    return (
-      <div
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 60,
-          background: "#000000",
-        }}
-        aria-hidden="true"
-      />
-    )
-  }
-
-  return <>{children}</>
-}
 
 function ChatSessionView({ chatId }: { chatId: string }) {
   const COLORS = useThemeColors()
@@ -213,16 +179,16 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
   )
 }
 
-/* ═══════════ Content router ═══════════ */
-
-function AppContent() {
-  const COLORS = useThemeColors()
+/**
+ * Content router for /app (New Block and in-app views).
+ * Renders only the main content; must be used inside AppShell (dashboard layout).
+ */
+export function AppContentRouter() {
   const { state, renameConversation, deleteConversation, upsertConversation, setActiveView } = useChat()
-  const { activeView, guideOpen, searchOpen } = state
+  const { activeView } = state
   const searchParams = useSearchParams()
   const router = useRouter()
   const pathname = usePathname()
-  /* When on /app with no view param, always show New Block (avoids blank glitch when navigating from other pages). */
   const effectiveView = (pathname === "/app" && !searchParams.get("view")) ? "new" : activeView
 
   useLayoutEffect(() => {
@@ -231,22 +197,15 @@ function AppContent() {
 
   const [initialPrompt, setInitialPrompt] = useState<string | null>(null)
   const consumedRef = useRef(false)
-
   const [sharedSession, setSharedSession] = useState<Session | null>(null)
 
   useEffect(() => {
     if (consumedRef.current) return
     const q = searchParams.get("q")
     const v = searchParams.get("view")
-
     if (!q && !v) return
-
     consumedRef.current = true
-
-    if (q) {
-      setInitialPrompt(q)
-    }
-
+    if (q) setInitialPrompt(q)
     if (v) {
       const validInAppViews = ["new", "guide", "block-session-demo"]
       if (
@@ -258,7 +217,6 @@ function AppContent() {
         setActiveView(v as any)
       }
     }
-
     const newParams = new URLSearchParams(searchParams.toString())
     newParams.delete("q")
     newParams.delete("view")
@@ -266,14 +224,8 @@ function AppContent() {
     router.replace(qs ? `/app?${qs}` : "/app", { scroll: false })
   }, [searchParams, router, setActiveView])
 
-  const clearInitialPrompt = useCallback(() => {
-    setInitialPrompt(null)
-  }, [])
-
-  const resetKeyRef = useRef(0)
-  const prevViewRef = useRef(activeView)
+  const clearInitialPrompt = useCallback(() => setInitialPrompt(null), [])
   const [resetKey, setResetKey] = useState(0)
-
   const [demoSessions, setDemoSessions] = useState<Record<string, Session>>({})
 
   useEffect(() => {
@@ -293,16 +245,14 @@ function AppContent() {
         router.replace("/app", { scroll: false })
       }
     } catch {
-      /* Ignore invalid session param */
+      /* Ignore */
     }
   }, [searchParams, router, sharedSession, upsertConversation, setActiveView])
 
   useEffect(() => {
     if (activeView === "new") {
-      resetKeyRef.current += 1
-      setResetKey(resetKeyRef.current)
+      setResetKey((k) => k + 1)
     }
-    prevViewRef.current = activeView
   }, [activeView])
 
   const handleSessionComplete = useCallback((session: Session) => {
@@ -319,54 +269,7 @@ function AppContent() {
     if (effectiveView.startsWith("block-")) return <BackendBlockSessionView key={effectiveView} sessionId={effectiveView.replace("block-", "")} />
     if (effectiveView.startsWith("chat-")) return <ChatSessionView chatId={effectiveView.replace("chat-", "")} />
     return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} />
-  }, [effectiveView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions])
+  }, [effectiveView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions, renameConversation, deleteConversation])
 
-  const appShell = (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 50,
-        display: "flex",
-        background: COLORS.bg,
-      }}
-    >
-      <Suspense fallback={null}>
-        {guideOpen && <GoldenGuideModal COLORS={COLORS} />}
-        {searchOpen && <SearchModal COLORS={COLORS} />}
-        <DeleteConfirmModal COLORS={COLORS} />
-      </Suspense>
-
-      <Sidebar />
-
-      <main
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-          background: COLORS.bg,
-        }}
-      >
-        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-          <ErrorBoundary>{content}</ErrorBoundary>
-        </div>
-      </main>
-    </div>
-  )
-
-  return <AuthGate>{appShell}</AuthGate>
-}
-
-export default function AppPage() {
-  return (
-    <ThemeProvider>
-      <ChatProvider>
-        <Suspense fallback={null}>
-          <AppContent />
-        </Suspense>
-      </ChatProvider>
-    </ThemeProvider>
-  )
+  return <ErrorBoundary>{content}</ErrorBoundary>
 }
