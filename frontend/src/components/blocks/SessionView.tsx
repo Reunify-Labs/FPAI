@@ -1713,7 +1713,7 @@ function ShareChannelIcon({ id, copied, COLORS }: { id: string; copied: boolean;
   return null
 }
 
-interface TopBarProps {
+export interface TopBarProps {
   title: string
   session?: Session
   backendSessionId?: string
@@ -1726,7 +1726,7 @@ interface TopBarProps {
   COLORS: import("@/context/ThemeContext").ThemeColors
 }
 
-function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS }: TopBarProps) {
+export function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [editing, setEditing] = useState(false)

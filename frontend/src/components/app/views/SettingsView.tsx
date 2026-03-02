@@ -1,9 +1,11 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
-import { useThemeColors } from "@/context/ThemeContext"
+import { useState, useEffect, useCallback, useRef } from "react"
+import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { FONTS } from "@/lib/constants"
 import { fetchUserMemory, clearUserMemory, fetchUserStatus, type UserStatus } from "@/lib/api"
+import { getSettingsCache, setSettingsCache } from "@/lib/settingsCache"
+import { RefreshIcon } from "@/components/app/Icons"
 
 function formatMemoryValue(value: unknown): string {
   if (value === null || value === undefined) return "-"
@@ -16,45 +18,73 @@ function formatMemoryValue(value: unknown): string {
   }
 }
 
+function readInitialFromCache(): {
+  memoryData: Record<string, unknown>
+  memoryHasData: boolean
+  tokenUsage: UserStatus["usage"] | null
+  fromCache: boolean
+} {
+  const cached = getSettingsCache()
+  if (cached) {
+    return {
+      memoryData: cached.memory ?? {},
+      memoryHasData: cached.hasMemory ?? false,
+      tokenUsage: cached.tokenUsage ?? null,
+      fromCache: true,
+    }
+  }
+  return {
+    memoryData: {},
+    memoryHasData: false,
+    tokenUsage: null,
+    fromCache: false,
+  }
+}
+
 export function SettingsView() {
   const COLORS = useThemeColors()
-  const [memoryLoading, setMemoryLoading] = useState(true)
+  const isDark = useIsDark()
+  const initial = useRef(readInitialFromCache())
+  const [memoryLoading, setMemoryLoading] = useState(!initial.current.fromCache)
   const [memoryClearing, setMemoryClearing] = useState(false)
   const [memoryError, setMemoryError] = useState<string | null>(null)
-  const [memoryData, setMemoryData] = useState<Record<string, unknown>>({})
-  const [memoryHasData, setMemoryHasData] = useState(false)
-  const [tokenUsage, setTokenUsage] = useState<UserStatus["usage"] | null>(null)
-  const [statusLoading, setStatusLoading] = useState(false)
+  const [memoryData, setMemoryData] = useState<Record<string, unknown>>(initial.current.memoryData)
+  const [memoryHasData, setMemoryHasData] = useState(initial.current.memoryHasData)
+  const [tokenUsage, setTokenUsage] = useState<UserStatus["usage"] | null>(initial.current.tokenUsage)
+  const [statusLoading, setStatusLoading] = useState(!initial.current.fromCache)
 
-  const loadMemory = useCallback(async () => {
-    setMemoryLoading(true)
+  const loadMemory = useCallback(async (silent = false) => {
+    if (!silent) setMemoryLoading(true)
     setMemoryError(null)
     try {
       const result = await fetchUserMemory()
       setMemoryData(result.memory)
       setMemoryHasData(result.hasMemory)
+      setSettingsCache({ memory: result.memory, hasMemory: result.hasMemory })
     } catch (err) {
       setMemoryError(err instanceof Error ? err.message : "Failed to load memory")
     } finally {
-      setMemoryLoading(false)
+      if (!silent) setMemoryLoading(false)
     }
   }, [])
 
-  const loadStatus = useCallback(async () => {
-    setStatusLoading(true)
+  const loadStatus = useCallback(async (silent = false) => {
+    if (!silent) setStatusLoading(true)
     try {
       const result = await fetchUserStatus()
       setTokenUsage(result.usage)
+      setSettingsCache({ tokenUsage: result.usage })
     } catch (err) {
       console.error("Failed to load user status:", err)
     } finally {
-      setStatusLoading(false)
+      if (!silent) setStatusLoading(false)
     }
-  }, [])
+  }, [memoryData, memoryHasData])
 
   useEffect(() => {
-    void loadMemory()
-    void loadStatus()
+    const silent = initial.current.fromCache
+    void loadMemory(silent)
+    void loadStatus(silent)
   }, [loadMemory, loadStatus])
 
   const handleClearMemory = useCallback(async () => {
@@ -74,7 +104,7 @@ export function SettingsView() {
   const memoryEntries = Object.entries(memoryData)
 
   return (
-    <div style={{ padding: "40px", maxWidth: "760px", margin: "0 auto", width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
+    <div style={{ padding: "40px 40px 60px", maxWidth: "760px", margin: "0 auto", width: "100%", height: "100%", overflowY: "auto", display: "flex", flexDirection: "column", minHeight: 0 }}>
       <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 8px", flexShrink: 0 }}>
         Settings
       </h2>
@@ -87,7 +117,7 @@ export function SettingsView() {
           style={{
             border: `1px solid ${COLORS.border}`,
             borderRadius: "12px",
-            background: COLORS.bg,
+            background: COLORS.hover,
             padding: "16px",
             display: "flex",
             flexDirection: "column",
@@ -145,21 +175,23 @@ export function SettingsView() {
             Saved Memory
           </h3>
           <button
-            onClick={() => void loadMemory()}
+            onClick={() => { void loadMemory(false); void loadStatus(false) }}
             disabled={memoryLoading}
+            aria-label={memoryLoading ? "Refreshing" : "Refresh"}
             style={{
               border: `1px solid ${COLORS.border}`,
               borderRadius: "8px",
               background: "transparent",
               color: memoryLoading ? COLORS.textTertiary : COLORS.textSecondary,
-              fontFamily: FONTS.sans,
-              fontSize: "12px",
-              padding: "6px 10px",
+              padding: "8px",
               cursor: memoryLoading ? "not-allowed" : "pointer",
               opacity: memoryLoading ? 0.7 : 1,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
             }}
           >
-            {memoryLoading ? "Refreshing…" : "Refresh"}
+            <RefreshIcon size={18} />
           </button>
         </div>
 
@@ -205,7 +237,7 @@ export function SettingsView() {
             style={{
               border: "none",
               borderRadius: "8px",
-              background: "rgba(255,107,107,0.08)",
+              background: isDark ? "rgba(255,107,107,0.08)" : "rgba(229,62,62,0.08)",
               color: COLORS.danger,
               fontFamily: FONTS.sans,
               fontSize: "12px",

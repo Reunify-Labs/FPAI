@@ -1,12 +1,14 @@
 "use client"
 
-import { lazy, Suspense, useEffect } from "react"
+import { lazy, Suspense, useEffect, useRef } from "react"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ShellLayoutProvider } from "@/context/ShellLayoutContext"
+import { fetchUserMemory, fetchUserStatus } from "@/lib/api"
+import { setSettingsCache } from "@/lib/settingsCache"
 
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
@@ -34,6 +36,21 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { state } = useChat()
   const { guideOpen, searchOpen } = state
+  const prefetchedRef = useRef(false)
+
+  useEffect(() => {
+    if (prefetchedRef.current) return
+    prefetchedRef.current = true
+    void Promise.all([fetchUserMemory(), fetchUserStatus()])
+      .then(([memoryRes, statusRes]) => {
+        setSettingsCache({
+          memory: memoryRes.memory,
+          hasMemory: memoryRes.hasMemory,
+          tokenUsage: statusRes.usage,
+        })
+      })
+      .catch(() => {})
+  }, [])
 
   return (
     <AuthGate>

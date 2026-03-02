@@ -128,11 +128,6 @@ export function ProfileView() {
         <ThemeToggle />
       </div>
 
-      <div style={{ marginTop: "auto", paddingTop: "16px", borderTop: `1px solid ${COLORS.border}` }}>
-        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, lineHeight: 1.5 }}>
-          First Principle AI — learn anything from the fundamental truth.
-        </p>
-      </div>
     </div>
   )
 }

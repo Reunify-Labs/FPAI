@@ -121,6 +121,17 @@ export const MoreVerticalIcon = memo(function MoreVerticalIcon({ size = 14 }: Ic
   )
 })
 
+export const RefreshIcon = memo(function RefreshIcon({ size = 18 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M23 4v6h-6" />
+      <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" />
+      <path d="M1 20v-6h6" />
+      <path d="M3.51 9a9 9 0 1014.85 3.36L1 14" />
+    </svg>
+  )
+})
+
 export const CloseIcon = memo(function CloseIcon({ size = 18 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">

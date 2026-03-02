@@ -5,6 +5,7 @@ import { useThemeColors } from "@/context/ThemeContext"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
 import { fetchUserDocuments, type UserDocument } from "@/lib/api"
+import { RefreshIcon } from "@/components/app/Icons"
 import { getFileTypeLabel } from "@/lib/fileUtils"
 
 function formatBytes(size?: number | null): string {
@@ -65,32 +66,33 @@ export function DocumentsView() {
 
   return (
     <div style={{ padding: "40px", maxWidth: "960px", margin: "0 auto", width: "100%", height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}>
-      <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, margin: "0 0 8px", flexShrink: 0 }}>
-        My documents
-      </h2>
-      <p style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary, lineHeight: 1.5, flexShrink: 0 }}>
-        Uploaded non-image files with indexing status and preview.
-      </p>
-
-      <div style={{ marginBottom: "12px", flexShrink: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "8px", flexShrink: 0 }}>
+        <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, margin: 0, flexShrink: 0 }}>
+          My documents
+        </h2>
         <button
           onClick={() => void loadDocuments()}
           disabled={loading}
+          aria-label={loading ? "Refreshing" : "Refresh"}
           style={{
             border: `1px solid ${COLORS.border}`,
             borderRadius: "8px",
             background: "transparent",
             color: loading ? COLORS.textTertiary : COLORS.textSecondary,
-            fontFamily: FONTS.sans,
-            fontSize: "12px",
-            padding: "6px 10px",
+            padding: "8px",
             cursor: loading ? "not-allowed" : "pointer",
             opacity: loading ? 0.7 : 1,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
           }}
         >
-          {loading ? "Refreshing..." : "Refresh"}
+          <RefreshIcon size={18} style={{ display: "block" }} />
         </button>
       </div>
+      <p style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary, lineHeight: 1.5, flexShrink: 0 }}>
+        Uploaded non-image files with indexing status and preview.
+      </p>
 
       {error && (
         <p style={{ margin: "0 0 12px", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.danger, flexShrink: 0 }}>

@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { RouteStatusSurface } from "@/components/app/RouteStatusSurface"
 import { SessionLoadingShell, SessionMainSkeleton } from "@/components/app/RouteLoadingSkeleton"
-import { SessionView } from "@/components/blocks/SessionView"
+import { SessionView, TopBar } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
@@ -24,7 +24,7 @@ const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModa
 function SessionRouteContent() {
   const COLORS = useThemeColors()
   const router = useRouter()
-  const { state, setActiveView, upsertConversation, renameConversation } = useChat()
+  const { state, setActiveView, upsertConversation, renameConversation, openDeleteConfirm } = useChat()
   const { guideOpen, searchOpen } = state
   const { user, loading } = useAuth()
   const searchParams = useSearchParams()
@@ -229,11 +229,51 @@ function SessionRouteContent() {
     }
   }, [sessionId, user, upsertSidebarSession, state.conversations])
 
+  const conversationTitleFromCache = sessionId
+    ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title ?? "Untitled session"
+    : "Untitled session"
+
   if (loading) {
+    if (inShell && sessionId) {
+      return (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
+          <TopBar
+            title={conversationTitleFromCache}
+            session={undefined}
+            backendSessionId={sessionId}
+            isMainBlockActive
+            onRename={(t) => renameConversation(sessionId, t)}
+            onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
+            onOpenMap={() => {}}
+            isSyncing={false}
+            COLORS={COLORS}
+          />
+          <SessionMainSkeleton insetMode="overlay" showHeader={false} />
+        </div>
+      )
+    }
     return inShell ? <SessionMainSkeleton insetMode="overlay" /> : <SessionLoadingShell />
   }
 
   if (!user) {
+    if (inShell && sessionId) {
+      return (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
+          <TopBar
+            title={conversationTitleFromCache}
+            session={undefined}
+            backendSessionId={sessionId}
+            isMainBlockActive
+            onRename={(t) => renameConversation(sessionId, t)}
+            onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
+            onOpenMap={() => {}}
+            isSyncing={false}
+            COLORS={COLORS}
+          />
+          <SessionMainSkeleton insetMode="overlay" showHeader={false} />
+        </div>
+      )
+    }
     return inShell ? <SessionMainSkeleton insetMode="overlay" /> : <SessionLoadingShell />
   }
 
@@ -265,6 +305,24 @@ function SessionRouteContent() {
   }
 
   if (!session) {
+    if (inShell && sessionId) {
+      return (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
+          <TopBar
+            title={conversationTitleFromCache}
+            session={undefined}
+            backendSessionId={sessionId}
+            isMainBlockActive
+            onRename={(t) => renameConversation(sessionId, t)}
+            onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
+            onOpenMap={() => {}}
+            isSyncing={false}
+            COLORS={COLORS}
+          />
+          <SessionMainSkeleton insetMode="overlay" showHeader={false} />
+        </div>
+      )
+    }
     return inShell ? <SessionMainSkeleton insetMode="overlay" /> : <SessionLoadingShell />
   }
 

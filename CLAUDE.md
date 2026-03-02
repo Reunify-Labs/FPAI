@@ -39,16 +39,45 @@ sam validate                     # Validate SAM template
 ### Frontend State Management
 All app state flows through a single `useReducer` in `ChatContext.tsx`. Actions are a TypeScript discriminated union (defined in `types/chat.ts`). Components access state via the `useChat()` hook — no prop drilling.
 
-### Block vs Response Distinction (Critical)
-- **Block** = structured knowledge artifact (textbook-like lesson). Can be a main block (thread) or subblock (depth).
-- **Response** = conversational output (clarification, background/context questions, confirmation prompts). NOT a block.
-This separation is fundamental to the data model, UI rendering, and state management.
+### Content Model (Critical — read carefully)
 
-### Block Tree Structure
-- **Main blocks** form a vertical thread (Block 1 → Block 2 → Block 3)
-- **Subblocks** branch horizontally from highlighted text (dive deeper)
-- Subblocks can recurse (sub-subblocks) but cannot have thread continuations
-- Map view shows the full tree; single-block focus for reading
+There are two content types and two axes (depth + thread):
+
+**Main Block** (depth 0): A condensed textbook-format lesson with 3 length options (short/medium/long) shown in the input box. Uses various block types (paragraph, quiz, quote, image, code, etc.) chosen dynamically based on user responses, context, and user memory. Has its own rendering format/prompts.
+
+**Response**: Anything that is NOT a main block or sub-block generation. No length selection. Can still include tool calls (images, etc.). Examples: clarification questions, background/context prompts, confirmations, follow-up answers.
+
+**Thread** (vertical, top-to-bottom): Within any depth level, content flows vertically like a chat — a mix of main blocks and responses connected top-to-bottom. At depth 0, the thread contains Main Block 1 → threaded responses (responses & more main blocks) → continues down.
+
+**Sub-block** (depth 1+): Created by highlighting text in a parent block and clicking "Dive deeper." Uses a different rendering format from main blocks (has its own prompts). A sub-block is created using: highlighted context from the parent + summary of the parent block.
+
+**Sub-block thread**: Once you enter a sub-block's session, anything generated below it via the input box becomes threaded responses of that sub-block — connected vertically below it, just like the depth 0 thread.
+
+**Recursion**: Sub-blocks can spawn their own sub-blocks (sub-sub-blocks) via highlight → dive deeper, going to depth 2, 3, etc. Each level works identically: the child uses highlighted context + summary from its parent. Each sub-block at any depth has its own vertical thread of responses below it.
+
+```
+Depth 0                    Depth 1                    Depth 2
+─────────────────          ─────────────────          ─────────────────
+┌───────────────┐ highlight ┌───────────────┐ highlight ┌───────────────┐
+│ Main Block 1  │─────────→│ Sub block 1-1 │─────────→│ Sub sub 1-1-1 │
+└───────────────┘          └───────────────┘          └───────────────┘
+       │                          │                          │
+       ▼                          ▼                          ▼
+ Threaded responses         Threaded responses         Threaded responses
+ (response & block)                │                         │
+       │                          ▼                          ▼
+       ▼                   ┌───────────────┐                ...
+      ...        highlight │ Sub block 1-2 │
+              ─────────────└───────────────┘
+                                  │
+                                  ▼
+                            Threaded responses
+                                  │
+                                  ▼
+                                 ...
+```
+
+**Key rule**: Sub-blocks branch horizontally (depth); threads flow vertically (within a depth). Map view shows the full tree; the main UI shows single-block focus.
 
 ### Block Content Rendering
 Blocks render as interleaved content nodes (text, images, math, code, etc.) — NOT as a text blob followed by a media stack. Media appears inline near the text that references it.

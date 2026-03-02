@@ -51,7 +51,7 @@ function SessionLoadingInputBar() {
   )
 }
 
-export function SessionMainSkeleton({ insetMode = "inline" }: { insetMode?: "inline" | "overlay" }) {
+export function SessionMainSkeleton({ insetMode = "inline", showHeader = true }: { insetMode?: "inline" | "overlay"; showHeader?: boolean }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
 
@@ -93,25 +93,27 @@ export function SessionMainSkeleton({ insetMode = "inline" }: { insetMode?: "inl
           overflow: "hidden",
         }}
       >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "16px",
-            paddingBottom: "6px",
-            borderBottom: `1px solid ${COLORS.border}`,
-          }}
-        >
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px", width: "min(520px, 72%)" }}>
-            <SkeletonLine width="42%" height={11} radius={999} />
-            <SkeletonLine width="88%" height={18} radius={8} />
+        {showHeader && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "16px",
+              paddingBottom: "6px",
+              borderBottom: `1px solid ${COLORS.border}`,
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", width: "min(520px, 72%)" }}>
+              <SkeletonLine width="42%" height={11} radius={999} />
+              <SkeletonLine width="88%" height={18} radius={8} />
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <SkeletonLine width="74px" height={30} radius={999} />
+              <SkeletonLine width="40px" height={30} radius={999} />
+            </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <SkeletonLine width="74px" height={30} radius={999} />
-            <SkeletonLine width="40px" height={30} radius={999} />
-          </div>
-        </div>
+        )}
 
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: "12px", overflow: "hidden" }}>
           {Array.from({ length: 3 }).map((_, idx) => (
