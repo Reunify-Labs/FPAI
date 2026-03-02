@@ -674,12 +674,12 @@ export const Sidebar = memo(function Sidebar() {
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
           <MenuItem icon={<Image src="/assets/New%20Block%20Icon.svg" alt="" width={32} height={32} style={{ display: "block" }} />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
-          <MenuItem icon={<BlocksIcon size={32} />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
-          <MenuItem icon={<DocumentsIcon size={32} />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
-          <MenuItem icon={<SearchIcon size={32} />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : undefined} />
-          <MenuItem icon={<GuideIcon size={32} />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} overrideColor={isDark ? "#FFFFFF" : undefined} />
-          <MenuItem icon={<DiscordIcon size={32} />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} overrideColor={isDark ? "#FFFFFF" : undefined} />
-          <MenuItem icon={<FeedbackIcon size={32} />} label="Feedback" expanded={expanded} active={normPath === "/feedback"} onClick={() => handleNavigateToView("feedback")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<BlocksIcon size={28} />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<DocumentsIcon size={28} />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<SearchIcon size={28} />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<GuideIcon size={28} />} label="Golden Guide" expanded={expanded} onClick={() => handleNavigateToView("guide")} overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<DiscordIcon size={28} />} label="Community" expanded={expanded} onClick={() => window.open(DISCORD_URL, "_blank")} overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<FeedbackIcon size={28} />} label="Feedback" expanded={expanded} active={normPath === "/feedback"} onClick={() => handleNavigateToView("feedback")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
         </div>
 
         {/* Recents */}

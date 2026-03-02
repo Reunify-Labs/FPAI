@@ -279,6 +279,13 @@ function SessionRouteContent() {
     /* Ignore */
   }
 
+  /* Overwrite title with conversation title from state so renames from sidebar/blocks show immediately */
+  const conversationTitle = state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title
+  const sessionToPass: Session =
+    conversationTitle != null
+      ? { ...sessionWithPreBlock, question: conversationTitle }
+      : sessionWithPreBlock
+
   return (
     <div style={sessionShellStyle}>
       {/* Lazy-loaded modals — same as /app/page.tsx so Search and Guide work from the sidebar */}
@@ -290,21 +297,21 @@ function SessionRouteContent() {
 
       <Sidebar />
       <main style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
-        {sessionWithPreBlock.blocks.length === 0 ? (
+        {sessionToPass.blocks.length === 0 ? (
           <GuidedSessionView
             key={`guided-resume-${sessionId}`}
             resumeSessionId={sessionId}
-            resumePreBlockConversation={sessionWithPreBlock.preBlockConversation}
-            resumeTopic={sessionWithPreBlock.question}
+            resumePreBlockConversation={sessionToPass.preBlockConversation}
+            resumeTopic={conversationTitle ?? sessionToPass.question}
             onSessionHydrated={hydrateSession}
           />
         ) : (
           <SessionView
             key={sessionId}
-            initialSession={sessionWithPreBlock}
+            initialSession={sessionToPass}
             backendSessionId={sessionId}
             conversationId={sessionId}
-            sidebarTitle={state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title}
+            sidebarTitle={conversationTitle}
             onRenameToSidebar={renameConversation}
             onDeleteToSidebar={() => { }}
             onSessionRefreshed={(refreshedSession, meta) =>
