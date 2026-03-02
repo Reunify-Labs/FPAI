@@ -22,6 +22,7 @@ def mock_aws_env(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("JOBS_TABLE", "fpai-jobs-test")
     monkeypatch.setenv("SESSIONS_TABLE", "fpai-sessions-test")
+    monkeypatch.setenv("SESSION_SHARES_TABLE", "fpai-session-shares-test")
     monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "fpai-backend-test")
     monkeypatch.setenv("AUTH_REQUIRED", "false")
 

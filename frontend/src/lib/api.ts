@@ -153,6 +153,36 @@ interface DeleteSessionResponse {
   error?: string
 }
 
+interface CreateSessionShareResponse {
+  success?: boolean
+  share_id?: string
+  session_id?: string
+  created_at?: string
+  revoked?: boolean
+  share_url?: string
+  error?: string
+}
+
+interface ListSessionSharesResponse {
+  success?: boolean
+  items?: SharedSessionSummary[]
+  error?: string
+}
+
+interface RevokeSessionShareResponse {
+  success?: boolean
+  revoked?: boolean
+  error?: string
+}
+
+interface SharedSessionFetchResponse {
+  success?: boolean
+  access_level?: "preview" | "full"
+  share?: SharedSessionSummary
+  payload?: SharedSessionPreviewPayload | SharedSessionFullPayload
+  error?: string
+}
+
 interface MemoryResponse {
   success?: boolean
   user_id?: string
@@ -895,6 +925,127 @@ export async function deleteBackendSession(sessionId: string, signal?: AbortSign
 
   if (data.success === false || data.deleted === false) {
     throw new Error(data.error || "Failed to delete session")
+  }
+}
+
+export interface SharedPreviewBlock {
+  block_id: string
+  title: string
+  snippet: string
+  created_at?: string
+}
+
+export interface SharedSessionPreviewPayload {
+  session_id: string
+  title: string
+  created_at?: string
+  updated_at?: string
+  block_count?: number
+  top_blocks: SharedPreviewBlock[]
+}
+
+export interface SharedSessionFullBlock {
+  id: string
+  content: string
+  block_type?: string
+  created_at?: string
+  metadata?: Record<string, unknown>
+  subblocks?: SharedSessionFullBlock[]
+}
+
+export interface SharedSessionFullPayload {
+  session: {
+    id: string
+    title: string
+    created_at?: string
+    updated_at?: string
+    messages?: Array<{ role: "user" | "assistant"; content: string }>
+    blocks?: SharedSessionFullBlock[]
+  }
+}
+
+export interface SharedSessionSummary {
+  share_id: string
+  session_id: string
+  owner_user_id: string
+  created_at: string
+  revoked: boolean
+  revoked_at?: string
+  version?: string
+  title?: string
+}
+
+export interface SharedSessionResult {
+  accessLevel: "preview" | "full"
+  share: SharedSessionSummary
+  payload: SharedSessionPreviewPayload | SharedSessionFullPayload
+}
+
+export async function createSessionShareLink(sessionId: string, signal?: AbortSignal): Promise<{
+  shareId: string
+  shareUrl: string
+  createdAt?: string
+  revoked: boolean
+}> {
+  const data = await fetchJson<CreateSessionShareResponse>("/session/shares", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId }),
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to create session share link")
+  }
+
+  if (!data.share_id || !data.share_url) {
+    throw new Error("Session share link data missing from backend response")
+  }
+
+  return {
+    shareId: data.share_id,
+    shareUrl: data.share_url,
+    createdAt: data.created_at,
+    revoked: Boolean(data.revoked),
+  }
+}
+
+export async function listSessionShareLinks(sessionId: string, signal?: AbortSignal): Promise<SharedSessionSummary[]> {
+  const data = await fetchJson<ListSessionSharesResponse>(`/session/shares?session_id=${encodeURIComponent(sessionId)}`, {
+    method: "GET",
+    signal,
+  })
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to list session share links")
+  }
+  return Array.isArray(data.items) ? data.items : []
+}
+
+export async function revokeSessionShareLink(token: string, signal?: AbortSignal): Promise<void> {
+  const data = await fetchJson<RevokeSessionShareResponse>(`/session/shares/${encodeURIComponent(token)}`, {
+    method: "DELETE",
+    signal,
+  })
+  if (data.success === false || data.revoked === false) {
+    throw new Error(data.error || "Failed to revoke session share link")
+  }
+}
+
+export async function fetchSharedSession(token: string, signal?: AbortSignal): Promise<SharedSessionResult> {
+  const data = await fetchJson<SharedSessionFetchResponse>(`/session/shares/${encodeURIComponent(token)}`, {
+    method: "GET",
+    signal,
+  })
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to load shared session")
+  }
+  if (!data.access_level || !data.share || !data.payload) {
+    throw new Error("Shared session payload missing from backend response")
+  }
+  return {
+    accessLevel: data.access_level,
+    share: data.share,
+    payload: data.payload,
   }
 }
 
