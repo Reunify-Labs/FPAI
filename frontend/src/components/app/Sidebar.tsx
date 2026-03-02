@@ -322,6 +322,8 @@ export const Sidebar = memo(function Sidebar() {
   const [resizing, setResizing] = useState(false)
   const resizeStartX = useRef(0)
   const resizeStartWidth = useRef(0)
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
+  const loadingMoreRef = useRef(false)
 
   const handleResizeStart = useCallback(
     (e: React.MouseEvent) => {
@@ -383,7 +385,30 @@ export const Sidebar = memo(function Sidebar() {
     normPath === "/feedback" ||
     normPath === "/settings" ||
     normPath === "/profile"
-  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0 && !isOnStaticRoute
+  /* Only show full-list skeleton when we have no cache (first load or refresh from home/about/team) */
+  const showInitialRecentSkeleton = sessionsLoading && conversations.length === 0
+  const loadingMore = sessionsLoading && conversations.length > 0
+
+  /* Infinite scroll: when user scrolls near bottom, load more sessions (like ChatGPT) */
+  useEffect(() => {
+    if (!expanded || !sessionsNextCursor || sessionsLoading) return
+    const sentinel = loadMoreSentinelRef.current
+    if (!sentinel) return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (!entry?.isIntersecting || loadingMoreRef.current) return
+        loadingMoreRef.current = true
+        loadMoreSessions().finally(() => {
+          loadingMoreRef.current = false
+        })
+      },
+      { root: sentinel.closest("[data-recents-scroll]") ?? null, rootMargin: "200px", threshold: 0 },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [expanded, sessionsNextCursor, sessionsLoading, loadMoreSessions])
 
   useEffect(() => {
     if (!profileMenuOpen) return
@@ -555,7 +580,7 @@ export const Sidebar = memo(function Sidebar() {
             <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
               Recents
             </p>
-            <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px", paddingBottom: "12px" }}>
+            <div data-recents-scroll style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px", paddingBottom: "12px" }}>
               {/* Initial loading placeholder skeleton — shown only before any real sessions are fetched */}
               {showInitialRecentSkeleton && (
                 <div
@@ -705,35 +730,56 @@ export const Sidebar = memo(function Sidebar() {
                 </div>
               )}
 
-              {/* Load More button — only shown when there are more pages and no active error */}
+              {/* Infinite scroll: sentinel at bottom triggers load more; show small skeleton when loading more (like ChatGPT) */}
               {sessionsNextCursor && !sessionsError && (
-                <button
-                  onClick={() => void loadMoreSessions()}
-                  disabled={sessionsLoading}
-                  aria-label="Load more sessions"
-                  style={{
-                    width: "100%",
-                    padding: "8px 10px",
-                    marginTop: "4px",
-                    background: "transparent",
-                    border: `1px solid ${COLORS.border}`,
-                    borderRadius: "6px",
-                    color: sessionsLoading ? COLORS.textTertiary : COLORS.textSecondary,
-                    cursor: sessionsLoading ? "not-allowed" : "pointer",
-                    fontFamily: FONTS.sans,
-                    fontSize: "12px",
-                    opacity: sessionsLoading ? 0.6 : 1,
-                    transition: "opacity 0.2s, color 0.2s",
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!sessionsLoading) e.currentTarget.style.color = COLORS.textPrimary
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!sessionsLoading) e.currentTarget.style.color = COLORS.textSecondary
-                  }}
-                >
-                  {sessionsLoading ? "Loading…" : "Load more"}
-                </button>
+                <>
+                  {loadingMore && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "4px 0 8px" }}>
+                      {[1, 2, 3].map((i) => (
+                        <div
+                          key={`load-more-skeleton-${i}`}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            padding: "8px 10px",
+                            borderRadius: "6px",
+                          }}
+                        >
+                          <div
+                            data-fp-skeleton="true"
+                            style={{
+                              width: "14px",
+                              height: "14px",
+                              borderRadius: "4px",
+                              background: isDark
+                                ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
+                                : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
+                              backgroundSize: "220% 100%",
+                              animation: "fpSkeletonShimmer 1.2s linear infinite",
+                              border: `1px solid ${COLORS.border}`,
+                            }}
+                          />
+                          <div
+                            data-fp-skeleton="true"
+                            style={{
+                              width: `${60 + (i * 10)}%`,
+                              height: "10px",
+                              borderRadius: "999px",
+                              background: isDark
+                                ? "linear-gradient(90deg, rgba(255,255,255,0.07) 18%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.07) 82%)"
+                                : "linear-gradient(90deg, rgba(0,0,0,0.06) 18%, rgba(0,0,0,0.12) 50%, rgba(0,0,0,0.06) 82%)",
+                              backgroundSize: "220% 100%",
+                              animation: "fpSkeletonShimmer 1.2s linear infinite",
+                              border: `1px solid ${COLORS.border}`,
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div ref={loadMoreSentinelRef} style={{ height: 1, width: "100%", visibility: "hidden" }} aria-hidden="true" />
+                </>
               )}
             </div>
           </div>

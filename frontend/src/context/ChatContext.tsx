@@ -37,6 +37,86 @@ import { useAuth } from "@/context/AuthContext"
  *  All state transitions are explicit and traceable.
  * ═══════════════════════════════════════════════════════════ */
 
+const SIDEBAR_SESSIONS_CACHE_KEY = "fpai:sidebar-sessions:v1"
+const SIDEBAR_SESSIONS_CACHE_MAX = 100
+
+/** Minimal conversation for cache (no messages) */
+interface CachedConversation {
+  id: string
+  kind?: "chat" | "block"
+  backendSessionId?: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
+interface SidebarSessionsCache {
+  conversations: CachedConversation[]
+  nextCursor: string | null
+  fetchedAt: number
+}
+
+function toCachedConversation(c: Conversation): CachedConversation {
+  return {
+    id: c.id,
+    kind: c.kind,
+    backendSessionId: c.backendSessionId,
+    title: c.title,
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+  }
+}
+
+function fromCachedConversation(c: CachedConversation): Conversation {
+  return {
+    ...c,
+    messages: [],
+  }
+}
+
+function readSidebarSessionsCache(): SidebarSessionsCache | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = sessionStorage.getItem(SIDEBAR_SESSIONS_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as SidebarSessionsCache
+    if (!Array.isArray(parsed.conversations)) return null
+    const list = parsed.conversations.slice(0, SIDEBAR_SESSIONS_CACHE_MAX).map((c) => ({
+      ...c,
+      id: String(c.id),
+      title: String(c.title ?? ""),
+      createdAt: String(c.createdAt ?? ""),
+      updatedAt: String(c.updatedAt ?? ""),
+    }))
+    return {
+      conversations: list,
+      nextCursor: typeof parsed.nextCursor === "string" ? parsed.nextCursor : null,
+      fetchedAt: Number(parsed.fetchedAt) || 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+function writeSidebarSessionsCache(conversations: Conversation[], nextCursor: string | null): void {
+  if (typeof window === "undefined") return
+  try {
+    const list = conversations
+      .slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
+      .map(toCachedConversation)
+    sessionStorage.setItem(
+      SIDEBAR_SESSIONS_CACHE_KEY,
+      JSON.stringify({
+        conversations: list,
+        nextCursor,
+        fetchedAt: Date.now(),
+      } as SidebarSessionsCache),
+    )
+  } catch {
+    // ignore
+  }
+}
+
 const initialState: ChatState = {
   conversations: [],
   activeView: "new",
@@ -377,13 +457,24 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [],
   )
 
-  /* Load sessions from the backend when the user logs in */
+  /* Load sessions: hydrate from cache first (no skeleton on in-app nav), then fetch in background */
   useEffect(() => {
     if (!user) return
     const controller = new AbortController()
+    const cached = readSidebarSessionsCache()
+    const hasCache = cached && cached.conversations.length > 0
 
-    dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
-    dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+    if (hasCache) {
+      const hydrated = cached.conversations.map(fromCachedConversation)
+      dispatch({ type: "SET_CONVERSATIONS", conversations: hydrated })
+      dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: cached.nextCursor })
+      dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
+      dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+      // Background refresh: don't set loading so sidebar keeps showing cached list
+    } else {
+      dispatch({ type: "SET_SESSIONS_LOADING", loading: true })
+      dispatch({ type: "SET_SESSIONS_ERROR", error: null })
+    }
 
     runWithBetaAccessRetry(
       () => fetchUserSessions({ limit: 20, signal: controller.signal }),
@@ -395,8 +486,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const loaded = await buildConversationsFromSessions(sessions, controller.signal)
         if (controller.signal.aborted) return
 
-        dispatch({ type: "SET_CONVERSATIONS", conversations: loaded })
+        let toShow = loaded
+        if (hasCache && cached) {
+          const freshIds = new Set(loaded.map((c) => c.id))
+          const olderCached = cached.conversations
+            .map(fromCachedConversation)
+            .filter((c) => !freshIds.has(c.id))
+          const merged = [...loaded, ...olderCached].sort(
+            (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+          )
+          toShow = merged.slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
+        }
+
+        dispatch({ type: "SET_CONVERSATIONS", conversations: toShow })
         dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
+        writeSidebarSessionsCache(toShow, nextCursor)
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
@@ -681,9 +785,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       )
 
       const loaded = await buildConversationsFromSessions(sessions)
+      const merged = [...state.conversations, ...loaded]
 
       dispatch({ type: "APPEND_CONVERSATIONS", conversations: loaded })
       dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
+      writeSidebarSessionsCache(merged, nextCursor)
     } catch (err: unknown) {
       const message = getSessionsErrorMessage(err, "Failed to load more sessions")
       dispatch({ type: "SET_SESSIONS_ERROR", error: message })
@@ -693,6 +799,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [
     state.sessionsLoading,
     state.sessionsNextCursor,
+    state.conversations,
     user,
     buildConversationsFromSessions,
     runWithBetaAccessRetry,
