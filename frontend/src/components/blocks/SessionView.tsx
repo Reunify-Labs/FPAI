@@ -457,33 +457,39 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     setBackendId(backendSessionId)
   }, [backendSessionId])
 
-  /* Scroll to the active block so it sits near the top (ChatGPT-style: input at bottom, decent spacing below response). Runs after layout so new block position is correct. */
-  useEffect(() => {
-    if (!shouldScrollToBlockRef.current) return
-    shouldScrollToBlockRef.current = false
+  /* Scroll to active block so new response area is at top (below top bar); then generate (ChatGPT-style). */
+  const scrollToActiveBlock = useCallback(() => {
     const container = scrollRef.current
     const activeId = session.activeBlockId
     if (!container || !activeId) return
+    const el = document.getElementById(`thread-block-${activeId}`)
+    if (!el) return
+    programmaticScrollRef.current = true
+    const containerRect = container.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    const blockTopInContent = elRect.top - containerRect.top + container.scrollTop
+    const targetTop = Math.max(0, blockTopInContent - 32)
+    container.scrollTo({ top: targetTop, behavior: "auto" })
+    setTimeout(() => { programmaticScrollRef.current = false }, 1500)
+  }, [session.activeBlockId])
 
-    const runScroll = () => {
-      const el = document.getElementById(`thread-block-${activeId}`)
-      if (!el) return
-      programmaticScrollRef.current = true
-      const containerRect = container.getBoundingClientRect()
-      const elRect = el.getBoundingClientRect()
-      const blockTopInContent = elRect.top - containerRect.top + container.scrollTop
-      /* Place block near top of viewport so response has room below and input stays at bottom (ChatGPT-style) */
-      const targetTop = Math.max(0, blockTopInContent - 32)
-      container.scrollTo({ top: targetTop, behavior: "auto" })
-      setTimeout(() => { programmaticScrollRef.current = false }, 1500)
-    }
-
-    /* Defer until after layout so the new block is positioned correctly */
+  useEffect(() => {
+    if (!shouldScrollToBlockRef.current) return
+    shouldScrollToBlockRef.current = false
     const rafId = requestAnimationFrame(() => {
-      requestAnimationFrame(runScroll)
+      requestAnimationFrame(scrollToActiveBlock)
     })
     return () => cancelAnimationFrame(rafId)
-  }, [session.activeBlockId])
+  }, [session.activeBlockId, scrollToActiveBlock])
+
+  /* When user sends (type/attach/send), scroll so input/response area is at top then generate — no static view. */
+  useEffect(() => {
+    if (!isSendingMessage && !isMutating) return
+    const rafId = requestAnimationFrame(() => {
+      requestAnimationFrame(scrollToActiveBlock)
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [isSendingMessage, isMutating, scrollToActiveBlock])
 
   /* Scroll-based active block: meter selector — follows scroll top-to-bottom. Skip during generation so we don't jump to top. */
   useEffect(() => {
@@ -1303,7 +1309,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             </div>
           )}
 
-          <div style={{ maxWidth: "720px", width: "100%", minWidth: 0, margin: "0 auto", padding: "28px 40px 120px 40px", flex: 1 }}>
+          <div style={{ maxWidth: "720px", width: "100%", minWidth: 0, margin: "0 auto", padding: "28px 40px 24px 40px", flex: 1 }}>
             {backendError && (
               <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
                 <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>

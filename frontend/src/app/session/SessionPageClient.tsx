@@ -258,8 +258,31 @@ function SessionRouteContent() {
     ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title ?? "Untitled session"
     : "Untitled session"
 
-  /* Only show auth loading skeleton when we don't have a session to show (e.g. from cache). Avoids glitch when switching pages. */
+  /* sessionInList: avoid skeleton/blackout when this session is in sidebar (ChatGPT-style). */
+  const sessionInList = Boolean(sessionId && state.conversations.some((c) => c.id === sessionId || c.backendSessionId === sessionId))
+
+  const shellOnly = inShell && sessionId && sessionInList && !sessionForRender
+  const shellOnlyContent = (
+    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0, background: COLORS.bg }}>
+      <TopBar
+        title={conversationTitleFromCache}
+        session={undefined}
+        backendSessionId={sessionId}
+        isMainBlockActive
+        onRename={(t) => renameConversation(sessionId, t)}
+        onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
+        onOpenMap={() => {}}
+        isSyncing={false}
+        COLORS={COLORS}
+        isDark={isDark}
+      />
+      <div style={{ flex: 1, minHeight: 0, background: COLORS.bg }} aria-hidden />
+    </div>
+  )
+
+  /* Only show auth loading skeleton when we don't have a session to show. Use shell only when session is in list to avoid blackout. */
   if (loading && !sessionForRender) {
+    if (shellOnly) return shellOnlyContent
     if (inShell && sessionId) {
       return (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
@@ -283,6 +306,7 @@ function SessionRouteContent() {
   }
 
   if (!user && !sessionForRender) {
+    if (shellOnly) return shellOnlyContent
     if (inShell && sessionId) {
       return (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>
@@ -332,7 +356,9 @@ function SessionRouteContent() {
     return inShell ? <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{surface}</div> : surface
   }
 
+  /* When session isn't loaded yet: if we have it in the sidebar list, show shell only (no skeleton) to avoid blackout (ChatGPT-style). */
   if (!sessionForRender) {
+    if (shellOnly) return shellOnlyContent
     if (inShell && sessionId) {
       return (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: 0 }}>

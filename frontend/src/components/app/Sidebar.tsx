@@ -692,14 +692,14 @@ export const Sidebar = memo(function Sidebar() {
           <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={normPath === "/feedback" || activeView === "feedback"} onClick={() => handleNavigateToView("feedback")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
         </div>
 
-        {/* Recents */}
+        {/* Recents — explicit background so no blackout when navigating (e.g. to Profile) */}
         {expanded && (
-          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden" }}>
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden", background: COLORS.sidebarBg }}>
             <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: isDark ? "#FFFFFF" : "#1a1a1a", padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
               Recents
             </p>
             {/* Recents list: adjust spacing via gap (between items) and each bucket's gap below */}
-            <div ref={recentsScrollRef} data-recents-scroll data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "5px", paddingTop: "6px", paddingBottom: "12px" }}>
+            <div ref={recentsScrollRef} data-recents-scroll data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "5px", paddingTop: "6px", paddingBottom: "12px", background: COLORS.sidebarBg }}>
               {RECENT_BUCKET_ORDER.map((bucket) => {
                 const items = groupedConversations[bucket]
                 if (items.length === 0) return null

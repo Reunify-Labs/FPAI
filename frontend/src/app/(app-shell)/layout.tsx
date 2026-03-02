@@ -86,7 +86,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             background: COLORS.bg,
           }}
         >
-          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: COLORS.bg }}>
             <ErrorBoundary>{children}</ErrorBoundary>
           </div>
         </main>
