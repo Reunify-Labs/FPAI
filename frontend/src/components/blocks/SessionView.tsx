@@ -1332,8 +1332,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                       opacity: 1,
                     }}
                   >
-                    {/* ── 1. User input (ChatGPT-style: bubble on right). Only for depth 0; sub-blocks skip to avoid duplicate with context. ── */}
-                    {block.depth === 0 && (block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
+                    {/* ── 1. User input (ChatGPT-style: bubble on right) + highlight context (sub-blocks: quoted selection above). ── */}
+                    {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
                       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "6px", maxWidth: "100%", minWidth: 0 }}>
                         {block.highlightContext && (
                           <div
