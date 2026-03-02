@@ -183,17 +183,25 @@ function SessionRouteContent() {
 
     let cancelled = false
 
-    // 1. Instant cache hit
+    // 1. Resolve from state (conversation may have been renamed — use its title)
     const existing = state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)
-    if (existing?.cachedSession) {
-      setSession(existing.cachedSession)
+    if (!existing) {
+      setSession(null)
+      setError(null)
+      return
+    }
+    if (existing.cachedSession) {
+      setSession({
+        ...existing.cachedSession,
+        question: existing.title ?? existing.cachedSession.question,
+      })
       setError(null)
     } else {
       setSession(null)
       setError(null)
     }
 
-    // 2. Silent background fetch (or foreground if no cache)
+    // 2. Silent background fetch (only when session is in list; if just deleted, we returned above)
     void (async () => {
       try {
         const backend = await fetchBackendSession(sessionId)
@@ -207,8 +215,7 @@ function SessionRouteContent() {
         })
       } catch (e) {
         if (cancelled) return
-        // Only show fatal error if we have ZERO content to show
-        if (!existing?.cachedSession) {
+        if (!existing.cachedSession) {
           const message = e instanceof Error ? e.message : "Unknown error"
           setError(message)
         }
