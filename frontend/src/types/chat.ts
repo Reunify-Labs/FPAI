@@ -79,7 +79,7 @@ export type ChatAction =
   | { type: "ADD_CONVERSATION"; conversation: Conversation }
   | { type: "UPSERT_CONVERSATION"; conversation: Conversation; makeActiveView?: SidebarView }
   | { type: "DELETE_CONVERSATION"; id: string }
-  | { type: "RENAME_CONVERSATION"; id: string; title: string }
+  | { type: "RENAME_CONVERSATION"; id: string; title: string; updatedAt?: string }
   | { type: "SET_CONVERSATION_SESSION_ID"; id: string; sessionId: string }
   | { type: "ADD_MESSAGE"; conversationId: string; message: Message }
   | { type: "UPDATE_MESSAGE"; conversationId: string; messageId: string; content: string; thinking?: string; streamStatus?: StreamStatus }

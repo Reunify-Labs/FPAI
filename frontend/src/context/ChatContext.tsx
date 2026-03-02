@@ -253,6 +253,7 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         }
         return next
       })
+      merged.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
       return { ...state, conversations: merged }
     }
 
@@ -323,7 +324,7 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
 
     case "RENAME_CONVERSATION": {
-      const updated = new Date().toISOString()
+      const updated = action.updatedAt ?? new Date().toISOString()
       const next = state.conversations.map((c) => {
         if (c.id !== action.id && c.backendSessionId !== action.id) return c
         return {
@@ -654,41 +655,36 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       const originalTitle = conversation.title
 
-      // Optimistic update: Instantly apply the localized title.
-      dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: cleanedTitle })
-      const nextList = state.conversations.map((c) =>
-        c.id === conversation.id || c.backendSessionId === conversation.id
-          ? { ...c, title: cleanedTitle, updatedAt: new Date().toISOString() }
-          : c,
-      )
-      writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
+      const applyRenameToState = (newTitle: string, updatedAt: string) => {
+        dispatch({
+          type: "RENAME_CONVERSATION",
+          id: conversation.id,
+          title: newTitle,
+          updatedAt,
+        })
+        const list = state.conversations.map((c) =>
+          c.id === conversation.id || c.backendSessionId === conversation.id
+            ? { ...c, title: newTitle, updatedAt }
+            : c,
+        )
+        list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+        writeSidebarSessionsCache(list, state.sessionsNextCursor)
+      }
 
-      if (!backendSessionId) return
+      if (!backendSessionId) {
+        const updated = new Date().toISOString()
+        applyRenameToState(cleanedTitle, updated)
+        return
+      }
 
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
       void updateBackendSessionTitle(backendSessionId, cleanedTitle)
         .then((result) => {
-          // If the backend sanitized the title differently, sync the returned value
-          if (result.title !== cleanedTitle) {
-            dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: result.title })
-            const correctedList = state.conversations.map((c) =>
-              c.id === conversation.id || c.backendSessionId === conversation.id
-                ? { ...c, title: result.title, updatedAt: new Date().toISOString() }
-                : c,
-            )
-            writeSidebarSessionsCache(correctedList, state.sessionsNextCursor)
-          }
+          const newTitle = result.title || cleanedTitle
+          const updatedAt = result.updatedAt ?? new Date().toISOString()
+          applyRenameToState(newTitle, updatedAt)
         })
         .catch((err: unknown) => {
-          // Rollback the title update cleanly if the network fails
-          dispatch({ type: "RENAME_CONVERSATION", id: conversation.id, title: originalTitle })
-          const revertedList = state.conversations.map((c) =>
-            c.id === conversation.id || c.backendSessionId === conversation.id
-              ? { ...c, title: originalTitle, updatedAt: new Date().toISOString() }
-              : c,
-          )
-          writeSidebarSessionsCache(revertedList, state.sessionsNextCursor)
-
           const message = err instanceof Error ? err.message : "Failed to rename session"
           dispatch({ type: "SET_SESSIONS_ERROR", error: message })
         })
