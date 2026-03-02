@@ -318,7 +318,6 @@ export default function About() {
               color: "#000000",
               cursor: "pointer",
             }}
-            onClick={() => openWaitlistModal({ source: "about-page" })}
             onMouseEnter={(e) => {
               const el = e.currentTarget
               el.style.width = "120px"

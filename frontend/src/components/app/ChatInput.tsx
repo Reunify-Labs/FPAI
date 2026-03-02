@@ -26,7 +26,7 @@ const ChatInput = memo(function ChatInput() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const { user, loading, openLoginModal } = useAuth()
-  const { state, setInputValue, setInputFeatures, addConversation, sendMessage } = useChat()
+  const { state, setInputValue, setInputFeatures, addConversation, deleteConversation, sendMessage } = useChat()
   const bg = isDark ? "#0A0A0A" : COLORS.modalBg
   const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
   const borderFocused = isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.28)"
@@ -41,6 +41,7 @@ const ChatInput = memo(function ChatInput() {
   const [sendHover, setSendHover] = useState(false)
   const [attachments, setAttachments] = useState<AttachedFile[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const localSendInFlightRef = useRef(false)
 
   /* Typewriter — paused when focused or has input */
   const typedText = useTypewriter(!!inputValue || inputFocused)
@@ -102,27 +103,50 @@ const ChatInput = memo(function ChatInput() {
       return
     }
 
+    if (localSendInFlightRef.current || isSending) return
+
     const content = inputValue.trim()
-    if ((!content && attachments.length === 0) || isSending) return
+    if (!content && attachments.length === 0) return
 
     const messageText = content || "See attached files."
-    let conversationId: string
-    if (activeView.startsWith("chat-")) {
-      conversationId = activeView.replace("chat-", "")
-    } else {
-      conversationId = addConversation(getConversationTitle(messageText)).id
-    }
-    const existingConversation = state.conversations.find((c) => c.id === conversationId)
-
-    setInputValue("")
     const msgAttachments = attachments.length > 0 ? attachedToMessageFormat(attachments) : undefined
-    setAttachments([])
-    const sessionId = await sendMessage(conversationId, messageText, msgAttachments)
-    if (
-      sessionId &&
-      (sessionId !== existingConversation?.backendSessionId || existingConversation?.kind !== "block")
-    ) {
-      router.push(`/session?id=${encodeURIComponent(sessionId)}`)
+    const previousInputValue = inputValue
+    const previousAttachments = attachments
+
+    localSendInFlightRef.current = true
+    let createdConversationId: string | null = null
+    try {
+      let conversationId: string
+      if (activeView.startsWith("chat-")) {
+        conversationId = activeView.replace("chat-", "")
+      } else {
+        const created = addConversation(getConversationTitle(messageText))
+        conversationId = created.id
+        createdConversationId = created.id
+      }
+      const existingConversation = state.conversations.find((c) => c.id === conversationId)
+
+      // Optimistically clear input; restore if send was rejected as a no-op.
+      setInputValue("")
+      setAttachments([])
+
+      const result = await sendMessage(conversationId, messageText, msgAttachments)
+      if (!result.started) {
+        setInputValue(previousInputValue)
+        setAttachments(previousAttachments)
+        if (createdConversationId) deleteConversation(createdConversationId)
+        return
+      }
+
+      const sessionId = result.sessionId
+      if (
+        sessionId &&
+        (sessionId !== existingConversation?.backendSessionId || existingConversation?.kind !== "block")
+      ) {
+        router.push(`/session?id=${encodeURIComponent(sessionId)}`)
+      }
+    } finally {
+      localSendInFlightRef.current = false
     }
   }, [
     inputValue,
@@ -131,6 +155,7 @@ const ChatInput = memo(function ChatInput() {
     activeView,
     state.conversations,
     addConversation,
+    deleteConversation,
     getConversationTitle,
     setInputValue,
     sendMessage,
@@ -377,10 +402,10 @@ const ChatInput = memo(function ChatInput() {
                   ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
                   : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
                 : hasInput
-                ? isDark
-                  ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
-                  : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
-                : "none",
+                  ? isDark
+                    ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
+                    : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
+                  : "none",
               transition: "opacity 0.2s, box-shadow 0.2s",
             }}
             aria-label={isSending ? "Sending message" : "Send message"}
@@ -396,20 +421,6 @@ const ChatInput = memo(function ChatInput() {
         </div>
       </div>
 
-      <div style={{ display: "flex", justifyContent: "center", marginTop: "2px" }}>
-        <span
-          style={{
-            fontFamily: FONTS.sans,
-            fontSize: "11px",
-            fontWeight: 400,
-            color: COLORS.textDimmed,
-            opacity: 0.8,
-            lineHeight: "16px",
-          }}
-        >
-          AI models can make mistakes. Verify important information.
-        </span>
-      </div>
     </div>
   )
 })

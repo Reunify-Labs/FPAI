@@ -80,6 +80,74 @@ def test_get_memory_endpoint_returns_saved_profile(monkeypatch):
     assert body["memory"]["knowledge_level"] == "Advanced"
 
 
+def test_put_memory_persists_onboarding_fields(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "name": "Jane Doe",
+                "dob": "1996-04-17",
+                "interest": "AI, robotics",
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.return_value = {
+            "name": "Jane Doe",
+            "dob": "1996-04-17",
+            "interest": "AI, robotics",
+        }
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["memory"]["name"] == "Jane Doe"
+    assert body["memory"]["dob"] == "1996-04-17"
+    assert body["memory"]["interest"] == "AI, robotics"
+    mock_persist.assert_called_once_with(
+        "user-1",
+        {"name": "Jane Doe", "dob": "1996-04-17", "interest": "AI, robotics"},
+        email="jane@example.com",
+    )
+
+
+def test_put_memory_rejects_invalid_dob(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "name": "Jane Doe",
+                "dob": "04/17/1996",
+                "interest": "AI, robotics",
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert "Invalid dob format" in body["error"]
+    mock_persist.assert_not_called()
+
+
 def test_delete_memory_endpoint_clears_profile(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {
@@ -793,49 +861,16 @@ def test_continue_async_success():
     assert "job_id" in body
 
 
-def test_get_access_requires_invite_for_new_user(monkeypatch):
+def test_get_access_returns_enabled_for_authenticated_user(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
-    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
     event = {
         "httpMethod": "GET",
         "path": "/access",
         "headers": {"Authorization": "Bearer test-token"},
     }
 
-    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
-        "lambda_handler.user_store"
-    ) as mock_user_store, patch("lambda_handler.session_store") as mock_session_store:
+    with patch("lambda_handler._verify_firebase_token") as mock_verify:
         mock_verify.return_value = {"uid": "new-user"}
-        mock_user_store.get.return_value = None
-        mock_session_store.list_by_user.return_value = {"sessions": []}
-
-        response = handler(event, None)
-
-    assert response["statusCode"] == 200
-    body = json.loads(response["body"])
-    assert body["success"] is True
-    assert body["beta_access"] is False
-    assert body["reason_code"] == "BETA_ACCESS_REQUIRED"
-
-
-def test_get_access_auto_grandfathers_existing_user(monkeypatch):
-    monkeypatch.setenv("AUTH_REQUIRED", "true")
-    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
-    event = {
-        "httpMethod": "GET",
-        "path": "/access",
-        "headers": {"Authorization": "Bearer test-token"},
-    }
-
-    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
-        "lambda_handler.user_store"
-    ) as mock_user_store, patch("lambda_handler.session_store") as mock_session_store, patch(
-        "lambda_handler.grant_beta_access"
-    ) as mock_grant:
-        mock_verify.return_value = {"uid": "existing-user", "email": "existing@example.com"}
-        mock_user_store.get.return_value = None
-        mock_session_store.list_by_user.return_value = {"sessions": [{"id": "session-1"}]}
-        mock_grant.return_value = True
 
         response = handler(event, None)
 
@@ -843,8 +878,31 @@ def test_get_access_auto_grandfathers_existing_user(monkeypatch):
     body = json.loads(response["body"])
     assert body["success"] is True
     assert body["beta_access"] is True
-    assert body["source"] == "grandfather_existing_sessions"
-    mock_grant.assert_called_once()
+    assert body["reason_code"] == "BETA_ACCESS_DISABLED"
+    assert body["source"] == "global"
+
+
+def test_get_access_auto_grandfathers_existing_user(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/access",
+        "headers": {"Authorization": "Bearer test-token"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler.grant_beta_access"
+    ) as mock_grant:
+        mock_verify.return_value = {"uid": "existing-user", "email": "existing@example.com"}
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["beta_access"] is True
+    assert body["source"] == "global"
+    mock_grant.assert_not_called()
 
 
 def test_redeem_invite_success(monkeypatch):
@@ -1014,27 +1072,20 @@ def test_redeem_invite_idempotent_for_same_user(monkeypatch):
     mock_grant.assert_called_once()
 
 
-def test_beta_gate_blocks_protected_route_without_access(monkeypatch):
+def test_beta_gate_disabled_allows_protected_route(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
-    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
     event = {
         "httpMethod": "GET",
         "path": "/tools",
         "headers": {"Authorization": "Bearer test-token"},
     }
 
-    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
-        "lambda_handler.user_store"
-    ) as mock_user_store, patch("lambda_handler.session_store") as mock_session_store:
+    with patch("lambda_handler._verify_firebase_token") as mock_verify:
         mock_verify.return_value = {"uid": "new-user"}
-        mock_user_store.get.return_value = None
-        mock_session_store.list_by_user.return_value = {"sessions": []}
 
         response = handler(event, None)
 
-    assert response["statusCode"] == 403
-    body = json.loads(response["body"])
-    assert body["code"] == "BETA_ACCESS_REQUIRED"
+    assert response["statusCode"] == 200
 
 
 def test_beta_gate_allows_route_with_beta_claim(monkeypatch):
@@ -1099,7 +1150,6 @@ def test_claim_set_failure_keeps_db_beta_access():
 
 def test_waitlist_signup_public_without_auth(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
-    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
 
     event = {
         "httpMethod": "POST",
@@ -1125,33 +1175,18 @@ def test_waitlist_signup_public_without_auth(monkeypatch):
         ),
     }
 
-    mock_table = MagicMock()
     with patch("lambda_handler.get_waitlist_table") as mock_get_table:
-        mock_get_table.return_value = mock_table
         response = handler(event, None)
 
-    assert response["statusCode"] == 200
+    assert response["statusCode"] == 410
     body = json.loads(response["body"])
-    assert body["success"] is True
-    assert isinstance(body.get("entry_id"), str) and body["entry_id"]
-    assert isinstance(body.get("created_at"), str) and body["created_at"]
-
-    saved = mock_table.put_item.call_args.kwargs["Item"]
-    assert saved["email"] == "test@example.com"
-    assert saved["email_lower"] == "test@example.com"
-    assert saved["name"] == "Test User"
-    assert saved["field"] == "Computer Science"
-    assert saved["is_student"] is True
-    assert saved["source"] == "about-page"
-    assert saved["page_path"] == "/about"
-    assert saved["ip_address"] == "203.0.113.99"
-    assert saved["request_id"] == "req-123"
-    assert saved["status"] == "NEW"
+    assert body["success"] is False
+    assert body["code"] == "WAITLIST_CLOSED"
+    mock_get_table.assert_not_called()
 
 
 def test_waitlist_signup_rejects_invalid_email(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
-    monkeypatch.setenv("BETA_GATE_ENABLED", "true")
 
     event = {
         "httpMethod": "POST",
@@ -1169,8 +1204,8 @@ def test_waitlist_signup_rejects_invalid_email(monkeypatch):
     with patch("lambda_handler.get_waitlist_table") as mock_get_table:
         response = handler(event, None)
 
-    assert response["statusCode"] == 400
+    assert response["statusCode"] == 410
     body = json.loads(response["body"])
     assert body["success"] is False
-    assert body["code"] == "WAITLIST_EMAIL_INVALID"
+    assert body["code"] == "WAITLIST_CLOSED"
     mock_get_table.assert_not_called()

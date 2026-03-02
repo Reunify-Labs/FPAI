@@ -8,6 +8,7 @@ to invoke tools like Wikipedia image search.
 import json
 import os
 import re
+import copy
 from datetime import datetime
 from typing import Optional
 import concurrent.futures
@@ -785,7 +786,8 @@ def assess_context_or_answer_simple(
     if clean_msg in gratitude:
         return False, "You're welcome! What else should we dive into?"
 
-    system_prompt = get_system_prompt_from_profile(session.user_profile or {})
+    from tutor_prompts import get_pre_flight_prompt
+    system_prompt = get_pre_flight_prompt()
     
     _PRE_FLIGHT_TOOL_NAMES = {"update_learner_profile", "lookup_platform_help"}
     tools = [t for t in TOOLS if t["function"]["name"] in _PRE_FLIGHT_TOOL_NAMES]
@@ -794,7 +796,6 @@ def assess_context_or_answer_simple(
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "system", "content": f"Current Learner knowledge: {session.user_profile.get('knowledge_level')}. Goal: {session.user_profile.get('learning_goal')}. Depth: {session.user_profile.get('explanation_depth')}. Other: {session.user_profile.get('other_context')}"},
-        {"role": "user", "content": user_message}
     ]
 
     if enable_file_search and vector_store_id:
@@ -808,6 +809,12 @@ def assess_context_or_answer_simple(
             }
         )
     
+    if session_messages:
+        # We append the conversation history, which already contains the user's latest message
+        messages.extend(session_messages)
+    else:
+        messages.append({"role": "user", "content": user_message})
+        
     response = openai_chat(
         messages,
         model=model,
@@ -875,24 +882,16 @@ def assess_context_or_answer_simple(
             return False, followup.get("content") or ""
 
     # Check if context is sufficient.
-    # Criteria for "ready": It didn't ask a question back (heuristic: no question mark at end) 
-    # OR we have asked twice already.
-    # OR it's a simple query (it just answered it directly).
-    
-    missing = _context_missing_fields(session.user_profile or {})
-    
-    is_educational = "weather" not in user_message.lower() and "how are you" not in user_message.lower() # basic heuristic, LLM handles rest
-    
+    content_upper = content.upper().strip()
+    if "READY" in content_upper and len(content_upper) < 15:
+        return True, ""
+
     # Check if we should skip clarification for simple/short requests
     depth = (session.user_profile or {}).get("explanation_depth", "Medium")
     if depth == "Short":
         return True, ""
 
-    if missing and session.clarification_attempts < 2 and "?" in content[-20:]:
-        session.clarification_attempts += 1
-        return False, content
-        
-    return True, content
+    return False, content
 
 def execute_tool(name, arguments, session=None):
     """Execute a tool by name with the given arguments.
@@ -1264,7 +1263,7 @@ def run_agent(
                 model=model,
                 tools=active_tools,
                 tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
-                max_tokens=16192,
+                max_tokens=max_tokens_limit,
                 timeout=120,
                 enable_web_search=web_search,
                 include_reasoning=True,
@@ -1557,7 +1556,7 @@ def run_agent_with_session(
             attachment["file_search_file_id"] = file_search_file_id.strip()
     
     # Get messages from session context
-    messages = session.get_context_messages()
+    messages = copy.deepcopy(session.get_context_messages())
     if messages:
         latest_message = messages[-1]
         if latest_message.get("role") == "user":
@@ -1901,7 +1900,7 @@ def run_agent_with_session(
                     model=model,
                     tools=active_tools,
                     tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
-                    max_tokens=16192,
+                    max_tokens=max_tokens_limit,
                     timeout=120,
                     enable_web_search=web_search,
                     enable_file_search=enable_file_search,
@@ -1916,7 +1915,7 @@ def run_agent_with_session(
                     model=model,
                     tools=active_tools,
                     tool_choice=forced_tool_choice if turn == 0 and forced_tool_choice else "auto",
-                    max_tokens=16192,
+                    max_tokens=max_tokens_limit,
                     timeout=120,
                     enable_web_search=web_search,
                     enable_file_search=enable_file_search,

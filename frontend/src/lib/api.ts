@@ -1,7 +1,6 @@
 import { firebaseAuth } from "@/lib/firebaseClient"
 import { emitAuthExpired } from "@/lib/authEvents"
 
-const DEFAULT_API_BASE = "https://sfc3x4krb1.execute-api.us-east-1.amazonaws.com/prod"
 const POLL_TIMEOUT_MS = 15 * 60 * 1000
 const STREAM_WAIT_MS = 25_000
 const STREAM_PAGE_LIMIT = 200
@@ -16,7 +15,14 @@ function pollIntervalMs(elapsedMs: number): number {
 }
 
 const API_BASE =
-  (process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || DEFAULT_API_BASE).replace(/\/+$/, "")
+  (process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "")
+
+function getApiBase(): string {
+  if (!API_BASE) {
+    throw new Error("Frontend API endpoint is not configured. Set NEXT_PUBLIC_API_URL.")
+  }
+  return API_BASE
+}
 
 export class ApiError extends Error {
   status: number
@@ -666,13 +672,21 @@ export async function requestAssistantReply({
   webSearch,
   explanationDepth,
   files,
+  topicName,
   stream,
   signal,
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
   const body: Record<string, unknown> = sessionId ? { session_id: sessionId, question } : { question }
   if (webSearch) body.web_search = true
-  if (explanationDepth) body.user_profile = { explanation_depth: explanationDepth }
+  if (explanationDepth) {
+    if (sessionId) {
+      body.update_profile = { explanation_depth: explanationDepth }
+    } else {
+      body.user_profile = { explanation_depth: explanationDepth }
+    }
+  }
   if (files?.length) body.files = files
+  if (topicName) body.topic_name = topicName
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
     body,
@@ -688,11 +702,13 @@ export async function startBackendSession({
   webSearch,
   explanationDepth,
   files,
+  topicName,
   stream,
   signal,
 }: StartBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = { question }
   if (webSearch) payload.web_search = true
+  if (topicName) payload.topic_name = topicName
 
   const userProfile: Record<string, unknown> = {}
   if (learnerContext?.trim()) {
@@ -734,6 +750,7 @@ export async function continueBackendSession({
   webSearch,
   explanationDepth,
   files,
+  topicName,
   stream,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
@@ -742,13 +759,12 @@ export async function continueBackendSession({
     question,
   }
   if (webSearch) payload.web_search = true
+  if (topicName) payload.topic_name = topicName
   if (parentBlockId) payload.parent_block_id = parentBlockId
   if (contextBlockId) payload.context_block_id = contextBlockId
   if (highlightContext) payload.highlight_context = highlightContext
 
-  if (explanationDepth) {
-    payload.user_profile = { explanation_depth: explanationDepth }
-  }
+  if (explanationDepth) payload.update_profile = { explanation_depth: explanationDepth }
 
   if (files?.length) payload.files = files
 
@@ -1038,6 +1054,12 @@ export interface UserMemory {
   hasMemory: boolean
 }
 
+export interface UpdateUserMemoryInput {
+  name: string
+  dob: string
+  interest: string
+}
+
 export async function fetchUserMemory(signal?: AbortSignal): Promise<UserMemory> {
   const data = await fetchJson<MemoryResponse>("/memory", {
     method: "GET",
@@ -1046,6 +1068,61 @@ export async function fetchUserMemory(signal?: AbortSignal): Promise<UserMemory>
 
   if (data.success === false) {
     throw new Error(data.error || "Failed to load memory")
+  }
+
+  return {
+    memory: data.memory ?? {},
+    hasMemory: Boolean(data.has_memory && data.memory && Object.keys(data.memory).length > 0),
+  }
+}
+
+export interface UserStatus {
+  usage: {
+    total_tokens_used: number
+    limit: number
+    reset_date: string
+  }
+}
+
+interface StatusResponse {
+  success: boolean
+  usage?: UserStatus["usage"]
+  error?: string
+}
+
+export async function fetchUserStatus(signal?: AbortSignal): Promise<UserStatus> {
+  const data = await fetchJson<StatusResponse>("/status", {
+    method: "GET",
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to load status")
+  }
+
+  return {
+    usage: data.usage || {
+      total_tokens_used: 0,
+      limit: 5000000,
+      reset_date: "",
+    },
+  }
+}
+
+export async function updateUserMemory(input: UpdateUserMemoryInput, signal?: AbortSignal): Promise<UserMemory> {
+  const data = await fetchJson<MemoryResponse>("/memory", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: input.name.trim(),
+      dob: input.dob.trim(),
+      interest: input.interest.trim(),
+    }),
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to save memory")
   }
 
   return {

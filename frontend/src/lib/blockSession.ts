@@ -1,5 +1,6 @@
 import type { Block, BlockStatus, ContentNode, MediaItem, PreBlockMessage, Session } from "@/types/block"
 import type { BackendBlockNode, BackendSession, BackendToolResult } from "@/lib/api"
+import { normalizeSessionFacingText } from "@/lib/sessionText"
 
 interface ToUiSessionOptions {
   activeBlockId?: string
@@ -92,7 +93,7 @@ function clamp(input: string, max: number): string {
 }
 
 function deriveTitle(node: BackendBlockNode, depth: number, index: number): string {
-  const userMessage = toText(node.metadata?.user_message).trim()
+  const userMessage = normalizeSessionFacingText(toText(node.metadata?.user_message))
   if (userMessage) return clamp(userMessage.replace(/\s+/g, " "), 78)
 
   const content = toText(node.content)
@@ -118,7 +119,7 @@ function deriveQuestionFromMessages(messages: unknown): string {
   for (const raw of messages) {
     const record = toRecord(raw)
     if (toText(record.role).toLowerCase() !== "user") continue
-    const text = messageContentToText(record.content).trim()
+    const text = normalizeSessionFacingText(messageContentToText(record.content))
     if (text) return text
   }
   return ""
@@ -310,9 +311,12 @@ function flattenBackendBlocks(
   depth: number,
   parentId: string | null,
   blocks: Block[],
+  visitedIds: Set<string>,
 ): void {
   nodes.forEach((node, index) => {
     const id = toText(node.id) || `block-${depth}-${blocks.length + 1}`
+    if (visitedIds.has(id)) return
+    visitedIds.add(id)
     const content = toText(node.content).trim()
     const media = extractMedia(node)
 
@@ -332,7 +336,9 @@ function flattenBackendBlocks(
       ...(contentNodes ? { contentNodes } : {}),
       media,
       messages: [],
-      ...(toText(meta.user_message) && { originQuestion: toText(meta.user_message) }),
+      ...(normalizeSessionFacingText(toText(meta.user_message)) && {
+        originQuestion: normalizeSessionFacingText(toText(meta.user_message)),
+      }),
       ...((toText(meta.thinking) || toText(meta.reasoning_summary)) && {
         thinking: toText(meta.thinking) || toText(meta.reasoning_summary),
       }),
@@ -343,7 +349,7 @@ function flattenBackendBlocks(
       ...(typeof meta.explanation_depth === "string" && { explanationDepth: meta.explanation_depth }),
     })
 
-    flattenBackendBlocks(node.subblocks || [], depth + 1, id, blocks)
+    flattenBackendBlocks(node.subblocks || [], depth + 1, id, blocks, visitedIds)
   })
 }
 
@@ -363,7 +369,7 @@ function derivePreBlockConversation(backend: BackendSession, flattened: Block[])
     const roleRaw = normalizeForCompare(toText(record.role))
     if (roleRaw !== "user" && roleRaw !== "assistant") continue
 
-    const text = messageContentToText(record.content).trim()
+    const text = normalizeSessionFacingText(messageContentToText(record.content))
     if (!text) continue
 
     const role = roleRaw as PreBlockMessage["role"]
@@ -390,8 +396,12 @@ function deriveSessionQuestion(
 ): string {
   if (questionFallback?.trim()) return questionFallback.trim()
 
-  const rootWithMessage = (backend.blocks || []).find((b) => toText(b.metadata?.user_message).trim().length > 0)
-  if (rootWithMessage) return clamp(toText(rootWithMessage.metadata?.user_message).trim(), 120)
+  const rootWithMessage = (backend.blocks || []).find(
+    (b) => normalizeSessionFacingText(toText(b.metadata?.user_message)).length > 0,
+  )
+  if (rootWithMessage) {
+    return clamp(normalizeSessionFacingText(toText(rootWithMessage.metadata?.user_message)), 120)
+  }
 
   const firstUserMessage = deriveQuestionFromMessages(backend.messages)
   if (firstUserMessage) return clamp(firstUserMessage, 120)
@@ -404,7 +414,7 @@ function deriveSessionQuestion(
 
 export function toUiSession(backend: BackendSession, options: ToUiSessionOptions = {}): Session {
   const blocks: Block[] = []
-  flattenBackendBlocks(backend.blocks || [], 0, null, blocks)
+  flattenBackendBlocks(backend.blocks || [], 0, null, blocks, new Set())
 
   const fallbackActive = blocks[0]?.id || ""
   const preBlockConversation = derivePreBlockConversation(backend, blocks)

@@ -251,7 +251,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const [backendId, setBackendId] = useState<string | undefined>(backendSessionId)
   const [mapOpen, setMapOpen] = useState(false)
   const [chatInput, setChatInput] = useState("")
-  const [inputModel, setInputModel] = useState<"polaris" | "gpt" | "grok">("polaris")
+  const [inputModel, setInputModel] = useState<ModelOptionId>(DEFAULT_MODEL_ID)
   const [inputLength, setInputLength] = useState<"short" | "medium" | "long">("medium")
   const [isMutating, setIsMutating] = useState(false)
   const [isSendingMessage, setIsSendingMessage] = useState(false)
@@ -286,6 +286,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
   const hasParent = !!activeBlock?.parentId
   const isBackendMode = !!backendId
+  const isSubblockActive = (activeBlock?.depth ?? 0) > 0
+  const effectiveLengthPreset = isSubblockActive ? "medium" : inputLength
+  const effectiveExplanationDepth = (effectiveLengthPreset.charAt(0).toUpperCase() + effectiveLengthPreset.slice(1)) as "Short" | "Medium" | "Long"
 
   /* Sibling blocks: main = same threadId; subblocks = same parentId + depth */
   const parentId = activeBlock?.parentId
@@ -765,7 +768,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       if (!sessionId) {
         const startRun = await startBackendSession({
           question: parent.title || parent.originQuestion || `Exploring "${highlightedText}"`,
-          explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
+          explanationDepth: effectiveExplanationDepth,
           stream: {
             onAnswerDelta: (delta) => setSession(prev => ({
               ...prev,
@@ -787,7 +790,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         question: apiQuestion,
         parentBlockId: parentBlockIdForApi,
         highlightContext: highlightedText,
-        explanationDepth: (inputLength.charAt(0).toUpperCase() + inputLength.slice(1)) as "Short" | "Medium" | "Long",
+        explanationDepth: effectiveExplanationDepth,
         stream: {
           onAnswerDelta: (delta) => setSession(prev => ({
             ...prev,
@@ -943,9 +946,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false): Promise<boolean> => {
     const trimmed = text.trim()
 
-    if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return
+    if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return false
     const messageText = trimmed || "See attached files."
-    setChatInput("")
     setBackendError(null)
     setIsSendingMessage(true)
 
@@ -1042,7 +1044,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       } finally {
         setIsSendingMessage(false)
       }
-      return
     }
 
     /* ── Frontend-only mode: chat bar creates threaded (sibling) or drill-down (child) ── */
@@ -1053,23 +1054,14 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       const targetDepth = current.depth > 0 ? current.depth : 0
       const targetParentId = current.depth > 0 ? current.parentId : null
 
-        const newBlock: Block = {
-          id: nextId("block"),
-          title: `${depthLabel} ${childNum}`,
-          depth: newDepth,
-          parentId: current.id,
-          threadId: `thread-${nextId("t")}`,
-          status: "learning",
-          originQuestion: messageText,
-          originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
-          model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
-          isEditable: true,
-          summary: `Focused exploration of "${messageText}" from "${current.title}".`,
-          content: buildSubBlockContent(messageText, current.title, newDepth, inputLength),
-          media: [],
-          messages: [],
-        }
-        return { ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: newBlock.id }
+      // Resolve to the root block to preserve root thread behavior at depth 0.
+      let threadRoot = current
+      let hops = 0
+      while (threadRoot.parentId && hops < prev.blocks.length) {
+        const parent = prev.blocks.find((b) => b.id === threadRoot.parentId)
+        if (!parent) break
+        threadRoot = parent
+        hops += 1
       }
 
       const threadId =
@@ -1084,24 +1076,30 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       const firstInThread = threadSiblings[0]
       const baseTitle = firstInThread?.title ?? current.title
       const threadIdx = threadSiblings.length
+      const contextParent = targetParentId ? prev.blocks.find((b) => b.id === targetParentId) : null
 
       const questionTitle = messageText.length > 60 ? messageText.slice(0, 57) + "…" : messageText
       const blockTitle = threadIdx === 0
         ? questionTitle
         : `${baseTitle.replace(/\.\d+$/, "")}.${threadIdx}`
 
-      const contentText = buildSubBlockContent(messageText, current.title, 0, inputLength)
+      const contentText = buildSubBlockContent(
+        messageText,
+        contextParent?.title || threadRoot.title || current.title,
+        targetDepth,
+        current.depth > 0 ? "medium" : inputLength,
+      )
 
       const newBlock: Block = {
         id: nextId("block"),
         title: blockTitle,
-        depth: 0,
-        parentId: null,
-        threadId: current.threadId,
+        depth: targetDepth,
+        parentId: targetParentId,
+        threadId,
         status: "learning",
         originQuestion: messageText,
         originAttachments: files.length > 0 ? files.map((f) => ({ id: f.id, name: f.name, type: f.type, dataUrl: f.dataUrl })) : undefined,
-        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? "Polaris Union",
+        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
         isEditable: true,
         summary: `Responding to: "${messageText.length > 80 ? messageText.slice(0, 77) + "…" : messageText}"`,
         content: contentText,
@@ -1296,34 +1294,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                 <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
                   Backend error: {backendError}
                 </p>
-              </div>
-            )}
-
-            {(isSendingMessage || isMutating) && (liveBlockAnswer || liveBlockThinking) && (
-              <div
-                style={{
-                  marginBottom: "16px",
-                  borderRadius: "10px",
-                  border: `1px solid ${COLORS.border}`,
-                  background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
-                  padding: "10px 12px",
-                }}
-              >
-                {liveBlockAnswer && (
-                  <div style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, lineHeight: 1.6 }}>
-                    <Markdownish content={liveBlockAnswer} variant="chat" />
-                  </div>
-                )}
-                {liveBlockThinking && (
-                  <details style={{ marginTop: liveBlockAnswer ? "10px" : 0 }}>
-                    <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
-                      Show thinking (live)
-                    </summary>
-                    <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
-                      {liveBlockThinking}
-                    </p>
-                  </details>
-                )}
               </div>
             )}
 
@@ -1675,13 +1645,13 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           <BlockChatInputBar
             value={chatInput}
             onChange={setChatInput}
-            onSend={(text, files, webSearch) => { void handleSendMessage(text, files, webSearch) }}
+            onSend={handleSendMessage}
             disabled={isSendingMessage || isMutating}
             placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Add to thread… (type + Enter)"}
             model={inputModel}
             onModelChange={setInputModel}
-            lengthPreset={inputLength}
-            onLengthChange={setInputLength}
+            lengthPreset={effectiveLengthPreset}
+            onLengthChange={isSubblockActive ? undefined : setInputLength}
           />
         </div>
       </div>
@@ -2184,11 +2154,11 @@ interface BlockChatInputBarProps {
   value: string
   onChange: (v: string) => void
   /** Called with text and attachments when user sends */
-  onSend: (text: string, files: AttachedFile[], webSearch?: boolean) => void
+  onSend: (text: string, files: AttachedFile[], webSearch?: boolean) => boolean | Promise<boolean>
   disabled?: boolean
   placeholder?: string
-  model?: "polaris" | "gpt" | "grok"
-  onModelChange?: (v: "polaris" | "gpt" | "grok") => void
+  model?: ModelOptionId
+  onModelChange?: (v: ModelOptionId) => void
   lengthPreset?: "short" | "medium" | "long"
   onLengthChange?: (v: "short" | "medium" | "long") => void
   /** When true, show a green Confirm button (e.g. for block confirmation gate) */
@@ -2254,10 +2224,11 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
     setAttachments((prev) => prev.filter((a) => a.id !== id))
   }, [])
 
-  const doSend = useCallback(() => {
+  const doSend = useCallback(async () => {
     const text = value.trim()
     if (!text && attachments.length === 0) return
-    onSend(text || " ", attachments, webSearch)
+    const didSend = await onSend(text || " ", attachments, webSearch)
+    if (!didSend) return
     onChange("")
     setAttachments([])
   }, [value, attachments, onSend, onChange, webSearch])
@@ -2440,7 +2411,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
 
         {/* Center: Model selector — flex-shrink so it stays centered */}
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <ModelBadge />
+          <ModelBadge value={model ?? DEFAULT_MODEL_ID} onChange={onModelChange} />
         </div>
 
         {/* Right: [Length] + Mic + [Confirm] + Send */}
@@ -2516,29 +2487,14 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
           </button>
         </div>
       </div>
-
-      <div style={{ display: "flex", justifyContent: "center", marginTop: "2px" }}>
-        <span
-          style={{
-            fontFamily: FONTS.sans,
-            fontSize: "11px",
-            fontWeight: 400,
-            color: COLORS.textDimmed,
-            opacity: 0.8,
-            lineHeight: "16px",
-          }}
-        >
-          AI models can make mistakes. Verify important information.
-        </span>
-      </div>
     </div>
   )
 }
 
 /* ═══════════════════════════════════════════════════════════
- *  ThinkingDropdown — Collapsible AI reasoning section
- *  Shows the model's thinking/reasoning process like ChatGPT.
- * ═══════════════════════════════════════════════════════════ */
+       *  ThinkingDropdown — Collapsible AI reasoning section
+       *  Shows the model's thinking/reasoning process like ChatGPT.
+       * ═══════════════════════════════════════════════════════════ */
 
 export function ThinkingDropdown({ thinking, model }: { thinking: string; model?: string }) {
   const COLORS = useThemeColors()
@@ -2597,8 +2553,6 @@ export function ThinkingDropdown({ thinking, model }: { thinking: string; model?
 /* ═══════════════════════════════════════════════════════════
  *  ModelBadge — Clickable model selector in the input bar
  * ═══════════════════════════════════════════════════════════ */
-
-const MODELS = ["Polaris Union", "GPT-5.2", "Claude Sonnet 4.5", "Gemini 3 Pro", "Grok 4.1 Fast"]
 
 export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "long"; onChange: (v: "short" | "medium" | "long") => void }) {
   const COLORS = useThemeColors()
@@ -2664,12 +2618,12 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
   )
 }
 
-function ModelBadge() {
+function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: (v: ModelOptionId) => void }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [open, setOpen] = useState(false)
-  const [selected, setSelected] = useState(MODELS[0])
   const [hover, setHover] = useState(false)
+  const selected = MODEL_OPTIONS.find((option) => option.id === value) ?? MODEL_OPTIONS[0]
 
   return (
     <div style={{ position: "relative" }}>
@@ -2687,7 +2641,7 @@ function ModelBadge() {
           whiteSpace: "nowrap",
         }}
       >
-        {selected} ▾
+        {selected.label} ▾
       </button>
 
       {open && (
@@ -2697,24 +2651,39 @@ function ModelBadge() {
           borderRadius: "10px", padding: "4px", minWidth: "160px",
           boxShadow: "0 8px 32px rgba(0,0,0,0.5)", zIndex: 50,
         }}>
-          {MODELS.map((m) => (
-            <button
-              key={m}
-              onClick={() => { setSelected(m); setOpen(false) }}
-              style={{
-                display: "block", width: "100%", textAlign: "left",
-                fontFamily: FONTS.mono, fontSize: "12px",
-                color: m === selected ? COLORS.accent : COLORS.textSecondary,
-                background: m === selected ? COLORS.accentDim : "transparent",
-                border: "none", borderRadius: "6px", padding: "7px 12px",
-                cursor: "pointer", transition: "background 0.1s", outline: "none",
-              }}
-              onMouseEnter={(e) => { if (m !== selected) e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
-              onMouseLeave={(e) => { if (m !== selected) e.currentTarget.style.background = "transparent" }}
-            >
-              {m}
-            </button>
-          ))}
+          {MODEL_OPTIONS.map((m) => {
+            const isSelected = m.id === value
+            const isUnsupported = !m.enabled
+            const canSelect = !!onChange && !isUnsupported
+            const optionLabel = isUnsupported ? `${m.label} (Coming soon)` : m.label
+            return (
+              <button
+                key={m.id}
+                onClick={() => {
+                  if (!canSelect || !onChange) return
+                  onChange(m.id)
+                  setOpen(false)
+                }}
+                aria-disabled={!canSelect}
+                title={isUnsupported ? "Coming soon" : undefined}
+                style={{
+                  display: "block", width: "100%", textAlign: "left",
+                  fontFamily: FONTS.mono, fontSize: "12px",
+                  color: isSelected ? COLORS.accent : isUnsupported ? COLORS.textTertiary : COLORS.textSecondary,
+                  background: isSelected ? COLORS.accentDim : "transparent",
+                  border: "none", borderRadius: "6px", padding: "7px 12px",
+                  cursor: canSelect ? "pointer" : "not-allowed",
+                  transition: "background 0.1s",
+                  outline: "none",
+                  opacity: isUnsupported ? 0.55 : 1,
+                }}
+                onMouseEnter={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
+                onMouseLeave={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = "transparent" }}
+              >
+                {optionLabel}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>

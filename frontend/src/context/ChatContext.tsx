@@ -29,6 +29,7 @@ import {
   deleteBackendSession,
   getPresignedUrl,
 } from "@/lib/api"
+import { normalizeSessionFacingText } from "@/lib/sessionText"
 import { useAuth } from "@/context/AuthContext"
 
 /* ═══════════════════════════════════════════════════════════
@@ -146,7 +147,8 @@ function getInitialState(): ChatState {
 }
 
 function sanitizeTitle(value: string): string {
-  return value.replace(/\s+/g, " ").trim().slice(0, 200)
+  const normalized = normalizeSessionFacingText(value)
+  return normalized.replace(/\s+/g, " ").trim().slice(0, 200)
 }
 
 function isLikelyUuid(value: string): boolean {
@@ -427,7 +429,11 @@ interface ChatContextValue {
   openDeleteConfirm: (id: string, title: string) => void
   closeDeleteConfirm: () => void
   renameConversation: (id: string, title: string) => void
-  sendMessage: (conversationId: string, content: string, attachments?: Message["attachments"]) => Promise<string | undefined>
+  sendMessage: (
+    conversationId: string,
+    content: string,
+    attachments?: Message["attachments"],
+  ) => Promise<{ started: boolean; sessionId?: string }>
   setInputValue: (value: string) => void
   setInputFeatures: (features: Partial<InputFeatures>) => void
   /** Fetches the next page of sessions and appends them to the sidebar recents list. */
@@ -522,11 +528,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   /* Load sessions: hydrate from cache first (no skeleton on in-app nav), then fetch in background */
   useEffect(() => {
     if (!user) return
-    if (betaLoading || !betaAccess) {
-      dispatch({ type: "SET_SESSIONS_LOADING", loading: false })
-      dispatch({ type: "SET_SESSIONS_ERROR", error: null })
-      return
-    }
     const controller = new AbortController()
     const cached = readSidebarSessionsCache()
     const hasCache = cached && cached.conversations.length > 0
@@ -572,7 +573,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       })
 
     return () => controller.abort()
-  }, [user, betaLoading, betaAccess, buildConversationsFromSessions, runWithBetaAccessRetry])
+  }, [user, buildConversationsFromSessions, runWithBetaAccessRetry])
 
   /* Persist sidebar list when it changes (e.g. after upsert for recency) so reload/nav shows correct order */
   useEffect(() => {
@@ -711,7 +712,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const sendMessage = useCallback(
     async (conversationId: string, content: string, attachments?: Message["attachments"]) => {
       const trimmed = content.trim()
-      if (!trimmed || sendingRef.current) return undefined
+      if (!trimmed || sendingRef.current) return { started: false }
 
       const existingConversation = state.conversations.find((c) => c.id === conversationId)
       const userMessage: Message = {
@@ -825,7 +826,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           thinking: reply.thinking,
           streamStatus: "complete",
         })
-        return reply.sessionId
+        return { started: true, sessionId: reply.sessionId }
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
         if (error instanceof ApiError && error.status === 401) {
@@ -838,7 +839,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           content: `Backend error: ${message}`,
           streamStatus: "error",
         })
-        return undefined
+        return { started: true }
       } finally {
         sendingRef.current = false
         dispatch({ type: "SET_IS_SENDING", isSending: false })
@@ -889,8 +890,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     state.sessionsNextCursor,
     state.conversations,
     user,
-    betaLoading,
-    betaAccess,
     buildConversationsFromSessions,
     runWithBetaAccessRetry,
   ])

@@ -605,7 +605,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
 
 export function Hero() {
   const router = useRouter()
-  const { user, loading } = useAuth()
+  const { user, loading, openLoginModal } = useAuth()
   /* ——— Chat active state (hover OR typing OR textarea focused) ——— */
   const [chatActive, setChatActive] = useState(false)
   const pendingSubmitRef = useRef<{ text: string; files?: AttachedFile[] } | null>(null)

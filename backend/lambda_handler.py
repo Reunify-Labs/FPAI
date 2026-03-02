@@ -10,6 +10,7 @@ Endpoints:
 - PUT /session?id=... - Update session metadata (currently title)
 - DELETE /session?id=... - Delete a session and its events
 - GET /memory - Read persisted user memory/profile
+- PUT /memory - Save persisted user memory/profile fields
 - DELETE /memory - Clear persisted user memory/profile
 - GET /health - Health check
 - GET /tools - List available tools
@@ -34,11 +35,12 @@ from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
-from datetime import datetime
 from botocore.exceptions import ClientError
+
 try:
     from boto3.dynamodb.conditions import Key
-except Exception:  # pragma: no cover - import fallback for mocked boto3 in CI route checks
+except ImportError:
+    # fallback for mocked boto3 in CI route checks
     Key = None
 
 from agent import run_agent_with_session, execute_tool, TOOLS
@@ -126,65 +128,39 @@ _current_cors_origin = ""
 _TEXT_ATTACHMENT_EXTENSIONS = {
     "txt",
     "md",
-    "markdown",
-    "rst",
     "json",
-    "jsonl",
-    "yaml",
-    "yml",
-    "toml",
-    "ini",
-    "cfg",
-    "conf",
-    "env",
-    "csv",
-    "tsv",
-    "xml",
-    "html",
-    "htm",
-    "css",
-    "scss",
-    "sass",
-    "less",
     "js",
-    "jsx",
-    "mjs",
-    "cjs",
     "ts",
+    "jsx",
     "tsx",
     "py",
     "python",
+    "html",
+    "css",
+    "java",
     "c",
-    "cc",
     "cpp",
-    "cxx",
     "h",
     "hpp",
-    "java",
-    "kt",
-    "kts",
-    "go",
-    "rs",
-    "php",
-    "rb",
-    "swift",
-    "scala",
-    "r",
+    "xml",
+    "yaml",
+    "yml",
+    "toml",
+    "csv",
     "sql",
     "sh",
-    "bash",
-    "zsh",
-    "ps1",
-    "bat",
-    "lua",
-    "pl",
-    "ipynb",
-    "log",
 }
 
 _TEXT_ATTACHMENT_MIME_TYPES = {
+    "text/plain",
+    "text/markdown",
     "application/json",
-    "application/ld+json",
+    "text/javascript",
+    "text/html",
+    "text/css",
+    "text/x-python",
+    "text/x-java-source",
+    "text/x-c",
     "application/xml",
     "application/javascript",
     "application/x-javascript",
@@ -337,10 +313,8 @@ def _auth_required() -> bool:
 
 
 def _beta_gate_enabled() -> bool:
-    # If auth is disabled (local/tests), also disable beta gating.
-    if not _auth_required():
-        return False
-    return str(os.getenv("BETA_GATE_ENABLED", "false")).strip().lower() not in _FALSEY_ENV_VALUES
+    # Beta access requirements are disabled globally.
+    return False
 
 
 def _get_header(event: Dict[str, Any], header_name: str) -> str:
@@ -648,23 +622,24 @@ def _enforce_token_quota(event: Dict[str, Any], auth_user: AuthenticatedUser):
         
     if not user:
         return None
-
-    auth_user = _get_authenticated_user(event)
-    if user_has_beta_access(auth_user.user_id, auth_user.claims):
-        return None
-    if auto_grandfather_if_existing_user(auth_user.user_id, auth_user.email):
-        return None
-
-    return create_response(
-        403,
-        {
+    
+    tokens_used = _check_and_reset_token_usage(user)
+    limit = int(os.environ.get("MAX_USER_TOKENS", "5000000"))
+    
+    # If a reset just happened but isn't saved yet, it'll get saved next time they successfully generate
+    
+    if limit > 0 and tokens_used >= limit:
+        return create_response(429, {
             "success": False,
-            "code": "BETA_ACCESS_REQUIRED",
-            "error": "Invite redemption required for beta access.",
-            "beta_access": False,
-            "reason_code": "BETA_ACCESS_REQUIRED",
-        },
-    )
+            "error": "Usage limit exceeded", 
+            "message": "You have reached your token quota for this period. Please try again later.",
+            "usage": {
+                "total_tokens_used": tokens_used,
+                "limit": limit,
+                "reset_date": user.metadata.get("token_reset_date", "")
+            }
+        })
+    return None
 
 
 def _resolve_cors_origin(event: Dict[str, Any]) -> str:
@@ -1292,92 +1267,14 @@ def handle_get_presigned_url(event):
 
 def handle_waitlist_signup(event):
     """
-    Public waitlist signup endpoint.
-
-    POST /waitlist
-    Body: {
-      "name": "...",
-      "email": "...",
-      "field": "...",
-      "is_student": true|false,
-      "source": "optional",
-      "page_path": "optional"
-    }
+    Deprecated waitlist endpoint.
     """
-    try:
-        body = json.loads(event.get("body", "{}"))
-    except json.JSONDecodeError:
-        return create_response(400, {"success": False, "code": "WAITLIST_INVALID_BODY", "error": "Invalid JSON body"})
-
-    if not isinstance(body, dict):
-        return create_response(400, {"success": False, "code": "WAITLIST_INVALID_BODY", "error": "Invalid JSON body"})
-
-    name = _normalize_text(body.get("name"), 120)
-    email = _normalize_text(body.get("email"), 255).lower()
-    field_value = _normalize_text(body.get("field"), 160)
-    source = _normalize_text(body.get("source"), 120)
-    page_path = _normalize_text(body.get("page_path"), 180)
-    is_student = bool(body.get("is_student"))
-
-    if not name:
-        return create_response(400, {"success": False, "code": "WAITLIST_NAME_REQUIRED", "error": "Name is required"})
-    if not email:
-        return create_response(400, {"success": False, "code": "WAITLIST_EMAIL_REQUIRED", "error": "Email is required"})
-    if not _validate_email(email):
-        return create_response(400, {"success": False, "code": "WAITLIST_EMAIL_INVALID", "error": "Email is invalid"})
-    if not field_value:
-        return create_response(400, {"success": False, "code": "WAITLIST_FIELD_REQUIRED", "error": "Field is required"})
-
-    table = get_waitlist_table()
-    if not table:
-        return create_response(500, {"success": False, "code": "WAITLIST_STORAGE_UNAVAILABLE", "error": "Waitlist storage is not configured"})
-
-    now_epoch = int(time.time())
-    now_iso = datetime.utcnow().isoformat()
-    entry_id = str(uuid.uuid4())
-    request_context = event.get("requestContext") or {}
-    request_id = str(request_context.get("requestId") or request_context.get("request-id") or "").strip()
-    user_agent = _normalize_text(_get_header(event, "User-Agent"), 320)
-    referer = _normalize_text(_get_header(event, "Referer"), 300)
-    origin = _normalize_text(_get_header(event, "Origin"), 200)
-    country = _normalize_text(_get_header(event, "CloudFront-Viewer-Country"), 8)
-    ip_address = _get_client_ip(event)
-
-    item = {
-        "id": entry_id,
-        "email": email,
-        "email_lower": email,
-        "name": name,
-        "field": field_value,
-        "is_student": is_student,
-        "status": "NEW",
-        "created_at": now_iso,
-        "created_at_epoch": now_epoch,
-        "ip_address": ip_address,
-        "user_agent": user_agent,
-        "referer": referer,
-        "origin": origin,
-        "request_id": request_id,
-    }
-    if source:
-        item["source"] = source
-    if page_path:
-        item["page_path"] = page_path
-    if country:
-        item["country"] = country
-
-    try:
-        table.put_item(Item=item)
-    except Exception as e:
-        logger.exception("Failed to save waitlist entry")
-        return create_response(500, {"success": False, "code": "WAITLIST_SAVE_FAILED", "error": str(e)})
-
     return create_response(
-        200,
+        410,
         {
-            "success": True,
-            "entry_id": entry_id,
-            "created_at": now_iso,
+            "success": False,
+            "code": "WAITLIST_CLOSED",
+            "error": "Waitlist signup is no longer available.",
         },
     )
 
@@ -1463,11 +1360,6 @@ def handle_chat(event):
         # Always use the adaptive tutor prompt so profile updates/context capture work from turn one.
         final_system_prompt = get_system_prompt_from_profile(validated_profile or {})
     
-    # If topic_name is provided, prepend calibration prompt
-    if topic_name:
-        calibration_prompt = get_topic_calibration_prompt(topic_name)
-        question = f"{calibration_prompt}\n\nUser's initial question: {question}"
-
     question_with_attachments = _merge_question_with_attachments(question, attachments)
     
     # Create session with user profile; store raw question as the human-readable title.
@@ -1495,6 +1387,7 @@ def handle_chat(event):
         files=files,
         web_search=web_search,
         owner_user_id=auth_user.user_id,
+        topic_name=topic_name,
     )
     _set_active_job(auth_user.user_id, job_id)
     
@@ -1588,6 +1481,7 @@ def handle_continue(event):
         })
     topic_name = body.get("topic_name")
     update_profile = body.get("update_profile")
+    user_profile_update = body.get("user_profile")
     parent_block_id = body.get("parent_block_id")  # For drilling down
     
     # Retrieve the session
@@ -1602,22 +1496,31 @@ def handle_continue(event):
     if ownership_error:
         return ownership_error
     
-    # Update user profile if requested
-    if update_profile and isinstance(update_profile, dict):
+    # Update user profile if requested.
+    # Accept both legacy `update_profile` and `user_profile` payloads.
+    merged_profile_update = {}
+    if isinstance(user_profile_update, dict):
+        merged_profile_update.update(user_profile_update)
+    if isinstance(update_profile, dict):
+        merged_profile_update.update(update_profile)
+
+    if merged_profile_update:
         # Merge with existing profile
         current_profile = session.user_profile or {}
-        merged_profile = {**current_profile, **update_profile}
+        merged_profile = {**current_profile, **merged_profile_update}
         session.user_profile = validate_profile(merged_profile)
+        # Rebuild the adaptive tutor prompt so depth/profile changes apply immediately.
+        refreshed_prompt = get_system_prompt_from_profile(session.user_profile or {})
+        session.system_prompt = refreshed_prompt
+        if session.messages and isinstance(session.messages[0], dict) and session.messages[0].get("role") == "system":
+            session.messages[0]["content"] = refreshed_prompt
+        else:
+            session.messages.insert(0, {"role": "system", "content": refreshed_prompt})
         session.updated_at = datetime.utcnow().isoformat()
         # Persist profile updates immediately (metadata-only write).
         session_store.save(session)
         _persist_user_profile(auth_user.user_id, session.user_profile, email=auth_user.email)
     
-    # If topic_name is provided, prepend calibration prompt for the new topic
-    if topic_name:
-        calibration_prompt = get_topic_calibration_prompt(topic_name)
-        question = f"{calibration_prompt}\n\nUser's question: {question}"
-
     question_with_attachments = _merge_question_with_attachments(question, attachments)
     
     files = body.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}] (legacy content still accepted)
@@ -1638,6 +1541,7 @@ def handle_continue(event):
         highlight_context=highlight_context,
         web_search=web_search,
         owner_user_id=auth_user.user_id,
+        topic_name=topic_name,
     )
     _set_active_job(auth_user.user_id, job_id)
     
@@ -2456,6 +2360,67 @@ def handle_get_memory(event):
     })
 
 
+def handle_update_memory(event):
+    """
+    Save persisted user memory/profile fields.
+
+    PUT /memory
+    Body: {
+      "name": "Jane Doe",
+      "dob": "1996-04-17",
+      "interest": "AI, robotics, product design"
+    }
+    """
+    auth_user = _get_authenticated_user(event)
+
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except (TypeError, json.JSONDecodeError):
+        return create_response(400, {"success": False, "error": "Invalid JSON body"})
+
+    if not isinstance(body, dict):
+        return create_response(400, {"success": False, "error": "Invalid JSON body"})
+
+    name = _normalize_text(body.get("name"), 120)
+    dob = _normalize_text(body.get("dob"), 20)
+    interest = _normalize_text(body.get("interest"), 400)
+
+    if not name:
+        return create_response(400, {"success": False, "error": "Missing required field: name"})
+    if not dob:
+        return create_response(400, {"success": False, "error": "Missing required field: dob"})
+    if not interest:
+        return create_response(400, {"success": False, "error": "Missing required field: interest"})
+
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", dob):
+        return create_response(400, {"success": False, "error": "Invalid dob format. Use YYYY-MM-DD."})
+    try:
+        datetime.strptime(dob, "%Y-%m-%d")
+    except ValueError:
+        return create_response(400, {"success": False, "error": "Invalid dob value. Use a real calendar date."})
+
+    payload = {
+        "name": name,
+        "dob": dob,
+        "interest": interest,
+    }
+    _persist_user_profile(auth_user.user_id, payload, email=auth_user.email)
+
+    memory = _load_saved_user_profile(auth_user.user_id)
+    if isinstance(memory, dict):
+        memory = {k: v for k, v in memory.items() if not str(k).startswith("__")}
+
+    return create_response(
+        200,
+        {
+            "success": True,
+            "user_id": auth_user.user_id,
+            "memory": memory if isinstance(memory, dict) else payload,
+            "has_memory": bool(isinstance(memory, dict) and memory),
+        },
+    )
+
+
 def handle_clear_memory(event):
     """
     Clear persisted user memory/profile.
@@ -2484,35 +2449,13 @@ def handle_get_access(event):
     """
     auth_user = _get_authenticated_user(event)
 
-    if user_has_beta_access(auth_user.user_id, auth_user.claims):
-        return create_response(
-            200,
-            {
-                "success": True,
-                "beta_access": True,
-                "reason_code": "BETA_ACCESS_GRANTED",
-                "source": "user_metadata_or_claim",
-            },
-        )
-
-    if auto_grandfather_if_existing_user(auth_user.user_id, auth_user.email):
-        return create_response(
-            200,
-            {
-                "success": True,
-                "beta_access": True,
-                "reason_code": "BETA_ACCESS_GRANTED",
-                "source": "grandfather_existing_sessions",
-            },
-        )
-
     return create_response(
         200,
         {
             "success": True,
-            "beta_access": False,
-            "reason_code": "BETA_ACCESS_REQUIRED",
-            "source": "none",
+            "beta_access": True,
+            "reason_code": "BETA_ACCESS_DISABLED",
+            "source": "global",
         },
     )
 
@@ -2839,6 +2782,7 @@ def create_async_job(
     highlight_context=None,
     web_search=False,
     owner_user_id="",
+    topic_name=None,
 ):
     """Create a job record and trigger async processing."""
     job_id = str(uuid.uuid4())
@@ -2885,6 +2829,8 @@ def create_async_job(
     if highlight_context:
         payload["highlight_context"] = highlight_context
     payload["web_search"] = bool(web_search)
+    if topic_name:
+        payload["topic_name"] = topic_name
     
     try:
         get_lambda_client().invoke(
@@ -3143,7 +3089,6 @@ def process_async_job(event):
             raise ValueError(f"Session {session_id} not found")
 
         base_message_count = len(session.messages)
-
         extra_system_message = None
         parent_context_summary = None
         summary_tokens = 0
@@ -3223,6 +3168,7 @@ def process_async_job(event):
             # When drilling down, the new block should live only under the parent (tree),
             # not duplicated as a new root-level block.
             persist_block=not bool(parent_block_id),
+            topic_name=topic_name,
         )
         
         # Generate a short chat title if this is the first message and a new session
@@ -3249,6 +3195,8 @@ def process_async_job(event):
         # Handle subblock attachment metadata after agent response
         if parent_block_id:
             block.metadata["parent_block_id"] = parent_block_id
+            if parent_context_summary:
+                block.metadata["parent_context_summary"] = parent_context_summary
         if highlight_context:
             block.metadata["highlight_context"] = highlight_context
 
@@ -3691,6 +3639,8 @@ def handler(event, context):
         return handle_get_presigned_url(event)
     elif path == "/memory" and method == "GET":
         return handle_get_memory(event)
+    elif path == "/memory" and method == "PUT":
+        return handle_update_memory(event)
     elif path == "/memory" and method == "DELETE":
         return handle_clear_memory(event)
     elif path == "/feedback" and method == "POST":
@@ -3703,6 +3653,8 @@ def handler(event, context):
         return handle_search_images(event)
     elif path == "/tools" and method == "GET":
         return handle_tools(event)
+    elif path == "/status" and method == "GET":
+        return handle_get_status(event)
     else:
         return create_response(404, {
             "error": f"Not found: {method} {path}",

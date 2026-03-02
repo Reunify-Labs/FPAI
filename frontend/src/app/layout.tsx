@@ -11,7 +11,6 @@ import {
 import { Navbar } from "@/components/layout/Navbar";
 import { PageIndicator } from "@/components/layout/PageIndicator";
 import { Footer } from "@/components/layout/Footer";
-import { WaitlistModal } from "@/components/layout/WaitlistModal";
 import { AuthProvider } from "@/context/AuthContext";
 import { VersionCheck } from "@/components/app/VersionCheck";
 import "katex/dist/katex.min.css";
@@ -132,7 +131,6 @@ export default function RootLayout({
         </Script>
         <VersionCheck />
         <AuthProvider>
-          <WaitlistModal />
           <Navbar />
           <PageIndicator />
           <main className="flex-1 w-full flex flex-col pt-16">{children}</main>

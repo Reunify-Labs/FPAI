@@ -2,28 +2,18 @@ name: Deploy FPAI Backend to AWS Lambda
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "prod"]
     paths:
       - "backend/**"
       - ".github/workflows/deploy-backend-aws.yml"
   workflow_dispatch:
-    inputs:
-      environment:
-        description: 'Environment to deploy to'
-        required: true
-        default: 'prod'
-        type: choice
-        options:
-          - dev
-          - staging
-          - prod
 
 permissions:
   id-token: write
   contents: read
 
 concurrency:
-  group: deploy-fpai-backend-${{ github.event.inputs.environment || 'prod' }}
+  group: deploy-fpai-backend-${{ github.ref_name == 'prod' && 'prod' || 'dev' }}
   cancel-in-progress: true
 
 env:
@@ -45,6 +35,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -89,6 +81,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -124,6 +118,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -161,6 +157,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
 
       - name: Install SAM CLI
         uses: aws-actions/setup-sam@v2
@@ -192,6 +190,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -368,10 +368,16 @@ jobs:
   deploy:
     needs: quality-gate
     runs-on: ubuntu-latest
-    environment: ${{ github.event.inputs.environment || 'prod' }}
+    environment: ${{ github.ref_name == 'prod' && 'prod' || 'dev' }}
+    env:
+      FIREBASE_PROJECT_ID: ${{ vars.BACKEND_FIREBASE_PROJECT_ID || 'fpai-cbcb2' }}
+      OPENAI_MODEL: ${{ vars.BACKEND_OPENAI_MODEL || 'gpt-5.2' }}
+      API_KEYS_SECRET_ID: ${{ vars.BACKEND_API_KEYS_SECRET_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -426,11 +432,25 @@ jobs:
             exit 1
           fi
 
-          SECRET_ID="fpai/api-keys"
-          CURRENT_SECRET=$(aws secretsmanager get-secret-value \
-            --secret-id "$SECRET_ID" \
-            --query SecretString \
-            --output text 2>/dev/null || echo "{}")
+          if [ "${{ env.ENVIRONMENT }}" = "prod" ]; then
+            DEFAULT_SECRET_ID="fpai/api-keys"
+          else
+            DEFAULT_SECRET_ID="fpai/api-keys-${{ env.ENVIRONMENT }}"
+          fi
+
+          SECRET_ID="${API_KEYS_SECRET_ID:-$DEFAULT_SECRET_ID}"
+          echo "Using Secrets Manager secret: $SECRET_ID"
+
+          if aws secretsmanager describe-secret --secret-id "$SECRET_ID" >/dev/null 2>&1; then
+            SECRET_EXISTS=true
+            CURRENT_SECRET=$(aws secretsmanager get-secret-value \
+              --secret-id "$SECRET_ID" \
+              --query SecretString \
+              --output text 2>/dev/null || echo "{}")
+          else
+            SECRET_EXISTS=false
+            CURRENT_SECRET="{}"
+          fi
 
           UPDATED_SECRET=$(printf '%s' "$CURRENT_SECRET" \
             | jq --arg openai_key "$OPENAI_API_KEY" \
@@ -438,9 +458,15 @@ jobs:
                  --arg firebase_sa "$FIREBASE_SERVICE_ACCOUNT_JSON" \
               '.OPENAI_API_KEY = $openai_key | .GEMINI_API_KEY = $gemini_key | .FIREBASE_SERVICE_ACCOUNT_JSON = $firebase_sa')
 
-          aws secretsmanager put-secret-value \
-            --secret-id "$SECRET_ID" \
-            --secret-string "$UPDATED_SECRET"
+          if [ "$SECRET_EXISTS" = "true" ]; then
+            aws secretsmanager put-secret-value \
+              --secret-id "$SECRET_ID" \
+              --secret-string "$UPDATED_SECRET"
+          else
+            aws secretsmanager create-secret \
+              --name "$SECRET_ID" \
+              --secret-string "$UPDATED_SECRET"
+          fi
 
           echo "✅ Updated OPENAI_API_KEY + GEMINI_API_KEY + FIREBASE_SERVICE_ACCOUNT_JSON in Secrets Manager ($SECRET_ID)"
 
@@ -451,6 +477,14 @@ jobs:
       - name: SAM Deploy
         working-directory: backend
         run: |
+          if [ "${{ env.ENVIRONMENT }}" = "prod" ]; then
+            DEFAULT_SECRET_ID="fpai/api-keys"
+          else
+            DEFAULT_SECRET_ID="fpai/api-keys-${{ env.ENVIRONMENT }}"
+          fi
+
+          SECRET_ID="${API_KEYS_SECRET_ID:-$DEFAULT_SECRET_ID}"
+
           if [ "${{ env.ENVIRONMENT }}" = "prod" ]; then
             BETA_GATE_ENABLED=true
           else
@@ -464,7 +498,7 @@ jobs:
             --resolve-s3 \
             --resolve-image-repos \
             --capabilities CAPABILITY_IAM \
-            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=gpt-5.2 FirebaseProjectId=fpai-cbcb2 BetaGateEnabled=${BETA_GATE_ENABLED} EnableJobEventStreaming=true"
+            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=${OPENAI_MODEL} FirebaseProjectId=${FIREBASE_PROJECT_ID} BetaGateEnabled=${BETA_GATE_ENABLED} EnableJobEventStreaming=true ApiKeysSecretId=${SECRET_ID}"
 
       - name: Get API Endpoint
         id: get-endpoint

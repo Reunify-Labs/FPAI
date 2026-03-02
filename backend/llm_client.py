@@ -614,7 +614,7 @@ def openai_chat(
     Args:
         messages: List of message dicts with 'role' and 'content'
         model: Model name to use
-        temperature: Sampling temperature
+        temperature: Optional sampling temperature. When None, omitted from request.
         max_tokens: Maximum tokens in response
         timeout: Request timeout in seconds
         api_key: API key (or use OPENAI_API_KEY env var)
@@ -644,9 +644,10 @@ def openai_chat(
     request_payload: Dict[str, Any] = {
         "model": model,
         "input": _convert_messages_to_responses_input(messages),
-        "temperature": temperature,
         "max_output_tokens": max_tokens,
     }
+    if temperature is not None:
+        request_payload["temperature"] = temperature
     if include_reasoning:
         request_payload["reasoning"] = {"summary": "auto"}
 
@@ -738,9 +739,10 @@ def openai_chat_stream(
     request_payload: Dict[str, Any] = {
         "model": model,
         "input": _convert_messages_to_responses_input(messages),
-        "temperature": temperature,
         "max_output_tokens": max_tokens,
     }
+    if temperature is not None:
+        request_payload["temperature"] = temperature
     if include_reasoning:
         request_payload["reasoning"] = {"summary": "auto"}
 

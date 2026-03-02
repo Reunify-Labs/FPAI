@@ -856,8 +856,6 @@ export const Sidebar = memo(function Sidebar() {
               )}
             </div>
           </div>
-        ) : (
-          <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={24} height={24} style={isDark ? logoFilter : {}} draggable={false} priority />
         )}
 
         {/* Profile menu */}
@@ -1019,40 +1017,8 @@ export const Sidebar = memo(function Sidebar() {
                 </button>
               </div>
             )}
-
-            {/* Load More button — only shown when there are more pages and no active error */}
-            {sessionsNextCursor && !sessionsError && (
-              <button
-                onClick={() => void loadMoreSessions()}
-                disabled={sessionsLoading}
-                aria-label="Load more sessions"
-                style={{
-                  width: "100%",
-                  padding: "8px 10px",
-                  marginTop: "4px",
-                  background: "transparent",
-                  border: `1px solid ${COLORS.border}`,
-                  borderRadius: "6px",
-                  color: sessionsLoading ? COLORS.textTertiary : COLORS.textSecondary,
-                  cursor: sessionsLoading ? "not-allowed" : "pointer",
-                  fontFamily: FONTS.sans,
-                  fontSize: "12px",
-                  opacity: sessionsLoading ? 0.6 : 1,
-                  transition: "opacity 0.2s, color 0.2s",
-                }}
-                onMouseEnter={(e) => {
-                  if (!sessionsLoading) e.currentTarget.style.color = COLORS.textPrimary
-                }}
-                onMouseLeave={(e) => {
-                  if (!sessionsLoading) e.currentTarget.style.color = COLORS.textSecondary
-                }}
-              >
-                {sessionsLoading ? "Loading…" : "Load more"}
-              </button>
-            )}
           </div>
         </div>
-      )}
 
         {/* Resize handle — hover on right edge to drag (desktop only); no visible line on hover */}
         {!isMobile && (

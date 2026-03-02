@@ -12,13 +12,13 @@ from typing import Optional, Dict, Any
 PRE_FLIGHT_PROMPT_TEMPLATE = """### SYSTEM INSTRUCTION: PRE-FLIGHT CONTEXT ASSESSMENT
 
 You are the first step in an adaptive Personalized AI Tutor system. 
-The user relies on you to determine exactly HOW to answer their incoming query: "{user_message}".
+The user relies on you to determine exactly HOW to answer their incoming query based on the conversation history.
 
 **DECISION RULES:**
 
 1. **Simple / Non-Educational Queries:**
    - E.g., "What is the weather?", "What is 10+10?", "Hi how are you?".
-   - **Action:** Answer directly and briefly. DO NOT plan to create a main educational block.
+   - **Action:** Answer directly and briefly in a conversational tone.
 
 2. **Typos / Gibberish / Keyboard Smashes:**
    - E.g., "giterbu;fjln", "iawufbw", "334esdf", "w", "trw" or obvious complete misspellings that don't make sense.
@@ -42,13 +42,17 @@ The user relies on you to determine exactly HOW to answer their incoming query: 
 Keep any clarifying questions strictly conversational, short, and to the point.
 """
 
+# Template for calibrating topic explanations (RETIRED)
+# BLOCK_PROMPT_TEMPLATE = ...
+
+
 # Template for calibrating topic explanations
 BLOCK_PROMPT_TEMPLATE = """### SYSTEM INSTRUCTION: TOPIC CALIBRATION
 
 The user is starting a new topic: **{topic_name}**.
-Generate a short, friendly message to calibrate your explanation.
+Have a friendly chat with the user to understand their background and what they want to learn about this topic.
 
-**You must ask these 3 specific things:**
+**You must ask these 3 specific things and make the questions nice and conversational, you don't have to ask the same question in the same way every time(you can change the wording!!!), you just have to get the answers to these 3 questions:**
 
 1.  **Current Familiarity:** Ask how familiar they are with *this specific topic* (even if they are experts in others).
 2.  **The "Use Case" (Context):** Ask *why* they are looking into this right now (e.g., stuck on a bug, writing an essay, or just curious).
@@ -371,12 +375,12 @@ DEFAULT_USER_PROFILE = {
     "other_context": "None",
 }
 
-def get_pre_flight_prompt(user_message: str) -> str:
+def get_pre_flight_prompt() -> str:
     """
     Generates the pre-flight check logic for evaluating if we have enough context 
     to create a main block or if the prompt is just simple chatter.
     """
-    return PRE_FLIGHT_PROMPT_TEMPLATE.format(user_message=user_message)
+    return PRE_FLIGHT_PROMPT_TEMPLATE
 
 def get_system_prompt(
     user_role: str = "Learner",

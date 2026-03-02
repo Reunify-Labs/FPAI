@@ -377,6 +377,7 @@ export function GuidedSessionView({
               sessionId: existingSessionId,
               question,
               webSearch: webSearchEnabled,
+              topicName: topicForBlock,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
               files: filesForApi,
               stream: {
@@ -388,6 +389,7 @@ export function GuidedSessionView({
               question,
               learnerContext,
               webSearch: webSearchEnabled,
+              topicName: topicForBlock || question,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
               files: filesForApi,
               stream: {
@@ -489,7 +491,7 @@ export function GuidedSessionView({
   const handleSend = useCallback(async (text?: string, attachments?: AttachedFile[], webSearchEnabled = false): Promise<boolean> => {
     if (loading || !user) {
       openLoginModal("Sign in to continue.")
-      return
+      return false
     }
 
     const msgAttachments = attachments?.length ? attachedToMessageFormat(attachments) : undefined

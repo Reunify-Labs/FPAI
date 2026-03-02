@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0, '.')
 
 from tutor_prompts import (
+    get_subblock_system_prompt,
     get_system_prompt,
     get_system_prompt_from_profile,
     get_threaded_response_system_prompt,

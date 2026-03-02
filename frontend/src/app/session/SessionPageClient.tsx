@@ -9,6 +9,7 @@ import { SessionView, TopBar } from "@/components/blocks/SessionView"
 import { GuidedSessionView } from "@/components/blocks/GuidedSessionView"
 import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
+import { normalizeSessionFacingText } from "@/lib/sessionText"
 import type { Session } from "@/types/block"
 import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
@@ -109,8 +110,10 @@ function SessionRouteContent() {
   const hydrateSession = useCallback(async (id: string) => {
     try {
       let nextSession: Session | null = null
+      let latestBackend: Awaited<ReturnType<typeof fetchBackendSession>> | null = null
       for (let attempt = 0; attempt < 5; attempt += 1) {
         const backend = await fetchBackendSession(id)
+        latestBackend = backend
         nextSession = toUiSession(backend, { questionFallback: session?.question })
         if (nextSession.blocks.length > 0 || attempt === 4) break
         await new Promise((resolve) => setTimeout(resolve, 400))
@@ -133,7 +136,7 @@ function SessionRouteContent() {
       const message = e instanceof Error ? e.message : "Unknown error"
       setError(message)
     }
-  }, [session?.question])
+  }, [session?.question, upsertSidebarSession])
 
   const missingSessionId = !sessionId
 
@@ -142,6 +145,12 @@ function SessionRouteContent() {
     if (!sessionId) return
     setActiveView(`block-${sessionId}`)
   }, [sessionId, setActiveView])
+
+  useEffect(() => {
+    // Reset bootstrap state before route-sync effect runs, so a session switch
+    // doesn't redirect back to the previous block route.
+    sessionViewReadyRef.current = false
+  }, [sessionId])
 
   useEffect(() => {
     if (!sessionId) return
@@ -179,10 +188,6 @@ function SessionRouteContent() {
   }, [state.activeView, sessionId, router, setActiveView])
 
   useEffect(() => {
-    sessionViewReadyRef.current = false
-  }, [sessionId])
-
-  useEffect(() => {
     if (!loading && !user) {
       try { sessionStorage.setItem("fp-auth-redirect", window.location.href) } catch { }
       window.location.href = "/"
@@ -191,7 +196,7 @@ function SessionRouteContent() {
 
   useEffect(() => {
     if (!sessionId) return
-    if (!user || !betaAccess) return
+    if (!user) return
 
     let cancelled = false
 
@@ -297,21 +302,6 @@ function SessionRouteContent() {
       )
     }
     return inShell ? <SessionMainSkeleton insetMode="overlay" /> : <SessionLoadingShell />
-  }
-
-  if (!betaAccess) {
-    return (
-      <RouteStatusSurface
-        colors={COLORS}
-        title="Invite required"
-        message="This beta session view is invite-only. Sign in with an invited account or redeem an invite link."
-        detail={betaReason ? `Access status: ${betaReason}` : null}
-        actionLabel="Open Login"
-        onAction={() => openLoginModal("Sign in with your invited account to access this session.")}
-        tone="warning"
-        shellStyle={gateShellStyle}
-      />
-    )
   }
 
   if (missingSessionId) {

@@ -524,9 +524,12 @@ def test_process_async_job_drilldown_persists_event_with_parent_block_id():
 
         process_async_job(event)
 
+    run_kwargs = mock_run.call_args.kwargs
+    assert run_kwargs.get("model") == "test-model"
     mock_store.append_event.assert_called_once()
     _, kwargs = mock_store.append_event.call_args
     assert kwargs.get("parent_block_id") == parent.id
+    assert kwargs.get("model") == "test-model"
     assert kwargs.get("job_id") == "job-123"
     assert isinstance(kwargs.get("block"), Block)
     assert kwargs["block"].metadata.get("parent_block_id") == parent.id
