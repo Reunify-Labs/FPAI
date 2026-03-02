@@ -1,6 +1,7 @@
 import {
   AUTH_STORAGE_KEY,
   AUTH_VERIFIER_KEY,
+  AUTH_VERIFIER_FALLBACK_KEY,
   COGNITO_CLIENT_ID,
   COGNITO_DOMAIN,
   COGNITO_LOGOUT_URI,
@@ -31,13 +32,49 @@ async function sha256(verifier) {
 
 export function getStoredIdToken() {
   if (typeof window === "undefined") return ""
-  return sessionStorage.getItem(AUTH_STORAGE_KEY) || ""
+  return sessionStorage.getItem(AUTH_STORAGE_KEY) || localStorage.getItem(AUTH_STORAGE_KEY) || ""
+}
+
+function persistIdToken(idToken) {
+  if (typeof window === "undefined") return
+  sessionStorage.setItem(AUTH_STORAGE_KEY, idToken)
+  localStorage.setItem(AUTH_STORAGE_KEY, idToken)
+}
+
+function setPkceVerifier(verifier) {
+  if (typeof window === "undefined") return
+  sessionStorage.setItem(AUTH_VERIFIER_KEY, verifier)
+  localStorage.setItem(AUTH_VERIFIER_FALLBACK_KEY, verifier)
+}
+
+function getPkceVerifier() {
+  if (typeof window === "undefined") return ""
+  return sessionStorage.getItem(AUTH_VERIFIER_KEY) || localStorage.getItem(AUTH_VERIFIER_FALLBACK_KEY) || ""
+}
+
+function clearPkceVerifier() {
+  if (typeof window === "undefined") return
+  sessionStorage.removeItem(AUTH_VERIFIER_KEY)
+  localStorage.removeItem(AUTH_VERIFIER_FALLBACK_KEY)
+}
+
+function clearAuthCodeFromUrl() {
+  if (typeof window === "undefined") return
+  const url = new URL(window.location.href)
+  if (!url.searchParams.get("code") && !url.searchParams.get("error")) return
+  url.searchParams.delete("code")
+  url.searchParams.delete("error")
+  url.searchParams.delete("error_description")
+  const query = url.searchParams.toString()
+  const nextUrl = `${url.pathname}${query ? `?${query}` : ""}${url.hash || ""}`
+  window.history.replaceState({}, document.title, nextUrl)
 }
 
 export function clearAuth() {
   if (typeof window === "undefined") return
   sessionStorage.removeItem(AUTH_STORAGE_KEY)
-  sessionStorage.removeItem(AUTH_VERIFIER_KEY)
+  localStorage.removeItem(AUTH_STORAGE_KEY)
+  clearPkceVerifier()
 }
 
 export function parseJwt(token) {
@@ -69,7 +106,7 @@ export async function startLogin() {
     throw new Error("Missing Cognito configuration")
   }
   const verifier = randomString(96)
-  sessionStorage.setItem(AUTH_VERIFIER_KEY, verifier)
+  setPkceVerifier(verifier)
   const challenge = b64url(await sha256(verifier))
 
   const params = new URLSearchParams({
@@ -79,6 +116,7 @@ export async function startLogin() {
     redirect_uri: COGNITO_REDIRECT_URI,
     code_challenge_method: "S256",
     code_challenge: challenge,
+    prompt: "login",
   })
   window.location.href = `${COGNITO_DOMAIN}/oauth2/authorize?${params.toString()}`
 }
@@ -88,12 +126,16 @@ export async function handleLoginCallback() {
   const code = url.searchParams.get("code")
   const error = url.searchParams.get("error")
   if (error) {
+    clearAuthCodeFromUrl()
     throw new Error(url.searchParams.get("error_description") || error)
   }
   if (!code) return false
 
-  const verifier = sessionStorage.getItem(AUTH_VERIFIER_KEY) || ""
-  if (!verifier) throw new Error("Missing PKCE verifier in session")
+  const verifier = getPkceVerifier()
+  if (!verifier) {
+    clearAuthCodeFromUrl()
+    throw new Error("Login session expired during sign-in. Please click Sign in again.")
+  }
 
   const body = new URLSearchParams({
     grant_type: "authorization_code",
@@ -110,19 +152,25 @@ export async function handleLoginCallback() {
     },
     body,
   })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`Token exchange failed (${res.status}): ${text}`)
+  try {
+    if (!res.ok) {
+      const text = await res.text()
+      throw new Error(`Token exchange failed (${res.status}): ${text}`)
+    }
+
+    const data = await res.json()
+    const idToken = data.id_token || ""
+    if (!idToken) throw new Error("Missing id_token in token response")
+
+    persistIdToken(idToken)
+    clearPkceVerifier()
+    window.history.replaceState({}, document.title, "/")
+    return true
+  } catch (error) {
+    clearPkceVerifier()
+    clearAuthCodeFromUrl()
+    throw error
   }
-
-  const data = await res.json()
-  const idToken = data.id_token || ""
-  if (!idToken) throw new Error("Missing id_token in token response")
-
-  sessionStorage.setItem(AUTH_STORAGE_KEY, idToken)
-  sessionStorage.removeItem(AUTH_VERIFIER_KEY)
-  window.history.replaceState({}, document.title, "/")
-  return true
 }
 
 export function getCurrentClaims() {
