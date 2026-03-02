@@ -10,6 +10,7 @@ import { MediaPlaceholder } from "@/components/blocks/MediaPlaceholder"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { extractMediaFromText } from "@/lib/mediaFromText"
+import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 
 /* ═══════════════════════════════════════════════════════════
  *  MessageBubble — renders a single message.
@@ -24,9 +25,11 @@ const MessageBubble = memo(
     const isDark = useIsDark()
     const isUser = message.role === "user"
     const isStreaming = message.streamStatus === "streaming"
+    const streamedDisplay = useStreamingDisplay(message.content ?? "", isStreaming)
     const shouldExtractMedia = message.role === "assistant" && !!message.content && !isStreaming
     const extracted = shouldExtractMedia ? extractMediaFromText(message.content, { idPrefix: message.id }) : null
     const displayText = message.content ? extracted?.text ?? message.content : isStreaming ? "" : "Thinking..."
+    const streamingText = isStreaming ? streamedDisplay : displayText
     const media = extracted?.media ?? []
 
     return (
@@ -101,7 +104,7 @@ const MessageBubble = memo(
                     textAlign: isUser ? "right" : "left",
                   }}
                 >
-                  <InlineRich text={displayText} variant="chat" />
+                  <InlineRich text={streamingText} variant="chat" />
                   {/* Streaming cursor */}
                   {isStreaming && (
                     <span

@@ -675,8 +675,8 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          {/* New Block icon: same 20×20 as other nav icons. To change size, edit the width/height in the span and in the Image below (e.g. 20 or 24). */}
-          <MenuItem icon={<span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 20, height: 20, flexShrink: 0 }}><Image src="/assets/New%20Block%20Icon.svg" alt="" width={20} height={20} style={{ display: "block", width: 20, height: 20, objectFit: "contain", ...(isDark ? {} : { filter: "invert(1)" }) }} /></span>} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          {/* New Block icon: 36×36 for prominence. To change size, edit the width/height in the span and in the Image below. */}
+          <MenuItem icon={<span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 36, height: 36, flexShrink: 0 }}><Image src="/assets/New%20Block%20Icon.svg" alt="" width={36} height={36} style={{ display: "block", width: 36, height: 36, objectFit: "contain", ...(isDark ? {} : { filter: "invert(1)" }) }} /></span>} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
@@ -782,6 +782,7 @@ export const Sidebar = memo(function Sidebar() {
                               setActiveView(viewKey)
                               return
                             }
+                            setActiveView(viewKey)
                             router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
                           }}
                           onRename={renameConversation}
@@ -814,6 +815,7 @@ export const Sidebar = memo(function Sidebar() {
                         setActiveView(viewKey)
                         return
                       }
+                      setActiveView(viewKey)
                       router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
                     }}
                     onRename={renameConversation}

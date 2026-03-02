@@ -16,6 +16,7 @@ import type { AttachedFile } from "@/types/file"
 import { BlockChatInputBar } from "./SessionView"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { useAuth } from "@/context/AuthContext"
+import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 
 /* pre-block state machine:
    idle → (optional clarification) → generating_block → navigate to SessionView
@@ -524,6 +525,9 @@ export function GuidedSessionView({
   }, [initialPrompt, handleSubmit, onPromptConsumed, resumeSessionId])
 
   const isInputDisabled = step === "generating_block"
+  const isStreaming = step === "generating_block"
+  const streamingAnswer = useStreamingDisplay(liveAnswer, isStreaming)
+  const streamingThinking = useStreamingDisplay(liveThinking, isStreaming)
   const isDark = useIsDark()
 
   return (
@@ -563,18 +567,18 @@ export function GuidedSessionView({
                       background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
                     }}
                   >
-                    {liveAnswer && (
+                    {streamingAnswer && (
                       <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
-                        <Markdownish content={liveAnswer} variant="chat" />
+                        <Markdownish content={streamingAnswer} variant="chat" />
                       </div>
                     )}
-                    {liveThinking && (
-                      <details style={{ marginTop: liveAnswer ? "10px" : 0 }}>
+                    {streamingThinking && (
+                      <details style={{ marginTop: streamingAnswer ? "10px" : 0 }}>
                         <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
                           Show thinking (live)
                         </summary>
                         <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
-                          {liveThinking}
+                          {streamingThinking}
                         </p>
                       </details>
                     )}

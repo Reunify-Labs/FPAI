@@ -11,7 +11,7 @@ import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { normalizeSessionFacingText } from "@/lib/sessionText"
 import type { Session } from "@/types/block"
-import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
+import { ThemeProvider, useThemeColors, useIsDark, type ThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { useShellLayout } from "@/context/ShellLayoutContext"
@@ -23,6 +23,7 @@ const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModa
 
 function SessionRouteContent() {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const router = useRouter()
   const { state, setActiveView, upsertConversation, renameConversation, openDeleteConfirm } = useChat()
   const { guideOpen, searchOpen } = state
@@ -79,6 +80,8 @@ function SessionRouteContent() {
         normalizeSessionFacingText(uiSession.question)
         || normalizeSessionFacingText(backendMeta?.title)
         || "Untitled session"
+      /* Use backend updated_at when present; otherwise bump to now so recency moves to top immediately */
+      const updatedAt = backendMeta?.updated_at || new Date().toISOString()
 
       upsertConversation({
         id,
@@ -86,7 +89,7 @@ function SessionRouteContent() {
         backendSessionId: id,
         title: derivedTitle,
         createdAt: backendMeta?.created_at || uiSession.createdAt || new Date().toISOString(),
-        updatedAt: backendMeta?.updated_at || new Date().toISOString(),
+        updatedAt,
         messages: [],
         cachedSession: uiSession,
       })
@@ -249,6 +252,7 @@ function SessionRouteContent() {
             onOpenMap={() => {}}
             isSyncing={false}
             COLORS={COLORS}
+            isDark={isDark}
           />
           <SessionMainSkeleton insetMode="overlay" showHeader={false} />
         </div>
@@ -271,6 +275,7 @@ function SessionRouteContent() {
             onOpenMap={() => {}}
             isSyncing={false}
             COLORS={COLORS}
+            isDark={isDark}
           />
           <SessionMainSkeleton insetMode="overlay" showHeader={false} />
         </div>
@@ -320,6 +325,7 @@ function SessionRouteContent() {
             onOpenMap={() => {}}
             isSyncing={false}
             COLORS={COLORS}
+            isDark={isDark}
           />
           <SessionMainSkeleton insetMode="overlay" showHeader={false} />
         </div>

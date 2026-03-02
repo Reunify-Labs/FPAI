@@ -24,6 +24,7 @@ import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
+import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 import {
   MODEL_OPTIONS,
   DEFAULT_MODEL_ID,
@@ -521,8 +522,11 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       sessionId: string,
       preferredActiveBlockId?: string,
       blockPatch?: { blockId?: string; patch: Partial<Pick<Block, "highlightContext" | "sourceBlockId" | "parentId">> },
+      options?: { optimisticUpdatedAt?: string },
     ) => {
       const backendSession = await fetchBackendSession(sessionId)
+      /* Use optimistic timestamp when provided (e.g. right after send) so sidebar recency updates immediately */
+      const updatedAt = options?.optimisticUpdatedAt ?? backendSession.updated_at
 
       setSession((previous) => {
         const mapped = toUiSession(backendSession, { questionFallback: previous.question })
@@ -572,7 +576,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
         if (onSessionRefreshed) {
           onSessionRefreshed(next, {
-            updated_at: backendSession.updated_at,
+            updated_at: updatedAt,
             created_at: backendSession.created_at,
             title: backendSession.title,
           })
@@ -796,7 +800,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           sourceBlockId: activeBlock.id,
           parentId: parentBlockForNew.id,
         },
-      })
+      }, { optimisticUpdatedAt: new Date().toISOString() })
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error"
       setBackendError(message)
@@ -857,7 +861,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           },
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
-        await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId)
+        await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
         setBackendError(message)
@@ -1010,7 +1014,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           },
         })
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
-        await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId)
+        await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
         return true
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error"
@@ -1099,6 +1103,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     return true
   }, [activeBlock, isSendingMessage, isBackendMode, backendId, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
 
+  const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isSendingMessage)
+
   if (!activeBlock) return null
 
   /* ════════════ RENDER ════════════ */
@@ -1157,6 +1163,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         onOpenMap={() => setMapOpen(true)}
         isSyncing={isBackendMode && (isMutating || isSendingMessage)}
         COLORS={COLORS}
+        isDark={isDark}
       />
 
       {/* ══════════ Content area with Parent (left) / Child (right) edge buttons ══════════ */}
@@ -1506,7 +1513,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                         </>
                       ) : (
                         <BlockContentRenderer
-                          block={block}
+                          block={block.id === activeBlock.id ? { ...block, content: streamingDisplayContent } : block}
                           variant="view"
                           childBlocks={getChildren(session.blocks, block)}
                           onNavigateToChild={navigate}
@@ -1718,9 +1725,10 @@ export interface TopBarProps {
   onOpenMap: () => void
   isSyncing: boolean
   COLORS: import("@/context/ThemeContext").ThemeColors
+  isDark?: boolean
 }
 
-export function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS }: TopBarProps) {
+export function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS, isDark = true }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -1795,13 +1803,18 @@ export function TopBar({ title, session, backendSessionId, isMainBlockActive, on
     setShareOpen(false)
   }
 
+  /* Gradient: lighter at bottom so bottom edge is more visible (dark + light mode) */
+  const topBarGradient = isDark
+    ? "linear-gradient(180deg, transparent 0%, rgba(255, 255, 255, 0.02) 50%, rgba(255, 255, 255, 0.08) 100%)"
+    : "linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.02) 50%, rgba(0, 0, 0, 0.06) 100%)"
+
   return (
     <header
       style={{
         position: "relative",
         height: "60px",
         flexShrink: 0,
-        background: "linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 50%, transparent 100%)",
+        background: topBarGradient,
         display: "flex",
         alignItems: "center",
         padding: "0 20px",
@@ -2131,6 +2144,24 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
     e.target.value = ""
   }, [])
 
+  const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items
+    if (!items?.length) return
+    const files: File[] = []
+    for (const item of items) {
+      if (item.type.startsWith("image/")) {
+        const file = item.getAsFile()
+        if (file) files.push(file)
+      }
+    }
+    if (files.length === 0) return
+    e.preventDefault()
+    const supported = files.filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
+    if (supported.length === 0) return
+    const attached = await filesToAttached(supported)
+    setAttachments((prev) => [...prev, ...attached])
+  }, [])
+
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => prev.filter((a) => a.id !== id))
   }, [])
@@ -2214,6 +2245,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
           ref={textareaRef}
           value={value}
           onChange={handleInputChange}
+          onPaste={handlePaste}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void doSend() } }}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
