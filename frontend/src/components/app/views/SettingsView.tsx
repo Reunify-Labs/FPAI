@@ -26,10 +26,19 @@ function readInitialFromCache(): {
 } {
   const cached = getSettingsCache()
   if (cached) {
+    const usage = cached.tokenUsage
+    const tokenUsage: UserStatus["usage"] | null =
+      usage == null
+        ? null
+        : {
+            total_tokens_used: usage.total_tokens_used,
+            limit: usage.limit,
+            reset_date: usage.reset_date ?? "",
+          }
     return {
       memoryData: cached.memory ?? {},
       memoryHasData: cached.hasMemory ?? false,
-      tokenUsage: cached.tokenUsage ?? null,
+      tokenUsage,
       fromCache: true,
     }
   }
