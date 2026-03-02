@@ -174,7 +174,7 @@ function SessionRouteContent() {
 
   useEffect(() => {
     if (!loading && !user) {
-      try { sessionStorage.setItem("fp-auth-redirect", window.location.href) } catch {}
+      try { sessionStorage.setItem("fp-auth-redirect", window.location.href) } catch { }
       window.location.href = "/"
     }
   }, [loading, user])
@@ -199,7 +199,9 @@ function SessionRouteContent() {
       })
       setError(null)
     } else {
-      setSession(null)
+      if (!session || session.id !== sessionId) {
+        setSession(null)
+      }
       setError(null)
     }
 

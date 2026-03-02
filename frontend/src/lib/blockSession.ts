@@ -370,11 +370,6 @@ function derivePreBlockConversation(backend: BackendSession, flattened: Block[])
     const text = normalizeSessionFacingText(messageContentToText(record.content))
     if (!text) continue
 
-    /* Once we hit the first root block question, the pre-block phase is over. */
-    if (roleRaw === "user" && rootOriginQuestions.size > 0 && rootOriginQuestions.has(normalizeForCompare(text))) {
-      break
-    }
-
     const role = roleRaw as PreBlockMessage["role"]
     const attachments = role === "user" ? extractMessageAttachments(record) : undefined
     preBlock.push(
@@ -382,6 +377,11 @@ function derivePreBlockConversation(backend: BackendSession, flattened: Block[])
         ? { role, text, attachments }
         : { role, text },
     )
+
+    /* Once we hit the first root block question, the pre-block phase is over. We include it, then stop. */
+    if (role === "user" && rootOriginQuestions.size > 0 && rootOriginQuestions.has(normalizeForCompare(text))) {
+      break
+    }
   }
 
   return preBlock.length > 0 ? preBlock : undefined

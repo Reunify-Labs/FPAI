@@ -866,12 +866,6 @@ def _extract_pdf_preview(content_bytes: bytes) -> str:
 
     if snippets:
         return _clean_preview_text(" ".join(snippets))
-
-    # Fallback: recover printable tokens when direct Tj/TJ extraction misses.
-    decoded = content_bytes.decode("latin-1", errors="ignore")
-    words = re.findall(r"[A-Za-z][A-Za-z0-9,.;:()'\"/-]{2,}", decoded)
-    if words:
-        return _clean_preview_text(" ".join(words[:300]))
     return ""
 
 

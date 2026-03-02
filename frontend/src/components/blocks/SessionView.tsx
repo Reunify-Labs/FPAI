@@ -348,14 +348,8 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
     })()
 
     return source.filter((msg) => {
-      if (msg.role === "user") {
-        if (msg.attachments && msg.attachments.length > 0) return true
-        const normalized = normalizeUserText(msg.text)
-        if (!normalized) return false
-        return !rootOriginQuestions.has(normalized)
-      }
       /* Assistant: skip if this message duplicates the first block's content (avoids showing clarification twice) */
-      if (firstBlockContent && msg.text?.trim()) {
+      if (msg.role === "assistant" && firstBlockContent && msg.text?.trim()) {
         const msgNorm = msg.text.trim().replace(/\s+/g, " ")
         const blockNorm = firstBlockContent.replace(/\s+/g, " ")
         if (blockNorm.startsWith(msgNorm) || (msgNorm.length > 15 && blockNorm.includes(msgNorm))) {
@@ -1125,7 +1119,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
               childBlocks={getChildren(session.blocks, activeBlock)}
               temporaryHighlightChildId={
                 temporaryHighlightChildId &&
-                getChildren(session.blocks, activeBlock).some((c) => c.id === temporaryHighlightChildId)
+                  getChildren(session.blocks, activeBlock).some((c) => c.id === temporaryHighlightChildId)
                   ? temporaryHighlightChildId
                   : undefined
               }
@@ -1500,7 +1494,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                                   onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
                                   temporaryHighlightChildId={
                                     temporaryHighlightChildId &&
-                                    getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                                      getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
                                       ? temporaryHighlightChildId
                                       : undefined
                                   }
@@ -1519,7 +1513,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                           onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
                           temporaryHighlightChildId={
                             temporaryHighlightChildId &&
-                            getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                              getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
                               ? temporaryHighlightChildId
                               : undefined
                           }

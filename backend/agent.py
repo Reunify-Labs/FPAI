@@ -11,6 +11,7 @@ import re
 import copy
 from datetime import datetime
 from typing import Optional
+import concurrent.futures
 
 from llm_client import (
     LLMError,
@@ -18,6 +19,7 @@ from llm_client import (
     openai_chat_stream,
     openai_upload_file,
     openai_create_vector_store,
+    openai_wait_for_vector_store_files,
     openai_add_files_to_vector_store,
 )
 from tutor_prompts import DEFAULT_USER_PROFILE, get_pre_flight_prompt, get_system_prompt_from_profile
@@ -1320,6 +1322,166 @@ def run_agent(
     return "Max turns reached without final response"
 
 
+def run_orchestrator(messages, model, max_tokens, timeout=120, enable_web_search=False):
+    """Orchestrator to generate sub-agent skeleton."""
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "create_skeleton",
+            "description": "Create a skeleton of the response by breaking it down into logical sections. Each section will be assigned to a sub-agent to generate in parallel.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sections": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string", "description": "Section title (e.g. 'Introduction', 'Core Concepts', 'Summary and Quiz')"},
+                                "instructions": {"type": "string", "description": "Specific instructions for the sub-agent for this section. Detail exactly what should be covered, what visuals or tools to use, and whether to call create_main_block if it is the final section. Sub-agents do NOT communicate, so be explicit."}
+                            },
+                            "required": ["title", "instructions"]
+                        }
+                    }
+                },
+                "required": ["sections"]
+            }
+        }
+    }]
+    
+    orch_messages = copy.deepcopy(messages)
+    orch_messages.append({
+        "role": "system",
+        "content": "You are the Orchestrator. Your ONLY job is to call the create_skeleton tool to break the user's request into 1-4 logical sections. Assign clear instructions to each section. Do NOT answer the user directly."
+    })
+    
+    response = openai_chat(
+        orch_messages,
+        model=model,
+        tools=tools,
+        tool_choice={"type": "function", "function": {"name": "create_skeleton"}},
+        max_tokens=max_tokens,
+        timeout=timeout,
+        enable_web_search=False,
+        include_reasoning=True,
+    )
+    
+    tool_calls = response.get("tool_calls")
+    if tool_calls:
+        try:
+            return json.loads(tool_calls[0]["function"]["arguments"]).get("sections", [])
+        except Exception:
+            pass
+    return [{"title": "Main Content", "instructions": "Answer the user's query comprehensively. Use relevant tools to add media if appropriate."}]
+
+
+def run_subagent(
+    session, section, messages, model, active_tools,
+    max_tokens_limit, web_search, enable_file_search, vector_store_id,
+    usage_tracker, verbose=True
+):
+    """Run a single sub-agent for a specific section."""
+    sub_messages = copy.deepcopy(messages)
+    sub_messages.append({
+        "role": "system",
+        "content": (
+            f"You are a sub-agent responsible for exactly one section of the final response.\n"
+            f"Your section title is '{section.get('title')}'.\n"
+            f"Instructions for your section: {section.get('instructions')}\n"
+            "Use your visual tools if instructed or appropriate. \n"
+            "Return the content for your section as raw markdown (starting with the section title as a ## heading prefixing your content).\n"
+            "Do NOT output other sections or wrap your output in JSON unless calling a tool. If your section involves teaching components like vocabulary or a quiz, consider calling create_main_block."
+        )
+    })
+    
+    sub_tool_results = []
+    sub_created_main_block = None
+    final_content = ""
+    
+    for turn in range(8):
+        try:
+            response = openai_chat(
+                sub_messages,
+                model=model,
+                tools=active_tools,
+                tool_choice="auto",
+                max_tokens=max_tokens_limit,
+                timeout=120,
+                enable_web_search=web_search,
+                enable_file_search=enable_file_search,
+                vector_store_id=vector_store_id,
+                include_reasoning=True,
+            )
+            if usage_tracker:
+                _record_generation_usage(usage_tracker, response)
+        except LLMError as e:
+            if verbose:
+                print(f"Subagent Error: {e}")
+            final_content = f"Error generating section: {e}"
+            break
+        
+        content = response.get("content")
+        tool_calls = response.get("tool_calls")
+        
+        if not tool_calls:
+            final_content = content or ""
+            break
+            
+        sub_messages.append({
+            "role": "assistant",
+            "content": content,
+            "tool_calls": tool_calls,
+        })
+        
+        for tool_call in tool_calls:
+            tool_id = tool_call.get("id")
+            function = tool_call.get("function", {})
+            name = function.get("name")
+            try:
+                arguments = json.loads(function.get("arguments", "{}"))
+            except json.JSONDecodeError:
+                arguments = {}
+                
+            result = execute_tool(name, arguments, session=session)
+            
+            tool_result_entry = {
+                "tool_name": name,
+                "tool_call_id": tool_id,
+                "arguments": arguments,
+                "success": result.get("success", False),
+                "result": result,
+            }
+            if result.get("images"):
+                tool_result_entry["images"] = result["images"]
+            if result.get("video_url"):
+                tool_result_entry["video_url"] = result["video_url"]
+            if name == "create_main_block" and result.get("success"):
+                sub_created_main_block = {
+                    "title": str(result.get("title") or "").strip(),
+                    "summary": str(result.get("summary") or "").strip(),
+                    "content": str(result.get("content") or "").strip(),
+                }
+                for _fld in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+                    if isinstance(result.get(_fld), list) and result[_fld]:
+                        sub_created_main_block[_fld] = result[_fld]
+                        
+            sub_tool_results.append(tool_result_entry)
+            sub_messages.append({
+                "role": "tool",
+                "tool_call_id": tool_id,
+                "content": json.dumps(result),
+            })
+            
+    if sub_created_main_block:
+        final_content = sub_created_main_block.get("content") or final_content
+        
+    return {
+        "content": final_content,
+        "tool_results": sub_tool_results,
+        "created_main_block": sub_created_main_block,
+    }
+
+
 def run_agent_with_session(
     session,
     user_message,
@@ -1490,11 +1652,21 @@ def run_agent_with_session(
                     index_error=str(e),
                 )
 
+        created_with_file_ids = set()
         if upload_records:
             try:
                 if not vector_store_id:
-                    vector_store_id = openai_create_vector_store(f"Session {session.id[:8]}")
+                    initial_file_ids = [
+                        str(record.get("file_id") or "").strip()
+                        for record in upload_records
+                        if str(record.get("file_id") or "").strip()
+                    ]
+                    vector_store_id = openai_create_vector_store(
+                        f"Session {session.id[:8]}",
+                        file_ids=initial_file_ids,
+                    )
                     session.openai_vector_store_id = vector_store_id
+                    created_with_file_ids = set(initial_file_ids)
             except Exception as e:
                 print(f"Error creating vector store for session {session.id}: {e}")
                 for record in upload_records:
@@ -1507,8 +1679,26 @@ def run_agent_with_session(
 
         if upload_records and vector_store_id:
             try:
-                file_ids = [record["file_id"] for record in upload_records]
-                index_results = openai_add_files_to_vector_store(vector_store_id, file_ids)
+                all_file_ids = [record["file_id"] for record in upload_records]
+                index_results = {}
+
+                # For brand-new vector stores, files may already be attached at create time.
+                # Poll readiness so first-turn retrieval can use them.
+                if created_with_file_ids:
+                    created_results = openai_wait_for_vector_store_files(
+                        vector_store_id,
+                        list(created_with_file_ids),
+                    )
+                    if isinstance(created_results, dict):
+                        index_results.update(created_results)
+
+                # Existing vector stores still ingest files via file_batches.create_and_poll.
+                remaining_file_ids = [fid for fid in all_file_ids if fid not in created_with_file_ids]
+                if remaining_file_ids:
+                    added_results = openai_add_files_to_vector_store(vector_store_id, remaining_file_ids)
+                    if isinstance(added_results, dict):
+                        index_results.update(added_results)
+
                 for record in upload_records:
                     file_id = record.get("file_id")
                     status_payload = index_results.get(file_id, {"status": "indexed"})
@@ -1608,6 +1798,97 @@ def run_agent_with_session(
     created_main_block = None
     should_stream = callable(stream_text_callback) or callable(stream_reasoning_callback)
     
+    if is_main_block:
+        if verbose:
+            print("\n--- Running Orchestrator ---")
+        sections = run_orchestrator(
+            messages=messages,
+            model=model,
+            max_tokens=max_tokens_limit,
+            enable_web_search=web_search,
+        )
+        
+        final_content_parts = []
+        all_tool_results = []
+        combined_main_block = {}
+        
+        def _exec_sub(section):
+            return run_subagent(
+                session=session,
+                section=section,
+                messages=messages,
+                model=model,
+                active_tools=active_tools,
+                max_tokens_limit=max_tokens_limit,
+                web_search=web_search,
+                enable_file_search=enable_file_search,
+                vector_store_id=vector_store_id,
+                usage_tracker=generation_tracker,
+                verbose=verbose,
+            )
+
+        if verbose:
+            print(f"--- Running {len(sections)} Sub-agents in parallel ---")
+            
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, max(1, len(sections)))) as executor:
+            sub_results = list(executor.map(_exec_sub, sections))
+            
+        for res in sub_results:
+            if res.get("content"):
+                final_content_parts.append(res["content"])
+            if res.get("tool_results"):
+                all_tool_results.extend(res["tool_results"])
+            
+            cmb = res.get("created_main_block")
+            if cmb:
+                if cmb.get("title") and not combined_main_block.get("title"):
+                    combined_main_block["title"] = cmb["title"]
+                if cmb.get("summary") and not combined_main_block.get("summary"):
+                    combined_main_block["summary"] = cmb["summary"]
+                for _fld in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+                    if cmb.get(_fld):
+                        combined_main_block.setdefault(_fld, []).extend(cmb[_fld])
+                        
+        combined_text = "\n\n".join(final_content_parts)
+        combined_main_block["content"] = combined_text
+        response_block.content = combined_text
+        
+        if enable_file_search and _looks_like_file_access_failure(combined_text):
+            response_block.content = (
+                "I can use your uploaded file directly. "
+                "Do you want a high-level summary, a detailed section-by-section summary, "
+                "or only key takeaways?"
+            )
+            response_block.metadata["response_kind"] = "clarification"
+            response_block.metadata["clarification_sanitized"] = True
+            response_block.metadata["file_search_clarification"] = True
+        else:
+            if combined_main_block.get("title"):
+                response_block.metadata["generated_title"] = combined_main_block["title"]
+            if combined_main_block.get("summary"):
+                response_block.metadata["generated_summary"] = combined_main_block["summary"]
+            
+            content_nodes = _build_content_nodes(
+                combined_main_block,
+                all_tool_results,
+            )
+            if content_nodes:
+                response_block.metadata["content_nodes"] = content_nodes
+            
+            response_block.metadata["response_kind"] = "answer"
+            depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
+            response_block.metadata["explanation_depth"] = depth_val
+            response_block.metadata["tool_results"] = all_tool_results
+            
+            # Subagents called tools, update session messages conceptually if needed (omitted to keep context clean)
+            
+        _finalize_generation_usage(session, response_block, generation_tracker, model)
+        session.add_assistant_message(response_block.content)
+        if persist_block:
+            session.add_block(response_block)
+        return response_block
+
+    # --- Fallback for non-main blocks (threading, clarification) ---
     for turn in range(max_turns):
         if verbose:
             print(f"\n--- Turn {turn + 1} ---")

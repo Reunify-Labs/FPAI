@@ -918,13 +918,90 @@ def openai_create_vector_store(name: str, file_ids: List[str] | None = None, api
 
     client = OpenAI(api_key=api_key)
     try:
-        vs = client.vector_stores.create(
-            name=name,
-            file_ids=file_ids or []
-        )
+        payload = {"name": name}
+        normalized_file_ids = [str(fid).strip() for fid in (file_ids or []) if str(fid).strip()]
+        if normalized_file_ids:
+            payload["file_ids"] = normalized_file_ids
+        vs = client.vector_stores.create(**payload)
         return vs.id
     except Exception as exc:
         raise LLMError(f"OpenAI vector store creation failed: {exc}") from exc
+
+
+def openai_wait_for_vector_store_files(
+    vector_store_id: str,
+    file_ids: List[str],
+    api_key: str | None = None,
+    timeout_seconds: int = 120,
+    poll_interval_seconds: float = 1.5,
+) -> Dict[str, Dict[str, str]]:
+    """
+    Poll vector store file statuses until terminal or timeout.
+    Returns per-file indexing status keyed by original OpenAI file_id.
+    """
+    results: Dict[str, Dict[str, str]] = {}
+    normalized_ids = [str(fid).strip() for fid in (file_ids or []) if str(fid).strip()]
+    if not vector_store_id or not normalized_ids:
+        return results
+
+    api_key = api_key or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise LLMError("Missing OPENAI_API_KEY")
+
+    try:
+        from openai import OpenAI
+    except Exception as exc:
+        raise LLMError(f"OpenAI SDK import failed: {exc}") from exc
+
+    client = OpenAI(api_key=api_key)
+    pending = set(normalized_ids)
+    deadline = time.time() + max(1, int(timeout_seconds))
+
+    while pending and time.time() < deadline:
+        try:
+            cursor = client.vector_stores.files.list(
+                vector_store_id=vector_store_id,
+                limit=100,
+            )
+            for vs_file in cursor:
+                attrs = getattr(vs_file, "attributes", None) or {}
+                source_file_id = (
+                    getattr(vs_file, "file_id", None)
+                    or (attrs.get("source_file_id") if isinstance(attrs, dict) else None)
+                )
+                fid = str(source_file_id or "").strip()
+                if not fid or fid not in pending:
+                    continue
+
+                status = str(getattr(vs_file, "status", "") or "").lower()
+                last_error = getattr(vs_file, "last_error", None)
+                error_message = ""
+                if last_error is not None:
+                    maybe_msg = getattr(last_error, "message", None)
+                    if isinstance(maybe_msg, str):
+                        error_message = maybe_msg
+
+                if status == "completed":
+                    results[fid] = {"status": "indexed"}
+                    pending.discard(fid)
+                elif status in {"failed", "cancelled"}:
+                    payload = {"status": "failed"}
+                    if error_message:
+                        payload["error"] = error_message
+                    results[fid] = payload
+                    pending.discard(fid)
+                else:
+                    results[fid] = {"status": "pending"}
+        except Exception:
+            # Keep polling on transient list/read errors.
+            pass
+
+        if pending:
+            time.sleep(max(0.2, float(poll_interval_seconds)))
+
+    for fid in normalized_ids:
+        results.setdefault(fid, {"status": "pending"})
+    return results
 
 
 def openai_add_files_to_vector_store(vector_store_id: str, file_ids: List[str], api_key: str | None = None) -> Dict[str, Dict[str, str]]:

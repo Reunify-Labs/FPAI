@@ -330,13 +330,16 @@ def test_run_agent_with_session_indexes_files_before_preflight():
     with patch("agent.openai_upload_file") as mock_upload, patch(
         "agent.openai_create_vector_store"
     ) as mock_create_store, patch(
+        "agent.openai_wait_for_vector_store_files"
+    ) as mock_wait_files, patch(
         "agent.openai_add_files_to_vector_store"
     ) as mock_add_files, patch(
         "agent.assess_context_or_answer_simple"
     ) as mock_preflight, patch("agent.openai_chat") as mock_chat:
         mock_upload.return_value = "file_1"
         mock_create_store.return_value = "vs_new"
-        mock_add_files.return_value = {"file_1": {"status": "indexed"}}
+        mock_wait_files.return_value = {"file_1": {"status": "indexed"}}
+        mock_add_files.return_value = {}
         mock_preflight.return_value = (False, "Do you want a high-level summary or key takeaways?")
 
         block = run_agent_with_session(
@@ -352,6 +355,8 @@ def test_run_agent_with_session_indexes_files_before_preflight():
 
     assert mock_preflight.call_count == 1
     assert session.openai_vector_store_id == "vs_new"
+    assert mock_create_store.call_args.kwargs.get("file_ids") == ["file_1"]
+    mock_wait_files.assert_called_once_with("vs_new", ["file_1"])
     assert block.metadata.get("response_kind") == "clarification"
     assert "summary" in block.content
     assert mock_chat.call_count == 0
