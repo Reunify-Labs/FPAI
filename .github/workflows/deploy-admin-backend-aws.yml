@@ -118,7 +118,7 @@ jobs:
               content = f.read()
               tree = ast.parse(content)
 
-          route_literals = re.findall(r"path\\s*==\\s*['\\\"]([^'\\\"]+)['\\\"]", content)
+          route_literals = re.findall(r"path\s*==\s*['\"]([^'\"]+)['\"]", content)
           expected_routes = [
               "/admin/overview",
               "/admin/jobs",
