@@ -246,14 +246,10 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
         if (!prev) return c
         const next = { ...c }
         if (prev.cachedSession) next.cachedSession = prev.cachedSession
-        /* Keep client-side rename: if our state has same or newer updatedAt, prefer our title */
-        if (prev.title && prev.updatedAt) {
-          const prevTime = new Date(prev.updatedAt).getTime()
-          const incTime = new Date(c.updatedAt || 0).getTime()
-          if (prevTime >= incTime) {
-            next.title = prev.title
-            next.updatedAt = prev.updatedAt
-          }
+        /* Client rename always wins: overwrite with our title/updatedAt so cache/API never overwrite a rename */
+        if (prev.title != null && prev.title !== "" && prev.updatedAt) {
+          next.title = prev.title
+          next.updatedAt = prev.updatedAt
         }
         return next
       })
@@ -283,6 +279,26 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       }
 
     case "UPSERT_CONVERSATION": {
+      const existing = state.conversations.find(
+        (c) => c.id === action.conversation.id || c.backendSessionId === action.conversation.id,
+      )
+      if (existing) {
+        /* Merge: keep client-side title/updatedAt (rename wins); update cachedSession and rest from incoming */
+        const merged: Conversation = {
+          ...action.conversation,
+          title: existing.title,
+          updatedAt: existing.updatedAt,
+          cachedSession: action.conversation.cachedSession ?? existing.cachedSession,
+        }
+        const filtered = state.conversations.filter(
+          (c) => c.id !== action.conversation.id && c.backendSessionId !== action.conversation.id,
+        )
+        return {
+          ...state,
+          conversations: [merged, ...filtered],
+          activeView: action.makeActiveView ?? state.activeView,
+        }
+      }
       const filtered = state.conversations.filter((c) => c.id !== action.conversation.id)
       return {
         ...state,
@@ -308,9 +324,17 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case "RENAME_CONVERSATION": {
       const updated = new Date().toISOString()
-      const next = state.conversations.map((c) =>
-        c.id === action.id || c.backendSessionId === action.id ? { ...c, title: action.title, updatedAt: updated } : c,
-      )
+      const next = state.conversations.map((c) => {
+        if (c.id !== action.id && c.backendSessionId !== action.id) return c
+        return {
+          ...c,
+          title: action.title,
+          updatedAt: updated,
+          cachedSession: c.cachedSession
+            ? { ...c.cachedSession, question: action.title }
+            : c.cachedSession,
+        }
+      })
       next.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
       return { ...state, conversations: next }
     }
