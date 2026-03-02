@@ -1848,6 +1848,11 @@ function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPd
   const menuRef = useRef<HTMLDivElement>(null)
   const shareRef = useRef<HTMLDivElement>(null)
 
+  /* Sync displayed title when renamed from sidebar or blocks page */
+  useEffect(() => {
+    setEditValue(title)
+  }, [title])
+
   /* Close menus on outside click */
   useEffect(() => {
     const handler = (e: MouseEvent) => {

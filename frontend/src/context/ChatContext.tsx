@@ -295,13 +295,14 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       }
     }
 
-    case "RENAME_CONVERSATION":
-      return {
-        ...state,
-        conversations: state.conversations.map((c) =>
-          c.id === action.id || c.backendSessionId === action.id ? { ...c, title: action.title, updatedAt: new Date().toISOString() } : c,
-        ),
-      }
+    case "RENAME_CONVERSATION": {
+      const updated = new Date().toISOString()
+      const next = state.conversations.map((c) =>
+        c.id === action.id || c.backendSessionId === action.id ? { ...c, title: action.title, updatedAt: updated } : c,
+      )
+      next.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      return { ...state, conversations: next }
+    }
 
     case "SET_CONVERSATION_SESSION_ID":
       return {
@@ -506,17 +507,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const loaded = await buildConversationsFromSessions(sessions, controller.signal)
         if (controller.signal.aborted) return
 
-        let toShow = loaded
-        if (hasCache && cached) {
-          const freshIds = new Set(loaded.map((c) => c.id))
-          const olderCached = cached.conversations
-            .map(fromCachedConversation)
-            .filter((c) => !freshIds.has(c.id))
-          const merged = [...loaded, ...olderCached].sort(
-            (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-          )
-          toShow = merged.slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
-        }
+        /* Use API as source of truth so deleted/renamed sessions stay in sync (no merge of stale cache) */
+        const toShow = loaded.slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
 
         dispatch({ type: "SET_CONVERSATIONS", conversations: toShow })
         dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
