@@ -3272,8 +3272,8 @@ def process_async_job(event):
             "block": block.to_dict(),
         }
         # Include the generated session title so the frontend can update sidebar immediately
-        if session.title:
-            result_data["session_title"] = session.title
+        if isinstance(session.title, str) and session.title.strip():
+            result_data["session_title"] = session.title.strip()
         if parent_block_id:
             result_data["parent_block_id"] = parent_block_id
         if session.user_profile:
