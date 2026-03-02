@@ -3194,22 +3194,24 @@ def process_async_job(event):
             topic_name=topic_name,
         )
         
-        # Generate a short chat title from the Main Block title (ChatGPT-style)
+        # Set the chat tile title from the main block's # heading (ChatGPT-style)
         if action == "chat" and not parent_block_id:
             try:
-                # Use the block's generated_title directly (from create_main_block).
-                block_title = (block.metadata.get("generated_title") or "").strip()
-                if block_title:
-                    # Truncate to at most 4 words for sidebar brevity
-                    words = block_title.split()
-                    session.title = " ".join(words[:4])
-                else:
-                    # Fallback: truncate user message to 4 words
-                    words = user_message.strip().split()
-                    if len(words) > 4:
-                        session.title = " ".join(words[:4]) + "…"
+                import re
+                new_title = None
+                # 1. Extract the first # heading from the block content
+                content_text = (block.content or "").strip()
+                heading_match = re.match(r'^#\s+(.+)', content_text)
+                if heading_match:
+                    new_title = heading_match.group(1).strip()
+                # 2. Fallback: use generated_title metadata from create_main_block
+                if not new_title:
+                    new_title = (block.metadata.get("generated_title") or "").strip()
+                # 3. Apply if we found a title
+                if new_title:
+                    session.title = new_title
             except Exception as e:
-                logger.error("Failed to generate session title: %s", e)
+                logger.error("Failed to set session title: %s", e)
         
         # Handle subblock attachment metadata after agent response
         if parent_block_id:
