@@ -135,7 +135,7 @@ const MenuItem = memo(function MenuItem({
         outline: "none",
       }}
     >
-      <span style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", width: 32, height: 32 }}>{icon}</span>
+      <span style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", width: 28, height: 28 }}>{icon}</span>
       {expanded && (
         <span
           style={{
@@ -673,7 +673,7 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          <MenuItem icon={<Image src="/assets/New%20Block%20Icon.svg" alt="" width={32} height={32} style={{ display: "block" }} />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<Image src="/assets/New%20Block%20Icon.svg" alt="" width={28} height={28} style={{ display: "block" }} />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
           <MenuItem icon={<BlocksIcon size={28} />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
           <MenuItem icon={<DocumentsIcon size={28} />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
           <MenuItem icon={<SearchIcon size={28} />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : undefined} />

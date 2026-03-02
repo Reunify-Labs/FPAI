@@ -1165,108 +1165,6 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         COLORS={COLORS}
       />
 
-      {/* ══════════ Breadcrumb + Nav ══════════ */}
-      <div
-        style={{
-          flexShrink: 0,
-          display: "flex",
-          alignItems: "center",
-          gap: "12px",
-          padding: "4px 20px",
-          borderBottom: `1px solid ${COLORS.border}`,
-          background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
-        }}
-      >
-        <nav style={{ display: "flex", alignItems: "center", gap: "6px", flex: 1, minWidth: 0 }} aria-label="Breadcrumb">
-          {breadcrumbPath.map((crumb, i) => (
-            <span key={crumb.id} style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-              {i > 0 && <span style={{ color: COLORS.textTertiary, fontSize: "12px" }}>›</span>}
-              <BreadcrumbHoverReveal
-                label={crumb.depth === 0 ? "Main" : `D${crumb.depth}`}
-                title={crumb.title}
-                isActive={i === breadcrumbPath.length - 1}
-                maxWidth={i === breadcrumbPath.length - 1 ? 280 : 140}
-                COLORS={COLORS}
-                onNavigate={() => navigate(crumb.id)}
-              />
-            </span>
-          ))}
-        </nav>
-        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-          {/* Thread nav: main blocks and subblocks when multiple siblings */}
-          {activeBlock.depth === 0 && mainThreadSiblings.length > 1 && (
-            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-              <button
-                onClick={() => hasMainThreadPrev && navigate(mainThreadSiblings[mainThreadIdx - 1].id)}
-                disabled={!hasMainThreadPrev}
-                title="Previous block"
-                style={{
-                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
-                  color: COLORS.textSecondary, background: COLORS.hover,
-                  border: `1px solid ${COLORS.border}`, borderRadius: "6px",
-                  padding: "4px 8px", cursor: hasMainThreadPrev ? "pointer" : "default",
-                  opacity: hasMainThreadPrev ? 1 : 0.4,
-                }}
-              >
-                ◀
-              </button>
-              <span style={{ fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 500, color: COLORS.textSecondary, minWidth: "32px", textAlign: "center" }}>
-                {mainThreadIdx + 1}/{mainThreadSiblings.length}
-              </span>
-              <button
-                onClick={() => hasMainThreadNext && navigate(mainThreadSiblings[mainThreadIdx + 1].id)}
-                disabled={!hasMainThreadNext}
-                title="Next block"
-                style={{
-                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
-                  color: COLORS.textSecondary, background: COLORS.hover,
-                  border: `1px solid ${COLORS.border}`, borderRadius: "6px",
-                  padding: "4px 8px", cursor: hasMainThreadNext ? "pointer" : "default",
-                  opacity: hasMainThreadNext ? 1 : 0.4,
-                }}
-              >
-                ▶
-              </button>
-            </div>
-          )}
-          {activeBlock.depth > 0 && siblingBlocks.length > 1 && (
-            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-              <button
-                onClick={() => hasSubblockThreadPrev && navigate(siblingBlocks[subblockThreadIdx - 1].id)}
-                disabled={!hasSubblockThreadPrev}
-                title="Previous in thread"
-                style={{
-                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
-                  color: COLORS.textSecondary, background: COLORS.hover,
-                  border: `1px solid ${COLORS.border}`, borderRadius: "6px",
-                  padding: "4px 8px", cursor: hasSubblockThreadPrev ? "pointer" : "default",
-                  opacity: hasSubblockThreadPrev ? 1 : 0.4,
-                }}
-              >
-                ◀
-              </button>
-              <span style={{ fontFamily: FONTS.sans, fontSize: "11px", fontWeight: 500, color: COLORS.textSecondary, minWidth: "32px", textAlign: "center" }}>
-                {subblockThreadIdx + 1}/{siblingBlocks.length}
-              </span>
-              <button
-                onClick={() => hasSubblockThreadNext && navigate(siblingBlocks[subblockThreadIdx + 1].id)}
-                disabled={!hasSubblockThreadNext}
-                title="Next in thread"
-                style={{
-                  fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
-                  color: COLORS.textSecondary, background: COLORS.hover,
-                  border: `1px solid ${COLORS.border}`, borderRadius: "6px",
-                  padding: "4px 8px", cursor: hasSubblockThreadNext ? "pointer" : "default",
-                  opacity: hasSubblockThreadNext ? 1 : 0.4,
-                }}
-              >
-                ▶
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
       {/* ══════════ Content area with Parent (left) / Child (right) edge buttons ══════════ */}
       <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden", position: "relative" }}>
         {/* LEFT edge — Parent */}
@@ -1430,82 +1328,14 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                       opacity: 1,
                     }}
                   >
-                    {/* ── 1. Originating user input (ChatGPT-style): highlighted part ↳ then user input bubble ── */}
-                    {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "6px", maxWidth: "100%", minWidth: 0 }}>
-                        {/* Highlighted part first (grey, with arrow) — preserves original format */}
-                        {block.highlightContext && (
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "flex-start",
-                              gap: "6px",
-                              maxWidth: "80%",
-                              minWidth: 0,
-                              fontFamily: FONTS.sans,
-                              fontSize: "13px",
-                              color: COLORS.textSecondary,
-                              lineHeight: 1.5,
-                              textAlign: "left",
-                              overflow: "hidden",
-                            }}
-                          >
-                            <span style={{ flexShrink: 0, marginTop: "2px" }} aria-hidden>
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.7 }}>
-                                <path d="M9 18l6-6-6-6" />
-                              </svg>
-                            </span>
-                            <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", overflowWrap: "break-word", minWidth: 0 }}>
-                              &ldquo;{block.highlightContext}&rdquo;
-                            </span>
-                          </div>
-                        )}
-                        {/* User input bubble — only when we have user input or attachments */}
-                        {(() => {
-                          const userInput = getUserInputOnly(block.originQuestion ?? "", block.highlightContext)
-                          const hasAttachments = block.originAttachments && block.originAttachments.length > 0
-                          if (!userInput && !hasAttachments) return null
-                          return (
-                            <div style={{
-                              maxWidth: "80%",
-                              minWidth: 0,
-                              background: COLORS.hover,
-                              borderRadius: "18px 18px 18px 4px",
-                              padding: "10px 16px",
-                              border: `1px solid ${COLORS.border}`,
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: "10px",
-                              alignItems: "flex-start",
-                              overflow: "hidden",
-                            }}>
-                              {hasAttachments && (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", width: "100%", minWidth: 0 }}>
-                                  {block.originAttachments!.map((f) => (
-                                    <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
-                                  ))}
-                                </div>
-                              )}
-                              {userInput && (
-                                <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%", textAlign: "left", wordBreak: "break-word", overflowWrap: "break-word" }}>
-                                  {userInput}
-                                </p>
-                              )}
-                            </div>
-                          )
-                        })()}
-                        <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="right" />
-                      </div>
-                    )}
-
-                    {/* ── 2. Thinking/reasoning collapsible (like ChatGPT) ── */}
+                    {/* ── 1. Thinking/reasoning collapsible (like ChatGPT) ── */}
                     {block.thinking && (
                       <ThinkingDropdown thinking={block.thinking} model={block.model} />
                     )}
 
-                    {/* ── 3. Block header with badges ── */}
+                    {/* ── 2. Block header: #/#, depth, model only (no duplicate title or user input ref) ── */}
                     <div style={{ marginBottom: "16px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                         {block.depth === 0 && block.responseKind === "answer" && (
                           <>
                             <span
@@ -1572,17 +1402,9 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                           </span>
                         )}
                       </div>
-                      <h2 style={{ fontFamily: FONTS.sans, fontSize: isActive ? "22px" : "18px", fontWeight: 600, color: COLORS.textPrimary, margin: 0, lineHeight: 1.35 }}>
-                        {block.title}
-                      </h2>
-                      {block.summary && (
-                        <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textMuted, margin: "8px 0 0", lineHeight: 1.55 }}>
-                          {block.summary}
-                        </p>
-                      )}
                     </div>
 
-                    {/* ── 4. Block content (textbook for main blocks, interleaved for sub-blocks) ── */}
+                    {/* ── 3. Block content (textbook for main blocks, interleaved for sub-blocks) ── */}
                     <div
                       style={{ marginBottom: "16px", minWidth: 0, overflow: "hidden" }}
                       onMouseUp={() => {
