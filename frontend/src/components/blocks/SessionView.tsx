@@ -98,6 +98,7 @@ function getUserInputOnly(originQuestion: string, highlightContext: string | und
 interface SessionViewProps {
   initialSession: Session
   backendSessionId?: string
+  readOnly?: boolean
   /** Conversation ID in sidebar for rename sync */
   conversationId?: string
   /** Title from sidebar/conversation — used when renamed from sidebar so TopBar stays in sync */
@@ -243,7 +244,7 @@ function BreadcrumbHoverReveal({
   )
 }
 
-export function SessionView({ initialSession, backendSessionId, conversationId, sidebarTitle, onRenameToSidebar, onDeleteToSidebar, onSessionRefreshed }: SessionViewProps) {
+export function SessionView({ initialSession, backendSessionId, readOnly = false, conversationId, sidebarTitle, onRenameToSidebar, onDeleteToSidebar, onSessionRefreshed }: SessionViewProps) {
   const { openDeleteConfirm } = useChat()
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -713,6 +714,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   }, [selectionPopup])
 
   const handleDiveDeeperSend = useCallback(async () => {
+    if (readOnly) return
     if (!selectionPopup || !activeBlock) return
     const highlightedText = selectionPopup.text
     const userInput = diveDeeperInput.trim()
@@ -819,7 +821,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       setIsMutating(false)
     }
     return
-  }, [selectionPopup, activeBlock, diveDeeperInput, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel])
+  }, [readOnly, selectionPopup, activeBlock, diveDeeperInput, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel])
 
   const handleAnalyzeTable = useCallback(
     async (blockId: string) => {
@@ -944,6 +946,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
   }, [])
 
   const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false): Promise<boolean> => {
+    if (readOnly) return false
     const trimmed = text.trim()
 
     if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return false
@@ -1122,7 +1125,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
 
     setIsSendingMessage(false)
     return true
-  }, [activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
+  }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
 
   const isStreamingBlock = isSendingMessage || isMutating
   const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isStreamingBlock)
@@ -1171,6 +1174,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
         title={sidebarTitle ?? session.question}
         session={session}
         backendSessionId={backendId}
+        readOnly={readOnly}
         isMainBlockActive={activeBlock?.depth === 0}
         onPrintPdf={activeBlock?.depth === 0 ? handlePrint : undefined}
         onRename={(t) => {
@@ -1497,6 +1501,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                     <div
                       style={{ marginBottom: "16px", minWidth: 0, overflow: "hidden" }}
                       onMouseUp={() => {
+                        if (readOnly) return
                         if (!isActive) return
                         handleTextSelection()
                       }}
@@ -1625,6 +1630,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
       )}
 
       {/* ══════════ Chat input — anchored at bottom ══════════ */}
+      {!readOnly && (
       <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "flex-end", justifyContent: "center", paddingBottom: "6px", pointerEvents: "none", zIndex: 10 }}>
         <div style={{ pointerEvents: "auto", display: "flex", flexDirection: "column", gap: "6px", alignItems: "stretch" }}>
           {backendError && (
@@ -1655,6 +1661,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
           />
         </div>
       </div>
+      )}
     </div>
   )
 }
@@ -1747,6 +1754,7 @@ export interface TopBarProps {
   title: string
   session?: Session
   backendSessionId?: string
+  readOnly?: boolean
   isMainBlockActive?: boolean
   onPrintPdf?: () => void
   onRename: (t: string) => void
@@ -1757,7 +1765,7 @@ export interface TopBarProps {
   isDark?: boolean
 }
 
-export function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS, isDark = true }: TopBarProps) {
+export function TopBar({ title, session, backendSessionId, readOnly = false, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS, isDark = true }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -1876,7 +1884,7 @@ export function TopBar({ title, session, backendSessionId, isMainBlockActive, on
     >
       {/* Left: Block name with dropdown */}
       <div ref={menuRef} style={{ position: "relative", display: "flex", alignItems: "center", gap: "6px", flex: 1, minWidth: 0 }}>
-        {editing ? (
+        {editing && !readOnly ? (
           <input
             ref={editRef}
             value={editValue}
@@ -1896,15 +1904,19 @@ export function TopBar({ title, session, backendSessionId, isMainBlockActive, on
           />
         ) : (
           <button
-            onClick={() => setMenuOpen((p) => !p)}
+            onClick={() => {
+              if (!readOnly) setMenuOpen((p) => !p)
+            }}
             style={{
               display: "flex", alignItems: "center", gap: "6px",
-              background: "none", border: "none", cursor: "pointer",
+              background: "none", border: "none", cursor: readOnly ? "default" : "pointer",
               padding: "4px 8px", borderRadius: "6px",
               maxWidth: "400px",
               transition: "background 0.15s",
             }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+            onMouseEnter={(e) => {
+              if (!readOnly) e.currentTarget.style.background = COLORS.hover
+            }}
             onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
           >
             <span style={{
@@ -1914,14 +1926,16 @@ export function TopBar({ title, session, backendSessionId, isMainBlockActive, on
             }}>
               {title}
             </span>
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={COLORS.textTertiary} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
+            {!readOnly && (
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={COLORS.textTertiary} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            )}
           </button>
         )}
 
         {/* Dropdown menu */}
-        {menuOpen && !editing && (
+        {menuOpen && !editing && !readOnly && (
           <div style={{
             position: "absolute", top: "calc(100% + 4px)", left: 0,
             background: COLORS.modalBg, border: `1px solid ${COLORS.borderLight}`,
@@ -1965,6 +1979,7 @@ export function TopBar({ title, session, backendSessionId, isMainBlockActive, on
         <MapButton onClick={onOpenMap} />
 
         {/* Share button */}
+        {!readOnly && (
         <div ref={shareRef} style={{ position: "relative" }}>
           <ShareButton onClick={() => setShareOpen((p) => !p)} COLORS={COLORS} />
 
@@ -2030,6 +2045,7 @@ export function TopBar({ title, session, backendSessionId, isMainBlockActive, on
             </div>
           )}
         </div>
+        )}
       </div>
     </header>
   )

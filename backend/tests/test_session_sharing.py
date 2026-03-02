@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 from lambda_handler import handler, _hash_share_token
@@ -118,6 +119,46 @@ def test_get_session_share_unauthenticated_returns_preview(monkeypatch):
     body = json.loads(response["body"])
     assert body["access_level"] == "preview"
     assert body["payload"]["title"] == "Understanding Entropy"
+
+
+def test_get_session_share_unauth_proxy_route_serializes_decimal(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    token = "proxy-preview-token"
+    token_hash = _hash_share_token(token)
+
+    mock_table = MagicMock()
+    mock_table.get_item.return_value = {
+        "Item": {
+            "share_id": token_hash,
+            "token_hash": token_hash,
+            "session_id": "session-1",
+            "owner_user_id": "user-1",
+            "created_at": "2026-03-02T00:00:00Z",
+            "revoked": False,
+            "preview_payload": {
+                "title": "Entropy",
+                "block_count": Decimal("3"),
+                "top_blocks": [],
+            },
+            "full_payload": {"session": {"title": "FULL"}},
+        }
+    }
+
+    with patch("lambda_handler.get_session_shares_table", return_value=mock_table):
+        response = handler(
+            _event(
+                "GET",
+                f"/session/shares/{token}",
+                resource="/{proxy+}",
+                path_params={"proxy": f"session/shares/{token}"},
+            ),
+            None,
+        )
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["access_level"] == "preview"
+    assert body["payload"]["block_count"] == 3
 
 
 def test_get_session_share_authenticated_returns_full(monkeypatch):
