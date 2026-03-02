@@ -137,6 +137,9 @@ export function SessionMainSkeleton({ insetMode = "inline" }: { insetMode?: "inl
           style={{
             borderTop: `1px solid ${COLORS.border}`,
             paddingTop: "10px",
+            display: "flex",
+            justifyContent: "center",
+            width: "100%",
           }}
         >
           <SessionLoadingInputBar />

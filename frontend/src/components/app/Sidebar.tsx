@@ -158,8 +158,8 @@ const MenuItem = memo(function MenuItem({
   )
 })
 
-/* Gradient for hover/selected: white 80% transparency left to right, pill shape */
-const RECENT_ITEM_ACTIVE_BG = "linear-gradient(to right, rgba(255,255,255,0.08), rgba(255,255,255,0.8))"
+/* Hover/selected: subtle gradient, rectangular with radius (match MenuItem) */
+const RECENT_ITEM_ACTIVE_BG = "linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0.18))"
 
 /* ═══════════════════════════════════════════════════════════
  *  RecentItem — single recent conversation row, memoized.
@@ -232,7 +232,7 @@ const RecentItem = memo(function RecentItem({
         alignItems: "center",
         gap: "6px",
         padding: "9px 10px",
-        borderRadius: "100px",
+        borderRadius: "10px",
         cursor: "pointer",
         background: showGradient ? RECENT_ITEM_ACTIVE_BG : "transparent",
         transition: "background 0.15s",
@@ -621,7 +621,7 @@ export const Sidebar = memo(function Sidebar() {
           style={{
             flexShrink: 0,
             boxShadow: "0 2px 2px 0 rgba(255,255,255,0.25)",
-            marginBottom: "8px",
+            marginBottom: "14px",
           }}
         >
           <div
@@ -670,7 +670,7 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          <MenuItem icon={<Image src="/assets/New%20Block%20Icon.svg" alt="" width={20} height={20} style={{ flexShrink: 0 }} />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
+          <MenuItem icon={<Image src="/assets/New%20Block%20Icon.svg" alt="" width={24} height={24} style={{ flexShrink: 0 }} />} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
           <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
           <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : undefined} />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : undefined} />
@@ -685,7 +685,7 @@ export const Sidebar = memo(function Sidebar() {
             <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: isDark ? "#FFFFFF" : COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
               Recents
             </p>
-            <div ref={recentsScrollRef} data-recents-scroll style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px", paddingBottom: "12px" }}>
+            <div ref={recentsScrollRef} data-recents-scroll style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px", paddingTop: "6px", paddingBottom: "12px" }}>
               {/* Initial loading placeholder skeleton — shown only before any real sessions are fetched */}
               {showInitialRecentSkeleton && (
                 <div
@@ -741,7 +741,7 @@ export const Sidebar = memo(function Sidebar() {
                 if (items.length === 0) return null
 
                 return (
-                  <div key={bucket} style={{ marginBottom: "8px" }}>
+                  <div key={bucket} style={{ marginBottom: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
                     <p
                       style={{
                         fontFamily: FONTS.sans,
