@@ -1,0 +1,223 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: FPAI Admin Backend - Serverless ops and chat trace API
+
+Parameters:
+  Environment:
+    Type: String
+    Default: prod
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Deployment environment
+
+  AdminUserPoolArn:
+    Type: String
+    Default: ""
+    Description: Cognito User Pool ARN for admin API authorization
+
+  AdminAllowedOrigin:
+    Type: String
+    Default: https://admin.fpai.io
+    Description: Allowed admin web origin for API Gateway CORS
+
+  AdminAllowedOrigins:
+    Type: String
+    Default: https://admin.fpai.io
+    Description: Comma-separated allowed origins enforced in Lambda responses
+
+  AdminEmailAllowlist:
+    Type: String
+    Default: ""
+    Description: Comma-separated admin email allowlist
+
+  AdminGroupAllowlist:
+    Type: String
+    Default: ""
+    Description: Optional comma-separated Cognito group allowlist
+
+  SessionsTableName:
+    Type: String
+    Default: ""
+    Description: Sessions DynamoDB table name
+
+  SessionItemsTableName:
+    Type: String
+    Default: ""
+    Description: Session items DynamoDB table name
+
+  JobsTableName:
+    Type: String
+    Default: ""
+    Description: Jobs DynamoDB table name
+
+  JobEventsTableName:
+    Type: String
+    Default: ""
+    Description: Job events DynamoDB table name
+
+  UsersTableName:
+    Type: String
+    Default: ""
+    Description: Users DynamoDB table name
+
+  AppFunctionName:
+    Type: String
+    Default: ""
+    Description: Primary backend Lambda function name for metrics/log correlation
+
+  AppLogGroup:
+    Type: String
+    Default: ""
+    Description: Primary backend Lambda log group (optional override)
+
+  AdminCacheTtlSeconds:
+    Type: Number
+    Default: 20
+    Description: In-memory cache TTL in seconds
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 120
+    MemorySize: 1024
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref Environment
+
+Resources:
+  AdminApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub fpai-admin-api-${Environment}
+      StageName: !Ref Environment
+      Cors:
+        AllowOrigin: !Sub "'${AdminAllowedOrigin}'"
+        AllowMethods: "'GET,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+      EndpointConfiguration:
+        Type: REGIONAL
+      Auth:
+        DefaultAuthorizer: AdminCognitoAuthorizer
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          AdminCognitoAuthorizer:
+            UserPoolArn: !Ref AdminUserPoolArn
+
+  AdminFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: FPAI Admin API for ops and chat trace monitoring
+      Handler: admin_handler.handler
+      CodeUri: .
+      Environment:
+        Variables:
+          SESSIONS_TABLE: !Ref SessionsTableName
+          SESSION_ITEMS_TABLE: !Ref SessionItemsTableName
+          JOBS_TABLE: !Ref JobsTableName
+          JOB_EVENTS_TABLE: !Ref JobEventsTableName
+          USERS_TABLE: !Ref UsersTableName
+          APP_FUNCTION_NAME: !Ref AppFunctionName
+          APP_LOG_GROUP: !Ref AppLogGroup
+          ADMIN_ALLOWED_ORIGINS: !Ref AdminAllowedOrigins
+          ADMIN_EMAIL_ALLOWLIST: !Ref AdminEmailAllowlist
+          ADMIN_GROUP_ALLOWLIST: !Ref AdminGroupAllowlist
+          ADMIN_CACHE_TTL_SECONDS: !Ref AdminCacheTtlSeconds
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+                - dynamodb:DescribeTable
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SessionsTableName}
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SessionsTableName}/index/*
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${SessionItemsTableName}
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${JobsTableName}
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${JobEventsTableName}
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${UsersTableName}
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${UsersTableName}/index/*
+            - Effect: Allow
+              Action:
+                - cloudwatch:GetMetricStatistics
+                - cloudwatch:GetMetricData
+                - cloudwatch:ListMetrics
+              Resource: "*"
+            - Effect: Allow
+              Action:
+                - logs:FilterLogEvents
+                - logs:StartQuery
+                - logs:GetQueryResults
+                - logs:StopQuery
+                - logs:DescribeLogGroups
+                - logs:DescribeLogStreams
+              Resource: "*"
+      Events:
+        AdminOverview:
+          Type: Api
+          Properties:
+            Path: /admin/overview
+            Method: GET
+            RestApiId: !Ref AdminApi
+        AdminJobs:
+          Type: Api
+          Properties:
+            Path: /admin/jobs
+            Method: GET
+            RestApiId: !Ref AdminApi
+        AdminDb:
+          Type: Api
+          Properties:
+            Path: /admin/db
+            Method: GET
+            RestApiId: !Ref AdminApi
+        AdminActivity:
+          Type: Api
+          Properties:
+            Path: /admin/activity
+            Method: GET
+            RestApiId: !Ref AdminApi
+        AdminErrors:
+          Type: Api
+          Properties:
+            Path: /admin/errors
+            Method: GET
+            RestApiId: !Ref AdminApi
+        AdminChatsRecent:
+          Type: Api
+          Properties:
+            Path: /admin/chats/recent
+            Method: GET
+            RestApiId: !Ref AdminApi
+        AdminChatDetail:
+          Type: Api
+          Properties:
+            Path: /admin/chats/{job_id}
+            Method: GET
+            RestApiId: !Ref AdminApi
+        AdminCorsOptions:
+          Type: Api
+          Properties:
+            Path: /admin/{proxy+}
+            Method: OPTIONS
+            RestApiId: !Ref AdminApi
+
+  AdminLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AdminFunction}
+      RetentionInDays: 14
+
+Outputs:
+  AdminApiEndpoint:
+    Description: Admin API Gateway endpoint URL
+    Value: !Sub https://${AdminApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
+    Export:
+      Name: !Sub ${AWS::StackName}-AdminApiEndpoint
+
+  AdminFunctionName:
+    Description: Admin Lambda function name
+    Value: !Ref AdminFunction
