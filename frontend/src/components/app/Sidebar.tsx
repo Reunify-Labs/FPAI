@@ -22,6 +22,7 @@ import {
   ChevronDoubleIcon,
   TrashIcon,
   EditIcon,
+  MoreVerticalIcon,
 } from "./Icons"
 import { FONTS, EASE_OUT, DISCORD_URL } from "@/lib/constants"
 import type { Conversation } from "@/types/chat"
@@ -157,8 +158,12 @@ const MenuItem = memo(function MenuItem({
   )
 })
 
+/* Gradient for hover/selected: white 80% transparency left to right, pill shape */
+const RECENT_ITEM_ACTIVE_BG = "linear-gradient(to right, rgba(255,255,255,0.08), rgba(255,255,255,0.8))"
+
 /* ═══════════════════════════════════════════════════════════
  *  RecentItem — single recent conversation row, memoized.
+ *  Pill with gradient on hover/active; three-dots menu for rename/delete.
  * ═══════════════════════════════════════════════════════════ */
 const RecentItem = memo(function RecentItem({
   id,
@@ -185,9 +190,12 @@ const RecentItem = memo(function RecentItem({
   const [hovered, setHovered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
+  const [menuOpen, setMenuOpen] = useState(false)
   const editRef = useRef<HTMLInputElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const textColor = overrideColor ?? COLORS.textSecondary
   const iconColor = overrideColor ?? COLORS.textTertiary
+  const showGradient = isActive || hovered
 
   useEffect(() => {
     if (editing) {
@@ -196,9 +204,19 @@ const RecentItem = memo(function RecentItem({
     }
   }, [editing])
 
+  useEffect(() => {
+    if (!menuOpen) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
+    }
+    document.addEventListener("mousedown", onMouseDown)
+    return () => document.removeEventListener("mousedown", onMouseDown)
+  }, [menuOpen])
+
   const confirmRename = useCallback(() => {
     if (editValue.trim()) onRename(id, editValue.trim())
     setEditing(false)
+    setMenuOpen(false)
   }, [id, editValue, onRename])
 
   return (
@@ -214,9 +232,9 @@ const RecentItem = memo(function RecentItem({
         alignItems: "center",
         gap: "6px",
         padding: "9px 10px",
-        borderRadius: "6px",
+        borderRadius: "100px",
         cursor: "pointer",
-        background: isActive ? COLORS.hover : hovered ? (isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)") : "transparent",
+        background: showGradient ? RECENT_ITEM_ACTIVE_BG : "transparent",
         transition: "background 0.15s",
       }}
     >
@@ -228,7 +246,7 @@ const RecentItem = memo(function RecentItem({
           onBlur={confirmRename}
           onKeyDown={(e) => {
             if (e.key === "Enter") confirmRename()
-            if (e.key === "Escape") setEditing(false)
+            if (e.key === "Escape") { setEditing(false); setMenuOpen(false) }
           }}
           onClick={(e) => e.stopPropagation()}
           style={{
@@ -248,6 +266,7 @@ const RecentItem = memo(function RecentItem({
           style={{
             fontFamily: FONTS.sans,
             fontSize: "13px",
+            letterSpacing: "0.02em",
             color: textColor,
             flex: 1,
             overflow: "hidden",
@@ -259,29 +278,56 @@ const RecentItem = memo(function RecentItem({
         </span>
       )}
 
-      {hovered && !editing && !readOnly && (
-        <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
+      {!editing && !readOnly && (hovered || isActive || menuOpen) && (
+        <div ref={menuRef} style={{ position: "relative", flexShrink: 0 }}>
           <button
-            onClick={(e) => { e.stopPropagation(); setEditing(true); setEditValue(title) }}
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setMenuOpen((o) => !o) }}
             style={{ background: "none", border: "none", color: iconColor, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
             onMouseEnter={(e) => (e.currentTarget.style.color = overrideColor ?? COLORS.textPrimary)}
             onMouseLeave={(e) => (e.currentTarget.style.color = iconColor)}
-            aria-label={`Rename ${title}`}
+            aria-label="Options"
           >
-            <EditIcon />
+            <MoreVerticalIcon size={14} />
           </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              onDelete(id, title)
-            }}
-            style={{ background: "none", border: "none", color: iconColor, cursor: "pointer", padding: "2px", display: "flex", transition: "color 0.15s" }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.danger)}
-            onMouseLeave={(e) => (e.currentTarget.style.color = iconColor)}
-            aria-label={`Delete ${title}`}
-          >
-            <TrashIcon />
-          </button>
+          {menuOpen && (
+            <div
+              style={{
+                position: "absolute",
+                top: "100%",
+                right: 0,
+                marginTop: "4px",
+                background: COLORS.modalBg,
+                border: `1px solid ${COLORS.borderLight}`,
+                borderRadius: "8px",
+                padding: "4px",
+                minWidth: "140px",
+                boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
+                zIndex: 50,
+              }}
+            >
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); setEditing(true); setEditValue(title) }}
+                style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%", textAlign: "left", border: "none", background: "transparent", color: COLORS.textSecondary, fontFamily: FONTS.sans, fontSize: "13px", padding: "8px 10px", borderRadius: "6px", cursor: "pointer" }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                <EditIcon size={14} />
+                Rename
+              </button>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onDelete(id, title) }}
+                style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%", textAlign: "left", border: "none", background: "transparent", color: COLORS.danger, fontFamily: FONTS.sans, fontSize: "13px", padding: "8px 10px", borderRadius: "6px", cursor: "pointer" }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,107,107,0.08)")}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                <TrashIcon size={14} />
+                Delete
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -332,6 +378,8 @@ export const Sidebar = memo(function Sidebar() {
   const resizeStartWidth = useRef(0)
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
   const loadingMoreRef = useRef(false)
+  const recentsScrollRef = useRef<HTMLDivElement>(null)
+  const SIDEBAR_RECENTS_SCROLL_KEY = "fpai:sidebar-recents-scroll"
 
   const handleResizeStart = useCallback(
     (e: React.MouseEvent) => {
@@ -417,6 +465,46 @@ export const Sidebar = memo(function Sidebar() {
     observer.observe(sentinel)
     return () => observer.disconnect()
   }, [expanded, sessionsNextCursor, sessionsLoading, loadMoreSessions])
+
+  /* Restore recents list scroll position on mount (e.g. when returning to app from session) */
+  useEffect(() => {
+    const el = recentsScrollRef.current
+    if (!el || typeof window === "undefined") return
+    try {
+      const saved = sessionStorage.getItem(SIDEBAR_RECENTS_SCROLL_KEY)
+      if (saved !== null) {
+        const top = parseInt(saved, 10)
+        if (Number.isFinite(top)) {
+          requestAnimationFrame(() => { el.scrollTop = top })
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [conversations.length, expanded])
+
+  /* Persist recents scroll position on scroll (throttled) */
+  useEffect(() => {
+    const el = recentsScrollRef.current
+    if (!el) return
+    let raf = 0
+    const onScroll = () => {
+      if (raf) return
+      raf = requestAnimationFrame(() => {
+        raf = 0
+        try {
+          sessionStorage.setItem(SIDEBAR_RECENTS_SCROLL_KEY, String(el.scrollTop))
+        } catch {
+          // ignore
+        }
+      })
+    }
+    el.addEventListener("scroll", onScroll, { passive: true })
+    return () => {
+      el.removeEventListener("scroll", onScroll)
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [expanded])
 
   useEffect(() => {
     if (!profileMenuOpen) return
@@ -528,11 +616,12 @@ export const Sidebar = memo(function Sidebar() {
           zIndex: isMobile && expanded ? 20 : 10,
         }}
       >
-        {/* Header — with drop shadow separation below */}
+        {/* Header — with drop shadow separation below (50% opacity); spacing before menu */}
         <div
           style={{
             flexShrink: 0,
-            boxShadow: "0 4px 4px 0 rgba(255,255,255,0.5)",
+            boxShadow: "0 2px 2px 0 rgba(255,255,255,0.25)",
+            marginBottom: "8px",
           }}
         >
           <div
@@ -596,7 +685,7 @@ export const Sidebar = memo(function Sidebar() {
             <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: isDark ? "#FFFFFF" : COLORS.textTertiary, padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
               Recents
             </p>
-            <div data-recents-scroll style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px", paddingBottom: "12px" }}>
+            <div ref={recentsScrollRef} data-recents-scroll style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "1px", paddingTop: "6px", paddingBottom: "12px" }}>
               {/* Initial loading placeholder skeleton — shown only before any real sessions are fetched */}
               {showInitialRecentSkeleton && (
                 <div
@@ -965,7 +1054,7 @@ export const Sidebar = memo(function Sidebar() {
           </div>
         </div>
 
-        {/* Resize handle — hover on right edge to drag (desktop only) */}
+        {/* Resize handle — hover on right edge to drag (desktop only); no visible line on hover */}
         {!isMobile && (
           <div
             role="separator"
@@ -979,12 +1068,6 @@ export const Sidebar = memo(function Sidebar() {
               height: "100%",
               cursor: "col-resize",
               zIndex: 5,
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = "rgba(255,255,255,0.06)"
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = "transparent"
             }}
           />
         )}

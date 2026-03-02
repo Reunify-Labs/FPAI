@@ -1,32 +1,32 @@
-<svg width="36" height="40" viewBox="0 0 36 40" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-<rect x="11" y="13" width="14" height="14" fill="url(#pattern0_2737_678)"/>
-<g filter="url(#filter0_di_2737_678)">
-<mask id="path-2-inside-1_2737_678" fill="white">
-<path d="M28 13.7686V25.3174L18 31.0986L8 25.3174V13.7686L18 8L28 13.7686Z"/>
+<svg width="49" height="55" viewBox="0 0 49 55" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<rect x="12.9609" y="16.25" width="23.1003" height="23.1003" fill="url(#pattern0_2740_828)"/>
+<g filter="url(#filter0_di_2740_828)">
+<mask id="path-2-inside-1_2740_828" fill="white">
+<path d="M41 17.5176V36.5742L24.5 46.1143L8 36.5742V17.5176L24.5 8L41 17.5176Z"/>
 </mask>
-<path d="M28 13.7686V25.3174L18 31.0986L8 25.3174V13.7686L18 8L28 13.7686Z" fill="white" fill-opacity="0.3" shape-rendering="crispEdges"/>
-<path d="M28 13.7686H29V13.191L28.4997 12.9023L28 13.7686ZM28 25.3174L28.5005 26.1831L29 25.8943V25.3174H28ZM18 31.0986L17.4995 31.9644L18 32.2537L18.5005 31.9644L18 31.0986ZM8 25.3174H7V25.8943L7.4995 26.1831L8 25.3174ZM8 13.7686L7.50032 12.9023L7 13.191V13.7686H8ZM18 8L18.4997 7.13379L18 6.84555L17.5003 7.13379L18 8ZM28 13.7686H27V25.3174H28H29V13.7686H28ZM28 25.3174L27.4995 24.4516L17.4995 30.2329L18 31.0986L18.5005 31.9644L28.5005 26.1831L28 25.3174ZM18 31.0986L18.5005 30.2329L8.5005 24.4516L8 25.3174L7.4995 26.1831L17.4995 31.9644L18 31.0986ZM8 25.3174H9V13.7686H8H7V25.3174H8ZM8 13.7686L8.49968 14.6348L18.4997 8.86621L18 8L17.5003 7.13379L7.50032 12.9023L8 13.7686ZM18 8L17.5003 8.86621L27.5003 14.6348L28 13.7686L28.4997 12.9023L18.4997 7.13379L18 8Z" fill="white" mask="url(#path-2-inside-1_2737_678)"/>
+<path d="M41 17.5176V36.5742L24.5 46.1143L8 36.5742V17.5176L24.5 8L41 17.5176Z" fill="white" fill-opacity="0.3" shape-rendering="crispEdges"/>
+<path d="M41 17.5176H42V16.94L41.4997 16.6514L41 17.5176ZM41 36.5742L41.5005 37.4399L42 37.1512V36.5742H41ZM24.5 46.1143L23.9995 46.98L24.5 47.2694L25.0005 46.98L24.5 46.1143ZM8 36.5742H7V37.1512L7.49946 37.4399L8 36.5742ZM8 17.5176L7.50034 16.6514L7 16.94V17.5176H8ZM24.5 8L24.9997 7.13378L24.5 6.84556L24.0003 7.13378L24.5 8ZM41 17.5176H40V36.5742H41H42V17.5176H41ZM41 36.5742L40.4995 35.7085L23.9995 45.2485L24.5 46.1143L25.0005 46.98L41.5005 37.4399L41 36.5742ZM24.5 46.1143L25.0005 45.2485L8.50054 35.7085L8 36.5742L7.49946 37.4399L23.9995 46.98L24.5 46.1143ZM8 36.5742H9V17.5176H8H7V36.5742H8ZM8 17.5176L8.49966 18.3838L24.9997 8.86622L24.5 8L24.0003 7.13378L7.50034 16.6514L8 17.5176ZM24.5 8L24.0003 8.86622L40.5003 18.3838L41 17.5176L41.4997 16.6514L24.9997 7.13378L24.5 8Z" fill="white" mask="url(#path-2-inside-1_2740_828)"/>
 </g>
 <defs>
-<pattern id="pattern0_2737_678" patternContentUnits="objectBoundingBox" width="1" height="1">
-<use xlink:href="#image0_2737_678" transform="scale(0.0111111)"/>
+<pattern id="pattern0_2740_828" patternContentUnits="objectBoundingBox" width="1" height="1">
+<use xlink:href="#image0_2740_828" transform="scale(0.0111111)"/>
 </pattern>
-<filter id="filter0_di_2737_678" x="0" y="0" width="36" height="39.1016" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<filter id="filter0_di_2740_828" x="0" y="0" width="49" height="54.1172" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
 <feFlood flood-opacity="0" result="BackgroundImageFix"/>
 <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
 <feOffset/>
 <feGaussianBlur stdDeviation="4"/>
 <feComposite in2="hardAlpha" operator="out"/>
 <feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.5 0"/>
-<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_2737_678"/>
-<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_2737_678" result="shape"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_2740_828"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_2740_828" result="shape"/>
 <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
 <feOffset/>
 <feGaussianBlur stdDeviation="8.3"/>
 <feComposite in2="hardAlpha" operator="arithmetic" k2="-1" k3="1"/>
 <feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.25 0"/>
-<feBlend mode="normal" in2="shape" result="effect2_innerShadow_2737_678"/>
+<feBlend mode="normal" in2="shape" result="effect2_innerShadow_2740_828"/>
 </filter>
-<image id="image0_2737_678" width="90" height="90" preserveAspectRatio="none" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFoAAABaCAYAAAA4qEECAAAACXBIWXMAAAsTAAALEwEAmpwYAAAB60lEQVR4nO3bwU4TYRRH8e4QFfUdAH08lMSYKC5MeDowbBBUSuIjiIkuySFjJ1FI0Zlk+v/6zZxf0k03vXNW0+Te2UySJEnS6AGbwIPSc4wS8Aw4BL7xxyXwAXhaer5RAF7cCXxXE/x56TmrBjwG5vzfV+BR6XmrBbyhu9el560WcNIj9MfS81YL+NUj9M/S81aLnkrPWy0MnYGhMzB0BobOwNAZGDoDQ2dg6AwMnYGhMzB0BobOwNAZGDoDQ2dg6AwMnYGhMzB0BobOwNAZGDqDqYZu9tuA/WYrCPjB9Fy1z/5qZbt+zcYmcF76SdfIGbCziq1OIy/fYh1uPxt4v+RHtHAwZOhm2VvLzYeKvAFc3/Mj4nebDUPXErqN3eW8Yarmg0RuQx+Ufpo19nbo17vmvVG3fQGeDBa6jb1j7FtOge1BI/8V+yHwEjhu/45OzRVwBOw1LWZjQU+l560Whs7A0BkYOgNDZ2DoDAydgaEzMHQGhs7A0BkYOgNDZ2DoDAydgaEzMHQGhs7A0BkYOgNDZ2DoDAydgaEz6Lek8730vNVicZjT1VHpeavF4gKsq73S89Z+bnfWIfKnUe3ClQDsAp//Efl8ZVudUwNsAe/ay4Pr9nPRfrdVer5RYnFTM8zNiCRJkqTZOrsBJgs9CnhLQkwAAAAASUVORK5CYII="/>
+<image id="image0_2740_828" width="90" height="90" preserveAspectRatio="none" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFoAAABaCAYAAAA4qEECAAAACXBIWXMAAAsTAAALEwEAmpwYAAAB60lEQVR4nO3bwU4TYRRH8e4QFfUdAH08lMSYKC5MeDowbBBUSuIjiIkuySFjJ1FI0Zlk+v/6zZxf0k03vXNW0+Te2UySJEnS6AGbwIPSc4wS8Aw4BL7xxyXwAXhaer5RAF7cCXxXE/x56TmrBjwG5vzfV+BR6XmrBbyhu9el560WcNIj9MfS81YL+NUj9M/S81aLnkrPWy0MnYGhMzB0BobOwNAZGDoDQ2dg6AwMnYGhMzB0BobOwNAZGDoDQ2dg6AwMnYGhMzB0BobOwNAZGDqDqYZu9tuA/WYrCPjB9Fy1z/5qZbt+zcYmcF76SdfIGbCziq1OIy/fYh1uPxt4v+RHtHAwZOhm2VvLzYeKvAFc3/Mj4nebDUPXErqN3eW8Yarmg0RuQx+Ufpo19nbo17vmvVG3fQGeDBa6jb1j7FtOge1BI/8V+yHwEjhu/45OzRVwBOw1LWZjQU+l560Whs7A0BkYOgNDZ2DoDAydgaEzMHQGhs7A0BkYOgNDZ2DoDAydgaEzMHQGhs7A0BkYOgNDZ2DoDAydgaEz6Lek8730vNVicZjT1VHpeavF4gKsq73S89Z+bnfWIfKnUe3ClQDsAp//Efl8ZVudUwNsAe/ay4Pr9nPRfrdVer5RYnFTM8zNiCRJkqTZOrsBJgs9CnhLQkwAAAAASUVORK5CYII="/>
 </defs>
 </svg>

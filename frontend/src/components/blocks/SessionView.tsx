@@ -29,6 +29,7 @@ import {
   DEFAULT_MODEL_LABEL,
   type ModelOptionId,
 } from "@/lib/models"
+import { EditIcon, TrashIcon } from "@/components/app/Icons"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -1973,14 +1974,14 @@ function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPd
             boxShadow: "0 8px 32px rgba(0,0,0,0.4)", zIndex: 50,
           }}>
             {[
-              { label: "Rename", action: () => { setEditing(true); setEditValue(title) } },
-              { label: "Delete", action: onDelete, danger: true },
+              { label: "Rename", action: () => { setEditing(true); setEditValue(title) }, icon: <EditIcon size={14} /> },
+              { label: "Delete", action: onDelete, danger: true, icon: <TrashIcon size={14} /> },
             ].map((item) => (
               <button
                 key={item.label}
                 onClick={item.action}
                 style={{
-                  display: "block", width: "100%", textAlign: "left",
+                  display: "flex", alignItems: "center", gap: "8px", width: "100%", textAlign: "left",
                   fontFamily: FONTS.sans, fontSize: "13px",
                   color: "danger" in item && item.danger ? COLORS.danger : COLORS.textSecondary,
                   background: "transparent", border: "none", borderRadius: "6px",
@@ -1989,6 +1990,7 @@ function TopBar({ title, session, backendSessionId, isMainBlockActive, onPrintPd
                 onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
                 onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
               >
+                {item.icon}
                 {item.label}
               </button>
             ))}

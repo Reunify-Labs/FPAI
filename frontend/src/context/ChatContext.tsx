@@ -132,6 +132,19 @@ const initialState: ChatState = {
   sessionsError: null,
 }
 
+function getInitialState(): ChatState {
+  const cached = readSidebarSessionsCache()
+  if (cached?.conversations?.length) {
+    return {
+      ...initialState,
+      conversations: cached.conversations.map(fromCachedConversation),
+      sessionsNextCursor: cached.nextCursor,
+      sessionsLoading: false,
+    }
+  }
+  return initialState
+}
+
 function sanitizeTitle(value: string): string {
   const normalized = normalizeSessionFacingText(value)
   return normalized.replace(/\s+/g, " ").trim().slice(0, 200)
@@ -375,7 +388,7 @@ interface ChatContextValue {
 const ChatContext = createContext<ChatContextValue | null>(null)
 
 export function ChatProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(chatReducer, initialState)
+  const [state, dispatch] = useReducer(chatReducer, initialState, (): ChatState => getInitialState())
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{ id: string; title: string } | null>(null)
   const sendingRef = useRef(false)
   const hydratedSessionTitlesRef = useRef<Map<string, string>>(new Map())
