@@ -1328,12 +1328,78 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                       opacity: 1,
                     }}
                   >
-                    {/* ── 1. Thinking/reasoning collapsible (like ChatGPT) ── */}
+                    {/* ── 1. User input (ChatGPT-style: bubble on right) ── */}
+                    {(block.originQuestion || block.highlightContext || (block.originAttachments && block.originAttachments.length > 0)) && (
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: "16px", gap: "6px", maxWidth: "100%", minWidth: 0 }}>
+                        {block.highlightContext && (
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              gap: "6px",
+                              maxWidth: "80%",
+                              minWidth: 0,
+                              fontFamily: FONTS.sans,
+                              fontSize: "13px",
+                              color: COLORS.textSecondary,
+                              lineHeight: 1.5,
+                              textAlign: "left",
+                              overflow: "hidden",
+                            }}
+                          >
+                            <span style={{ flexShrink: 0, marginTop: "2px" }} aria-hidden>
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.7 }}>
+                                <path d="M9 18l6-6-6-6" />
+                              </svg>
+                            </span>
+                            <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", overflowWrap: "break-word", minWidth: 0 }}>
+                              &ldquo;{block.highlightContext}&rdquo;
+                            </span>
+                          </div>
+                        )}
+                        {(() => {
+                          const userInput = getUserInputOnly(block.originQuestion ?? "", block.highlightContext)
+                          const hasAttachments = block.originAttachments && block.originAttachments.length > 0
+                          if (!userInput && !hasAttachments) return null
+                          return (
+                            <div style={{
+                              maxWidth: "80%",
+                              minWidth: 0,
+                              background: COLORS.hover,
+                              borderRadius: "18px 18px 18px 4px",
+                              padding: "10px 16px",
+                              border: `1px solid ${COLORS.border}`,
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "10px",
+                              alignItems: "flex-start",
+                              overflow: "hidden",
+                            }}>
+                              {hasAttachments && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", width: "100%", minWidth: 0 }}>
+                                  {block.originAttachments!.map((f) => (
+                                    <FileAttachmentCard key={f.id} file={f} COLORS={COLORS} removable={false} />
+                                  ))}
+                                </div>
+                              )}
+                              {userInput && (
+                                <p style={{ fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textPrimary, margin: 0, lineHeight: 1.6, width: "100%", textAlign: "left", wordBreak: "break-word", overflowWrap: "break-word" }}>
+                                  {userInput}
+                                </p>
+                              )}
+                            </div>
+                          )
+                        })()}
+                        <MessageActionsBar textToCopy={block.originQuestion ?? block.highlightContext ?? ""} showThumbs={false} align="right" />
+                      </div>
+                    )}
+
+                    {/* ── 2. Thinking/reasoning collapsible (like ChatGPT) ── */}
                     {block.thinking && (
                       <ThinkingDropdown thinking={block.thinking} model={block.model} />
                     )}
 
-                    {/* ── 2. Block header: #/#, depth, model only (no duplicate title or user input ref) ── */}
+                    {/* ── 3. Block header: #/#, depth, model only (no duplicate title) ── */}
                     <div style={{ marginBottom: "16px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                         {block.depth === 0 && block.responseKind === "answer" && (
@@ -1404,7 +1470,7 @@ export function SessionView({ initialSession, backendSessionId, conversationId, 
                       </div>
                     </div>
 
-                    {/* ── 3. Block content (textbook for main blocks, interleaved for sub-blocks) ── */}
+                    {/* ── 4. Block content (textbook for main blocks, interleaved for sub-blocks) ── */}
                     <div
                       style={{ marginBottom: "16px", minWidth: 0, overflow: "hidden" }}
                       onMouseUp={() => {
