@@ -99,10 +99,10 @@ jobs:
       - name: Run pip-audit (dependency vulnerabilities)
         working-directory: backend
         run: |
-          # Check if requirements.txt has actual dependencies
+          # Audit declared requirements directly; avoid installing heavy runtime deps (e.g. manim)
+          # that require OS libraries just to perform vulnerability checks.
           if grep -qE "^[a-zA-Z]" requirements.txt 2>/dev/null; then
-            pip install -r requirements.txt
-            pip-audit || echo "::warning::Security vulnerabilities found in dependencies"
+            pip-audit -r requirements.txt || echo "::warning::Security vulnerabilities found in dependencies"
           else
             echo "No external dependencies to audit"
           fi
