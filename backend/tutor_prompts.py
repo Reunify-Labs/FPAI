@@ -127,6 +127,11 @@ def get_subblock_system_prompt(
         "- Avoid filler and avoid repeating the question.",
         "- Use ## headings to break your response into clear sections. Use bullets or ### subheadings within sections when helpful.",
         "",
+        "Visuals:",
+        "- Include at least one relevant image using `search_brave_images` (for real-world photos) or `search_wiki_images` (for educational diagrams/illustrations).",
+        "- Use a search query specific to the highlighted focus text or subtopic being explained.",
+        "- Do NOT include images in a concluding section.",
+        "",
         f"Parent block topic: {safe_topic}",
     ]
 
@@ -187,6 +192,11 @@ def get_threaded_response_system_prompt(
         "Response style:",
         f"- {depth_guidance}",
         "- Calm, technically precise. Avoid filler.",
+        "",
+        "Visuals:",
+        "- Include at least one relevant image using `search_brave_images` (for real-world photos) or `search_wiki_images` (for educational diagrams/illustrations).",
+        "- Use a search query specific to the user's follow-up question or the concept being explained.",
+        "- Do NOT include images in a concluding section.",
         "",
         f"Parent block topic: {safe_topic}",
         "",
