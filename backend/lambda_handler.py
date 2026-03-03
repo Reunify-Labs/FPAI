@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import unquote, urlparse
 
 import boto3
 from botocore.exceptions import ClientError
@@ -2535,6 +2536,81 @@ def _session_has_attachment(
     return False
 
 
+def _normalize_s3_location(raw_key: str, raw_bucket: str = "") -> Tuple[str, str]:
+    """
+    Normalize attachment/object references.
+
+    Supports canonical keys, s3:// URLs, and common S3 HTTPS URL formats.
+    Returns: (normalized_key, normalized_bucket)
+    """
+    key = str(raw_key or "").strip()
+    bucket = str(raw_bucket or "").strip()
+    if not key:
+        return "", bucket
+
+    # s3://bucket/key
+    if key.startswith("s3://"):
+        parsed = urlparse(key)
+        parsed_bucket = str(parsed.netloc or "").strip()
+        parsed_key = unquote(str(parsed.path or "").lstrip("/"))
+        return parsed_key, (parsed_bucket or bucket)
+
+    if key.startswith("http://") or key.startswith("https://"):
+        parsed = urlparse(key)
+        host = str(parsed.hostname or "").strip().lower()
+        path = unquote(str(parsed.path or "").lstrip("/"))
+        parsed_bucket = ""
+        parsed_key = path
+
+        # virtual-hosted style: <bucket>.s3.<region>.amazonaws.com/<key>
+        if ".s3." in host and host.endswith(".amazonaws.com"):
+            parsed_bucket = host.split(".s3.", 1)[0]
+        # path style: s3.<region>.amazonaws.com/<bucket>/<key>
+        elif host.startswith("s3.") and host.endswith(".amazonaws.com"):
+            first_sep = path.find("/")
+            if first_sep > 0:
+                parsed_bucket = path[:first_sep]
+                parsed_key = path[first_sep + 1 :]
+
+        return parsed_key, (parsed_bucket or bucket)
+
+    return key, bucket
+
+
+def _find_attachment_location(session: Any, requested_key: str) -> Tuple[str, str]:
+    """
+    Find exact attachment location (key, bucket) inside a session.
+    """
+    req_key_norm, _ = _normalize_s3_location(requested_key, "")
+    req_key_raw = str(requested_key or "").strip()
+    if not req_key_norm and not req_key_raw:
+        return "", ""
+
+    messages = getattr(session, "messages", [])
+    if not isinstance(messages, list):
+        return "", ""
+
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        attachments = message.get("attachments")
+        if not isinstance(attachments, list):
+            continue
+        for attachment in attachments:
+            if not isinstance(attachment, dict):
+                continue
+            att_key_raw = str(attachment.get("s3_key") or "").strip()
+            if not att_key_raw:
+                continue
+            att_bucket_raw = str(attachment.get("s3_bucket") or "").strip()
+            att_key_norm, att_bucket_norm = _normalize_s3_location(att_key_raw, att_bucket_raw)
+
+            if att_key_raw == req_key_raw or (att_key_norm and att_key_norm == req_key_norm):
+                return att_key_norm or att_key_raw, att_bucket_norm or att_bucket_raw
+
+    return "", ""
+
+
 def handle_get_document_download_url(event):
     """
     Generate a presigned download URL for a user's uploaded document.
@@ -2543,8 +2619,9 @@ def handle_get_document_download_url(event):
     """
     params = event.get("queryStringParameters") or {}
     s3_key = str(params.get("s3_key") or "").strip()
-    s3_bucket = str(params.get("s3_bucket") or "").strip() or str(os.getenv("ASSETS_BUCKET") or "").strip()
+    s3_bucket = str(params.get("s3_bucket") or "").strip()
     session_id = str(params.get("session_id") or "").strip()
+    s3_key, s3_bucket = _normalize_s3_location(s3_key, s3_bucket)
     filename = _safe_content_disposition_filename(params.get("name"))
     mime = str(params.get("type") or "").strip()
     disposition = str(params.get("disposition") or "attachment").strip().lower()
@@ -2561,24 +2638,37 @@ def handle_get_document_download_url(event):
 
     if not s3_key:
         return create_response(400, {"success": False, "error": "Missing s3_key"})
+    env_assets_bucket = str(os.getenv("ASSETS_BUCKET") or "").strip()
     if not s3_bucket:
-        return create_response(500, {"success": False, "error": "ASSETS_BUCKET not configured"})
+        s3_bucket = env_assets_bucket
 
     # Primary ownership check: modern uploads namespace
     key_owned = _upload_key_belongs_to_user(auth_user.user_id, s3_key)
+    key_in_owned_session = False
 
     # Legacy ownership fallback: allow access when the key is attached to a session owned by this user.
-    if not key_owned:
-        if not session_id:
-            return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+    if session_id:
         session = session_store.get(session_id)
         if not session:
             return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
         ownership_error = _enforce_session_owner(session, auth_user)
         if ownership_error:
             return ownership_error
-        if not _session_has_attachment(session, s3_key=s3_key, s3_bucket=s3_bucket):
+        matched_key, matched_bucket = _find_attachment_location(session, s3_key)
+        if matched_key:
+            key_in_owned_session = True
+            s3_key = matched_key
+            if matched_bucket:
+                s3_bucket = matched_bucket
+        elif not key_owned:
             return create_response(403, {"success": False, "error": "Forbidden: attachment not found in session"})
+    elif not key_owned:
+        return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+
+    if not key_owned and not key_in_owned_session:
+        return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+    if not s3_bucket:
+        return create_response(500, {"success": False, "error": "ASSETS_BUCKET not configured"})
 
     try:
         s3 = boto3.client("s3")
