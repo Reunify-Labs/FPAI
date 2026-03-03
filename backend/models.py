@@ -882,8 +882,13 @@ class SessionStore:
                 return {"sessions": page, "next_cursor": next_cursor}
 
             except ClientError as e:
-                code = e.response.get("Error", {}).get("Code", "")
-                if code == "ResourceNotFoundException":
+                error = e.response.get("Error", {})
+                code = error.get("Code", "")
+                message = (error.get("Message") or "").lower()
+                missing_index = "does not have the specified index" in message
+                if code == "ResourceNotFoundException" or (
+                    code == "ValidationException" and missing_index
+                ):
                     last_not_found_error = e
                     continue
                 logger.error(

@@ -5,6 +5,7 @@ Unit tests for data models.
 
 from unittest.mock import MagicMock
 
+from botocore.exceptions import ClientError
 from models import Block, Session, SessionStore
 
 
@@ -149,6 +150,53 @@ def test_session_store_get_hydrates_openai_vector_store_id():
     session = store.get("session-1")
     assert session is not None
     assert session.openai_vector_store_id == "vs_123"
+
+
+def test_session_store_list_by_user_falls_back_when_v2_index_missing():
+    store = SessionStore()
+    store.table = MagicMock()
+    store.items_table = None
+
+    missing_v2_index = ClientError(
+        {
+            "Error": {
+                "Code": "ValidationException",
+                "Message": "The table does not have the specified index: owner_user_id-updated_at-index-v2",
+            }
+        },
+        "Query",
+    )
+    store.table.query.side_effect = [
+        missing_v2_index,
+        {
+            "Items": [
+                {
+                    "id": "session-1",
+                    "title": "Session 1",
+                    "created_at": "2026-03-03T00:00:00",
+                    "updated_at": "2026-03-03T00:00:01",
+                    "owner_user_id": "user-1",
+                }
+            ]
+        },
+    ]
+    store.table.get_item.return_value = {
+        "Item": {
+            "id": "session-1",
+            "title": "Session 1",
+            "created_at": "2026-03-03T00:00:00",
+            "updated_at": "2026-03-03T00:00:01",
+            "owner_user_id": "user-1",
+            "is_hidden": False,
+        }
+    }
+
+    result = store.list_by_user("user-1", limit=1)
+
+    assert [session["id"] for session in result["sessions"]] == ["session-1"]
+    assert result["next_cursor"] is None
+    assert store.table.query.call_args_list[0].kwargs["IndexName"] == "owner_user_id-updated_at-index-v2"
+    assert store.table.query.call_args_list[1].kwargs["IndexName"] == "owner_user_id-updated_at-index"
 
 
 def test_session_usage_tracking_aggregates_and_upserts_by_request_id():
