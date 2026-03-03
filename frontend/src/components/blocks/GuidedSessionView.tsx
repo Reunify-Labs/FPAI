@@ -549,7 +549,7 @@ export function GuidedSessionView({
         )}
 
         {timeline.length > 0 && (
-          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "32px 40px 120px 40px", display: "flex", flexDirection: "column", gap: "20px" }}>
+          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "32px 40px 180px 40px", display: "flex", flexDirection: "column", gap: "20px" }}>
             {timeline.map((item) => (
               <TimelineItemRenderer key={item.id} item={item} sessionId={backendSessionId ?? undefined} />
             ))}
