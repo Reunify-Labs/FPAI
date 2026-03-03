@@ -678,6 +678,18 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=${OPENAI_MODEL} FirebaseProjectId=${FIREBASE_PROJECT_ID} BetaGateEnabled=${BETA_GATE_ENABLED} EnableJobEventStreaming=true ApiKeysSecretId=${SECRET_ID} AllowedOrigins=${ALLOWED_ORIGINS_CLEAN} AssetsAllowedOrigins=${ASSETS_ALLOWED_ORIGINS_CLEAN} SharePublicBaseUrl=${SHARE_PUBLIC_BASE_URL_CLEAN}"
 
+      - name: Force API Gateway stage deployment
+        run: |
+          ENDPOINT=$(aws cloudformation describe-stacks \
+            --stack-name fpai-backend-${{ env.ENVIRONMENT }} \
+            --query 'Stacks[0].Outputs[?OutputKey==`ApiEndpoint`].OutputValue' \
+            --output text)
+          REST_API_ID=$(echo "$ENDPOINT" | sed -E 's#https://([^.]+)\.execute-api\..*#\1#')
+          aws apigateway create-deployment \
+            --rest-api-id "$REST_API_ID" \
+            --stage-name "${{ env.ENVIRONMENT }}" \
+            --description "github-actions-${GITHUB_RUN_ID}-${GITHUB_SHA}"
+
       - name: Get API Endpoint
         id: get-endpoint
         working-directory: backend
