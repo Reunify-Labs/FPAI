@@ -1,12 +1,36 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react"
 import { useThemeColors } from "@/context/ThemeContext"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
 import { fetchUserDocuments, type UserDocument } from "@/lib/api"
 import { RefreshIcon } from "@/components/app/Icons"
 import { getFileTypeLabel } from "@/lib/fileUtils"
+
+const DOCUMENTS_CACHE_KEY = "fpai:documents-cache:v1"
+
+function readDocumentsCache(): UserDocument[] | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = sessionStorage.getItem(DOCUMENTS_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as UserDocument[]
+    if (!Array.isArray(parsed)) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function writeDocumentsCache(docs: UserDocument[]): void {
+  if (typeof window === "undefined") return
+  try {
+    sessionStorage.setItem(DOCUMENTS_CACHE_KEY, JSON.stringify(docs))
+  } catch {
+    // ignore
+  }
+}
 
 function formatBytes(size?: number | null): string {
   if (!Number.isFinite(size) || !size || size <= 0) return "-"
@@ -42,25 +66,37 @@ export function DocumentsView() {
   const listScrollRef = useRef<HTMLDivElement>(null)
   useScrollbarOnScroll(listScrollRef)
 
-  const loadDocuments = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
+  const loadDocuments = useCallback(async (signal?: AbortSignal, setLoadingFn?: (v: SetStateAction<boolean>) => void) => {
+    const setLoadingState = setLoadingFn ?? setLoading
+    setLoadingState(true)
     setError(null)
     try {
       const data = await fetchUserDocuments({ limit: 200, includePreview: true, signal })
-      setDocuments(data)
+      if (!signal?.aborted) {
+        setDocuments(data)
+        writeDocumentsCache(data)
+      }
     } catch (err) {
       if (signal?.aborted) return
       setError(err instanceof Error ? err.message : "Failed to load documents")
     } finally {
       if (!signal?.aborted) {
-        setLoading(false)
+        setLoadingState(false)
       }
     }
   }, [])
 
   useEffect(() => {
     const controller = new AbortController()
-    void loadDocuments(controller.signal)
+    const cached = readDocumentsCache()
+    if (cached && cached.length > 0) {
+      setDocuments(cached)
+      setLoading(false)
+      // Background refresh — don't show spinner
+      void loadDocuments(controller.signal, () => {})
+    } else {
+      void loadDocuments(controller.signal)
+    }
     return () => controller.abort()
   }, [loadDocuments])
 

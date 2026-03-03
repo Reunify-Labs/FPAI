@@ -669,6 +669,7 @@ export const Sidebar = memo(function Sidebar() {
           transition: resizing ? "none" : `width 0.25s ${EASE_OUT}`,
           overflow: "hidden",
           flexShrink: 0,
+          contain: "layout style",
           position: isMobile && expanded ? "fixed" : "relative",
           top: isMobile && expanded ? 0 : undefined,
           left: isMobile && expanded ? 0 : undefined,

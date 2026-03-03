@@ -6,6 +6,7 @@ import {
   useReducer,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -936,31 +937,55 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     runWithBetaAccessRetry,
   ])
 
+  const contextValue = useMemo(
+    () => ({
+      state,
+      dispatch,
+      setActiveView,
+      toggleSidebar,
+      setSidebarWidth,
+      openGuide,
+      closeGuide,
+      openSearch,
+      closeSearch,
+      addConversation,
+      upsertConversation,
+      deleteConversation,
+      deleteConfirmTarget,
+      openDeleteConfirm,
+      closeDeleteConfirm,
+      renameConversation,
+      sendMessage,
+      setInputValue,
+      setInputFeatures,
+      loadMoreSessions,
+    }),
+    [
+      state,
+      dispatch,
+      setActiveView,
+      toggleSidebar,
+      setSidebarWidth,
+      openGuide,
+      closeGuide,
+      openSearch,
+      closeSearch,
+      addConversation,
+      upsertConversation,
+      deleteConversation,
+      deleteConfirmTarget,
+      openDeleteConfirm,
+      closeDeleteConfirm,
+      renameConversation,
+      sendMessage,
+      setInputValue,
+      setInputFeatures,
+      loadMoreSessions,
+    ],
+  )
+
   return (
-    <ChatContext.Provider
-      value={{
-        state,
-        dispatch,
-        setActiveView,
-        toggleSidebar,
-        setSidebarWidth,
-        openGuide,
-        closeGuide,
-        openSearch,
-        closeSearch,
-        addConversation,
-        upsertConversation,
-        deleteConversation,
-        deleteConfirmTarget,
-        openDeleteConfirm,
-        closeDeleteConfirm,
-        renameConversation,
-        sendMessage,
-        setInputValue,
-        setInputFeatures,
-        loadMoreSessions,
-      }}
-    >
+    <ChatContext.Provider value={contextValue}>
       {children}
     </ChatContext.Provider>
   )

@@ -27,11 +27,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user])
 
-  /* Don't flash full-screen gate when loading if we already had user (e.g. in-app nav / re-render). */
-  if (loading && hadUserRef.current) return <>{children}</>
-  if (!loading && !user) {
-    return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
-  }
+  // Once authenticated, never show the blank gate — redirect effect handles sign-out
+  if (hadUserRef.current) return <>{children}</>
+  // First visit, auth loading
+  if (loading) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
+  // Not authenticated
+  if (!user) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
   return <>{children}</>
 }
 
