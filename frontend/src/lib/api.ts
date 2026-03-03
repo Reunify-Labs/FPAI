@@ -282,6 +282,27 @@ interface PrepareUploadsResponse {
   error?: string
 }
 
+interface FrontendEventsIngestResponse {
+  success?: boolean
+  accepted?: number
+  rejected?: number
+  errors?: Array<{ index?: number; code?: string; message?: string }>
+  error?: string
+}
+
+export interface FrontendEventIngestItem {
+  name: string
+  occurred_at: string
+  page_path: string
+  surface?: string
+  session_id?: string
+  job_id?: string
+  outcome?: string
+  duration_ms?: number
+  model?: string
+  props?: Record<string, string | number | boolean | null>
+}
+
 export async function getPresignedUrl(
   filename: string,
   fileType: string,
@@ -325,6 +346,25 @@ export async function prepareUploads(
     bundleId: typeof data.bundle_id === "string" && data.bundle_id.trim() ? data.bundle_id : null,
     vectorStoreId: typeof data.vector_store_id === "string" && data.vector_store_id.trim() ? data.vector_store_id : null,
     preparedUploads: Array.isArray(data.prepared_uploads) ? data.prepared_uploads : [],
+  }
+}
+
+export async function sendFrontendEventsBatch(
+  events: FrontendEventIngestItem[],
+  signal?: AbortSignal,
+): Promise<{ success: boolean; accepted: number; rejected: number; errors: Array<{ index?: number; code?: string; message?: string }> }> {
+  const payload = { events }
+  const data = await fetchJson<FrontendEventsIngestResponse>("/events/frontend", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  }, { suppressAuthExpired: true })
+  return {
+    success: data.success !== false,
+    accepted: Number(data.accepted || 0),
+    rejected: Number(data.rejected || 0),
+    errors: Array.isArray(data.errors) ? data.errors : [],
   }
 }
 
@@ -382,7 +422,11 @@ function extractModel(metadata?: BackendBlockNode["metadata"]): string | undefin
   return metadata.model.trim() ? metadata.model : undefined
 }
 
-async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchJson<T>(
+  path: string,
+  init?: RequestInit,
+  opts?: { suppressAuthExpired?: boolean },
+): Promise<T> {
   const perform = async (forceRefreshToken: boolean): Promise<{ response: Response; data: Record<string, unknown> }> => {
     const headers = new Headers(init?.headers)
     const token = await (firebaseAuth?.currentUser?.getIdToken(forceRefreshToken).catch(() => null) ?? null)
@@ -414,7 +458,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    if (response.status === 401 && firebaseAuth?.currentUser) {
+    if (response.status === 401 && firebaseAuth?.currentUser && !opts?.suppressAuthExpired) {
       emitAuthExpired("Session expired, please sign in again.")
     }
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`
