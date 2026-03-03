@@ -26,9 +26,31 @@ import {
   MoreVerticalIcon,
 } from "./Icons"
 import { FONTS, EASE_OUT, DISCORD_URL } from "@/lib/constants"
-import { readSidebarListFromStorage } from "@/lib/sidebarCache"
 import type { Conversation } from "@/types/chat"
 
+const SIDEBAR_CACHE_KEY = "fpai:sidebar-sessions:v1"
+const SIDEBAR_CACHE_MAX = 100
+
+function readSidebarListFromStorage(): Conversation[] {
+  if (typeof window === "undefined") return []
+  try {
+    const raw = sessionStorage.getItem(SIDEBAR_CACHE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as { conversations?: Array<{ id?: string; title?: string; createdAt?: string; updatedAt?: string; kind?: string; backendSessionId?: string }> }
+    if (!Array.isArray(parsed.conversations)) return []
+    return parsed.conversations.slice(0, SIDEBAR_CACHE_MAX).map((c) => ({
+      id: String(c.id ?? ""),
+      kind: (c.kind as "chat" | "block") ?? "block",
+      backendSessionId: c.backendSessionId,
+      title: String(c.title ?? ""),
+      createdAt: String(c.createdAt ?? ""),
+      updatedAt: String(c.updatedAt ?? ""),
+      messages: [],
+    }))
+  } catch {
+    return []
+  }
+}
 
 type RecentBucketKey = "today" | "yesterday" | "last7Days" | "lastMonth" | "older"
 
@@ -420,15 +442,13 @@ export const Sidebar = memo(function Sidebar() {
     }
   }, [resizing, setSidebarWidth])
 
-  /* ChatGPT-style: list is cached on first load, never black out when switching to a chat session. Three-tier fallback. */
-  const cachedListFromStorage = useMemo(() => readSidebarListFromStorage(), [])
-  const prevConversationsRef = useRef<Conversation[]>(cachedListFromStorage)
-  const stableConversations =
-    conversations.length > 0
-      ? conversations
-      : prevConversationsRef.current.length > 0
-        ? prevConversationsRef.current
-        : cachedListFromStorage
+  /* Keep last non-empty list so sidebar never black-outs when switching to a chat (ChatGPT-style). Seed ref from cache on mount. */
+  const prevConversationsRef = useRef<Conversation[]>([])
+  useLayoutEffect(() => {
+    const cached = readSidebarListFromStorage()
+    if (cached.length > 0 && prevConversationsRef.current.length === 0) prevConversationsRef.current = cached
+  }, [])
+  const stableConversations = conversations.length > 0 ? conversations : prevConversationsRef.current
   if (conversations.length > 0) prevConversationsRef.current = conversations
 
   const { groupedConversations, pinnedConversations } = useMemo(() => {
