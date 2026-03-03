@@ -345,7 +345,7 @@ export function GuidedSessionView({
       constraints: string,
       filesFromSend?: ApiFileRef[],
       preparedFromSend?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
-      webSearchEnabled = false,
+      webSearchEnabled = true,
       persistLearnerContext = false,
       existingSessionId?: string,
       topicForBlock?: string,
@@ -448,7 +448,7 @@ export function GuidedSessionView({
       files?: { name: string; type: string; url?: string; size?: number }[],
       filesFromSend?: ApiFileRef[],
       preparedFromSend?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
-      webSearchEnabled = false,
+      webSearchEnabled = true,
     ) => {
       const text = (textOverride ?? inputValue).trim()
       if (!text && !filesFromSend?.length) return
@@ -500,7 +500,7 @@ export function GuidedSessionView({
   const handleSend = useCallback(async (
     text?: string,
     attachments?: AttachedFile[],
-    webSearchEnabled = false,
+    webSearchEnabled = true,
     prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
   ): Promise<boolean> => {
     if (loading || !user) {

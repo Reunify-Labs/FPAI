@@ -1157,7 +1157,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const handleSendMessage = useCallback(async (
     text: string,
     files: AttachedFile[] = [],
-    webSearchEnabled = false,
+    webSearchEnabled = true,
     prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
   ): Promise<boolean> => {
     if (readOnly) return false
@@ -2528,7 +2528,7 @@ export function BlockChatInputBar({
   const [attachHover, setAttachHover] = useState(false)
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
-  const [webSearch, setWebSearch] = useState(false)
+  const [webSearch, setWebSearch] = useState(true)
   const {
     attachments,
     addFiles,

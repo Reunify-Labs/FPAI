@@ -395,6 +395,30 @@ function isTableLine(line: string): boolean {
   return line.includes("|") && line.trim().startsWith("|")
 }
 
+type ParsedTableLine = {
+  format: "markdown" | "tsv"
+  cells: string[]
+}
+
+function parseTableLine(line: string): ParsedTableLine | null {
+  if (isTableLine(line)) {
+    const cells = line.split("|").filter((c) => c.trim() !== "")
+    if (cells.length >= 2) return { format: "markdown", cells }
+  }
+
+  if (line.includes("\t")) {
+    const cells = line.split(/\t+/).map((c) => c.trim()).filter((c) => c.length > 0)
+    if (cells.length >= 2) return { format: "tsv", cells }
+  }
+
+  return null
+}
+
+function isMarkdownSeparatorRow(cells: string[]): boolean {
+  if (cells.length === 0) return false
+  return cells.every((cell) => /^:?-{2,}:?$/.test(cell.trim()))
+}
+
 function slugify(text: string): string {
   return text
     .toLowerCase()
@@ -563,6 +587,7 @@ export function Markdownish({
 
   let tableRows: string[][] = []
   let tableRowLineIndices: number[] = []
+  let tableFormat: ParsedTableLine["format"] | null = null
   let inTable = false
   const consumedControlLines = new Set<number>()
 
@@ -581,16 +606,26 @@ export function Markdownish({
     if (tableRows.length < 2) {
       tableRows = []
       tableRowLineIndices = []
+      tableFormat = null
       inTable = false
       return
     }
+
+    const hasSeparatorRow = tableFormat === "markdown" && tableRows.length >= 2 && isMarkdownSeparatorRow(tableRows[1])
     const headers = tableRows[0]
-    const body = tableRows.slice(2)
+    const body = hasSeparatorRow ? tableRows.slice(2) : tableRows.slice(1)
+    if (body.length === 0) {
+      tableRows = []
+      tableRowLineIndices = []
+      tableFormat = null
+      inTable = false
+      return
+    }
 
     /* Pre-compute offsets for every cell (headers + body, skip separator row 1) */
     const cellOffsets: { start: number; len: number }[] = []
     for (let rowIdx = 0; rowIdx < tableRows.length; rowIdx++) {
-      if (rowIdx === 1) continue // separator row
+      if (hasSeparatorRow && rowIdx === 1) continue // markdown separator row
       const lineIdx = tableRowLineIndices[rowIdx]
       const originalLine = lines[lineIdx]
       let searchPos = 0
@@ -636,6 +671,7 @@ export function Markdownish({
         )
         tableRows = []
         tableRowLineIndices = []
+        tableFormat = null
         inTable = false
         return
       }
@@ -654,6 +690,7 @@ export function Markdownish({
     )
     tableRows = []
     tableRowLineIndices = []
+    tableFormat = null
     inTable = false
   }
 
@@ -661,9 +698,20 @@ export function Markdownish({
     if (consumedControlLines.has(i)) continue
     const line = lines[i]
     const trimmed = line.trim()
+    let parsedTableLine = parseTableLine(line)
 
     // End table if needed
-    if (inTable && !isTableLine(line)) flushTable(i)
+    if (
+      inTable &&
+      (
+        !parsedTableLine ||
+        parsedTableLine.format !== tableFormat ||
+        (tableRows[0] && parsedTableLine.cells.length !== tableRows[0].length)
+      )
+    ) {
+      flushTable(i)
+      parsedTableLine = parseTableLine(line)
+    }
 
     if (parseChartTag(trimmed)) continue
 
@@ -773,10 +821,13 @@ export function Markdownish({
     }
 
     // Tables
-    if (isTableLine(line)) {
-      tableRows.push(line.split("|").filter((c) => c.trim() !== ""))
+    if (parsedTableLine) {
+      if (!inTable) {
+        inTable = true
+        tableFormat = parsedTableLine.format
+      }
+      tableRows.push(parsedTableLine.cells)
       tableRowLineIndices.push(i)
-      if (!inTable) inTable = true
       continue
     }
 

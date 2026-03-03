@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { BlockVariant } from "@/types/block-types"
 
 interface VideoBlockProps {
@@ -10,23 +10,78 @@ interface VideoBlockProps {
   style?: React.CSSProperties
 }
 
+const RETRY_INTERVAL_MS = 5000
+const MAX_ASYNC_RETRIES = 240 // up to 20 minutes
+
+function isAsyncVideoSource(src: string): boolean {
+  const lower = src.toLowerCase()
+  return lower.includes("animations/") || lower.includes("x-amz-signature") || lower.includes("_async")
+}
+
 export const AsyncVideo = React.memo(function AsyncVideo({ src, style, onError, ...rest }: VideoBlockProps & React.VideoHTMLAttributes<HTMLVideoElement>) {
-  const [attempts, setAttempts] = useState(0)
-  const [isGenerating, setIsGenerating] = useState(
-    src?.includes("animations/") || src?.includes("X-Amz-Signature") || src?.includes("_async")
-  )
+  const isAsyncSource = isAsyncVideoSource(src || "")
+  const [attemptsBySrc, setAttemptsBySrc] = useState<Record<string, number>>({})
+  const [readySrc, setReadySrc] = useState<string | null>(null)
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const attempts = attemptsBySrc[src] ?? 0
+  const isGenerating = isAsyncSource && readySrc !== src && failedSrc !== src
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearRetryTimer(), [src, clearRetryTimer])
+
+  useEffect(() => () => clearRetryTimer(), [clearRetryTimer])
+
+  const scheduleRetry = useCallback(() => {
+    clearRetryTimer()
+    retryTimerRef.current = setTimeout(() => {
+      setAttemptsBySrc((prev) => ({ ...prev, [src]: (prev[src] ?? 0) + 1 }))
+      setFailedSrc((prev) => (prev === src ? null : prev))
+    }, RETRY_INTERVAL_MS)
+  }, [clearRetryTimer, src])
+
+  const handlePlayable = useCallback(() => {
+    clearRetryTimer()
+    setReadySrc(src)
+    setFailedSrc((prev) => (prev === src ? null : prev))
+  }, [clearRetryTimer, src])
+
+  const handleVideoError = useCallback(() => {
+    if (isAsyncSource && attempts < MAX_ASYNC_RETRIES) {
+      scheduleRetry()
+      return
+    }
+    setFailedSrc(src)
+    if (onError) onError()
+  }, [attempts, isAsyncSource, onError, scheduleRetry, src])
+
+  const renderSrc = useMemo(() => {
+    if (!isAsyncSource) return src
+    // Don't mutate signed URLs; changing query params invalidates signature.
+    if (src.toLowerCase().includes("x-amz-signature")) return src
+    const sep = src.includes("?") ? "&" : "?"
+    return `${src}${sep}retry=${attempts}`
+  }, [attempts, isAsyncSource, src])
 
   return (
     <div style={{ position: "relative", width: "100%" }}>
       {isGenerating && (
         <div style={{
-          height: "150px",
+          position: "absolute",
+          inset: 0,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           background: "rgba(128, 128, 128, 0.1)",
           borderRadius: style?.borderRadius || "8px",
-          margin: style?.margin || "8px 0"
+          zIndex: 1,
+          pointerEvents: "none",
         }}>
           <span style={{ fontSize: "14px", opacity: 0.7, fontFamily: "sans-serif" }}>
             Rendering video... (this may take a few minutes)
@@ -35,18 +90,14 @@ export const AsyncVideo = React.memo(function AsyncVideo({ src, style, onError, 
       )}
       <video
         key={`${src}-${attempts}`}
-        src={src}
-        style={{ ...style, display: isGenerating ? "none" : "block", width: "100%" }}
-        onCanPlay={() => setIsGenerating(false)}
-        onError={(e) => {
-          // If it's an async background task, keep retrying for up to 10 minutes (120 * 5s)
-          if ((src?.includes("animations/") || src?.includes("X-Amz-Signature") || src?.includes("_async")) && attempts < 120) {
-            setTimeout(() => setAttempts(a => a + 1), 5000)
-          } else {
-            setIsGenerating(false)
-            if (onError) onError()
-          }
-        }}
+        src={renderSrc}
+        style={{ ...style, width: "100%", opacity: isGenerating ? 0.01 : 1, transition: "opacity 0.2s ease" }}
+        preload="metadata"
+        onLoadedMetadata={handlePlayable}
+        onCanPlay={handlePlayable}
+        onCanPlayThrough={handlePlayable}
+        onPlaying={handlePlayable}
+        onError={handleVideoError}
         {...rest}
       />
     </div>

@@ -128,7 +128,7 @@ const initialState: ChatState = {
   guideOpen: false,
   searchOpen: false,
   inputValue: "",
-  inputFeatures: { webSearch: false, lengthPreset: "medium" as const },
+  inputFeatures: { webSearch: true, lengthPreset: "medium" as const },
   isSending: false,
   sessionsNextCursor: null,
   sessionsLoading: false,

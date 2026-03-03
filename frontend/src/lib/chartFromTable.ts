@@ -58,12 +58,25 @@ export function parseChartFromTable(type: ChartType, headers: string[], body: st
   const cleanBody = normalized.body
 
   if (type === "pie") {
-    if (cleanHeaders.length !== 2) return null
+    if (cleanHeaders.length < 2) return null
+
+    const preferredHeader = /(percent|share|ratio|portion|weight|%)/i
+    const numericColumns = cleanHeaders
+      .slice(1)
+      .map((header, idx) => ({ colIndex: idx + 1, header }))
+      .filter(({ colIndex }) => cleanBody.every((row) => {
+        const value = parseNumericCell(row[colIndex])
+        return value != null && value >= 0
+      }))
+
+    if (numericColumns.length === 0) return null
+    const picked = numericColumns.find((col) => preferredHeader.test(col.header)) ?? numericColumns[0]
+
     const labels: string[] = []
     const values: number[] = []
     for (const row of cleanBody) {
       const label = row[0]
-      const value = parseNumericCell(row[1])
+      const value = parseNumericCell(row[picked.colIndex])
       if (!label || value == null || value < 0) return null
       labels.push(label)
       values.push(value)
@@ -72,7 +85,7 @@ export function parseChartFromTable(type: ChartType, headers: string[], body: st
     return {
       type,
       labels,
-      series: [{ name: cleanHeaders[1], values }],
+      series: [{ name: picked.header, values }],
     }
   }
 
