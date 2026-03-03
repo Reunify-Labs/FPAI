@@ -202,25 +202,31 @@ function SessionRouteContent() {
     }
   }, [loading, user])
 
+  const inFlightFetchSessionIdRef = useRef<string | null>(null)
+  const lastFetchAttemptAtRef = useRef<Record<string, number>>({})
+  const MIN_SESSION_FETCH_INTERVAL_MS = 3_000
+
+  const conversationEntry = useMemo(
+    () => (sessionId ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId) ?? null : null),
+    [sessionId, state.conversations],
+  )
+
   useEffect(() => {
     if (!sessionId) return
     if (!user) return
 
-    let cancelled = false
-
-    // 1. Resolve from state (conversation may have been renamed — use its title)
-    const existing = state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)
     const currentSession = sessionForRender
-    if (!existing) {
+    if (!conversationEntry) {
       /* Don't clear session when we still have a stable session for this id (avoids black screen during transient list updates). */
       if (currentSession?.id !== sessionId) queueMicrotask(() => setSession(null))
       queueMicrotask(() => setError(null))
       return
     }
-    if (existing.cachedSession) {
+
+    if (conversationEntry.cachedSession) {
       const fromCache = {
-        ...existing.cachedSession,
-        question: existing.title ?? existing.cachedSession.question,
+        ...conversationEntry.cachedSession,
+        question: conversationEntry.title ?? conversationEntry.cachedSession.question,
       }
       /* Don't overwrite with stale cache when local session has more blocks (streaming in progress). */
       const cacheNewer = !currentSession || fromCache.blocks.length >= currentSession.blocks.length
@@ -229,15 +235,30 @@ function SessionRouteContent() {
         writeSessionCache(sessionId, fromCache)
       }
       queueMicrotask(() => setError(null))
-    } else {
-      /* Clear only when we have a different session (navigate away). Do not clear when same session has no cachedSession yet (avoids blackout during streaming). */
-      if (currentSession && currentSession.id !== sessionId) {
-        queueMicrotask(() => setSession(null))
-      }
-      queueMicrotask(() => setError(null))
+      return
     }
 
-    // 2. Silent background fetch (only when session is in list; if just deleted, we returned above)
+    /* Clear only when we have a different session (navigate away). Do not clear when same session has no cachedSession yet (avoids blackout during streaming). */
+    if (currentSession && currentSession.id !== sessionId) {
+      queueMicrotask(() => setSession(null))
+    }
+    queueMicrotask(() => setError(null))
+  }, [sessionId, user, conversationEntry, sessionForRender, rememberSession])
+
+  useEffect(() => {
+    if (!sessionId) return
+    if (!user) return
+
+    const now = Date.now()
+    const lastAttempt = lastFetchAttemptAtRef.current[sessionId] ?? 0
+    if (inFlightFetchSessionIdRef.current === sessionId) return
+    if (now - lastAttempt < MIN_SESSION_FETCH_INTERVAL_MS) return
+
+    inFlightFetchSessionIdRef.current = sessionId
+    lastFetchAttemptAtRef.current[sessionId] = now
+    let cancelled = false
+
+    // Silent background fetch with in-flight dedupe and retry throttling.
     void (async () => {
       try {
         const backend = await fetchBackendSession(sessionId)
@@ -252,7 +273,7 @@ function SessionRouteContent() {
         })
       } catch (e) {
         if (cancelled) return
-        if (!existing.cachedSession) {
+        if (!conversationEntry?.cachedSession) {
           const mapped = toUserFacingError(e, {
             context: "session_load",
             fallback: "We could not load this session right now. Please try again shortly.",
@@ -264,13 +285,17 @@ function SessionRouteContent() {
           })
           setError(mapped.message)
         }
+      } finally {
+        if (inFlightFetchSessionIdRef.current === sessionId) {
+          inFlightFetchSessionIdRef.current = null
+        }
       }
     })()
 
     return () => {
       cancelled = true
     }
-  }, [sessionId, user, upsertSidebarSession, state.conversations, sessionForRender, rememberSession])
+  }, [sessionId, user, upsertSidebarSession, conversationEntry, rememberSession])
 
   const conversationTitleFromCache = sessionId
     ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title ?? "Untitled session"
