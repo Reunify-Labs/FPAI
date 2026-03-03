@@ -349,8 +349,11 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
     if (entries.length < 2) return null
 
     const rowStep = TOC_BAR_HEIGHT + TOC_BAR_GAP
-    const totalBarSpace = entries.length * rowStep - TOC_BAR_GAP
-    const containerHeight = Math.max(totalBarSpace + 48, 80)
+    /* Total height of the bar area: N rows of rowStep each (last row still gets full rowStep for hit target) */
+    const barsHeight = entries.length * rowStep
+    /* Padding above/below the bars inside the container */
+    const padY = 12
+    const containerHeight = barsHeight + padY * 2
 
     /* Neumorphic background — frosted glass pill hugging right screen edge */
     const stripBg = isDark
@@ -363,9 +366,9 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
         ? "0 0 0 0.5px rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.04)"
         : "0 0 0 0.5px rgba(0,0,0,0.04), 0 2px 12px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,0.7)"
 
-    /* Compute hovered entry's pixel Y offset for tooltip positioning (outside 3D context) */
+    /* Tooltip Y offset: relative to the center of the bar area */
     const hoveredYOffset = hoveredIdx !== null
-        ? (hoveredIdx - visualFractionalIndex) * rowStep
+        ? (hoveredIdx - (entries.length - 1) / 2) * rowStep
         : 0
 
     return (
@@ -381,9 +384,6 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 zIndex: 100,
                 width: TOC_STRIP_WIDTH,
                 height: containerHeight,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
                 cursor: "pointer",
             }}
         >
@@ -392,7 +392,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 aria-hidden
                 style={{
                     position: "absolute",
-                    inset: "0 0 0 4px",
+                    inset: `0 0 0 4px`,
                     borderRadius: "12px 0 0 12px",
                     background: stripBg,
                     border: `1px solid ${stripBorder}`,
@@ -406,33 +406,31 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 }}
             />
 
-            {/* Active entry highlight band */}
+            {/* Active entry highlight band — positioned at active bar's Y */}
             <div
                 aria-hidden
                 style={{
                     position: "absolute",
                     left: 4,
                     right: 0,
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    height: rowStep + 8,
+                    top: padY + Math.round(fractionalIndex * rowStep),
+                    height: rowStep,
                     borderRadius: "6px 0 0 6px",
                     background: isDark ? "rgba(196,117,0,0.10)" : "rgba(196,117,0,0.07)",
                     pointerEvents: "none",
                     opacity: isHoveringStrip ? 1 : 0.5,
-                    transition: "opacity 0.3s ease",
+                    transition: "top 0.4s cubic-bezier(0.23,1,0.32,1), opacity 0.3s ease",
                 }}
             />
 
-            {/* Flat hit-target layer (no 3D transforms) — sits on top for reliable hover/click */}
+            {/* Hit-target layer: fixed rowStep per entry, exactly aligned with bars */}
             <div
                 style={{
                     position: "absolute",
-                    inset: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "center",
-                    alignItems: "stretch",
+                    top: padY,
+                    left: 0,
+                    right: 0,
+                    height: barsHeight,
                     zIndex: 2,
                 }}
             >
@@ -440,7 +438,11 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                     <div
                         key={`hit-${entry.id}`}
                         style={{
-                            flex: 1,
+                            position: "absolute",
+                            top: idx * rowStep,
+                            left: 0,
+                            right: 0,
+                            height: rowStep,
                             cursor: "pointer",
                         }}
                         onClick={() => handleBarClick(entry)}
@@ -454,9 +456,11 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
             {/* Visual bar layer with 3D perspective (pointer-events: none, purely decorative) */}
             <div
                 style={{
-                    position: "relative",
+                    position: "absolute",
+                    top: padY,
+                    right: 0,
                     width: TOC_STRIP_WIDTH - 8,
-                    height: totalBarSpace,
+                    height: barsHeight,
                     transformStyle: "preserve-3d",
                     perspective: TOC_PERSPECTIVE,
                     pointerEvents: "none",
@@ -470,7 +474,10 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
 
                     /* 3D cylinder rotation */
                     const rotateDeg = Math.min(absOffset * 16, TOC_MAX_ROTATE_DEG) * Math.sign(offset)
-                    const yShift = offset * rowStep
+                    /* Position: bar's center Y relative to the bar area center */
+                    const barCenterY = idx * rowStep + rowStep / 2
+                    const areaCenterY = barsHeight / 2
+                    const yFromCenter = barCenterY - areaCenterY
 
                     /* Opacity: active = full, fades with distance */
                     const isActive = absOffset < 0.5
@@ -510,7 +517,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                                 borderRadius: 2,
                                 background: barColor,
                                 boxShadow: barShadow,
-                                transform: `translateY(${yShift - TOC_BAR_HEIGHT / 2}px) rotateX(${rotateDeg}deg)`,
+                                transform: `translateY(${yFromCenter - TOC_BAR_HEIGHT / 2}px) rotateX(${rotateDeg}deg)`,
                                 transition: "transform 0.4s cubic-bezier(0.23,1,0.32,1), opacity 0.35s, width 0.2s ease, height 0.2s ease, background 0.25s, box-shadow 0.25s",
                                 opacity,
                                 transformOrigin: "center center",

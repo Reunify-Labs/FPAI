@@ -6,6 +6,7 @@ import { useChat } from "@/context/ChatContext"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
+import Link from "next/link"
 
 function formatTimeAgo(updatedAt: string): string {
   const diff = Date.now() - new Date(updatedAt).getTime()
@@ -209,6 +210,32 @@ export function BlocksView() {
           )
         })}
       </div>
+
+      {/* Block Lab link */}
+      <Link
+        href="/block-lab"
+        style={{
+          flexShrink: 0,
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "12px 16px",
+          marginTop: 8,
+          borderRadius: 10,
+          border: `1px solid ${COLORS.border}`,
+          background: "transparent",
+          color: COLORS.textTertiary,
+          fontFamily: FONTS.sans,
+          fontSize: 13,
+          textDecoration: "none",
+          transition: "background 0.15s, color 0.15s",
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.background = COLORS.hover; e.currentTarget.style.color = COLORS.textPrimary }}
+        onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = COLORS.textTertiary }}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>
+        Block Lab — Component showcase
+      </Link>
     </div>
   )
 }
