@@ -115,6 +115,11 @@ Resources:
         - Statement:
             - Effect: Allow
               Action:
+                - s3:PutObjectTagging
+              Resource: !Sub "arn:aws:s3:::${AssetsBucket}/*"
+        - Statement:
+            - Effect: Allow
+              Action:
                 - lambda:InvokeFunction
               Resource: "*" # Wildcard to break circular dependency with self-invocation
       Events:

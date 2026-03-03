@@ -45,6 +45,13 @@ interface UsePreparedAttachmentsResult {
 const PREPARE_UPLOADS_ENABLED =
   String(process.env.NEXT_PUBLIC_PREPARE_UPLOADS || "").trim().toLowerCase() === "true"
 
+function generateLocalBundleId(): string {
+  if (typeof globalThis !== "undefined" && globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID()
+  }
+  return `bundle_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+}
+
 export function usePreparedAttachments({ sessionId, enabled }: UsePreparedAttachmentsOptions = {}): UsePreparedAttachmentsResult {
   const [attachments, setAttachments] = useState<PreparedAttachment[]>([])
   const [bundleId, setBundleId] = useState<string | null>(null)
@@ -69,7 +76,7 @@ export function usePreparedAttachments({ sessionId, enabled }: UsePreparedAttach
   }, [])
 
   const prepareAttachment = useCallback(
-    async (attachment: PreparedAttachment) => {
+    async (attachment: PreparedAttachment, bundleOverride?: string | null) => {
       if (!prepEnabled) return
 
       try {
@@ -103,6 +110,10 @@ export function usePreparedAttachments({ sessionId, enabled }: UsePreparedAttach
           s3_bucket,
         }, attachment)
 
+        const effectiveBundleId = sessionId
+          ? undefined
+          : (bundleOverride || attachment.bundle_id || bundleId || undefined)
+
         const prepResult = await prepareUploads(
           [
             {
@@ -115,13 +126,14 @@ export function usePreparedAttachments({ sessionId, enabled }: UsePreparedAttach
           ],
           {
             sessionId: sessionId || undefined,
-            bundleId: sessionId ? undefined : bundleId || undefined,
+            bundleId: effectiveBundleId,
           },
         )
 
         if (!sessionId && prepResult.bundleId) {
           setBundleId(prepResult.bundleId)
         }
+        const resolvedBundleId = prepResult.bundleId || effectiveBundleId || undefined
 
         const prepared = prepResult.preparedUploads[0]
         if (!prepared || prepared.status !== "ready") {
@@ -144,7 +156,7 @@ export function usePreparedAttachments({ sessionId, enabled }: UsePreparedAttach
           s3_key,
           s3_bucket,
           upload_id: prepared.upload_id,
-          bundle_id: prepResult.bundleId || bundleId || undefined,
+          bundle_id: resolvedBundleId,
           file_search_file_id: prepared.file_search_file_id,
         }, attachment)
       } catch (error) {
@@ -172,11 +184,19 @@ export function usePreparedAttachments({ sessionId, enabled }: UsePreparedAttach
       }))
       setAttachments((prev) => [...prev, ...prepared])
 
+      let preparedBundleId: string | null = null
+      if (prepEnabled && !sessionId) {
+        preparedBundleId = bundleId || generateLocalBundleId()
+        if (preparedBundleId !== bundleId) {
+          setBundleId(preparedBundleId)
+        }
+      }
+
       if (prepEnabled) {
-        await Promise.all(prepared.map((item) => prepareAttachment(item)))
+        await Promise.all(prepared.map((item) => prepareAttachment(item, preparedBundleId)))
       }
     },
-    [prepEnabled, prepareAttachment],
+    [prepEnabled, prepareAttachment, sessionId, bundleId],
   )
 
   const removeAttachment = useCallback((id: string) => {
@@ -193,9 +213,16 @@ export function usePreparedAttachments({ sessionId, enabled }: UsePreparedAttach
     async (id: string) => {
       const target = attachments.find((item) => item.id === id)
       if (!target) return
-      await prepareAttachment(target)
+      let retryBundleId: string | null = null
+      if (!sessionId) {
+        retryBundleId = target.bundle_id || bundleId || generateLocalBundleId()
+        if (retryBundleId !== bundleId) {
+          setBundleId(retryBundleId)
+        }
+      }
+      await prepareAttachment(target, retryBundleId)
     },
-    [attachments, prepareAttachment],
+    [attachments, prepareAttachment, sessionId, bundleId],
   )
 
   const clearAttachments = useCallback(() => {
