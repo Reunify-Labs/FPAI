@@ -70,6 +70,97 @@ function findNextItalic(text: string, from: number): number {
   return Number.POSITIVE_INFINITY
 }
 
+function safeHostname(url: string): string | null {
+  try {
+    const parsed = new URL(url)
+    return parsed.hostname.replace(/^www\./i, "").toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+function cleanCitationText(value: string): string {
+  return value.trim().replace(/^[([{]\s*/, "").replace(/\s*[)\]}]$/, "")
+}
+
+function looksLikeCitationLabel(value: string): boolean {
+  return /^[a-z0-9.-]+\.[a-z]{2,}(\/[^\s]*)?$/i.test(value)
+}
+
+function isCitationLikeLink(label: string, url: string): boolean {
+  const host = safeHostname(url)
+  const clean = cleanCitationText(label)
+  if (!host) return false
+  if (!clean || clean.length > 64 || clean.includes(" ")) return false
+  if (!looksLikeCitationLabel(clean)) return false
+  return clean === host || clean.startsWith(`${host}/`) || host.startsWith(`${clean}.`)
+}
+
+function renderInlineLink({
+  keyId,
+  url,
+  label,
+  COLORS,
+}: {
+  keyId: string
+  url: string
+  label: string
+  COLORS: ThemeColors
+}) {
+  const citationLike = isCitationLikeLink(label, url)
+  const host = safeHostname(url)
+  const chipLabel = cleanCitationText(label) || host || label
+
+  if (citationLike) {
+    return (
+      <a
+        key={keyId}
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={url}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "6px",
+          margin: "0 2px",
+          padding: "2px 8px",
+          borderRadius: "999px",
+          border: `1px solid ${COLORS.borderLight}`,
+          background: "rgba(196,117,0,0.14)",
+          color: COLORS.accent,
+          textDecoration: "none",
+          whiteSpace: "nowrap",
+          fontSize: "0.82em",
+          lineHeight: 1.25,
+          verticalAlign: "baseline",
+          maxWidth: "100%",
+        }}
+      >
+        <span style={{ width: "6px", height: "6px", borderRadius: "999px", background: COLORS.accent, flexShrink: 0 }} />
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{chipLabel}</span>
+      </a>
+    )
+  }
+
+  return (
+    <a
+      key={keyId}
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      style={{
+        color: COLORS.accent,
+        textDecoration: "underline",
+        wordBreak: "break-word",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {label}
+    </a>
+  )
+}
+
 function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: Record<Variant, VariantStyle>, allowBold = true): React.ReactNode[] {
   const nodes: React.ReactNode[] = []
   const codeFontSize = VS[variant].code.fontSize
@@ -130,11 +221,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
             )
           } else {
             // Unsupported format — render as link, word-break to avoid overflow
-            nodes.push(
-              <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", wordBreak: "break-all", overflowWrap: "break-word" }}>
-                {alt || url}
-              </a>,
-            )
+            nodes.push(renderInlineLink({ keyId: `a-${key++}`, url, label: alt || url, COLORS }))
           }
           cursor = urlEnd + 1
           continue
@@ -163,16 +250,17 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
               onClick={() => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" })}
               style={{
                 font: "inherit",
-                fontSize: "0.75em",
+                fontSize: "0.7em",
                 color: COLORS.accent,
-                marginLeft: "1px",
-                padding: 0,
-                border: "none",
-                background: "none",
+                marginLeft: "3px",
+                padding: "1px 6px",
+                border: `1px solid ${COLORS.borderLight}`,
+                borderRadius: "999px",
+                background: "rgba(196,117,0,0.14)",
                 cursor: "pointer",
                 verticalAlign: "super",
-                textDecoration: "underline",
-                textUnderlineOffset: "2px",
+                textDecoration: "none",
+                lineHeight: 1.2,
               }}
               title="Jump to references"
             >
@@ -193,11 +281,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         if (urlEnd !== -1) {
           const label = text.slice(cursor + 1, labelEnd)
           const url = text.slice(labelEnd + 2, urlEnd)
-          nodes.push(
-            <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", wordBreak: "break-all", overflowWrap: "break-word" }}>
-              {label}
-            </a>,
-          )
+          nodes.push(renderInlineLink({ keyId: `a-${key++}`, url, label, COLORS }))
           cursor = urlEnd + 1
           continue
         }
