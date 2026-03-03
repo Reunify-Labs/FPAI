@@ -443,14 +443,10 @@ export const Sidebar = memo(function Sidebar() {
     }
   }, [resizing, setSidebarWidth])
 
-  /* Keep last non-empty list so sidebar never black-outs when switching to a chat (ChatGPT-style). Seed ref from cache on mount. */
-  const prevConversationsRef = useRef<Conversation[]>([])
-  useLayoutEffect(() => {
-    const cached = readSidebarListFromStorage()
-    if (cached.length > 0 && prevConversationsRef.current.length === 0) prevConversationsRef.current = cached
-  }, [])
-  const stableConversations = conversations.length > 0 ? conversations : prevConversationsRef.current
-  if (conversations.length > 0) prevConversationsRef.current = conversations
+  const stableConversations = useMemo(
+    () => (conversations.length > 0 ? conversations : readSidebarListFromStorage()),
+    [conversations],
+  )
 
   const { groupedConversations, pinnedConversations } = useMemo(() => {
     const grouped: Record<RecentBucketKey, Conversation[]> = {
@@ -556,14 +552,7 @@ export const Sidebar = memo(function Sidebar() {
     return () => document.removeEventListener("mousedown", onMouseDown)
   }, [profileMenuOpen])
 
-  /* Cache profile so when switching pages (e.g. to chat) we never flash "P Profile"; ref = last known from storage or user. */
-  const profileDisplayRef = useRef<{ displayName: string; email: string; photoURL: string } | null>(null)
-  if (!profileDisplayRef.current) profileDisplayRef.current = readProfileCache()
-  useLayoutEffect(() => {
-    if (user) profileDisplayRef.current = { displayName: user.displayName?.trim() ?? "", email: user.email ?? "", photoURL: user.photoURL ?? "" }
-    else if (!authLoading) profileDisplayRef.current = null
-  }, [user, authLoading])
-  const cached = profileDisplayRef.current
+  const cached = useMemo(() => readProfileCache(), [])
   const displayName =
     user?.displayName?.trim() ||
     user?.email?.split("@")[0] ||

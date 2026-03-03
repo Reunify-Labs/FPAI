@@ -112,16 +112,14 @@ def _emit_trace_event(trace_event: str, **fields) -> None:
         # Trace logs are best-effort and must never break user flows.
         pass
 
-# Allowed CORS origins (exact match)
-ALLOWED_ORIGINS = {
+_DEFAULT_ALLOWED_ORIGINS = {
     "http://localhost:3000",
     "http://localhost:5173",
     "https://d1gyb6wodlq2q2.cloudfront.net",
     "https://fpai.io",
 }
 
-# Allowed CORS origin suffixes (wildcard subdomain matching)
-_ALLOWED_ORIGIN_SUFFIXES = (
+_DEFAULT_ALLOWED_ORIGIN_SUFFIXES = (
     ".reunifylabs.com",
     ".amplifyapp.com",
     ".vercel.app",
@@ -256,7 +254,106 @@ _JOB_EVENT_POLL_SLEEP_SECONDS = 0.25
 _SHARE_TOKEN_MIN_BYTES = 32
 _SHARE_READ_RATE_LIMIT_WINDOW_SECONDS = 60
 _SHARE_READ_RATE_LIMIT_MAX_REQUESTS = 120
+_SHARE_READ_RATE_LIMIT_MAX_TRACKED_KEYS = 2000
+_SHARE_READ_RATE_LIMIT_TARGET_KEYS = 1500
 _share_read_access_log: Dict[str, List[float]] = {}
+
+
+def _normalize_origin(value: str) -> str:
+    candidate = str(value or "").strip()
+    if not candidate:
+        return ""
+    try:
+        parsed = urlparse(candidate)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if scheme not in {"http", "https"} or not host:
+            return ""
+        if parsed.path not in {"", "/"} or parsed.params or parsed.query or parsed.fragment:
+            return ""
+        port = parsed.port
+    except Exception:
+        return ""
+
+    if port is None:
+        return f"{scheme}://{host}"
+    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
+
+
+def _parse_origin_values(raw: str) -> List[str]:
+    value = str(raw or "").strip()
+    if not value:
+        return []
+    try:
+        parsed = json.loads(value)
+        if isinstance(parsed, list):
+            candidates = [str(item or "").strip() for item in parsed]
+        elif isinstance(parsed, str):
+            candidates = [chunk.strip() for chunk in parsed.split(",")]
+        else:
+            candidates = []
+    except Exception:
+        candidates = [chunk.strip() for chunk in value.split(",")]
+
+    normalized: List[str] = []
+    for candidate in candidates:
+        origin = _normalize_origin(candidate)
+        if origin and origin not in normalized:
+            normalized.append(origin)
+    return normalized
+
+
+def _load_allowed_origins() -> set[str]:
+    configured = _parse_origin_values(os.getenv("ALLOWED_ORIGINS", ""))
+    if configured:
+        return set(configured)
+    return set(_DEFAULT_ALLOWED_ORIGINS)
+
+
+def _load_allowed_origin_suffixes() -> Tuple[str, ...]:
+    raw = str(os.getenv("ALLOWED_ORIGIN_SUFFIXES") or "").strip()
+    if not raw:
+        return _DEFAULT_ALLOWED_ORIGIN_SUFFIXES
+    suffixes = [chunk.strip().lower() for chunk in raw.split(",") if chunk.strip()]
+    normalized = []
+    for suffix in suffixes:
+        value = suffix if suffix.startswith(".") else f".{suffix}"
+        if value not in normalized:
+            normalized.append(value)
+    return tuple(normalized) if normalized else _DEFAULT_ALLOWED_ORIGIN_SUFFIXES
+
+
+def _normalize_public_base_url(value: str) -> str:
+    candidate = str(value or "").strip()
+    if not candidate:
+        return ""
+    try:
+        parsed = urlparse(candidate)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if scheme not in {"http", "https"} or not host:
+            return ""
+        port = parsed.port
+        path = str(parsed.path or "").strip().rstrip("/")
+    except Exception:
+        return ""
+
+    if port is None:
+        netloc = host
+    elif (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        netloc = host
+    else:
+        netloc = f"{host}:{port}"
+    return f"{scheme}://{netloc}{path}"
+
+
+ALLOWED_ORIGINS = _load_allowed_origins()
+_ALLOWED_ORIGIN_SUFFIXES = _load_allowed_origin_suffixes()
+SHARE_PUBLIC_BASE_URL = _normalize_public_base_url(
+    os.getenv("SHARE_PUBLIC_BASE_URL") or os.getenv("APP_PUBLIC_BASE_URL") or ""
+)
 
 def get_feedback_table():
     global _feedback_table
@@ -671,20 +768,15 @@ def _enforce_token_quota(event: Dict[str, Any], auth_user: AuthenticatedUser):
 
 def _resolve_cors_origin(event: Dict[str, Any]) -> str:
     """Validate the request Origin header against the allowlist."""
-    origin = _get_header(event, "Origin").strip()
+    origin = _normalize_origin(_get_header(event, "Origin"))
     if not origin:
         return ""
     if origin in ALLOWED_ORIGINS:
         return origin
-    try:
-        from urllib.parse import urlparse
-        parsed = urlparse(origin)
-        host = (parsed.hostname or "").lower()
-        for suffix in _ALLOWED_ORIGIN_SUFFIXES:
-            if host == suffix.lstrip(".") or host.endswith(suffix):
-                return origin
-    except Exception:
-        pass
+    host = (urlparse(origin).hostname or "").lower()
+    for suffix in _ALLOWED_ORIGIN_SUFFIXES:
+        if host == suffix.lstrip(".") or host.endswith(suffix):
+            return origin
     return ""
 
 
@@ -2936,13 +3028,32 @@ def _serialize_share_summary(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _build_share_url(event: Dict[str, Any], token: str) -> str:
-    origin = _get_header(event, "Origin").strip()
-    if origin.startswith("http://") or origin.startswith("https://"):
-        return f"{origin.rstrip('/')}/shared?token={token}"
-    configured = str(os.getenv("APP_PUBLIC_BASE_URL") or "").strip()
-    if configured:
-        return f"{configured.rstrip('/')}/shared?token={token}"
+    if SHARE_PUBLIC_BASE_URL:
+        return f"{SHARE_PUBLIC_BASE_URL}/shared?token={token}"
+    origin = _resolve_cors_origin(event)
+    if origin:
+        return f"{origin}/shared?token={token}"
     return f"/shared?token={token}"
+
+
+def _prune_share_read_access_log(cutoff: float) -> None:
+    for key, history in list(_share_read_access_log.items()):
+        fresh = [ts for ts in history if ts >= cutoff]
+        if fresh:
+            _share_read_access_log[key] = fresh
+        else:
+            _share_read_access_log.pop(key, None)
+
+    if len(_share_read_access_log) <= _SHARE_READ_RATE_LIMIT_MAX_TRACKED_KEYS:
+        return
+
+    ordered = sorted(
+        _share_read_access_log.items(),
+        key=lambda item: item[1][-1] if item[1] else 0.0,
+    )
+    remove_count = len(_share_read_access_log) - _SHARE_READ_RATE_LIMIT_TARGET_KEYS
+    for key, _ in ordered[:max(0, remove_count)]:
+        _share_read_access_log.pop(key, None)
 
 
 def _share_read_rate_limited(token_hash: str) -> bool:
@@ -2950,16 +3061,14 @@ def _share_read_rate_limited(token_hash: str) -> bool:
         return False
     now = time.time()
     cutoff = now - _SHARE_READ_RATE_LIMIT_WINDOW_SECONDS
-    history = [ts for ts in _share_read_access_log.get(token_hash, []) if ts >= cutoff]
+    _prune_share_read_access_log(cutoff)
+    history = _share_read_access_log.get(token_hash, [])
     if len(history) >= _SHARE_READ_RATE_LIMIT_MAX_REQUESTS:
         _share_read_access_log[token_hash] = history
         return True
     history.append(now)
     _share_read_access_log[token_hash] = history
-    if len(_share_read_access_log) > 2000:
-        for key in list(_share_read_access_log.keys())[:1000]:
-            if not _share_read_access_log.get(key):
-                _share_read_access_log.pop(key, None)
+    _prune_share_read_access_log(cutoff)
     return False
 
 

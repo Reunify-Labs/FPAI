@@ -17,8 +17,6 @@ const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModa
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { user, loading } = useAuth()
-  const hadUserRef = useRef(false)
-  if (user) hadUserRef.current = true
 
   useEffect(() => {
     if (!loading && !user) {
@@ -27,8 +25,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user])
 
-  // Once authenticated, never show the blank gate — redirect effect handles sign-out
-  if (hadUserRef.current) return <>{children}</>
+  if (user) return <>{children}</>
   // First visit, auth loading
   if (loading) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
   // Not authenticated

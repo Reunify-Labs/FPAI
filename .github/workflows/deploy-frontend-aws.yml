@@ -85,15 +85,42 @@ jobs:
       - name: Run npm audit
         working-directory: frontend
         run: |
-          npm audit --audit-level=high || {
-            echo "::warning::Security vulnerabilities found in dependencies"
-            npm audit --json > audit-report.json || true
-          }
+          set +e
+          npm audit --audit-level=high --json > audit-report.json
+          STATUS=$?
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::error::Security vulnerabilities found in dependencies"
+            jq '.metadata.vulnerabilities' audit-report.json || true
+            exit "$STATUS"
+          fi
+
+      - name: Upload npm audit report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-audit-report
+          path: frontend/audit-report.json
+          retention-days: 7
 
       - name: Check for outdated dependencies
         working-directory: frontend
         run: |
           npm outdated || echo "Some packages are outdated"
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-test:
     name: Build Verification
@@ -265,7 +292,7 @@ jobs:
 
   quality-gate:
     name: Quality Gate
-    needs: [lint, security, build-test]
+    needs: [lint, security, secret-scan, build-test]
     runs-on: ubuntu-latest
     steps:
       - name: All checks passed
@@ -276,6 +303,7 @@ jobs:
           echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
           echo "| Lint & Code Quality | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
           echo "| Security Audit | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "| Secret Scan | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
           echo "| Build Verification | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Proceeding to deployment..." >> $GITHUB_STEP_SUMMARY

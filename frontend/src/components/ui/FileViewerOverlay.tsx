@@ -12,31 +12,14 @@ import { fetchDocumentDownloadUrl } from "@/lib/api"
  *  FileViewerOverlay — center overlay with X to close.
  *  Shows image, code, JSON, CSV/Excel, or file info.
  *  Topmost z-index so it appears above everything.
- *  XLSX loaded dynamically to avoid Next.js client-side errors.
  * ═══════════════════════════════════════════════════════════ */
 
 /* PDF rendered via iframe; these decoded as UTF-8 text */
 const TEXT_VIEWABLE_EXT = new Set([
   "doc", "docx", "txt", "rtf", "md", "tex",
-  "csv", "tsv", "xlsx", "xls",
+  "csv", "tsv",
   ...SUPPORTED_EXTENSIONS.code,
 ])
-
-async function parseExcelToCsv(base64: string): Promise<string | null> {
-  try {
-    const XLSX = await import("xlsx")
-    const binary = atob(base64)
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-    const wb = XLSX.read(bytes.buffer, { type: "array" })
-    const firstSheet = wb.SheetNames[0]
-    if (!firstSheet) return null
-    const ws = wb.Sheets[firstSheet]
-    return XLSX.utils.sheet_to_csv(ws)
-  } catch {
-    return null
-  }
-}
 
 function base64ToUtf8(base64: string): string {
   try {
@@ -110,10 +93,6 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
     }
     const base64 = file.base64 ?? (file.dataUrl?.startsWith("data:") ? file.dataUrl.split(",")[1] : null)
     if (!base64) return
-    if (["xlsx", "xls"].includes(ext)) {
-      void parseExcelToCsv(base64).then(setTextContent)
-      return
-    }
     if (ext === "pdf") return /* PDF rendered via iframe, not text */
     if (!TEXT_VIEWABLE_EXT.has(ext)) return
     setTextContent(base64ToUtf8(base64))
@@ -129,7 +108,8 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
     ? (file?.dataUrl?.startsWith("data:application/pdf") ? file.dataUrl : `data:application/pdf;base64,${pdfBase64}`)
     : null
   const pdfSource = pdfDataUrl || remotePdfUrl
-  const isCsv = ["csv", "tsv"].includes(ext) || ["xlsx", "xls"].includes(ext)
+  const isCsv = ["csv", "tsv"].includes(ext)
+  const isSpreadsheetBinary = ["xlsx", "xls"].includes(ext)
   const isJson = ext === "json"
   const isCode = (SUPPORTED_EXTENSIONS.code as readonly string[]).includes(ext)
 
@@ -153,6 +133,22 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
   const docContentHeight = isDocView ? "calc(94vh - 90px)" : "70vh"
 
   const renderTextContent = () => {
+    if (isSpreadsheetBinary) {
+      return (
+        <p
+          style={{
+            margin: 0,
+            fontFamily: FONTS.sans,
+            fontSize: "14px",
+            lineHeight: 1.5,
+            color: COLORS.textSecondary,
+          }}
+        >
+          Spreadsheet preview is disabled for `.xlsx` and `.xls` files. Download the file to view it safely.
+        </p>
+      )
+    }
+
     if (csvRows && csvRows.length > 0) {
       return (
         <div style={{ overflow: "auto", maxHeight: docContentHeight, width: "100%" }}>
@@ -225,7 +221,10 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
     return null
   }
 
-  const hasTextView = (csvRows && csvRows.length > 0) || jsonFormatted !== null || (textContent && (isCode || TEXT_VIEWABLE_EXT.has(ext) || isPdf))
+  const hasTextView = isSpreadsheetBinary
+    || (csvRows && csvRows.length > 0)
+    || jsonFormatted !== null
+    || (textContent && (isCode || TEXT_VIEWABLE_EXT.has(ext) || isPdf))
 
   useEffect(() => {
     if (!open || !file || !isPdf) return

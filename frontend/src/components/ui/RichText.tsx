@@ -3,6 +3,7 @@
 import React, { useMemo } from "react"
 import { FONTS } from "@/lib/constants"
 import { useThemeColors, type ThemeColors } from "@/context/ThemeContext"
+import { sanitizeExternalUrl } from "@/lib/urlSanitizer"
 import {
   MathBlock,
   CodeBlock,
@@ -71,8 +72,10 @@ function findNextItalic(text: string, from: number): number {
 }
 
 function safeHostname(url: string): string | null {
+  const safeUrl = sanitizeExternalUrl(url)
+  if (!safeUrl) return null
   try {
-    const parsed = new URL(url)
+    const parsed = new URL(safeUrl)
     return parsed.hostname.replace(/^www\./i, "").toLowerCase()
   } catch {
     return null
@@ -107,18 +110,34 @@ function renderInlineLink({
   label: string
   COLORS: ThemeColors
 }) {
-  const citationLike = isCitationLikeLink(label, url)
-  const host = safeHostname(url)
+  const safeUrl = sanitizeExternalUrl(url)
+  if (!safeUrl) {
+    return (
+      <span
+        key={keyId}
+        style={{
+          color: COLORS.textSecondary,
+          wordBreak: "break-word",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {label}
+      </span>
+    )
+  }
+
+  const citationLike = isCitationLikeLink(label, safeUrl)
+  const host = safeHostname(safeUrl)
   const chipLabel = cleanCitationText(label) || host || label
 
   if (citationLike) {
     return (
       <a
         key={keyId}
-        href={url}
+        href={safeUrl}
         target="_blank"
         rel="noopener noreferrer"
-        title={url}
+        title={safeUrl}
         style={{
           display: "inline-flex",
           alignItems: "center",
@@ -146,7 +165,7 @@ function renderInlineLink({
   return (
     <a
       key={keyId}
-      href={url}
+      href={safeUrl}
       target="_blank"
       rel="noopener noreferrer"
       style={{
@@ -208,20 +227,26 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         const urlEnd = text.indexOf(")", altEnd + 2)
         if (urlEnd !== -1) {
           const alt = text.slice(cursor + 2, altEnd)
-          const url = text.slice(altEnd + 2, urlEnd)
-          if (isVideoUrl(url)) {
+          const rawUrl = text.slice(altEnd + 2, urlEnd)
+          const safeUrl = sanitizeExternalUrl(rawUrl)
+          if (!safeUrl) {
+            nodes.push(<span key={`t-${key++}`}>{alt || rawUrl}</span>)
+            cursor = urlEnd + 1
+            continue
+          }
+          if (isVideoUrl(safeUrl)) {
             nodes.push(
               <div key={`vid-${key++}`} style={{ maxWidth: "100%", margin: "8px 0" }}>
-                <AsyncVideo src={url} controls style={{ borderRadius: "12px" }} />
+                <AsyncVideo src={safeUrl} controls style={{ borderRadius: "12px" }} />
               </div>
             )
-          } else if (isBrowserDisplayable(url)) {
+          } else if (isBrowserDisplayable(safeUrl)) {
             nodes.push(
-              <img key={`img-${key++}`} src={url} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
+              <img key={`img-${key++}`} src={safeUrl} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
             )
           } else {
             // Unsupported format — render as link, word-break to avoid overflow
-            nodes.push(renderInlineLink({ keyId: `a-${key++}`, url, label: alt || url, COLORS }))
+            nodes.push(renderInlineLink({ keyId: `a-${key++}`, url: safeUrl, label: alt || safeUrl, COLORS }))
           }
           cursor = urlEnd + 1
           continue
@@ -468,10 +493,12 @@ function isRawMediaUrl(line: string): { type: "image" | "video"; url: string } |
   const trimmed = line.trim()
   // Standalone URL lines (with or without "Video:" / "Image:" prefix)
   const prefixMatch = trimmed.match(/^(?:Video|Image|Animation):\s*(https?:\/\/.+)$/i)
-  const url = prefixMatch ? prefixMatch[1] : (trimmed.startsWith("http") ? trimmed : null)
-  if (!url) return null
-  if (isVideoUrl(url)) return { type: "video", url }
-  if (isImageUrl(url)) return { type: "image", url }
+  const candidateUrl = prefixMatch ? prefixMatch[1] : (trimmed.startsWith("http") ? trimmed : null)
+  if (!candidateUrl) return null
+  const safeUrl = sanitizeExternalUrl(candidateUrl)
+  if (!safeUrl) return null
+  if (isVideoUrl(safeUrl)) return { type: "video", url: safeUrl }
+  if (isImageUrl(safeUrl)) return { type: "image", url: safeUrl }
   return null
 }
 
@@ -803,17 +830,25 @@ export function Markdownish({
     const imgLineMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/)
     if (imgLineMatch) {
       const alt = imgLineMatch[1]
-      const url = imgLineMatch[2]
-      if (isVideoUrl(url)) {
-        elements.push(<VideoBlock key={`media-${i}`} src={url} variant={variant} />)
-      } else if (isBrowserDisplayable(url)) {
+      const rawUrl = imgLineMatch[2]
+      const safeUrl = sanitizeExternalUrl(rawUrl)
+      if (!safeUrl) {
         elements.push(
-          <ImageBlock key={`media-${i}`} src={url} alt={alt} caption={alt} variant={variant} COLORS={COLORS} />,
+          <p key={`link-${i}`} style={{ margin: "12px 0", color: COLORS.textSecondary }}>
+            {alt || rawUrl}
+          </p>,
+        )
+      } else if (isVideoUrl(safeUrl)) {
+        elements.push(<VideoBlock key={`media-${i}`} src={safeUrl} variant={variant} />)
+      } else if (isBrowserDisplayable(safeUrl)) {
+        elements.push(
+          <ImageBlock key={`media-${i}`} src={safeUrl} alt={alt} caption={alt} variant={variant} COLORS={COLORS} />,
         )
       } else {
+        const fallbackUrl = sanitizeExternalUrl(safeUrl)
         elements.push(
           <p key={`link-${i}`} style={{ margin: "12px 0" }}>
-            <a href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", fontFamily: FONTS.sans, fontSize: "15px" }}>
+            <a href={fallbackUrl || safeUrl} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", fontFamily: FONTS.sans, fontSize: "15px" }}>
               {alt || "View document"}
             </a>
           </p>,

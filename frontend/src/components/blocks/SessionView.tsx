@@ -169,7 +169,7 @@ function BreadcrumbHoverReveal({
 
   useEffect(() => {
     if (!hovered) {
-      setScrollAmount(0)
+      requestAnimationFrame(() => setScrollAmount(0))
       return
     }
     if (!innerRef.current || !containerRef.current) return
@@ -180,8 +180,7 @@ function BreadcrumbHoverReveal({
       const overflow = innerW - containerW
       setScrollAmount(overflow > 0 ? -overflow : 0)
     }
-    measure()
-    requestAnimationFrame(measure) // re-measure after layout
+    requestAnimationFrame(measure)
   }, [hovered, label, title])
 
   const fullText = `${label}: ${title}`

@@ -693,6 +693,26 @@ def test_create_response_no_cors():
     assert "Access-Control-Allow-Origin" not in response["headers"]
 
 
+def test_resolve_cors_origin_rejects_disallowed_origin():
+    event = {"headers": {"Origin": "https://malicious.example"}}
+    assert lambda_handler._resolve_cors_origin(event) == ""
+
+
+def test_share_read_rate_limiter_prunes_stale_entries():
+    now = time.time()
+    cutoff = now - lambda_handler._SHARE_READ_RATE_LIMIT_WINDOW_SECONDS
+    lambda_handler._share_read_access_log.clear()
+    lambda_handler._share_read_access_log["active-token"] = [now]
+    for idx in range(lambda_handler._SHARE_READ_RATE_LIMIT_MAX_TRACKED_KEYS + 25):
+        lambda_handler._share_read_access_log[f"stale-{idx}"] = [cutoff - 10]
+
+    lambda_handler._prune_share_read_access_log(cutoff)
+
+    assert "active-token" in lambda_handler._share_read_access_log
+    assert len(lambda_handler._share_read_access_log) <= lambda_handler._SHARE_READ_RATE_LIMIT_MAX_TRACKED_KEYS
+    lambda_handler._share_read_access_log.clear()
+
+
 def test_normalize_text_attachments_filters_non_text():
     """Only text-like attachments should be accepted."""
     raw = [

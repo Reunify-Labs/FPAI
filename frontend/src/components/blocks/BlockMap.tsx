@@ -67,7 +67,9 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   const [zoom, setZoom] = useState(1)
   const didDragRef = useRef(false)
   const blockPositionsRef = useRef(blockPositions)
-  blockPositionsRef.current = blockPositions
+  useEffect(() => {
+    blockPositionsRef.current = blockPositions
+  }, [blockPositions])
 
   /* ════════════════════════════════════════════
    *  Map view filtering (per flowchart):
@@ -273,7 +275,9 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       const raw = typeof window !== "undefined" ? localStorage.getItem(key) : null
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, { x: number; y: number }>
-        if (parsed && typeof parsed === "object") setBlockPositions(parsed)
+        if (parsed && typeof parsed === "object") {
+          queueMicrotask(() => setBlockPositions(parsed))
+        }
       }
     } catch {
       // ignore
@@ -294,7 +298,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
 
     const cRect = container.getBoundingClientRect()
     const result: LineCoord[] = []
-    const z = zoomRef.current
+    const z = zoom
 
     const getNodeRect = (id: string) => {
       const el = nodeRefs.current.get(id)
@@ -448,8 +452,6 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   }, [panning])
 
   /* Drag handlers — only from 6-dot handle; coords in canvas space (account for zoom) */
-  const zoomRef = useRef(zoom)
-  zoomRef.current = zoom
   const handleDragStart = useCallback(
     (e: React.MouseEvent, id: string) => {
       e.preventDefault()
@@ -459,12 +461,12 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       const container = containerRef.current
       if (!pos || !container) return
       const cRect = container.getBoundingClientRect()
-      const z = zoomRef.current
+      const z = zoom
       const cx = (e.clientX - cRect.left + container.scrollLeft) / z
       const cy = (e.clientY - cRect.top + container.scrollTop) / z
       setDragging({ id, offsetX: cx - pos.x, offsetY: cy - pos.y })
     },
-    [mergedPositions],
+    [mergedPositions, zoom],
   )
   useEffect(() => {
     if (!dragging) return
@@ -474,7 +476,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       const container = containerRef.current
       if (!container) return
       const cRect = container.getBoundingClientRect()
-      const z = zoomRef.current
+      const z = zoom
       const x = (e.clientX - cRect.left + container.scrollLeft) / z - offsetX
       const y = (e.clientY - cRect.top + container.scrollTop) / z - offsetY
       setBlockPositions((prev) => ({ ...prev, [id]: { x, y } }))
@@ -497,7 +499,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       document.removeEventListener("mousemove", onMove)
       document.removeEventListener("mouseup", onUp)
     }
-  }, [dragging, session.id])
+  }, [dragging, session.id, zoom])
 
   /* Close on Escape */
   useEffect(() => {

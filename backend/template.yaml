@@ -48,6 +48,21 @@ Parameters:
     Default: fpai/api-keys
     Description: Secrets Manager secret id containing OPENAI_API_KEY, GEMINI_API_KEY, BRAVE_API_KEY, and FIREBASE_SERVICE_ACCOUNT_JSON
 
+  AllowedOrigins:
+    Type: String
+    Default: http://localhost:3000,http://localhost:5173,https://fpai.io,https://d1gyb6wodlq2q2.cloudfront.net
+    Description: Comma-separated allowed origins for API CORS and share URL fallback
+
+  AssetsAllowedOrigins:
+    Type: String
+    Default: https://fpai.io,http://localhost:3000
+    Description: Comma-separated allowed origins for S3 asset CORS
+
+  SharePublicBaseUrl:
+    Type: String
+    Default: https://fpai.io
+    Description: Canonical public base URL for generated share links
+
 Globals:
   Function:
     Timeout: 900
@@ -76,6 +91,9 @@ Resources:
           BRAVE_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:BRAVE_API_KEY}}'
           FIREBASE_SERVICE_ACCOUNT_JSON: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:FIREBASE_SERVICE_ACCOUNT_JSON}}'
           FIREBASE_PROJECT_ID: !Ref FirebaseProjectId
+          ALLOWED_ORIGINS: !Ref AllowedOrigins
+          ASSETS_ALLOWED_ORIGINS: !Ref AssetsAllowedOrigins
+          SHARE_PUBLIC_BASE_URL: !Ref SharePublicBaseUrl
           BETA_GATE_ENABLED: !Ref BetaGateEnabled
           SESSIONS_TABLE: !Ref SessionsTable
           SESSION_ITEMS_TABLE: !Ref SessionItemsTable
@@ -307,7 +325,7 @@ Resources:
       Name: !Sub fpai-backend-api-${Environment}
       StageName: !Ref Environment
       Cors:
-        AllowOrigin: "'*'"
+        AllowOrigin: !Sub "'${AllowedOrigins}'"
         AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
         AllowHeaders: "'Content-Type,Authorization'"
       EndpointConfiguration:
@@ -569,7 +587,7 @@ Resources:
         CorsRules:
           - AllowedHeaders: ["*"]
             AllowedMethods: ["GET", "PUT", "POST"]
-            AllowedOrigins: ["*"]
+            AllowedOrigins: !Split [",", !Ref AssetsAllowedOrigins]
       LifecycleConfiguration:
         Rules:
           - Id: ExpireOrphanUploads

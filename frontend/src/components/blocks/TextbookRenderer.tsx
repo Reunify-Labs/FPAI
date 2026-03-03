@@ -82,7 +82,7 @@ export function parseTextbookContent(content: string): ParsedContent {
     const lines = content.split("\n")
     const result: ParsedContent = { bookTitle: null, abstract: "", sections: [] }
     let currentSection: ParsedSection | null = null
-    let abstractLines: string[] = []
+    const abstractLines: string[] = []
     let foundFirstSection = false
     let autoLabel = 0  // fallback for non-labeled ## headings
 
@@ -320,12 +320,11 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
         }
     }, [entries, contentScrollRef])
 
-    /* Sync fractional index when activeEntryId changes */
-    useEffect(() => {
-        if (!activeEntryId) return
-        const idx = entries.findIndex((e) => e.id === activeEntryId)
-        if (idx >= 0) setFractionalIndex(idx)
+    const activeEntryIndex = useMemo(() => {
+        if (!activeEntryId) return -1
+        return entries.findIndex((entry) => entry.id === activeEntryId)
     }, [activeEntryId, entries])
+    const visualFractionalIndex = activeEntryIndex >= 0 ? activeEntryIndex : fractionalIndex
 
     const handleBarClick = useCallback((entry: TocEntry) => {
         scrollContentToEntry(entry, contentScrollRef)
@@ -339,13 +338,13 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
         if (Math.abs(wheelAccRef.current) >= threshold) {
             const direction = wheelAccRef.current > 0 ? 1 : -1
             wheelAccRef.current = 0
-            const currentIdx = Math.round(fractionalIndex)
+            const currentIdx = Math.round(visualFractionalIndex)
             const nextIdx = Math.max(0, Math.min(entries.length - 1, currentIdx + direction))
             if (entries[nextIdx]) {
                 scrollContentToEntry(entries[nextIdx], contentScrollRef)
             }
         }
-    }, [fractionalIndex, entries, contentScrollRef])
+    }, [visualFractionalIndex, entries, contentScrollRef])
 
     if (entries.length < 2) return null
 
@@ -366,7 +365,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
 
     /* Compute hovered entry's pixel Y offset for tooltip positioning (outside 3D context) */
     const hoveredYOffset = hoveredIdx !== null
-        ? (hoveredIdx - fractionalIndex) * rowStep
+        ? (hoveredIdx - visualFractionalIndex) * rowStep
         : 0
 
     return (
@@ -464,7 +463,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 }}
             >
                 {entries.map((entry, idx) => {
-                    const offset = idx - fractionalIndex
+                    const offset = idx - visualFractionalIndex
                     const absOffset = Math.abs(offset)
                     const isSection = entry.isSection
                     const barWidth = isSection ? TOC_SECTION_WIDTH : TOC_SUBSECTION_WIDTH
@@ -1000,25 +999,6 @@ function ConclusionBlock({
 export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, showChildHighlights = false, temporaryHighlightChildId, temporaryHighlightFading = false, isStreaming = false }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
-    /* While streaming, show raw content (table/latex syntax) so it appears char-by-char; render when complete */
-    if (isStreaming && block.content != null) {
-        return (
-            <div
-                style={{
-                    fontFamily: FONTS.sans,
-                    fontSize: "15px",
-                    lineHeight: 1.65,
-                    color: "inherit",
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                    overflowWrap: "break-word",
-                }}
-            >
-                {block.content}
-            </div>
-        )
-    }
-
     const parsed = useMemo(() => parseTextbookContent(block.content?.trim() || ""), [block.content])
 
     const { abstractMedia, sectionMedia, conclusionMedia } = useMemo(() => {
@@ -1050,12 +1030,19 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
             slotCounts[idx]++
         }
 
-        let extraIdx = 0
-        const take = (n: number) => extras.slice(extraIdx, (extraIdx += n))
+        const slotOffsets = slotCounts.reduce<number[]>(
+            (offsets, count) => [...offsets, offsets[offsets.length - 1] + count],
+            [0],
+        )
+        const takeSlot = (slotIndex: number) => {
+            const start = slotOffsets[slotIndex] ?? 0
+            const end = slotOffsets[slotIndex + 1] ?? start
+            return extras.slice(start, end)
+        }
         return {
-            abstractMedia: take(slotCounts[0] ?? 0),
-            sectionMedia: Array.from({ length: numSections }, (_, i) => take(slotCounts[i + 1] ?? 0)),
-            conclusionMedia: take(slotCounts[numSlots - 1] ?? 0),
+            abstractMedia: takeSlot(0),
+            sectionMedia: Array.from({ length: numSections }, (_, i) => takeSlot(i + 1)),
+            conclusionMedia: takeSlot(numSlots - 1),
         }
     }, [block.content, block.media, parsed])
 
@@ -1067,6 +1054,25 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
        Do not force display it for simple 'Short' chat interactions that don't output headers. */
     const displayTitle = parsed.bookTitle
     const shouldShowHeader = !!displayTitle || hasSections
+
+    /* While streaming, show raw content (table/latex syntax) so it appears char-by-char; render when complete */
+    if (isStreaming && block.content != null) {
+        return (
+            <div
+                style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "15px",
+                    lineHeight: 1.65,
+                    color: "inherit",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    overflowWrap: "break-word",
+                }}
+            >
+                {block.content}
+            </div>
+        )
+    }
 
     return (
         <article

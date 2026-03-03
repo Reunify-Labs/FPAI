@@ -85,6 +85,30 @@ def test_create_session_share_stores_hashed_token_and_returns_url(monkeypatch):
     assert all(msg["role"] in {"user", "assistant"} for msg in full_payload["session"]["messages"])
 
 
+def test_create_session_share_prefers_canonical_share_base_url(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = _event(
+        "POST",
+        "/session/shares",
+        headers={"Authorization": "Bearer good", "Origin": "https://untrusted.example"},
+        body=json.dumps({"session_id": "session-1"}),
+    )
+
+    mock_table = MagicMock()
+    with patch("lambda_handler._verify_firebase_token", return_value={"uid": "user-1", "email": "u@example.com"}), patch(
+        "lambda_handler.session_store"
+    ) as mock_store, patch("lambda_handler.get_session_shares_table", return_value=mock_table), patch(
+        "lambda_handler.regenerate_video_urls_in_blocks", side_effect=lambda blocks: blocks
+    ), patch("lambda_handler.SHARE_PUBLIC_BASE_URL", "https://share.fpai.io"):
+        mock_store.get.return_value = _sample_session()
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["share_url"].startswith("https://share.fpai.io/shared?token=")
+
+
 def test_get_session_share_unauthenticated_returns_preview(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     token = "preview-token"

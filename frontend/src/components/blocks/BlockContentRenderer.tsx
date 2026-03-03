@@ -167,6 +167,8 @@ export function BlockContentRenderer({
   showChildHighlights = false,
   isStreaming = false,
 }: BlockContentRendererProps) {
+  const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
+
   if (isStreaming && block.content != null) {
     return (
       <div
@@ -182,8 +184,6 @@ export function BlockContentRenderer({
       </div>
     )
   }
-
-  const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
 
   const blockHasMedia = (block.media?.length ?? 0) > 0
   const handleAnalyzeTable = onAnalyzeTable ? () => onAnalyzeTable(block.id) : undefined

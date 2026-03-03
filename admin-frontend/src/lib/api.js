@@ -1,5 +1,5 @@
 import { emitAdminAuthExpired } from "@/lib/authEvents"
-import { getStoredIdToken, isTokenExpired } from "@/lib/auth"
+import { clearAuth, getStoredIdToken, isTokenExpired } from "@/lib/auth"
 import { getAdminApiUrl } from "@/lib/adminEnv"
 
 export async function adminFetch(path, init = {}) {
@@ -8,6 +8,7 @@ export async function adminFetch(path, init = {}) {
 
   const token = getStoredIdToken()
   if (!token || isTokenExpired(token)) {
+    clearAuth()
     emitAdminAuthExpired("Session expired, please sign in again.")
     throw new Error("Auth token missing or expired")
   }
@@ -31,6 +32,7 @@ export async function adminFetch(path, init = {}) {
   }
 
   if (res.status === 401) {
+    clearAuth()
     emitAdminAuthExpired("Session expired, please sign in again.")
   }
 

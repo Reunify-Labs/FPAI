@@ -37,10 +37,14 @@ function SessionRouteContent() {
   const sessionId = useMemo(() => searchParams.get("id")?.trim() || "", [searchParams])
   const sessionViewReadyRef = useRef(false)
   const [session, setSession] = useState<Session | null>(null)
+  const [lastStableSessions, setLastStableSessions] = useState<Record<string, Session>>({})
   const [error, setError] = useState<string | null>(null)
-  /* Keep last valid session so we never flash to skeleton during generation / conversation updates */
-  const lastSessionRef = useRef<Session | null>(null)
-  if (session && session.id === sessionId) lastSessionRef.current = session
+  const rememberSession = useCallback((nextSession: Session | null) => {
+    setSession(nextSession)
+    if (nextSession?.id) {
+      setLastStableSessions((prev) => ({ ...prev, [nextSession.id]: nextSession }))
+    }
+  }, [])
   /* Use cached session from context on first paint so we never show load animation when already on page / refresh */
   const cachedForSession = sessionId
     ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.cachedSession
@@ -50,11 +54,14 @@ function SessionRouteContent() {
     () => (sessionId ? readSessionCache(sessionId) : null),
     [sessionId],
   )
-  const sessionForRender: Session | null =
-    session
-    ?? (cachedForSession && cachedForSession.id === sessionId ? cachedForSession : null)
-    ?? (sessionFromStorage?.id === sessionId ? sessionFromStorage : null)
-    ?? (lastSessionRef.current?.id === sessionId ? lastSessionRef.current : null)
+  const sessionForRender: Session | null = useMemo(
+    () =>
+      session
+      ?? (cachedForSession && cachedForSession.id === sessionId ? cachedForSession : null)
+      ?? (sessionFromStorage?.id === sessionId ? sessionFromStorage : null)
+      ?? (sessionId ? (lastStableSessions[sessionId] || null) : null),
+    [session, cachedForSession, sessionId, sessionFromStorage, lastStableSessions],
+  )
 
   /* Navigate away when current session is deleted (e.g. from modal).
      Only run after we've loaded this session — otherwise we'd redirect on initial load
@@ -62,7 +69,6 @@ function SessionRouteContent() {
   const hasLoadedSessionRef = useRef(false)
   useEffect(() => {
     hasLoadedSessionRef.current = false
-    lastSessionRef.current = null
   }, [sessionId])
   useEffect(() => {
     if (session && session.id === sessionId) hasLoadedSessionRef.current = true
@@ -113,7 +119,7 @@ function SessionRouteContent() {
         await new Promise((resolve) => setTimeout(resolve, 400))
       }
       if (nextSession) {
-        setSession(nextSession)
+        rememberSession(nextSession)
         upsertSidebarSession(
           id,
           nextSession,
@@ -138,7 +144,7 @@ function SessionRouteContent() {
       })
       setError(mapped.message)
     }
-  }, [session?.question, upsertSidebarSession])
+  }, [session?.question, upsertSidebarSession, rememberSession])
 
   const missingSessionId = !sessionId
 
@@ -204,11 +210,11 @@ function SessionRouteContent() {
 
     // 1. Resolve from state (conversation may have been renamed — use its title)
     const existing = state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)
-    const currentSession = session ?? (lastSessionRef.current?.id === sessionId ? lastSessionRef.current : null)
+    const currentSession = sessionForRender
     if (!existing) {
-      /* Don't clear session when we still have lastSessionRef for this id (avoids black screen when list temporarily doesn't have it or during generation). */
-      if (currentSession?.id !== sessionId) setSession(null)
-      setError(null)
+      /* Don't clear session when we still have a stable session for this id (avoids black screen during transient list updates). */
+      if (currentSession?.id !== sessionId) queueMicrotask(() => setSession(null))
+      queueMicrotask(() => setError(null))
       return
     }
     if (existing.cachedSession) {
@@ -219,16 +225,16 @@ function SessionRouteContent() {
       /* Don't overwrite with stale cache when local session has more blocks (streaming in progress). */
       const cacheNewer = !currentSession || fromCache.blocks.length >= currentSession.blocks.length
       if (cacheNewer) {
-        setSession(fromCache)
+        queueMicrotask(() => rememberSession(fromCache))
         writeSessionCache(sessionId, fromCache)
       }
-      setError(null)
+      queueMicrotask(() => setError(null))
     } else {
       /* Clear only when we have a different session (navigate away). Do not clear when same session has no cachedSession yet (avoids blackout during streaming). */
-      if (session && session.id !== sessionId) {
-        setSession(null)
+      if (currentSession && currentSession.id !== sessionId) {
+        queueMicrotask(() => setSession(null))
       }
-      setError(null)
+      queueMicrotask(() => setError(null))
     }
 
     // 2. Silent background fetch (only when session is in list; if just deleted, we returned above)
@@ -237,7 +243,7 @@ function SessionRouteContent() {
         const backend = await fetchBackendSession(sessionId)
         if (cancelled) return
         const uiSession = toUiSession(backend)
-        setSession(uiSession)
+        rememberSession(uiSession)
         writeSessionCache(sessionId, uiSession)
         upsertSidebarSession(sessionId, uiSession, {
           title: backend.title,
@@ -264,7 +270,7 @@ function SessionRouteContent() {
     return () => {
       cancelled = true
     }
-  }, [sessionId, user, upsertSidebarSession, state.conversations])
+  }, [sessionId, user, upsertSidebarSession, state.conversations, sessionForRender, rememberSession])
 
   const conversationTitleFromCache = sessionId
     ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title ?? "Untitled session"

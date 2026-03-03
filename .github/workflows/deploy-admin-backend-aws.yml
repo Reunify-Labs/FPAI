@@ -156,15 +156,30 @@ jobs:
           print("✅ Admin route validation complete")
           EOF
 
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   quality-gate:
     name: Quality Gate
-    needs: [lint, test, validate-sam, validate-routes]
+    needs: [lint, test, validate-sam, validate-routes, secret-scan]
     runs-on: ubuntu-latest
     steps:
       - name: All checks passed
         run: |
           echo "## ✅ All Admin Backend Checks Passed" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- Secret scan: passed" >> $GITHUB_STEP_SUMMARY
           echo "Proceeding to deployment..." >> $GITHUB_STEP_SUMMARY
 
   deploy:
