@@ -378,6 +378,14 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
+        - IndexName: owner_user_id-created_at-index
+          KeySchema:
+            - AttributeName: owner_user_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
 
   # DynamoDB Table for pre-send upload preparation (indexing metadata + TTL)
   UploadPrepTable:
@@ -412,14 +420,6 @@ Resources:
         - IndexName: status-created_at-index
           KeySchema:
             - AttributeName: status
-              KeyType: HASH
-            - AttributeName: created_at
-              KeyType: RANGE
-          Projection:
-            ProjectionType: ALL
-        - IndexName: owner_user_id-created_at-index
-          KeySchema:
-            - AttributeName: owner_user_id
               KeyType: HASH
             - AttributeName: created_at
               KeyType: RANGE
@@ -564,9 +564,8 @@ Resources:
           - Id: ExpireOrphanUploads
             Status: Enabled
             ExpirationInDays: 1
-            Filter:
-              Tag:
-                Key: orphan
+            TagFilters:
+              - Key: orphan
                 Value: "true"
 
   # CloudWatch Log Group
