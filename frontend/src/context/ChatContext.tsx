@@ -33,6 +33,7 @@ import {
 } from "@/lib/api"
 import { normalizeSessionFacingText } from "@/lib/sessionText"
 import { useAuth } from "@/context/AuthContext"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 
 /* ═══════════════════════════════════════════════════════════
  *  Chat Reducer — pure function, easy to test, no side effects.
@@ -206,9 +207,8 @@ function isBetaAccessRequiredError(error: unknown): boolean {
   return code === "BETA_ACCESS_REQUIRED"
 }
 
-function getSessionsErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message.trim()) return error.message
-  return fallback
+function getSessionsError(error: unknown, fallback: string): ReturnType<typeof toUserFacingError> {
+  return toUserFacingError(error, { context: "sessions_list", fallback })
 }
 
 function chatReducer(state: ChatState, action: ChatAction): ChatState {
@@ -588,8 +588,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        const message = getSessionsErrorMessage(err, "Failed to load sessions")
-        dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+        const mapped = getSessionsError(err, "We could not load your sessions right now. Please refresh and try again.")
+        logHiddenError("sessions.load", err, {
+          template_id: mapped.templateId,
+          raw_message: mapped.rawMessage,
+        })
+        dispatch({ type: "SET_SESSIONS_ERROR", error: mapped.message })
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -673,8 +677,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
       void deleteBackendSession(backendSessionId)
         .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : "Failed to delete session"
-          dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+          const mapped = toUserFacingError(err, {
+            context: "sessions_list",
+            fallback: "Could not delete this session right now. Please try again.",
+          })
+          logHiddenError("sessions.delete", err, {
+            template_id: mapped.templateId,
+            raw_message: mapped.rawMessage,
+            session_id: backendSessionId,
+          })
+          dispatch({ type: "SET_SESSIONS_ERROR", error: mapped.message })
         })
     },
     [state.conversations, state.sessionsNextCursor],
@@ -727,8 +739,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           applyRenameToState(newTitle, updatedAt)
         })
         .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : "Failed to rename session"
-          dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+          const mapped = toUserFacingError(err, {
+            context: "sessions_list",
+            fallback: "Could not rename this session right now. Please try again.",
+          })
+          logHiddenError("sessions.rename", err, {
+            template_id: mapped.templateId,
+            raw_message: mapped.rawMessage,
+            session_id: backendSessionId,
+          })
+          dispatch({ type: "SET_SESSIONS_ERROR", error: mapped.message })
         })
     },
     [state.conversations, state.sessionsNextCursor],
@@ -871,15 +891,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
         return { started: true, sessionId: reply.sessionId }
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
         if (error instanceof ApiError && error.status === 401) {
           openLoginModal("Your session expired. Please sign in again.")
         }
+        const mapped = toUserFacingError(error, {
+          context: "chat_send",
+          fallback: "I ran into a temporary backend issue. Please try again.",
+        })
+        logHiddenError("chat.send", error, {
+          template_id: mapped.templateId,
+          raw_message: mapped.rawMessage,
+          conversation_id: conversationId,
+        })
         dispatch({
           type: "UPDATE_MESSAGE",
           conversationId,
           messageId: assistantMessageId,
-          content: `Backend error: ${message}`,
+          content: mapped.message,
           streamStatus: "error",
         })
         return { started: true }
@@ -922,8 +950,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
       writeSidebarSessionsCache(merged, nextCursor)
     } catch (err: unknown) {
-      const message = getSessionsErrorMessage(err, "Failed to load more sessions")
-      dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+      const mapped = getSessionsError(err, "We could not load more sessions right now. Please try again.")
+      logHiddenError("sessions.load_more", err, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+      })
+      dispatch({ type: "SET_SESSIONS_ERROR", error: mapped.message })
     } finally {
       dispatch({ type: "SET_SESSIONS_LOADING_MORE", loading: false })
     }

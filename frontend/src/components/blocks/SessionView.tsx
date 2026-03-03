@@ -25,6 +25,7 @@ import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 import {
   MODEL_OPTIONS,
   DEFAULT_MODEL_ID,
@@ -267,6 +268,19 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     contentRef: printContentRef,
     documentTitle: session.question,
   })
+
+  const setFriendlyBackendError = useCallback((error: unknown, scope: string) => {
+    const mapped = toUserFacingError(error, {
+      context: "chat_send",
+      fallback: "I ran into a temporary backend issue. Please try again.",
+    })
+    logHiddenError(scope, error, {
+      template_id: mapped.templateId,
+      raw_message: mapped.rawMessage,
+      session_id: backendId,
+    })
+    setBackendError(mapped.message)
+  }, [backendId])
 
   /* ── Highlight-to-create-subblock popup state (GPT-style: input + send) ── */
   const [selectionPopup, setSelectionPopup] = useState<{ text: string; anchorTop: number; anchorLeft: number } | null>(null)
@@ -852,13 +866,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         },
       }, { optimisticUpdatedAt: new Date().toISOString() })
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown error"
-      setBackendError(message)
+      setFriendlyBackendError(error, "session.dive_deeper")
     } finally {
       setIsMutating(false)
     }
     return
-  }, [readOnly, selectionPopup, activeBlock, diveDeeperInput, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel])
+  }, [readOnly, selectionPopup, activeBlock, diveDeeperInput, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError])
 
   const handleAnalyzeTable = useCallback(
     async (blockId: string) => {
@@ -917,13 +930,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         programmaticScrollRef.current = true
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
-        setBackendError(message)
+        setFriendlyBackendError(error, "session.analyze_table")
       } finally {
         setIsMutating(false)
       }
     },
-    [backendId, isBackendMode, session, session.blocks, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel],
+    [backendId, isBackendMode, session, session.blocks, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError],
   )
 
   /* Dismiss popup when clicking elsewhere */
@@ -1089,8 +1101,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
         return true
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
-        setBackendError(message)
+        setFriendlyBackendError(error, "session.send_message")
         return true
       } finally {
         setIsSendingMessage(false)
@@ -1173,7 +1184,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
     setIsSendingMessage(false)
     return true
-  }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
+  }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles, setFriendlyBackendError])
 
   const isStreamingBlock = isSendingMessage || isMutating
   const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isStreamingBlock)
@@ -1326,7 +1337,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             {backendError && (
               <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
                 <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-                  Backend error: {backendError}
+                  {backendError}
                 </p>
               </div>
             )}
@@ -1670,7 +1681,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                 textAlign: "left",
               }}
             >
-              Backend error: {backendError}
+              {backendError}
             </p>
           )}
 
@@ -1859,7 +1870,16 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
         setCopied(true)
         setTimeout(() => setCopied(false), 2000)
       } catch (error) {
-        setShareError(error instanceof Error ? error.message : "Failed to generate share link")
+        const mapped = toUserFacingError(error, {
+          context: "share_link",
+          fallback: "Could not create a share link right now. Please try again.",
+        })
+        logHiddenError("session.share.copy", error, {
+          template_id: mapped.templateId,
+          raw_message: mapped.rawMessage,
+          session_id: backendSessionId,
+        })
+        setShareError(mapped.message)
       }
       return
     }
@@ -1872,7 +1892,16 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
     try {
       nextShareUrl = await resolveShareUrl()
     } catch (error) {
-      setShareError(error instanceof Error ? error.message : "Failed to generate share link")
+      const mapped = toUserFacingError(error, {
+        context: "share_link",
+        fallback: "Could not create a share link right now. Please try again.",
+      })
+      logHiddenError("session.share.open", error, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+        session_id: backendSessionId,
+      })
+      setShareError(mapped.message)
       return
     }
     const url = encodeURIComponent(nextShareUrl)
