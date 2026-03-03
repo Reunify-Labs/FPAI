@@ -1482,7 +1482,40 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const isStreamingBlock = isSendingMessage || isMutating
   const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isStreamingBlock)
 
-  if (!activeBlock) return null
+  if (!activeBlock) {
+    return (
+      <div style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", background: COLORS.bg, overflow: "hidden" }}>
+        <TopBar
+          title={sidebarTitle ?? session.question}
+          session={session}
+          backendSessionId={backendId}
+          readOnly={readOnly}
+          isMainBlockActive
+          onRename={(t) => {
+            setSession((prev) => ({ ...prev, question: t }))
+            if (conversationId && onRenameToSidebar) onRenameToSidebar(conversationId, t)
+          }}
+          onDelete={() => {
+            if (conversationId) {
+              openDeleteConfirm(conversationId, sidebarTitle ?? session.question)
+            }
+          }}
+          onOpenMap={() => setMapOpen(true)}
+          isSyncing={isBackendMode && (isMutating || isSendingMessage)}
+          COLORS={COLORS}
+          isDark={isDark}
+          showChildHighlights={showChildHighlights}
+          onToggleChildHighlights={() => setShowChildHighlights((p) => !p)}
+          hasChildHighlights={hasAnyChildHighlights}
+        />
+        <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" }}>
+          <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textSecondary }}>
+            Loading session content...
+          </p>
+        </div>
+      </div>
+    )
+  }
 
   /* ════════════ RENDER ════════════ */
   return (

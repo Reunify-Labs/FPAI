@@ -54,14 +54,26 @@ function SessionRouteContent() {
     () => (sessionId ? readSessionCache(sessionId) : null),
     [sessionId],
   )
-  const sessionForRender: Session | null = useMemo(
-    () =>
-      session
-      ?? (cachedForSession && cachedForSession.id === sessionId ? cachedForSession : null)
-      ?? (sessionFromStorage?.id === sessionId ? sessionFromStorage : null)
-      ?? (sessionId ? (lastStableSessions[sessionId] || null) : null),
-    [session, cachedForSession, sessionId, sessionFromStorage, lastStableSessions],
-  )
+  const sessionForRender: Session | null = useMemo(() => {
+    if (!sessionId) return null
+    const candidates: Session[] = [
+      session,
+      cachedForSession,
+      sessionFromStorage,
+      lastStableSessions[sessionId] || null,
+    ].filter((candidate): candidate is Session => Boolean(candidate && candidate.id === sessionId))
+
+    if (candidates.length === 0) return null
+
+    let best = candidates[0]
+    for (let i = 1; i < candidates.length; i += 1) {
+      const candidate = candidates[i]
+      if ((candidate.blocks?.length ?? 0) > (best.blocks?.length ?? 0)) {
+        best = candidate
+      }
+    }
+    return best
+  }, [sessionId, session, cachedForSession, sessionFromStorage, lastStableSessions])
 
   /* Navigate away when current session is deleted (e.g. from modal).
      Only run after we've loaded this session — otherwise we'd redirect on initial load
@@ -205,11 +217,21 @@ function SessionRouteContent() {
   const inFlightFetchSessionIdRef = useRef<string | null>(null)
   const lastFetchAttemptAtRef = useRef<Record<string, number>>({})
   const MIN_SESSION_FETCH_INTERVAL_MS = 3_000
+  const latestSessionIdRef = useRef(sessionId)
+  const hasConversationCacheRef = useRef(false)
+
+  useEffect(() => {
+    latestSessionIdRef.current = sessionId
+  }, [sessionId])
 
   const conversationEntry = useMemo(
     () => (sessionId ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId) ?? null : null),
     [sessionId, state.conversations],
   )
+
+  useEffect(() => {
+    hasConversationCacheRef.current = Boolean(conversationEntry?.cachedSession)
+  }, [conversationEntry?.cachedSession])
 
   useEffect(() => {
     if (!sessionId) return
@@ -226,6 +248,7 @@ function SessionRouteContent() {
     if (conversationEntry.cachedSession) {
       const fromCache = {
         ...conversationEntry.cachedSession,
+        id: sessionId,
         question: conversationEntry.title ?? conversationEntry.cachedSession.question,
       }
       /* Don't overwrite with stale cache when local session has more blocks (streaming in progress). */
@@ -256,24 +279,25 @@ function SessionRouteContent() {
 
     inFlightFetchSessionIdRef.current = sessionId
     lastFetchAttemptAtRef.current[sessionId] = now
+    const requestedSessionId = sessionId
     let cancelled = false
 
     // Silent background fetch with in-flight dedupe and retry throttling.
     void (async () => {
       try {
-        const backend = await fetchBackendSession(sessionId)
-        if (cancelled) return
+        const backend = await fetchBackendSession(requestedSessionId)
+        if (cancelled || latestSessionIdRef.current !== requestedSessionId) return
         const uiSession = toUiSession(backend)
         rememberSession(uiSession)
-        writeSessionCache(sessionId, uiSession)
-        upsertSidebarSession(sessionId, uiSession, {
+        writeSessionCache(requestedSessionId, uiSession)
+        upsertSidebarSession(requestedSessionId, uiSession, {
           title: backend.title,
           created_at: backend.created_at,
           updated_at: backend.updated_at,
         })
       } catch (e) {
-        if (cancelled) return
-        if (!conversationEntry?.cachedSession) {
+        if (cancelled || latestSessionIdRef.current !== requestedSessionId) return
+        if (!hasConversationCacheRef.current) {
           const mapped = toUserFacingError(e, {
             context: "session_load",
             fallback: "We could not load this session right now. Please try again shortly.",
@@ -281,12 +305,12 @@ function SessionRouteContent() {
           logHiddenError("session_page.load", e, {
             template_id: mapped.templateId,
             raw_message: mapped.rawMessage,
-            session_id: sessionId,
+            session_id: requestedSessionId,
           })
           setError(mapped.message)
         }
       } finally {
-        if (inFlightFetchSessionIdRef.current === sessionId) {
+        if (inFlightFetchSessionIdRef.current === requestedSessionId) {
           inFlightFetchSessionIdRef.current = null
         }
       }
@@ -295,7 +319,7 @@ function SessionRouteContent() {
     return () => {
       cancelled = true
     }
-  }, [sessionId, user, upsertSidebarSession, conversationEntry, rememberSession])
+  }, [sessionId, user, upsertSidebarSession, rememberSession])
 
   const conversationTitleFromCache = sessionId
     ? state.conversations.find((c) => c.id === sessionId || c.backendSessionId === sessionId)?.title ?? "Untitled session"
