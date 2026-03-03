@@ -3,12 +3,14 @@ import types
 from types import SimpleNamespace
 
 from llm_client import (
+    LLMError,
     _convert_messages_to_responses_input,
     _extract_reasoning_summary,
     gemini_chat,
     openai_add_files_to_vector_store,
     openai_chat,
     openai_chat_stream,
+    openai_create_vector_store,
 )
 
 
@@ -368,3 +370,48 @@ def test_openai_add_files_to_vector_store_returns_per_file_status(monkeypatch):
     assert result["file_a"]["status"] == "indexed"
     assert result["file_b"]["status"] == "failed"
     assert "unsupported file" in result["file_b"]["error"]
+
+
+def test_openai_create_vector_store_requires_non_empty_file_ids():
+    try:
+        openai_create_vector_store(name="Session test", file_ids=[], api_key="test-key")
+        raise AssertionError("Expected LLMError for empty file_ids")
+    except LLMError as exc:
+        assert "no valid file_ids were provided" in str(exc)
+
+
+def test_openai_create_vector_store_retries_with_files_payload(monkeypatch):
+    class FakeVectorStores:
+        def __init__(self):
+            self.calls = []
+
+        def create(self, **kwargs):
+            self.calls.append(kwargs)
+            if "file_ids" in kwargs:
+                raise RuntimeError("file_ids or files must be provided")
+            return SimpleNamespace(id="vs_123")
+
+    class FakeOpenAI:
+        instances = []
+
+        def __init__(self, **_kwargs):
+            self.vector_stores = FakeVectorStores()
+            FakeOpenAI.instances.append(self)
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    vs_id = openai_create_vector_store(
+        name="Session test",
+        file_ids=["file_1", " file_2 "],
+        api_key="test-key",
+    )
+
+    assert vs_id == "vs_123"
+    calls = FakeOpenAI.instances[-1].vector_stores.calls
+    assert len(calls) == 2
+    assert calls[0]["file_ids"] == ["file_1", "file_2"]
+    assert calls[1]["files"] == [
+        {"file_id": "file_1", "attributes": {"source_file_id": "file_1"}},
+        {"file_id": "file_2", "attributes": {"source_file_id": "file_2"}},
+    ]
