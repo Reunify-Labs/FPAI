@@ -2851,14 +2851,38 @@ def handle_session(event):
     if ownership_error:
         return ownership_error
     
-    # Convert to dict and regenerate any expired video URLs
-    session_dict = session.to_dict()
+    # Convert to dict, strip internal/system messages, and regenerate expired video URLs.
+    session_dict = _sanitize_session_for_client(session.to_dict())
     session_dict["blocks"] = regenerate_video_urls_in_blocks(session_dict.get("blocks", []))
     
     return create_response(200, {
         "success": True,
         "session": session_dict,
     })
+
+
+def _sanitize_session_for_client(session_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """Remove internal-only session fields before returning to client APIs."""
+    if not isinstance(session_dict, dict):
+        return {}
+
+    sanitized = dict(session_dict)
+    raw_messages = sanitized.get("messages")
+    if not isinstance(raw_messages, list):
+        sanitized["messages"] = []
+        return sanitized
+
+    safe_messages: List[Dict[str, Any]] = []
+    for message in raw_messages:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "").strip().lower()
+        if role not in {"user", "assistant"}:
+            continue
+        safe_messages.append(message)
+
+    sanitized["messages"] = safe_messages
+    return sanitized
 
 
 def _generate_share_token() -> str:

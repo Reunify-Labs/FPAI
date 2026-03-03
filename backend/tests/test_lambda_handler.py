@@ -617,6 +617,46 @@ def test_session_endpoint_blocks_cross_user_access(monkeypatch):
     assert response["statusCode"] == 403
 
 
+def test_session_endpoint_filters_internal_system_messages(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/session",
+        "headers": {"Authorization": "Bearer test-token"},
+        "queryStringParameters": {"id": "session-1"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
+        mock_verify.return_value = {"uid": "user-a"}
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.user_id = "user-a"
+        mock_session.to_dict.return_value = {
+            "id": "session-1",
+            "messages": [
+                {"role": "system", "content": "internal prompt must not be returned"},
+                {"role": "user", "content": "Hello"},
+                {"role": "assistant", "content": "Hi there"},
+                {"role": "tool", "content": "internal tool output"},
+            ],
+            "blocks": [],
+            "created_at": "2026-03-03T00:00:00Z",
+            "updated_at": "2026-03-03T00:01:00Z",
+            "user_profile": {},
+            "title": "Test Session",
+        }
+        mock_store.get.return_value = mock_session
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    session = body["session"]
+    roles = [msg.get("role") for msg in session["messages"]]
+    assert roles == ["user", "assistant"]
+    assert all("system" != role for role in roles)
+
+
 def test_update_session_title_endpoint(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {

@@ -238,6 +238,10 @@ def test_dynamodb_event_storage_roundtrip_matches_session_shape():
     sess = body.get("session") or {}
     assert sess.get("id") == session.id
     assert isinstance(sess.get("messages"), list)
+    assert all(
+        isinstance(msg, dict) and str(msg.get("role") or "").lower() in {"user", "assistant"}
+        for msg in sess.get("messages", [])
+    )
     assert isinstance(sess.get("blocks"), list)
     assert isinstance(sess.get("user_profile"), dict)
 
