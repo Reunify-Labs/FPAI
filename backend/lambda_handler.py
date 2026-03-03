@@ -907,6 +907,28 @@ def _extract_pdf_preview(content_bytes: bytes) -> str:
 
     if snippets:
         return _clean_preview_text(" ".join(snippets))
+
+    # Fallback parser for PDFs where text operators are not discoverable
+    # via lightweight regex scanning (common with modern/optimized PDFs).
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(content_bytes))
+        page_text: List[str] = []
+        for page in list(reader.pages)[:5]:
+            try:
+                text = str(page.extract_text() or "").strip()
+            except Exception:
+                continue
+            if text:
+                page_text.append(text)
+            if len(" ".join(page_text)) >= (_DOC_PREVIEW_MAX_CHARS * 2):
+                break
+        if page_text:
+            return _clean_preview_text(" ".join(page_text))
+    except Exception:
+        pass
+
     return ""
 
 

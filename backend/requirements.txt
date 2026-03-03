@@ -10,6 +10,7 @@ boto3>=1.26.0
 openai>=2.0.0
 google-genai>=1.0.0
 firebase-admin>=6.5.0
+pypdf>=5.1.0
 
 # Optional: For local development testing
 pytest>=7.0.0
