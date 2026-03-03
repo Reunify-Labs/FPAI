@@ -159,6 +159,12 @@ Resources:
             Path: /documents
             Method: GET
             RestApiId: !Ref FPAIApi
+        DocumentDownload:
+          Type: Api
+          Properties:
+            Path: /documents/download
+            Method: GET
+            RestApiId: !Ref FPAIApi
         Session:
           Type: Api
           Properties:
