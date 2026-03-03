@@ -269,7 +269,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   })
 
   /* ── Highlight-to-create-subblock popup state (GPT-style: input + send) ── */
-  const [selectionPopup, setSelectionPopup] = useState<{ text: string; rects: DOMRect[] } | null>(null)
+  const [selectionPopup, setSelectionPopup] = useState<{ text: string; anchorTop: number; anchorLeft: number } | null>(null)
   const [diveDeeperInput, setDiveDeeperInput] = useState("")
   const diveDeeperInputRef = useRef<HTMLInputElement>(null)
 
@@ -690,36 +690,56 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const handleTextSelection = useCallback(() => {
     const sel = window.getSelection()
     if (!sel || sel.rangeCount === 0) return
-    const text = sel.toString().trim()
-    if (!text || text.length < 3) return
     const range = sel.getRangeAt(0)
-    const clientRects = range.getClientRects()
+
+    // Only process selections within our scroll container
     const scrollEl = scrollRef.current
-    const scrollRect = scrollEl?.getBoundingClientRect()
-    if (!scrollRect || !scrollEl) return
-    /* Use getClientRects() for accurate multi-line partial selection (one rect per line) */
-    const rects: DOMRect[] = []
-    for (let i = 0; i < clientRects.length; i++) {
-      const r = clientRects[i]
-      if (r.width > 0 || r.height > 0) {
-        rects.push(new DOMRect(
-          r.left - scrollRect.left + scrollEl.scrollLeft,
-          r.top - scrollRect.top + scrollEl.scrollTop,
-          r.width,
-          r.height,
-        ))
-      }
+    if (!scrollEl || !scrollEl.contains(range.commonAncestorContainer)) return
+
+    // Must be within an active block's content area
+    const anchorEl = range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.startContainer as Element)
+      : range.startContainer.parentElement
+    const blockContentEl = anchorEl?.closest("[data-block-content]")
+    if (!blockContentEl) return
+
+    // Get plain text from selection
+    let text = sel.toString().trim()
+
+    // Extract media URLs from elements within the selection range
+    const mediaUrls: string[] = []
+    const root = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.commonAncestorContainer as Element)
+      : range.commonAncestorContainer.parentElement
+    if (root) {
+      root.querySelectorAll("img, video, iframe").forEach((el) => {
+        if (!range.intersectsNode(el)) return
+        if (el instanceof HTMLImageElement && el.src) {
+          mediaUrls.push(el.src)
+        } else if (el instanceof HTMLVideoElement && el.src) {
+          mediaUrls.push(el.src)
+        } else if (el instanceof HTMLIFrameElement && el.src?.includes("youtube")) {
+          const match = el.src.match(/youtube\.com\/embed\/([^?&]+)/)
+          if (match) mediaUrls.push(`https://www.youtube.com/watch?v=${match[1]}`)
+          else mediaUrls.push(el.src)
+        }
+      })
     }
-    if (rects.length === 0) {
-      const rect = range.getBoundingClientRect()
-      rects.push(new DOMRect(
-        rect.left - scrollRect.left + scrollEl.scrollLeft,
-        rect.top - scrollRect.top + scrollEl.scrollTop,
-        rect.width,
-        rect.height,
-      ))
+
+    // Combine text + media URLs
+    if (mediaUrls.length > 0) {
+      text = [text, ...mediaUrls].filter(Boolean).join("\n")
     }
-    setSelectionPopup({ text, rects })
+
+    if (!text || text.length < 3) return
+
+    // Compute popup position relative to scroll container
+    const scrollRect = scrollEl.getBoundingClientRect()
+    const rangeRect = range.getBoundingClientRect()
+    const anchorTop = rangeRect.top - scrollRect.top + scrollEl.scrollTop
+    const anchorLeft = rangeRect.left - scrollRect.left + scrollEl.scrollLeft
+
+    setSelectionPopup({ text, anchorTop, anchorLeft })
   }, [])
 
   /* Focus dive-deeper input when popup appears — delay to keep selection visible briefly */
@@ -913,11 +933,22 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       if (selectionPopup && !document.querySelector("[data-dive-deeper-popup]")?.contains(target)) {
         setSelectionPopup(null)
         setDiveDeeperInput("")
+        window.getSelection()?.removeAllRanges()
       }
     }
     document.addEventListener("mousedown", dismiss)
     return () => document.removeEventListener("mousedown", dismiss)
   }, [selectionPopup])
+
+  /* Document-level mouseup listener — triggers selection popup even when mouse released on padding */
+  useEffect(() => {
+    const onMouseUp = () => {
+      if (readOnly) return
+      handleTextSelection()
+    }
+    document.addEventListener("mouseup", onMouseUp)
+    return () => document.removeEventListener("mouseup", onMouseUp)
+  }, [readOnly, handleTextSelection])
 
   /* ════════════ Send message → Creates a new THREAD BLOCK ════════════
    *
@@ -1218,33 +1249,15 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
         {/* Scrollable body — renders ALL thread siblings in a scrollable view */}
         <div ref={scrollRef} data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowX: "hidden", overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
-          {/* ── Highlight overlay (one rect per line for accurate partial-line selection) ── */}
-          {selectionPopup && selectionPopup.rects.map((rect, i) => (
-            <div
-              key={i}
-              aria-hidden
-              style={{
-                position: "absolute",
-                left: `${rect.left}px`,
-                top: `${rect.top}px`,
-                width: `${Math.max(rect.width, 2)}px`,
-                height: `${Math.max(rect.height, 2)}px`,
-                background: "rgba(196,117,0,0.25)",
-                borderRadius: "2px",
-                pointerEvents: "none",
-                zIndex: 1,
-              }}
-            />
-          ))}
           {/* ── Highlight-to-create-subblock popup ── */}
-          {selectionPopup && selectionPopup.rects[0] && (
+          {selectionPopup && (
             <div
               data-dive-deeper-popup
               onMouseDown={(e) => e.stopPropagation()}
               style={{
                 position: "absolute",
-                left: `${selectionPopup.rects[0].left}px`,
-                top: `${selectionPopup.rects[0].top}px`,
+                left: `${selectionPopup.anchorLeft}px`,
+                top: `${selectionPopup.anchorTop}px`,
                 zIndex: 5,
                 transform: "translateY(-100%)",
                 marginTop: "-8px",
@@ -1516,12 +1529,8 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
                     {/* ── 4. Block content (textbook for main blocks, interleaved for sub-blocks) ── */}
                     <div
+                      data-block-content={block.id}
                       style={{ marginBottom: "16px", minWidth: 0, overflow: "hidden" }}
-                      onMouseUp={() => {
-                        if (readOnly) return
-                        if (!isActive) return
-                        handleTextSelection()
-                      }}
                     >
                       {block.depth === 0 ? (
                         <>
