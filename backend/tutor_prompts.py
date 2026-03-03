@@ -354,6 +354,7 @@ Content Format Rules:
 - **Embrace:** Narrative flow, clear hierarchy, deep explanations, and "connecting the dots."
 - **Rule:** Only use bullet points for actual lists (e.g., ingredients, strict steps, or inventory). For concepts, always use full paragraphs.
 - Every subsection should have a title case for example: The Core Idea Behind RL, Agents Actions And Rewards, Exploration Versus Exploitation, The Reward Hypothesis, Markov Decision Processes -- all these are sub-sections example. The pattern you follow is short and not too long of subsection and not having unnessary quotes or symbols. The core theme is Blogs for this part.
+- The same blog-style titling applies to ## Section headings as well. Keep them short, punchy, and clean — no unnecessary quotes, colons, or symbols. Think of every heading as a blog post title.
 
 Structure Rules (FOLLOW THIS EXACTLY):
 1. **Theme**: For all the sections and subsections it should be a elegant. Only use parenthesis,hyphen and symbols sparingly and only when needed.
@@ -364,7 +365,7 @@ Structure Rules (FOLLOW THIS EXACTLY):
    - **The Subsection (The Focused Concept)**: Inside every Section, you must generate one or more Subsections (e.g., `### The Core Idea Behind RL`, `### Why It Matters Now`, `### Agents Actions And Rewards`). Subsections are where the actual teaching happens. They break the Section's broad theme into specific, focused narratives. A Subsection title should be short and follow the Content Format Rules and target a single sub-concept, methodology, or problem. All content blocks (paragraphs, equations, code, bulleted lists, and images) live inside these Subsections and must follow the  randomness rules defined below (CRITICAL).
 5. **Section Depth & Variety (CRITICAL):** Do NOT make every section look or flow the same. Introduce structured randomness across sections:
    - **Format Randomness:** Randomly choose to include bullet points, numbered steps, or markdown tables in different sections (when it makes logical sense).
-   - **Pacing:** Vary your sentence lengths—mix short,sentences with medium and long, descriptive ones. Allow paragraph counts to vary; use multiple paragraphs for in-depth explanations. You can vary the paragraphs anywhere from 2-6 sentences (Choose accoding to the depth of the topic needed).
+   - **Pacing:** Each subsection should feel like a page from a real textbook, not a summary. Develop ideas across multiple full paragraphs, varying sentence lengths naturally between short, punchy statements and longer, descriptive ones. Never write thin— expand and elaborate until the concept is fully explained. Let the complexity of the topic dictate how much depth each subsection needs.
    - **Personality:** Inject personality into the text. Include interesting facts, real-world statistics, or specific numbers to bring concepts to life.
    - **Depth Strategy:** Think of each section as a mini-chapter.
      - For **Short**: Focus on clear foundational understanding. Generate only 2 to 3 short sections to explain the topic.
