@@ -1460,3 +1460,65 @@ def test_waitlist_signup_rejects_invalid_email(monkeypatch):
     assert body["success"] is False
     assert body["code"] == "WAITLIST_CLOSED"
     mock_get_table.assert_not_called()
+
+
+def test_documents_download_inline_pdf_forces_pdf_content_type():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "uploads/user-1/example.pdf",
+            "s3_bucket": "assets-bucket",
+            "name": "example.pdf",
+            "type": "application/octet-stream",
+            "disposition": "inline",
+        }
+    }
+
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/presigned.pdf"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.boto3.client") as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = True
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["download_url"] == "https://example.com/presigned.pdf"
+
+    args, kwargs = mock_s3.generate_presigned_url.call_args
+    assert args[0] == "get_object"
+    assert kwargs["Params"]["ResponseContentType"] == "application/pdf"
+    assert kwargs["Params"]["ResponseContentDisposition"].startswith("inline;")
+
+
+def test_documents_download_uses_filename_mime_when_type_missing():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "uploads/user-1/data.csv",
+            "s3_bucket": "assets-bucket",
+            "name": "data.csv",
+            "disposition": "attachment",
+        }
+    }
+
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/presigned.csv"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.boto3.client") as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = True
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    args, kwargs = mock_s3.generate_presigned_url.call_args
+    assert args[0] == "get_object"
+    assert kwargs["Params"]["ResponseContentType"] == "text/csv"

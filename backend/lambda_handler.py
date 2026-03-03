@@ -23,6 +23,7 @@ import html
 import io
 import json
 import logging
+import mimetypes
 import os
 import re
 import time
@@ -2513,10 +2514,16 @@ def handle_get_document_download_url(event):
     s3_key = str(params.get("s3_key") or "").strip()
     s3_bucket = str(params.get("s3_bucket") or "").strip()
     filename = _safe_content_disposition_filename(params.get("name"))
-    mime = str(params.get("type") or "application/octet-stream").strip() or "application/octet-stream"
+    mime = str(params.get("type") or "").strip()
     disposition = str(params.get("disposition") or "attachment").strip().lower()
     if disposition not in {"attachment", "inline"}:
         disposition = "attachment"
+    guessed_mime, _ = mimetypes.guess_type(filename)
+    if not mime:
+        mime = guessed_mime or "application/octet-stream"
+    # Older stored records can keep generic MIME values; force PDF for preview URLs.
+    if disposition == "inline" and filename.lower().endswith(".pdf"):
+        mime = "application/pdf"
 
     auth_user = _get_authenticated_user(event)
 
