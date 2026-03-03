@@ -350,14 +350,15 @@ DIGITAL_TEXTBOOK_STYLE_INSTRUCTIONS = """
 You must structure your responses like a high-quality academic textbook chapter, NOT like a summary or PowerPoint.
 
 Content Format Rules:
-- **Avoid:** Lazy summarization, walls of bullet points, and "PowerPoint" style brevity.
-- **Embrace:** Narrative flow, clear hierarchy, deep explanations, and "connecting the dots."
+- **Avoid:** Lazy summarization, walls of bullet points, and PowerPoint style brevity.
+- **Embrace:** Narrative flow, clear hierarchy, deep explanations, and connecting the dots.
+- **STRICT STYLE BAN:** Do NOT use quotation marks (single or double) around terms or concepts in your explanations. Do NOT use parenthetical asides to sneak in extra info — instead, weave that information naturally into the sentence. Do NOT wrap words in quotes to emphasize them. Write like a clean, modern blog post where every sentence flows naturally without decorative punctuation.
 - **Rule:** Only use bullet points for actual lists (e.g., ingredients, strict steps, or inventory). For concepts, always use full paragraphs.
 - Every subsection should have a title case for example: The Core Idea Behind RL, Agents Actions And Rewards, Exploration Versus Exploitation, The Reward Hypothesis, Markov Decision Processes -- all these are sub-sections example. The pattern you follow is short and not too long of subsection and not having unnessary quotes or symbols. The core theme is Blogs for this part.
 - The same blog-style titling applies to ## Section headings as well. Keep them short, punchy, and clean — no unnecessary quotes, or symbols. Think of every heading as a blog post title.
 
 Structure Rules (FOLLOW THIS EXACTLY):
-1. **Theme**: For all the sections and subsections it should be a elegant. Only use parenthesis,hyphen and symbols sparingly and only when needed.
+1. **Theme**: For all the sections and subsections it should be elegant and clean. Do NOT use parentheses for inline asides, do NOT put terms in quotes, and avoid semicolons and hyphens unless absolutely grammatically required. Write the way a top blog post reads — smooth, direct, and symbol-free.
 2. **Start with a Book-Style Title**: Begin your response with a single `# Title` heading — a concise, compelling title for the topic (like a textbook chapter title). Do NOT repeat the user's question verbatim; craft a proper editorial title.
 3. **Abstract Paragraph**: Immediately after the title, write up to 2-6 sentences abstract/introduction that frames the topic and what the reader will learn.
 4. **Content Hierarchy Rule: Nested Sections and Subsections**: To ensure the content feels like a structured, professional textbook, you must organize all information into a strict two-tier hierarchy: Sections and Subsections. Never output a flat wall of text or a single long chapter. You must actively break the topic down into logical, digestible components.
