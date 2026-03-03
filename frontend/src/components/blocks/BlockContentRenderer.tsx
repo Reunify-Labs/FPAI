@@ -4,7 +4,7 @@ import React, { useMemo } from "react"
 import type { Block, ContentNode } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
-import { Markdownish, InlineRich, type HighlightRange } from "@/components/ui/RichText"
+import { Markdownish, type HighlightRange } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import {
   LearningObjectivesBlock,
@@ -388,92 +388,51 @@ function MarkdownContentWithMedia({
   )
 }
 
-/** Inline highlight only — same font/flow as surrounding text, no box or layout change. */
-export function ChildLinkSpan({
-  text,
-  onClick,
-  COLORS,
-  id,
-  variant = "view",
-}: {
-  text: string
-  onClick: () => void
-  COLORS: { accent: string; accentDim: string }
-  id?: string
-  variant?: "textbook" | "view" | "card"
-}) {
-  return (
-    <button
-      type="button"
-      id={id}
-      onClick={onClick}
-      style={{
-        fontFamily: "inherit",
-        fontSize: "inherit",
-        fontWeight: "inherit",
-        color: "inherit",
-        background: "rgba(196,117,0,0.18)",
-        border: "none",
-        borderRadius: "1px",
-        padding: "0 1px",
-        cursor: "pointer",
-        display: "inline",
-        margin: 0,
-        lineHeight: "inherit",
-        textDecoration: "none",
-        textAlign: "left",
-        appearance: "none",
-        WebkitAppearance: "none",
-        minHeight: "unset",
-        verticalAlign: "baseline",
-        boxSizing: "border-box",
-      }}
-      title="Jump to sub-block"
-    >
-      <InlineRich text={text} variant={variant} />
-    </button>
-  )
-}
-
-/** Renders markdown content with child-block highlights as clickable spans. Use in TextbookRenderer sections. */
+/** Renders markdown content with child-block highlights as clickable spans. Use in TextbookRenderer sections.
+ *  Uses Markdownish's built-in highlightRanges so block-level formatting (headings, lists, etc.) is preserved.
+ *  Supports both permanent highlights (showChildHighlights toggle) and temporary highlights (Parent button scroll). */
 export function MarkdownWithChildLinks({
   content,
   childBlocks,
   onNavigateToChild,
   variant = "textbook",
+  temporaryHighlightChildId,
+  temporaryHighlightFading = false,
 }: {
   content: string
   childBlocks: Block[]
   onNavigateToChild?: (blockId: string) => void
   variant?: "textbook" | "view" | "card"
+  /** When set, show temporary highlight for this child only (e.g. when returning from child via Parent button) */
+  temporaryHighlightChildId?: string
+  /** When true, highlight is fading out before removal */
+  temporaryHighlightFading?: boolean
 }) {
-  const COLORS = useThemeColors()
-  const segments = useMemo(
-    () => splitContentByChildLinks(content, childBlocks),
-    [content, childBlocks],
-  )
-  const hasChildLinks = segments.some((s) => s.type === "child")
-  if (!hasChildLinks || !onNavigateToChild) {
+  const isTemporary = temporaryHighlightChildId != null
+  const effectiveChildren = useMemo(() => {
+    if (isTemporary) return childBlocks.filter((c) => c.id === temporaryHighlightChildId)
+    return childBlocks
+  }, [childBlocks, isTemporary, temporaryHighlightChildId])
+
+  const highlightRanges: HighlightRange[] = useMemo(() => {
+    const filtered = effectiveChildren.filter((c) => c.highlightContext)
+    if (filtered.length === 0) return []
+    const segments = splitContentByChildLinks(content, filtered)
+    return segments
+      .filter((s): s is Extract<ContentSegment, { type: "child" }> => s.type === "child")
+      .map((s) => ({ start: s.start, end: s.end, blockId: s.child.id }))
+  }, [content, effectiveChildren])
+
+  if (highlightRanges.length === 0) {
     return <Markdownish content={content} variant={variant} />
   }
   return (
-    <div style={{ textAlign: "left" }}>
-      {segments.map((seg, i) =>
-        seg.type === "text" ? (
-          seg.content ? (
-            <Markdownish key={i} content={seg.content} variant={variant} />
-          ) : null
-        ) : (
-          <ChildLinkSpan
-            key={i}
-            id={`highlight-${seg.child.id}`}
-            text={"displayText" in seg && seg.displayText ? seg.displayText : seg.child.highlightContext!}
-            onClick={() => onNavigateToChild(seg.child.id)}
-            COLORS={COLORS}
-            variant={variant}
-          />
-        ),
-      )}
-    </div>
+    <Markdownish
+      content={content}
+      variant={variant}
+      highlightRanges={highlightRanges}
+      onNavigateToChild={isTemporary ? undefined : onNavigateToChild}
+      highlightFading={isTemporary ? temporaryHighlightFading : false}
+    />
   )
 }

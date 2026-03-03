@@ -753,12 +753,18 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     const scrollEl = scrollRef.current
     if (!scrollEl || !scrollEl.contains(range.commonAncestorContainer)) return
 
-    // Must be within a block's content area
+    // Must be within a single block's content area (no cross-block selections)
     const anchorEl = range.startContainer.nodeType === Node.ELEMENT_NODE
       ? (range.startContainer as Element)
       : range.startContainer.parentElement
     const blockContentEl = anchorEl?.closest("[data-block-content]")
     if (!blockContentEl) return
+
+    const focusEl = range.endContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.endContainer as Element)
+      : range.endContainer.parentElement
+    const endBlockContentEl = focusEl?.closest("[data-block-content]")
+    if (!endBlockContentEl || endBlockContentEl !== blockContentEl) return
 
     const sourceBlockId = blockContentEl.getAttribute("data-block-content")
     if (!sourceBlockId) return
@@ -1625,6 +1631,13 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                             childBlocks={getChildren(session.blocks, block)}
                             onNavigateToChild={navigate}
                             showChildHighlights={showChildHighlights}
+                            temporaryHighlightChildId={
+                              temporaryHighlightChildId &&
+                                getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                                ? temporaryHighlightChildId
+                                : undefined
+                            }
+                            temporaryHighlightFading={temporaryHighlightFading}
                             isStreaming={block.id === activeBlock.id ? isStreamingBlock : false}
                           />
                           {(() => {

@@ -41,6 +41,10 @@ interface TextbookRendererProps {
     onNavigateToChild?: (blockId: string) => void
     /** When true, permanently highlight all child-linked text spans with clickable navigation */
     showChildHighlights?: boolean
+    /** When set, show temporary highlight for this child only (e.g. when returning from child via Parent button) */
+    temporaryHighlightChildId?: string
+    /** When true, highlight is fading out before removal */
+    temporaryHighlightFading?: boolean
     /** When true, show raw content (table syntax, latex) during stream; render fully when false (ChatGPT-style). */
     isStreaming?: boolean
 }
@@ -664,6 +668,8 @@ function SectionBlock({
     childBlocks = [],
     onNavigateToChild,
     showChildHighlights = false,
+    temporaryHighlightChildId,
+    temporaryHighlightFading = false,
 }: {
     section: ParsedSection
     media: MediaItem[]
@@ -673,6 +679,8 @@ function SectionBlock({
     childBlocks?: Block[]
     onNavigateToChild?: (blockId: string) => void
     showChildHighlights?: boolean
+    temporaryHighlightChildId?: string
+    temporaryHighlightFading?: boolean
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
@@ -725,11 +733,17 @@ function SectionBlock({
             {/* Section content — split by ### to add subsection ids for TOC scroll; child highlights as clickable spans */}
             <div style={{ maxWidth: "100%" }}>
                 {(() => {
-                    const Md = showChildHighlights && childBlocks.length > 0 ? MarkdownWithChildLinks : null
+                    const needsHighlight = (showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
+                    const hlProps = needsHighlight ? {
+                        childBlocks,
+                        onNavigateToChild,
+                        temporaryHighlightChildId: showChildHighlights ? undefined : temporaryHighlightChildId,
+                        temporaryHighlightFading: showChildHighlights ? false : temporaryHighlightFading,
+                    } : null
                     const subs = section.subsections ?? []
                     if (subs.length === 0) {
-                        return Md
-                            ? <Md content={section.content} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                        return hlProps
+                            ? <MarkdownWithChildLinks content={section.content} variant="textbook" {...hlProps} />
                             : <Markdownish content={section.content} variant="textbook" />
                     }
                     const parts = section.content.split(/(?=^###\s)/m)
@@ -737,8 +751,8 @@ function SectionBlock({
                     const elements: React.ReactNode[] = []
                     if (intro) {
                         elements.push(
-                            Md
-                                ? <Md key="intro" content={intro} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                            hlProps
+                                ? <MarkdownWithChildLinks key="intro" content={intro} variant="textbook" {...hlProps} />
                                 : <Markdownish key="intro" content={intro} variant="textbook" />,
                         )
                     }
@@ -748,8 +762,8 @@ function SectionBlock({
                         const subContent = parts[i + 1]?.trim() ?? ""
                         elements.push(
                             <div key={sub.id} id={subScopeId} style={{ scrollMarginTop: "24px" }}>
-                                {Md
-                                    ? <Md content={subContent} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                                {hlProps
+                                    ? <MarkdownWithChildLinks content={subContent} variant="textbook" {...hlProps} />
                                     : <Markdownish content={subContent} variant="textbook" />}
                             </div>,
                         )
@@ -803,6 +817,8 @@ function ConclusionBlock({
     childBlocks = [],
     onNavigateToChild,
     showChildHighlights = false,
+    temporaryHighlightChildId,
+    temporaryHighlightFading = false,
 }: {
     section: ParsedSection
     media?: MediaItem[]
@@ -810,6 +826,8 @@ function ConclusionBlock({
     childBlocks?: Block[]
     onNavigateToChild?: (blockId: string) => void
     showChildHighlights?: boolean
+    temporaryHighlightChildId?: string
+    temporaryHighlightFading?: boolean
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
@@ -856,8 +874,12 @@ function ConclusionBlock({
             </h3>
 
             <div>
-                {showChildHighlights && childBlocks.length > 0
-                    ? <MarkdownWithChildLinks content={section.content} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
+                    ? <MarkdownWithChildLinks
+                        content={section.content} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"
+                        temporaryHighlightChildId={showChildHighlights ? undefined : temporaryHighlightChildId}
+                        temporaryHighlightFading={showChildHighlights ? false : temporaryHighlightFading}
+                      />
                     : <Markdownish content={section.content} variant="textbook" />}
                 {media.length > 0 && (
                     <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -875,7 +897,7 @@ function ConclusionBlock({
  *  Main TextbookRenderer
  * ═══════════════════════════════════════════════════════════ */
 
-export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, showChildHighlights = false, isStreaming = false }: TextbookRendererProps) {
+export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, showChildHighlights = false, temporaryHighlightChildId, temporaryHighlightFading = false, isStreaming = false }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
     /* While streaming, show raw content (table/latex syntax) so it appears char-by-char; render when complete */
@@ -989,8 +1011,12 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
             {/* ── Abstract / Preamble ── */}
             {hasSections && parsed.abstract && (
                 <div style={{ marginBottom: "8px" }}>
-                    {showChildHighlights && childBlocks.length > 0
-                        ? <MarkdownWithChildLinks content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                    {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
+                        ? <MarkdownWithChildLinks
+                            content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"
+                            temporaryHighlightChildId={showChildHighlights ? undefined : temporaryHighlightChildId}
+                            temporaryHighlightFading={showChildHighlights ? false : temporaryHighlightFading}
+                          />
                         : <Markdownish content={parsed.abstract} variant="textbook" />}
                     {abstractMedia.length > 0 && (
                         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -1020,13 +1046,19 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
                         childBlocks={childBlocks}
                         onNavigateToChild={onNavigateToChild}
                         showChildHighlights={showChildHighlights}
+                        temporaryHighlightChildId={temporaryHighlightChildId}
+                        temporaryHighlightFading={temporaryHighlightFading}
                     />
                 ))
             ) : (
                 /* Fallback: render entire content as textbook-styled markdown */
                 <div style={{ marginBottom: "32px" }}>
-                    {showChildHighlights && childBlocks.length > 0
-                        ? <MarkdownWithChildLinks content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                    {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
+                        ? <MarkdownWithChildLinks
+                            content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"
+                            temporaryHighlightChildId={showChildHighlights ? undefined : temporaryHighlightChildId}
+                            temporaryHighlightFading={showChildHighlights ? false : temporaryHighlightFading}
+                          />
                         : <Markdownish content={parsed.abstract} variant="textbook" />}
                     {abstractMedia.length > 0 && (
                         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -1047,6 +1079,8 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
                     childBlocks={childBlocks}
                     onNavigateToChild={onNavigateToChild}
                     showChildHighlights={showChildHighlights}
+                    temporaryHighlightChildId={temporaryHighlightChildId}
+                    temporaryHighlightFading={temporaryHighlightFading}
                 />
             )}
 

@@ -458,32 +458,59 @@ function renderLineWithHighlights(
       {segments.map((seg, idx) => {
         const text = line.slice(seg.start, seg.end)
         if (!seg.blockId) return <InlineRich key={idx} text={text} variant={variant} />
-        /* Temporary highlight only when returning from child — id for scroll, then fade out. */
         const insideBlockquote = highlightInsideBlockquote === true
+        const isClickable = !!onNavigateToChild && !highlightFading
+        const highlightStyle: React.CSSProperties = {
+          padding: 0,
+          margin: 0,
+          display: "inline",
+          font: "inherit",
+          color: "inherit",
+          lineHeight: "inherit",
+          ...(isClickable ? { cursor: "pointer" } : {}),
+          ...(insideBlockquote
+            ? {
+                background: "none",
+                borderBottom: `2px solid ${COLORS.accent}`,
+                transition: "opacity 0.8s ease-out",
+                opacity: highlightFading ? 0 : 1,
+              }
+            : {
+                background: "rgba(196,117,0,0.18)",
+                transition: "opacity 0.8s ease-out",
+                opacity: highlightFading ? 0 : 1,
+              }),
+        }
+        if (isClickable) {
+          return (
+            <button
+              key={idx}
+              type="button"
+              id={`highlight-${seg.blockId}`}
+              onClick={() => onNavigateToChild(seg.blockId!)}
+              title="Jump to sub-block"
+              style={{
+                ...highlightStyle,
+                border: insideBlockquote ? "none" : "none",
+                borderBottom: insideBlockquote ? `2px solid ${COLORS.accent}` : undefined,
+                appearance: "none",
+                WebkitAppearance: "none",
+                textAlign: "left",
+                textDecoration: "none",
+                boxSizing: "border-box",
+                minHeight: "unset",
+                verticalAlign: "baseline",
+              }}
+            >
+              <InlineRich text={text} variant={variant} />
+            </button>
+          )
+        }
         return (
           <span
             key={idx}
             id={`highlight-${seg.blockId}`}
-            style={{
-              padding: 0,
-              margin: 0,
-              display: "inline",
-              font: "inherit",
-              color: "inherit",
-              lineHeight: "inherit",
-              ...(insideBlockquote
-                ? {
-                    background: "none",
-                    borderBottom: `2px solid ${COLORS.accent}`,
-                    transition: "opacity 0.8s ease-out",
-                    opacity: highlightFading ? 0 : 1,
-                  }
-                : {
-                    background: "rgba(196,117,0,0.28)",
-                    transition: "opacity 0.8s ease-out",
-                    opacity: highlightFading ? 0 : 1,
-                  }),
-            }}
+            style={highlightStyle}
           >
             <InlineRich text={text} variant={variant} />
           </span>
