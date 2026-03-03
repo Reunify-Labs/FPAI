@@ -659,22 +659,12 @@ def _tools_for_request(web_search=False):
     """
     Build tool list for this run.
 
-    When web search is enabled, prefer OpenAI web search and avoid forcing the
-    legacy wiki image function tool.
+    Always returns the full tool set. Image-search function tools
+    (search_brave_images, search_wiki_images) must remain available even
+    when web_search is enabled because OpenAI's built-in web_search does
+    not return images.
     """
-    if not web_search:
-        return TOOLS
-
-    # When web search is enabled, drop both image-search function tools so the
-    # model uses its native web_search capability for images instead.
-    image_tool_names = {"search_brave_images", "search_wiki_images"}
-    filtered_tools = []
-    for tool in TOOLS:
-        fn = tool.get("function", {}) if isinstance(tool, dict) else {}
-        if fn.get("name") in image_tool_names:
-            continue
-        filtered_tools.append(tool)
-    return filtered_tools
+    return TOOLS
 
 
 def _append_reasoning_summary(block, reasoning):
