@@ -1159,7 +1159,7 @@ def _build_content_nodes(created_main_block, tool_results=None):
         re.IGNORECASE,
     )
     _CONCLUSION_HEADING = re.compile(
-        r"^##\s*(Conclusion|Summary|Key\s+Takeaways|Wrapping\s+Up|Recap)\b",
+        r"^##\s*(|Wrapping\s+Up|Recap)\b",
         re.IGNORECASE,
     )
 
