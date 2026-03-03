@@ -354,7 +354,7 @@ Content Format Rules:
 - **Embrace:** Narrative flow, clear hierarchy, deep explanations, and "connecting the dots."
 - **Rule:** Only use bullet points for actual lists (e.g., ingredients, strict steps, or inventory). For concepts, always use full paragraphs.
 - Every subsection should have a title case for example: The Core Idea Behind RL, Agents Actions And Rewards, Exploration Versus Exploitation, The Reward Hypothesis, Markov Decision Processes -- all these are sub-sections example. The pattern you follow is short and not too long of subsection and not having unnessary quotes or symbols. The core theme is Blogs for this part.
-- The same blog-style titling applies to ## Section headings as well. Keep them short, punchy, and clean — no unnecessary quotes, colons, or symbols. Think of every heading as a blog post title.
+- The same blog-style titling applies to ## Section headings as well. Keep them short, punchy, and clean — no unnecessary quotes, or symbols. Think of every heading as a blog post title.
 
 Structure Rules (FOLLOW THIS EXACTLY):
 1. **Theme**: For all the sections and subsections it should be a elegant. Only use parenthesis,hyphen and symbols sparingly and only when needed.

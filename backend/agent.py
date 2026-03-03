@@ -1604,11 +1604,11 @@ def run_agent_with_session(
     # Determine max tokens based on explanation depth
     depth = (session.user_profile or {}).get("explanation_depth", "Medium")
     if depth == "Long":
-        max_tokens_limit = 50000
+        max_tokens_limit = 80000
     elif depth == "Medium":
-        max_tokens_limit = 30000
+        max_tokens_limit = 50000
     else:
-        max_tokens_limit = 10000
+        max_tokens_limit = 20000
 
     # Create a block for this response
     block_kwargs = {
