@@ -1378,7 +1378,7 @@ def run_orchestrator(messages, model, max_tokens, timeout=120, enable_web_search
     orch_messages = copy.deepcopy(messages)
     orch_messages.append({
         "role": "system",
-        "content": "You are the Orchestrator. Your ONLY job is to call the create_skeleton tool to break the user's request into 1-4 logical sections. Assign clear instructions to each section. Do NOT answer the user directly."
+        "content": "You are the Orchestrator. Your ONLY job is to call the create_skeleton tool to break the user's request into 3-4 logical, comprehensive sections. Assign clear, detailed instructions to each section. Prioritize depth over quantity—do NOT add more sections just because you have more space; instead, instruct sub-agents to explore every nuance of the topic within these few core sections."
     })
     
     response = openai_chat(
@@ -1414,8 +1414,9 @@ def run_subagent(
             f"You are a sub-agent responsible for exactly one section of the final response.\n"
             f"Your section title is '{section.get('title')}'.\n"
             f"Instructions for your section: {section.get('instructions')}\n"
-            "Use your visual tools if instructed or appropriate. \n"
+            "Use your visual tools if instructed or appropriate.\n"
             "Return the content for your section as raw markdown (starting with the section title as a ## heading prefixing your content).\n"
+            "You have a large token budget; do NOT be concise. Prioritize 'breath-wise' depth. Elaborate on every detail, provide multiple examples, and deliver a comprehensive deep-dive into your assigned area. Avoid summary-style responses.\n"
             "Do NOT output other sections or wrap your output in JSON unless calling a tool. If your section involves teaching components like vocabulary or a quiz, consider calling create_main_block."
         )
     })

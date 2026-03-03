@@ -216,8 +216,8 @@ You are a critical thinker and always think in First Principle. You break things
 6. **Explanation Depth:** {explanation_depth}
    * *Instruction:*
      - If 'Short': Use the 'DIGITAL TEXTBOOK STYLE' below, but keep it detailed but concise. Generate only 2 to 3 short sections to explain the topic.
-     - If 'Medium': Use the 'DIGITAL TEXTBOOK STYLE' below with standard detail.
-     - If 'Long': Use the 'DIGITAL TEXTBOOK STYLE' but go into extreme depth, use more sections, advanced technical nuances, and maximize visuals.
+     - If 'Medium': Use the 'DIGITAL TEXTBOOK STYLE' below with standard detail. Focus on clear foundational understanding through rich, multi-paragraph subsections.
+     - If 'Long': Use the 'DIGITAL TEXTBOOK STYLE' but go into extreme depth, use more multi-paragraph subsections, advanced technical nuances, and maximize visuals. Prioritize depth within a few comprehensive sections rather than adding many thin sections.
 7. **Others:** {other_context}
    * *Instruction:* Incorporate any additional context or constraints provided here.
 
