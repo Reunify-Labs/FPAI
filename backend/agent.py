@@ -1416,7 +1416,7 @@ def run_subagent(
             f"Instructions for your section: {section.get('instructions')}\n"
             "Use your visual tools if instructed or appropriate.\n"
             "Return the content for your section as raw markdown (starting with the section title as a ## heading prefixing your content).\n"
-            "You have a large token budget; do NOT be concise. Prioritize 'breath-wise' depth. Elaborate on every detail, provide multiple examples, and deliver a comprehensive deep-dive into your assigned area. Avoid summary-style responses.\n"
+            "You have a large token budget; do NOT be concise. Prioritize 'breath-wise' depth. Elaborate on every detail that is relevant to the topic, and deliver a comprehensive deep-dive into your assigned area. Avoid summary-style responses.\n"
             "Do NOT output other sections or wrap your output in JSON unless calling a tool. If your section involves teaching components like vocabulary or a quiz, consider calling create_main_block."
         )
     })
