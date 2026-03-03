@@ -199,7 +199,7 @@ jobs:
 
       - name: Install gitleaks CLI
         run: |
-          curl -sSfL https://raw.githubusercontent.com/gitleaks/gitleaks/master/install.sh \
+          curl -sSfL https://raw.githubusercontent.com/gitleaks/gitleaks/main/install.sh \
             | sh -s -- -b /usr/local/bin v8.24.2
 
       - name: Run gitleaks
