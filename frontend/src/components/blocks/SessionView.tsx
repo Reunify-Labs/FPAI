@@ -26,6 +26,7 @@ import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
+import { trackFrontendEvent } from "@/lib/frontendAnalytics"
 import {
   MODEL_OPTIONS,
   DEFAULT_MODEL_ID,
@@ -110,6 +111,11 @@ interface SessionViewProps {
   onDeleteToSidebar?: (id: string) => void
   /** Callback when session is refreshed from backend (e.g. after user input) — syncs recency to sidebar */
   onSessionRefreshed?: (session: Session, meta: { updated_at?: string; created_at?: string; title?: string }) => void
+}
+
+function resolveActiveBlockId(blocks: Block[], preferredId?: string): string {
+  if (preferredId && blocks.some((b) => b.id === preferredId)) return preferredId
+  return blocks[0]?.id || ""
 }
 
 function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
@@ -325,7 +331,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const { openDeleteConfirm } = useChat()
   const COLORS = useThemeColors()
   const isDark = useIsDark()
-  const [session, setSession] = useState<Session>(initialSession)
+  const [session, setSession] = useState<Session>(() => ({
+    ...initialSession,
+    activeBlockId: resolveActiveBlockId(initialSession.blocks, initialSession.activeBlockId),
+  }))
   const [backendId, setBackendId] = useState<string | undefined>(backendSessionId)
   const [mapOpen, setMapOpen] = useState(false)
   const [chatInput, setChatInput] = useState("")
@@ -545,12 +554,27 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       if (prev.id === initialSession.id) {
         return {
           ...initialSession,
-          activeBlockId: prev.activeBlockId,
+          activeBlockId: resolveActiveBlockId(initialSession.blocks, prev.activeBlockId || initialSession.activeBlockId),
         }
       }
-      return initialSession
+      return {
+        ...initialSession,
+        activeBlockId: resolveActiveBlockId(initialSession.blocks, initialSession.activeBlockId),
+      }
     })
   }, [initialSession, isSendingMessage, isMutating])
+
+  // Self-heal stale activeBlockId after backend refreshes/replacements.
+  useEffect(() => {
+    if (session.blocks.length === 0) return
+    if (session.activeBlockId && session.blocks.some((b) => b.id === session.activeBlockId)) return
+    const fallbackId = session.blocks[0]?.id || ""
+    if (!fallbackId) return
+    setSession((prev) => {
+      if (prev.activeBlockId === fallbackId) return prev
+      return { ...prev, activeBlockId: fallbackId }
+    })
+  }, [session.blocks, session.activeBlockId])
 
   useEffect(() => {
     setBackendId(backendSessionId)
@@ -896,6 +920,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     const apiQuestion = userInput
       ? originQuestion
       : `Explain "${highlightedText}" in more detail`
+    const requestStartedAt = Date.now()
 
     setSelectionPopup(null)
     setHighlightQuote(null)
@@ -907,6 +932,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
     setIsMutating(true)
     setBackendError(null)
+    trackFrontendEvent({
+      name: "chat.send_started",
+      surface: "session_view_highlight",
+      pagePath: "/app",
+      sessionId: backendId,
+    })
     try {
       let sessionId = backendId
       let parentBlockIdForApi = parentBlockForNew.id
@@ -955,6 +986,13 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         sessionId = startRun.sessionId
         parentBlockIdForApi = startRun.blockId ?? parentBlockForNew.id
         setBackendId(sessionId)
+        trackFrontendEvent({
+          name: "session.created",
+          surface: "session_view_highlight",
+          pagePath: "/app",
+          sessionId,
+          outcome: "success",
+        })
       }
 
       const run = await continueBackendSession({
@@ -987,8 +1025,24 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           parentId: parentBlockForNew.id,
         },
       }, { optimisticUpdatedAt: new Date().toISOString() })
+      trackFrontendEvent({
+        name: "chat.send_succeeded",
+        surface: "session_view_highlight",
+        pagePath: "/app",
+        sessionId: run.sessionId,
+        outcome: "success",
+        durationMs: Date.now() - requestStartedAt,
+      })
       return true
     } catch (error) {
+      trackFrontendEvent({
+        name: "chat.send_failed",
+        surface: "session_view_highlight",
+        pagePath: "/app",
+        sessionId: backendId,
+        outcome: "failed",
+        durationMs: Date.now() - requestStartedAt,
+      })
       setFriendlyBackendError(error, "session.dive_deeper")
       return false
     } finally {
@@ -1139,6 +1193,16 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           throw new Error(`Missing file size for ${file.name}`)
         }
 
+        trackFrontendEvent({
+          name: "upload.presign_requested",
+          surface: "session_view",
+          pagePath: "/app",
+          sessionId: backendId,
+          props: {
+            file_name: file.name,
+            size_bytes: sizeBytes,
+          },
+        })
         const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(file.name, fileType, sizeBytes)
         const uploadResp = await fetch(upload_url, {
           method: "PUT",
@@ -1146,12 +1210,34 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           headers: { "Content-Type": fileType },
         })
         if (!uploadResp.ok) {
+          trackFrontendEvent({
+            name: "upload.put_failed",
+            surface: "session_view",
+            pagePath: "/app",
+            sessionId: backendId,
+            outcome: "failed",
+            props: {
+              file_name: file.name,
+              status: uploadResp.status,
+            },
+          })
           throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
         }
+        trackFrontendEvent({
+          name: "upload.put_succeeded",
+          surface: "session_view",
+          pagePath: "/app",
+          sessionId: backendId,
+          outcome: "success",
+          props: {
+            file_name: file.name,
+            size_bytes: sizeBytes,
+          },
+        })
         return { name: file.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
       }),
     )
-  }, [])
+  }, [backendId])
 
   const handleSendMessage = useCallback(async (
     text: string,
@@ -1164,8 +1250,15 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
     if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return false
     const messageText = trimmed || "See attached files."
+    const requestStartedAt = Date.now()
     setBackendError(null)
     setIsSendingMessage(true)
+    trackFrontendEvent({
+      name: "chat.send_started",
+      surface: "session_view_input",
+      pagePath: "/app",
+      sessionId: backendId,
+    })
 
     /* Bump session to top of sidebar/blocks list when generation starts */
     if (onSessionRefreshed && backendId) {
@@ -1256,8 +1349,24 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
         programmaticScrollRef.current = true
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
+        trackFrontendEvent({
+          name: "chat.send_succeeded",
+          surface: "session_view_input",
+          pagePath: "/app",
+          sessionId: run.sessionId,
+          outcome: "success",
+          durationMs: Date.now() - requestStartedAt,
+        })
         return true
       } catch (error) {
+        trackFrontendEvent({
+          name: "chat.send_failed",
+          surface: "session_view_input",
+          pagePath: "/app",
+          sessionId: backendId,
+          outcome: "failed",
+          durationMs: Date.now() - requestStartedAt,
+        })
         setFriendlyBackendError(error, "session.send_message")
         return true
       } finally {
@@ -1340,6 +1449,14 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     shouldScrollToBlockRef.current = true
 
     setIsSendingMessage(false)
+    trackFrontendEvent({
+      name: "chat.send_succeeded",
+      surface: "session_view_input",
+      pagePath: "/app",
+      sessionId: backendId,
+      outcome: "success",
+      durationMs: Date.now() - requestStartedAt,
+    })
     return true
   }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles, setFriendlyBackendError])
 
@@ -2024,6 +2141,13 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
     if (shareUrl) return shareUrl
     const created = await createSessionShareLink(backendSessionId)
     setShareUrl(created.shareUrl)
+    trackFrontendEvent({
+      name: "session.share_link_created",
+      surface: "session_topbar",
+      pagePath: "/app",
+      sessionId: backendSessionId,
+      outcome: "success",
+    })
     return created.shareUrl
   }, [backendSessionId, fallbackShareUrl, shareUrl])
 
@@ -2035,6 +2159,13 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
         await navigator.clipboard.writeText(nextShareUrl)
         setCopied(true)
         setTimeout(() => setCopied(false), 2000)
+        trackFrontendEvent({
+          name: "session.share_link_copied",
+          surface: "session_topbar",
+          pagePath: "/app",
+          sessionId: backendSessionId || session?.id,
+          outcome: "success",
+        })
       } catch (error) {
         const mapped = toUserFacingError(error, {
           context: "share_link",
