@@ -1,9 +1,10 @@
 import { emitAdminAuthExpired } from "@/lib/authEvents"
 import { getStoredIdToken, isTokenExpired } from "@/lib/auth"
-import { ADMIN_API_URL } from "@/lib/config"
+import { getAdminApiUrl } from "@/lib/adminEnv"
 
 export async function adminFetch(path, init = {}) {
-  if (!ADMIN_API_URL) throw new Error("Missing NEXT_PUBLIC_ADMIN_API_URL")
+  const adminApiUrl = getAdminApiUrl()
+  if (!adminApiUrl) throw new Error("Missing admin API URL configuration")
 
   const token = getStoredIdToken()
   if (!token || isTokenExpired(token)) {
@@ -14,7 +15,7 @@ export async function adminFetch(path, init = {}) {
   const headers = new Headers(init.headers || {})
   headers.set("Authorization", `Bearer ${token}`)
 
-  const res = await fetch(`${ADMIN_API_URL}${path}`, {
+  const res = await fetch(`${adminApiUrl}${path}`, {
     ...init,
     headers,
   })

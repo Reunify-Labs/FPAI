@@ -29,6 +29,9 @@ jobs:
     environment: ${{ github.ref_name == 'prod' && 'prod' || 'dev' }}
     env:
       NEXT_PUBLIC_ADMIN_API_URL: ${{ vars.NEXT_PUBLIC_ADMIN_API_URL }}
+      NEXT_PUBLIC_ADMIN_API_URL_PROD: ${{ vars.NEXT_PUBLIC_ADMIN_API_URL_PROD || vars.NEXT_PUBLIC_ADMIN_API_URL }}
+      NEXT_PUBLIC_ADMIN_API_URL_DEV: ${{ vars.NEXT_PUBLIC_ADMIN_API_URL_DEV || '' }}
+      NEXT_PUBLIC_ADMIN_DEFAULT_ENV: ${{ vars.NEXT_PUBLIC_ADMIN_DEFAULT_ENV || 'prod' }}
       NEXT_PUBLIC_COGNITO_DOMAIN: ${{ vars.NEXT_PUBLIC_COGNITO_DOMAIN }}
       NEXT_PUBLIC_COGNITO_CLIENT_ID: ${{ vars.NEXT_PUBLIC_COGNITO_CLIENT_ID }}
       NEXT_PUBLIC_COGNITO_REDIRECT_URI: ${{ vars.NEXT_PUBLIC_COGNITO_REDIRECT_URI }}
@@ -47,7 +50,10 @@ jobs:
 
       - name: Validate required env
         run: |
-          test -n "$NEXT_PUBLIC_ADMIN_API_URL" || (echo "::error::Missing NEXT_PUBLIC_ADMIN_API_URL" && exit 1)
+          if [ -z "$NEXT_PUBLIC_ADMIN_API_URL_PROD" ] && [ -z "$NEXT_PUBLIC_ADMIN_API_URL" ]; then
+            echo "::error::Missing NEXT_PUBLIC_ADMIN_API_URL_PROD (or NEXT_PUBLIC_ADMIN_API_URL legacy fallback)"
+            exit 1
+          fi
           test -n "$NEXT_PUBLIC_COGNITO_DOMAIN" || (echo "::error::Missing NEXT_PUBLIC_COGNITO_DOMAIN" && exit 1)
           test -n "$NEXT_PUBLIC_COGNITO_CLIENT_ID" || (echo "::error::Missing NEXT_PUBLIC_COGNITO_CLIENT_ID" && exit 1)
           test -n "$NEXT_PUBLIC_COGNITO_REDIRECT_URI" || (echo "::error::Missing NEXT_PUBLIC_COGNITO_REDIRECT_URI" && exit 1)
@@ -78,6 +84,9 @@ jobs:
       S3_BUCKET: ${{ vars.ADMIN_FRONTEND_S3_BUCKET }}
       CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.ADMIN_FRONTEND_CLOUDFRONT_DISTRIBUTION_ID }}
       NEXT_PUBLIC_ADMIN_API_URL: ${{ vars.NEXT_PUBLIC_ADMIN_API_URL }}
+      NEXT_PUBLIC_ADMIN_API_URL_PROD: ${{ vars.NEXT_PUBLIC_ADMIN_API_URL_PROD || vars.NEXT_PUBLIC_ADMIN_API_URL }}
+      NEXT_PUBLIC_ADMIN_API_URL_DEV: ${{ vars.NEXT_PUBLIC_ADMIN_API_URL_DEV || '' }}
+      NEXT_PUBLIC_ADMIN_DEFAULT_ENV: ${{ vars.NEXT_PUBLIC_ADMIN_DEFAULT_ENV || 'prod' }}
       NEXT_PUBLIC_COGNITO_DOMAIN: ${{ vars.NEXT_PUBLIC_COGNITO_DOMAIN }}
       NEXT_PUBLIC_COGNITO_CLIENT_ID: ${{ vars.NEXT_PUBLIC_COGNITO_CLIENT_ID }}
       NEXT_PUBLIC_COGNITO_REDIRECT_URI: ${{ vars.NEXT_PUBLIC_COGNITO_REDIRECT_URI }}

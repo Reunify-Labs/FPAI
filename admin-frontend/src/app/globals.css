@@ -71,6 +71,49 @@ body {
   cursor: pointer;
 }
 
+.env-toggle {
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.env-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c3d3ec;
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.env-btn.active {
+  color: #fff;
+  border-color: rgba(99, 188, 255, 0.65);
+  background: rgba(40, 108, 170, 0.32);
+}
+
+.env-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.env-pill {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(99, 188, 255, 0.4);
+  background: rgba(40, 108, 170, 0.2);
+  color: #d8ebff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
 .main {
   padding: 20px;
 }
@@ -80,6 +123,12 @@ body {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 16px;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 h1 {
@@ -171,6 +220,12 @@ th {
   border-radius: 12px;
   padding: 18px;
   background: rgba(10, 16, 28, 0.78);
+}
+
+.login-env-row {
+  margin-bottom: 12px;
+  display: grid;
+  gap: 8px;
 }
 
 .login-error {
