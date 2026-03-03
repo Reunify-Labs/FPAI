@@ -1,11 +1,12 @@
 "use client"
 
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useState } from "react"
 import { createPortal } from "react-dom"
 import { FONTS } from "@/lib/constants"
 import { getFileTypeLabel, isImageFile, SUPPORTED_EXTENSIONS } from "@/lib/fileUtils"
 import type { AttachedFile } from "@/types/file"
 import type { ThemeColors } from "@/context/ThemeContext"
+import { fetchDocumentDownloadUrl } from "@/lib/api"
 
 /* ═══════════════════════════════════════════════════════════
  *  FileViewerOverlay — center overlay with X to close.
@@ -86,6 +87,10 @@ interface FileViewerOverlayProps {
 
 export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOverlayProps) {
   const [textContent, setTextContent] = useState<string | null>(null)
+  const [remotePdfUrl, setRemotePdfUrl] = useState<string | null>(null)
+  const [isFetchingPdfUrl, setIsFetchingPdfUrl] = useState(false)
+  const [isDownloading, setIsDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === "Escape") onClose() }
@@ -95,8 +100,14 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
 
   useEffect(() => {
     if (!open || !file || !file.name) return
+    setDownloadError(null)
     setTextContent(null)
     const ext = (file.name || "").split(".").pop()?.toLowerCase() ?? ""
+    const previewText = String(file.previewText || "").trim()
+    if (previewText) {
+      setTextContent(previewText)
+      return
+    }
     const base64 = file.base64 ?? (file.dataUrl?.startsWith("data:") ? file.dataUrl.split(",")[1] : null)
     if (!base64) return
     if (["xlsx", "xls"].includes(ext)) {
@@ -117,6 +128,7 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
   const pdfDataUrl = isPdf && pdfBase64
     ? (file?.dataUrl?.startsWith("data:application/pdf") ? file.dataUrl : `data:application/pdf;base64,${pdfBase64}`)
     : null
+  const pdfSource = pdfDataUrl || remotePdfUrl
   const isCsv = ["csv", "tsv"].includes(ext) || ["xlsx", "xls"].includes(ext)
   const isJson = ext === "json"
   const isCode = (SUPPORTED_EXTENSIONS.code as readonly string[]).includes(ext)
@@ -139,8 +151,6 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
 
   const isDocView = isPdf || ["doc", "docx", "txt", "rtf", "md", "tex"].includes(ext)
   const docContentHeight = isDocView ? "calc(94vh - 90px)" : "70vh"
-
-  if (!open || !file) return null
 
   const renderTextContent = () => {
     if (csvRows && csvRows.length > 0) {
@@ -215,7 +225,92 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
     return null
   }
 
-  const hasTextView = (csvRows && csvRows.length > 0) || jsonFormatted !== null || (textContent && (isCode || TEXT_VIEWABLE_EXT.has(ext)))
+  const hasTextView = (csvRows && csvRows.length > 0) || jsonFormatted !== null || (textContent && (isCode || TEXT_VIEWABLE_EXT.has(ext) || isPdf))
+
+  useEffect(() => {
+    if (!open || !file || !isPdf) return
+    if (pdfDataUrl) {
+      setRemotePdfUrl(null)
+      setIsFetchingPdfUrl(false)
+      return
+    }
+    if (!file.s3_key || !file.s3_bucket) {
+      setRemotePdfUrl(null)
+      setIsFetchingPdfUrl(false)
+      return
+    }
+
+    let cancelled = false
+    setRemotePdfUrl(null)
+    setIsFetchingPdfUrl(true)
+    void fetchDocumentDownloadUrl({
+      s3_key: file.s3_key,
+      s3_bucket: file.s3_bucket,
+      name: file.name,
+      type: file.type,
+      disposition: "inline",
+    })
+      .then((url) => {
+        if (cancelled) return
+        setRemotePdfUrl(url)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setDownloadError("Could not load PDF preview. You can still download the file.")
+      })
+      .finally(() => {
+        if (cancelled) return
+        setIsFetchingPdfUrl(false)
+      })
+
+    return () => { cancelled = true }
+  }, [open, file, isPdf, pdfDataUrl])
+
+  const handleDownload = useCallback(async () => {
+    setDownloadError(null)
+
+    if (file.dataUrl || file.url) {
+      const href = file.dataUrl || file.url || ""
+      const anchor = document.createElement("a")
+      anchor.href = href
+      anchor.download = file.name || "document"
+      anchor.target = "_blank"
+      anchor.rel = "noopener noreferrer"
+      document.body.appendChild(anchor)
+      anchor.click()
+      document.body.removeChild(anchor)
+      return
+    }
+
+    if (!file.s3_key || !file.s3_bucket) {
+      setDownloadError("Download link is unavailable for this file.")
+      return
+    }
+
+    setIsDownloading(true)
+    try {
+      const url = await fetchDocumentDownloadUrl({
+        s3_key: file.s3_key,
+        s3_bucket: file.s3_bucket,
+        name: file.name,
+        type: file.type,
+        disposition: "attachment",
+      })
+      const anchor = document.createElement("a")
+      anchor.href = url
+      anchor.target = "_blank"
+      anchor.rel = "noopener noreferrer"
+      document.body.appendChild(anchor)
+      anchor.click()
+      document.body.removeChild(anchor)
+    } catch {
+      setDownloadError("Failed to generate download link. Please try again.")
+    } finally {
+      setIsDownloading(false)
+    }
+  }, [file])
+
+  if (!open) return null
 
   const overlay = (
     <div
@@ -271,37 +366,78 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
               {typeLabel}
             </p>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close"
-            style={{
-              width: "40px",
-              height: "40px",
-              borderRadius: "10px",
-              background: COLORS.hover,
-              border: `1px solid ${COLORS.border}`,
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: COLORS.textSecondary,
-              transition: "background 0.15s, color 0.15s",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = COLORS.active
-              e.currentTarget.style.color = COLORS.textPrimary
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = COLORS.hover
-              e.currentTarget.style.color = COLORS.textSecondary
-            }}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <button
+              onClick={() => void handleDownload()}
+              disabled={isDownloading}
+              aria-label="Download file"
+              style={{
+                borderRadius: "10px",
+                background: COLORS.hover,
+                border: `1px solid ${COLORS.border}`,
+                cursor: isDownloading ? "not-allowed" : "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: COLORS.textSecondary,
+                padding: "0 12px",
+                height: "36px",
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                fontWeight: 600,
+                opacity: isDownloading ? 0.65 : 1,
+                transition: "background 0.15s, color 0.15s",
+              }}
+              onMouseEnter={(e) => {
+                if (isDownloading) return
+                e.currentTarget.style.background = COLORS.active
+                e.currentTarget.style.color = COLORS.textPrimary
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = COLORS.hover
+                e.currentTarget.style.color = COLORS.textSecondary
+              }}
+            >
+              {isDownloading ? "Preparing..." : "Download"}
+            </button>
+
+            <button
+              onClick={onClose}
+              aria-label="Close"
+              style={{
+                width: "40px",
+                height: "40px",
+                borderRadius: "10px",
+                background: COLORS.hover,
+                border: `1px solid ${COLORS.border}`,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: COLORS.textSecondary,
+                transition: "background 0.15s, color 0.15s",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = COLORS.active
+                e.currentTarget.style.color = COLORS.textPrimary
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = COLORS.hover
+                e.currentTarget.style.color = COLORS.textSecondary
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
         </div>
+        {downloadError && (
+          <div style={{ padding: "8px 20px 0", color: COLORS.danger, fontFamily: FONTS.sans, fontSize: "12px", flexShrink: 0 }}>
+            {downloadError}
+          </div>
+        )}
 
         {/* Content — doc view: minimal padding, max space for main content */}
         <div
@@ -323,9 +459,9 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
               alt={file.name}
               style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }}
             />
-          ) : isPdf && pdfDataUrl ? (
+          ) : isPdf && pdfSource ? (
             <iframe
-              src={pdfDataUrl}
+              src={pdfSource}
               title={file.name}
               style={{
                 flex: 1,
@@ -337,6 +473,10 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
                 borderRadius: "8px",
               }}
             />
+          ) : isPdf && isFetchingPdfUrl ? (
+            <div style={{ color: COLORS.textTertiary, fontFamily: FONTS.sans, fontSize: "14px" }}>
+              Loading PDF preview...
+            </div>
           ) : hasTextView ? (
             renderTextContent()
           ) : (

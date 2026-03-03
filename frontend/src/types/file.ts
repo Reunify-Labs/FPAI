@@ -15,6 +15,8 @@ export interface AttachedFile {
   url?: string
   /** Base64 for API (when sending) */
   base64?: string
+  /** Plain-text preview provided by backend (used by documents view) */
+  previewText?: string
   /** Pre-send preparation status (when enabled) */
   prepareStatus?: "local_selected" | "uploading_s3" | "preparing_index" | "ready" | "failed"
   /** Friendly preparation failure message */

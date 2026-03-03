@@ -921,6 +921,12 @@ interface ListDocumentsResponse {
   error?: string
 }
 
+interface DocumentDownloadResponse {
+  success?: boolean
+  download_url?: string
+  error?: string
+}
+
 export interface FetchUserDocumentsOptions {
   limit?: number
   includePreview?: boolean
@@ -944,6 +950,31 @@ export async function fetchUserDocuments(opts: FetchUserDocumentsOptions = {}): 
   }
 
   return Array.isArray(data.documents) ? data.documents : []
+}
+
+export async function fetchDocumentDownloadUrl(params: {
+  s3_key: string
+  s3_bucket: string
+  name?: string
+  type?: string
+  disposition?: "attachment" | "inline"
+}): Promise<string> {
+  const query = new URLSearchParams({
+    s3_key: params.s3_key,
+    s3_bucket: params.s3_bucket,
+    disposition: params.disposition ?? "attachment",
+  })
+  if (params.name) query.set("name", params.name)
+  if (params.type) query.set("type", params.type)
+
+  const data = await fetchJson<DocumentDownloadResponse>(`/documents/download?${query.toString()}`, {
+    method: "GET",
+  })
+
+  if (data.success === false || !data.download_url) {
+    throw new Error(data.error || "Failed to generate document download link")
+  }
+  return data.download_url
 }
 
 export async function fetchBackendSession(sessionId: string, signal?: AbortSignal): Promise<BackendSession> {

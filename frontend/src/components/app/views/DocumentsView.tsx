@@ -65,7 +65,7 @@ function statusLabel(status?: string | null): string {
 function docToAttachedFile(doc: UserDocument): AttachedFile {
   const ext = (doc.name || "").split(".").pop()?.toLowerCase() ?? ""
   const isTextViewable = [
-    "txt", "md", "tex", "csv", "tsv", "rtf",
+    "txt", "md", "tex", "csv", "tsv", "rtf", "pdf",
     ...(SUPPORTED_EXTENSIONS.code as readonly string[]),
   ].includes(ext)
 
@@ -84,6 +84,9 @@ function docToAttachedFile(doc: UserDocument): AttachedFile {
     name: doc.name,
     type: doc.type || "application/octet-stream",
     base64,
+    previewText: doc.preview_text || undefined,
+    s3_key: doc.s3_key || undefined,
+    s3_bucket: doc.s3_bucket || undefined,
   }
 }
 

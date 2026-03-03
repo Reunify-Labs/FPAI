@@ -2493,6 +2493,57 @@ def handle_list_documents(event):
     return create_response(200, payload)
 
 
+def _safe_content_disposition_filename(value: str) -> str:
+    name = str(value or "").strip()
+    if not name:
+        return "document"
+    # Keep filename header safe and compact.
+    name = name.replace("\\", "_").replace('"', "_")
+    name = re.sub(r"[\r\n\t]+", " ", name).strip()
+    return name[:180] or "document"
+
+
+def handle_get_document_download_url(event):
+    """
+    Generate a presigned download URL for a user's uploaded document.
+
+    GET /documents/download?s3_key=...&s3_bucket=...&name=...&type=...&disposition=attachment|inline
+    """
+    params = event.get("queryStringParameters") or {}
+    s3_key = str(params.get("s3_key") or "").strip()
+    s3_bucket = str(params.get("s3_bucket") or "").strip()
+    filename = _safe_content_disposition_filename(params.get("name"))
+    mime = str(params.get("type") or "application/octet-stream").strip() or "application/octet-stream"
+    disposition = str(params.get("disposition") or "attachment").strip().lower()
+    if disposition not in {"attachment", "inline"}:
+        disposition = "attachment"
+
+    auth_user = _get_authenticated_user(event)
+
+    if not s3_key or not s3_bucket:
+        return create_response(400, {"success": False, "error": "Missing s3_key or s3_bucket"})
+
+    if not _upload_key_belongs_to_user(auth_user.user_id, s3_key):
+        return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+
+    try:
+        s3 = boto3.client("s3")
+        download_url = s3.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": s3_bucket,
+                "Key": s3_key,
+                "ResponseContentDisposition": f'{disposition}; filename="{filename}"',
+                "ResponseContentType": mime,
+            },
+            ExpiresIn=3600,
+        )
+        return create_response(200, {"success": True, "download_url": download_url})
+    except Exception as e:
+        logger.error("handle_get_document_download_url: failed for key=%s bucket=%s: %s", s3_key, s3_bucket, e, exc_info=True)
+        return create_response(500, {"success": False, "error": "Failed to generate download link"})
+
+
 def handle_session(event):
     """
     Get session information.
@@ -4368,6 +4419,8 @@ def handler(event, context):
         return handle_list_sessions(event)
     elif path == "/documents" and method == "GET":
         return handle_list_documents(event)
+    elif path == "/documents/download" and method == "GET":
+        return handle_get_document_download_url(event)
     elif path == "/session" and method == "GET":
         return handle_session(event)
     elif path == "/session" and method == "PUT":
