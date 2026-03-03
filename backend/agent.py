@@ -1150,17 +1150,53 @@ def _build_content_nodes(created_main_block, tool_results=None):
                         },
                     })
 
-    # Cap images to at most 1 per section so they never stack consecutively.
-    max_media = max(len(sections), 1)
+    # Cap images to at most 1 per eligible section so they never stack consecutively.
+    # Filter out image-only sections (e.g. "Visual References", "Images") that the model
+    # sometimes generates despite prompt instructions.
+    _IMAGE_ONLY_HEADING = re.compile(
+        r"^##\s*(Visual\s+References|Images|Illustrations|Image\s+Gallery|"
+        r"Visuals?\s+for|Photos|Media)\b",
+        re.IGNORECASE,
+    )
+    _CONCLUSION_HEADING = re.compile(
+        r"^##\s*(Conclusion|Summary|Key\s+Takeaways|Wrapping\s+Up|Recap)\b",
+        re.IGNORECASE,
+    )
+
+    # Split sections into those eligible for images and those that aren't.
+    eligible_indices = []
+    for idx, section in enumerate(sections):
+        first_line = section.split("\n", 1)[0].strip()
+        if _IMAGE_ONLY_HEADING.match(first_line):
+            continue  # drop image-only sections entirely
+        if _CONCLUSION_HEADING.match(first_line):
+            sections[idx] = section  # keep but don't attach images
+        else:
+            eligible_indices.append(idx)
+
+    # Remove image-only sections from the list.
+    sections = [s for s in sections if not _IMAGE_ONLY_HEADING.match(s.split("\n", 1)[0].strip())]
+    # Recompute eligible indices after removal.
+    eligible_indices = []
+    for idx, section in enumerate(sections):
+        first_line = section.split("\n", 1)[0].strip()
+        if not _CONCLUSION_HEADING.match(first_line):
+            eligible_indices.append(idx)
+
+    max_media = max(len(eligible_indices), 1)
     media_items = media_items[:max_media]
 
-    # --- 3. Interleave markdown sections + media (1 per section, no stacking) -
-    media_idx = 0
-    for section in sections:
+    # --- 3. Interleave markdown sections + media (1 per eligible section, no stacking)
+    # Distribute media across eligible sections, skipping conclusion/preamble.
+    media_assignment = {}  # section_index -> media_item
+    for i, media in enumerate(media_items):
+        if i < len(eligible_indices):
+            media_assignment[eligible_indices[i]] = media
+
+    for idx, section in enumerate(sections):
         nodes.append({"type": "markdown", "content": section})
-        if media_idx < len(media_items):
-            nodes.append(media_items[media_idx])
-            media_idx += 1
+        if idx in media_assignment:
+            nodes.append(media_assignment[idx])
 
     # --- 4. Append structured nodes -------------------------------------------
     lo = created_main_block.get("learning_objectives")
