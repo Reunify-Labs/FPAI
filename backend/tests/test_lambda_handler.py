@@ -436,6 +436,52 @@ def test_documents_endpoint_builds_preview_from_s3_text_file():
     assert "This is a test." in preview
 
 
+def test_documents_endpoint_returns_partial_data_when_a_session_fails():
+    event = {
+        "httpMethod": "GET",
+        "path": "/documents",
+    }
+
+    with patch("lambda_handler.session_store") as mock_store:
+        mock_store.list_by_user.return_value = {
+            "sessions": [{"id": "broken-session"}, {"id": "good-session"}],
+            "next_cursor": None,
+        }
+
+        good_session = MagicMock()
+        good_session.is_hidden = False
+        good_session.title = "Working session"
+        good_session.updated_at = "2026-03-03T00:00:00"
+        good_session.messages = [
+            {
+                "role": "user",
+                "attachments": [
+                    {
+                        "name": "good.txt",
+                        "type": "text/plain",
+                        "s3_key": "uploads/u/good.txt",
+                        "s3_bucket": "bucket",
+                        "size_bytes": 22,
+                        "index_status": "indexed",
+                        "preview_text": "good preview",
+                    }
+                ],
+            }
+        ]
+
+        mock_store.get.side_effect = [RuntimeError("broken record"), good_session]
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["partial_data"] is True
+    assert body["partial_failures"] >= 1
+    assert len(body["documents"]) == 1
+    assert body["documents"][0]["name"] == "good.txt"
+
+
 def test_images_invalid_limit_post_body():
     """Invalid POST limit should return 400."""
     event = {

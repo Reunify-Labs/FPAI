@@ -213,7 +213,7 @@ const MessageList = memo(function MessageList({ messages, sessionId }: { message
       style={{
         flex: 1,
         overflowY: "auto",
-        padding: "40px 40px 120px",
+        padding: "40px 40px 180px",
         display: "flex",
         flexDirection: "column",
         gap: "24px",

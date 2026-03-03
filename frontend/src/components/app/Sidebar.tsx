@@ -26,8 +26,32 @@ import {
   MoreVerticalIcon,
 } from "./Icons"
 import { FONTS, EASE_OUT, DISCORD_URL } from "@/lib/constants"
+import { readProfileCache } from "@/lib/profileCache"
 import type { Conversation } from "@/types/chat"
 
+const SIDEBAR_CACHE_KEY = "fpai:sidebar-sessions:v1"
+const SIDEBAR_CACHE_MAX = 100
+
+function readSidebarListFromStorage(): Conversation[] {
+  if (typeof window === "undefined") return []
+  try {
+    const raw = sessionStorage.getItem(SIDEBAR_CACHE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as { conversations?: Array<{ id?: string; title?: string; createdAt?: string; updatedAt?: string; kind?: string; backendSessionId?: string }> }
+    if (!Array.isArray(parsed.conversations)) return []
+    return parsed.conversations.slice(0, SIDEBAR_CACHE_MAX).map((c) => ({
+      id: String(c.id ?? ""),
+      kind: (c.kind as "chat" | "block") ?? "block",
+      backendSessionId: c.backendSessionId,
+      title: String(c.title ?? ""),
+      createdAt: String(c.createdAt ?? ""),
+      updatedAt: String(c.updatedAt ?? ""),
+      messages: [],
+    }))
+  } catch {
+    return []
+  }
+}
 
 type RecentBucketKey = "today" | "yesterday" | "last7Days" | "lastMonth" | "older"
 
@@ -348,7 +372,7 @@ export const Sidebar = memo(function Sidebar() {
   const router = useRouter()
   const pathname = usePathname()
   const isOnSession = pathname?.startsWith("/session") ?? false
-  const { user, signOutUser, openLoginModal } = useAuth()
+  const { user, loading: authLoading, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const {
@@ -419,8 +443,12 @@ export const Sidebar = memo(function Sidebar() {
     }
   }, [resizing, setSidebarWidth])
 
-  /* Never show empty recents list (avoids blackout when navigating to non-first session). Use last non-empty list until we have a new one. */
+  /* Keep last non-empty list so sidebar never black-outs when switching to a chat (ChatGPT-style). Seed ref from cache on mount. */
   const prevConversationsRef = useRef<Conversation[]>([])
+  useLayoutEffect(() => {
+    const cached = readSidebarListFromStorage()
+    if (cached.length > 0 && prevConversationsRef.current.length === 0) prevConversationsRef.current = cached
+  }, [])
   const stableConversations = conversations.length > 0 ? conversations : prevConversationsRef.current
   if (conversations.length > 0) prevConversationsRef.current = conversations
 
@@ -528,7 +556,21 @@ export const Sidebar = memo(function Sidebar() {
     return () => document.removeEventListener("mousedown", onMouseDown)
   }, [profileMenuOpen])
 
-  const displayName = user?.displayName?.trim() || user?.email?.split("@")[0] || "Profile"
+  /* Cache profile so when switching pages (e.g. to chat) we never flash "P Profile"; ref = last known from storage or user. */
+  const profileDisplayRef = useRef<{ displayName: string; email: string; photoURL: string } | null>(null)
+  if (!profileDisplayRef.current) profileDisplayRef.current = readProfileCache()
+  useLayoutEffect(() => {
+    if (user) profileDisplayRef.current = { displayName: user.displayName?.trim() ?? "", email: user.email ?? "", photoURL: user.photoURL ?? "" }
+    else if (!authLoading) profileDisplayRef.current = null
+  }, [user, authLoading])
+  const cached = profileDisplayRef.current
+  const displayName =
+    user?.displayName?.trim() ||
+    user?.email?.split("@")[0] ||
+    cached?.displayName ||
+    (cached?.email ? cached.email.split("@")[0] : null) ||
+    "Profile"
+  const photoURL = user?.photoURL ?? cached?.photoURL ?? ""
   const initials = displayName
     .split(/\s+/)
     .filter(Boolean)
@@ -913,8 +955,8 @@ export const Sidebar = memo(function Sidebar() {
                   flexShrink: 0,
                 }}
               >
-                {user?.photoURL ? (
-                  <img src={user.photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                {photoURL ? (
+                  <img src={photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 ) : (
                   initials
                 )}
