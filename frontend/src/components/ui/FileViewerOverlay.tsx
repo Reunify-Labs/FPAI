@@ -234,7 +234,7 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
       setIsFetchingPdfUrl(false)
       return
     }
-    if (!file.s3_key || !file.s3_bucket) {
+    if (!file.s3_key) {
       setRemotePdfUrl(null)
       setIsFetchingPdfUrl(false)
       return
@@ -246,6 +246,7 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
     void fetchDocumentDownloadUrl({
       s3_key: file.s3_key,
       s3_bucket: file.s3_bucket,
+      session_id: file.session_id,
       name: file.name,
       type: file.type,
       disposition: "inline",
@@ -282,7 +283,7 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
       return
     }
 
-    if (!file.s3_key || !file.s3_bucket) {
+    if (!file.s3_key) {
       setDownloadError("Download link is unavailable for this file.")
       return
     }
@@ -292,6 +293,7 @@ export function FileViewerOverlay({ file, open, onClose, COLORS }: FileViewerOve
       const url = await fetchDocumentDownloadUrl({
         s3_key: file.s3_key,
         s3_bucket: file.s3_bucket,
+        session_id: file.session_id,
         name: file.name,
         type: file.type,
         disposition: "attachment",

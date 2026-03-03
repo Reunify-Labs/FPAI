@@ -2504,6 +2504,37 @@ def _safe_content_disposition_filename(value: str) -> str:
     return name[:180] or "document"
 
 
+def _session_has_attachment(
+    session: Any,
+    *,
+    s3_key: str,
+    s3_bucket: str = "",
+) -> bool:
+    key = str(s3_key or "").strip()
+    bucket = str(s3_bucket or "").strip()
+    if not key:
+        return False
+    messages = getattr(session, "messages", [])
+    if not isinstance(messages, list):
+        return False
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        attachments = message.get("attachments")
+        if not isinstance(attachments, list):
+            continue
+        for attachment in attachments:
+            if not isinstance(attachment, dict):
+                continue
+            att_key = str(attachment.get("s3_key") or "").strip()
+            if att_key != key:
+                continue
+            att_bucket = str(attachment.get("s3_bucket") or "").strip()
+            if not bucket or not att_bucket or bucket == att_bucket:
+                return True
+    return False
+
+
 def handle_get_document_download_url(event):
     """
     Generate a presigned download URL for a user's uploaded document.
@@ -2512,7 +2543,8 @@ def handle_get_document_download_url(event):
     """
     params = event.get("queryStringParameters") or {}
     s3_key = str(params.get("s3_key") or "").strip()
-    s3_bucket = str(params.get("s3_bucket") or "").strip()
+    s3_bucket = str(params.get("s3_bucket") or "").strip() or str(os.getenv("ASSETS_BUCKET") or "").strip()
+    session_id = str(params.get("session_id") or "").strip()
     filename = _safe_content_disposition_filename(params.get("name"))
     mime = str(params.get("type") or "").strip()
     disposition = str(params.get("disposition") or "attachment").strip().lower()
@@ -2527,11 +2559,26 @@ def handle_get_document_download_url(event):
 
     auth_user = _get_authenticated_user(event)
 
-    if not s3_key or not s3_bucket:
-        return create_response(400, {"success": False, "error": "Missing s3_key or s3_bucket"})
+    if not s3_key:
+        return create_response(400, {"success": False, "error": "Missing s3_key"})
+    if not s3_bucket:
+        return create_response(500, {"success": False, "error": "ASSETS_BUCKET not configured"})
 
-    if not _upload_key_belongs_to_user(auth_user.user_id, s3_key):
-        return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+    # Primary ownership check: modern uploads namespace
+    key_owned = _upload_key_belongs_to_user(auth_user.user_id, s3_key)
+
+    # Legacy ownership fallback: allow access when the key is attached to a session owned by this user.
+    if not key_owned:
+        if not session_id:
+            return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+        session = session_store.get(session_id)
+        if not session:
+            return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
+        ownership_error = _enforce_session_owner(session, auth_user)
+        if ownership_error:
+            return ownership_error
+        if not _session_has_attachment(session, s3_key=s3_key, s3_bucket=s3_bucket):
+            return create_response(403, {"success": False, "error": "Forbidden: attachment not found in session"})
 
     try:
         s3 = boto3.client("s3")

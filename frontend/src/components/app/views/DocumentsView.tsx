@@ -87,6 +87,7 @@ function docToAttachedFile(doc: UserDocument): AttachedFile {
     previewText: doc.preview_text || undefined,
     s3_key: doc.s3_key || undefined,
     s3_bucket: doc.s3_bucket || undefined,
+    session_id: doc.session_id || undefined,
   }
 }
 

@@ -1522,3 +1522,77 @@ def test_documents_download_uses_filename_mime_when_type_missing():
     args, kwargs = mock_s3.generate_presigned_url.call_args
     assert args[0] == "get_object"
     assert kwargs["Params"]["ResponseContentType"] == "text/csv"
+
+
+def test_documents_download_allows_legacy_key_when_attached_to_owned_session():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "legacy/user-1/old-file.pdf",
+            "s3_bucket": "assets-bucket",
+            "session_id": "sess-1",
+            "name": "old-file.pdf",
+            "disposition": "inline",
+        }
+    }
+
+    owned_session = types.SimpleNamespace(
+        user_id="user-1",
+        messages=[
+            {
+                "role": "user",
+                "attachments": [
+                    {
+                        "s3_key": "legacy/user-1/old-file.pdf",
+                        "s3_bucket": "assets-bucket",
+                    }
+                ],
+            }
+        ],
+    )
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/legacy.pdf"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.session_store.get") as mock_session_get, patch(
+        "lambda_handler.boto3.client"
+    ) as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = False
+        mock_session_get.return_value = owned_session
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["download_url"] == "https://example.com/legacy.pdf"
+
+
+def test_documents_download_uses_assets_bucket_when_bucket_missing(monkeypatch):
+    monkeypatch.setenv("ASSETS_BUCKET", "assets-bucket")
+    event = {
+        "queryStringParameters": {
+            "s3_key": "uploads/user-1/data.csv",
+            "name": "data.csv",
+            "disposition": "attachment",
+        }
+    }
+
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/presigned.csv"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.boto3.client") as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = True
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    args, kwargs = mock_s3.generate_presigned_url.call_args
+    assert args[0] == "get_object"
+    assert kwargs["Params"]["Bucket"] == "assets-bucket"

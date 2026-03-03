@@ -24,6 +24,7 @@ export interface AttachedFile {
   /** Backend prep metadata */
   s3_key?: string
   s3_bucket?: string
+  session_id?: string
   upload_id?: string
   bundle_id?: string
   file_search_file_id?: string

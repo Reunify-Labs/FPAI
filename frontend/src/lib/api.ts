@@ -954,16 +954,18 @@ export async function fetchUserDocuments(opts: FetchUserDocumentsOptions = {}): 
 
 export async function fetchDocumentDownloadUrl(params: {
   s3_key: string
-  s3_bucket: string
+  s3_bucket?: string
+  session_id?: string
   name?: string
   type?: string
   disposition?: "attachment" | "inline"
 }): Promise<string> {
   const query = new URLSearchParams({
     s3_key: params.s3_key,
-    s3_bucket: params.s3_bucket,
     disposition: params.disposition ?? "attachment",
   })
+  if (params.s3_bucket) query.set("s3_bucket", params.s3_bucket)
+  if (params.session_id) query.set("session_id", params.session_id)
   if (params.name) query.set("name", params.name)
   if (params.type) query.set("type", params.type)
 
