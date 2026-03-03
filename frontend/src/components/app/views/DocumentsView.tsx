@@ -7,6 +7,7 @@ import { FONTS } from "@/lib/constants"
 import { fetchUserDocuments, type UserDocument } from "@/lib/api"
 import { RefreshIcon } from "@/components/app/Icons"
 import { getFileTypeLabel } from "@/lib/fileUtils"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 
 const DOCUMENTS_CACHE_KEY = "fpai:documents-cache:v1"
 
@@ -63,6 +64,7 @@ export function DocumentsView() {
   const [documents, setDocuments] = useState<UserDocument[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const loggedDocumentErrorsRef = useRef<Set<string>>(new Set())
   const listScrollRef = useRef<HTMLDivElement>(null)
   useScrollbarOnScroll(listScrollRef)
 
@@ -75,10 +77,28 @@ export function DocumentsView() {
       if (!signal?.aborted) {
         setDocuments(data)
         writeDocumentsCache(data)
+        data.forEach((doc, index) => {
+          if (!doc.index_error) return
+          const key = doc.s3_bucket && doc.s3_key ? `${doc.s3_bucket}/${doc.s3_key}` : `${doc.name}-${index}`
+          if (loggedDocumentErrorsRef.current.has(key)) return
+          loggedDocumentErrorsRef.current.add(key)
+          logHiddenError("documents.index_error", doc.index_error, {
+            document_name: doc.name,
+            document_key: key,
+          })
+        })
       }
     } catch (err) {
       if (signal?.aborted) return
-      setError(err instanceof Error ? err.message : "Failed to load documents")
+      const mapped = toUserFacingError(err, {
+        context: "documents_list",
+        fallback: "We could not load your documents right now. Please try again.",
+      })
+      logHiddenError("documents.load", err, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+      })
+      setError(mapped.message)
     } finally {
       if (!signal?.aborted) {
         setLoadingState(false)
@@ -147,6 +167,9 @@ export function DocumentsView() {
           const key = doc.s3_bucket && doc.s3_key ? `${doc.s3_bucket}/${doc.s3_key}` : `${doc.name}-${index}`
           const status = statusLabel(doc.index_status)
           const hasError = Boolean(doc.index_error)
+          const indexErrorMessage = doc.index_error
+            ? toUserFacingError(doc.index_error, { context: "document_index" }).message
+            : null
           return (
             <article
               key={key}
@@ -211,9 +234,9 @@ export function DocumentsView() {
                 )}
               </div>
 
-              {doc.index_error && (
+              {indexErrorMessage && (
                 <p style={{ margin: "10px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-                  {doc.index_error}
+                  {indexErrorMessage}
                 </p>
               )}
             </article>

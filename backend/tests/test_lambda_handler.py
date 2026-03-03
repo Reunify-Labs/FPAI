@@ -6,6 +6,7 @@ import json
 import sys
 import os
 import time
+import types
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -434,6 +435,31 @@ def test_documents_endpoint_builds_preview_from_s3_text_file():
     preview = body["documents"][0].get("preview_text", "")
     assert "Hello world" in preview
     assert "This is a test." in preview
+
+
+def test_extract_pdf_preview_falls_back_to_pypdf_when_regex_scan_is_empty(monkeypatch):
+    class FakePage:
+        def __init__(self, text):
+            self._text = text
+
+        def extract_text(self):
+            return self._text
+
+    class FakePdfReader:
+        def __init__(self, _stream):
+            self.pages = [
+                FakePage("Hydroworks roadmap stage overview"),
+                FakePage("Milestones and deliverables for Q2"),
+            ]
+
+    monkeypatch.setattr(lambda_handler.re, "findall", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(lambda_handler.re, "finditer", lambda *_args, **_kwargs: [])
+    monkeypatch.setitem(sys.modules, "pypdf", types.SimpleNamespace(PdfReader=FakePdfReader))
+
+    preview = lambda_handler._extract_pdf_preview(b"%PDF-1.7 fake")
+
+    assert "Hydroworks roadmap stage overview" in preview
+    assert "Milestones and deliverables for Q2" in preview
 
 
 def test_documents_endpoint_returns_partial_data_when_a_session_fails():

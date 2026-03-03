@@ -14,6 +14,7 @@ import type { Session } from "@/types/block"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { useChat } from "@/context/ChatContext"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 
 function SessionRouteContent() {
   const COLORS = useThemeColors()
@@ -126,8 +127,16 @@ function SessionRouteContent() {
       }
       setError(null)
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Unknown error"
-      setError(message)
+      const mapped = toUserFacingError(e, {
+        context: "session_load",
+        fallback: "We could not load this session right now. Please try again shortly.",
+      })
+      logHiddenError("session_page.hydrate", e, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+        session_id: id,
+      })
+      setError(mapped.message)
     }
   }, [session?.question, upsertSidebarSession])
 
@@ -238,8 +247,16 @@ function SessionRouteContent() {
       } catch (e) {
         if (cancelled) return
         if (!existing.cachedSession) {
-          const message = e instanceof Error ? e.message : "Unknown error"
-          setError(message)
+          const mapped = toUserFacingError(e, {
+            context: "session_load",
+            fallback: "We could not load this session right now. Please try again shortly.",
+          })
+          logHiddenError("session_page.load", e, {
+            template_id: mapped.templateId,
+            raw_message: mapped.rawMessage,
+            session_id: sessionId,
+          })
+          setError(mapped.message)
         }
       }
     })()
@@ -343,7 +360,6 @@ function SessionRouteContent() {
         colors={COLORS}
         title="Failed to load session"
         message="We couldn't load this session right now."
-        detail={error}
         tone="error"
         shellStyle={gateShellStyle}
       />

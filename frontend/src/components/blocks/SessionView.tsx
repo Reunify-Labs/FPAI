@@ -25,6 +25,7 @@ import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 import {
   MODEL_OPTIONS,
   DEFAULT_MODEL_ID,
@@ -244,6 +245,32 @@ function BreadcrumbHoverReveal({
   )
 }
 
+/* ── Highlight toolbar button (private helper) ── */
+function ToolbarButton({ label, icon, onClick, COLORS }: {
+  label: string; icon: React.ReactNode; onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors
+}) {
+  const [hovered, setHovered] = useState(false)
+  return (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        display: "flex", alignItems: "center", gap: "5px",
+        padding: "6px 12px",
+        background: hovered ? COLORS.hover : "transparent",
+        border: "none", borderRadius: "8px", cursor: "pointer",
+        fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
+        color: hovered ? COLORS.textPrimary : COLORS.textSecondary,
+        whiteSpace: "nowrap", transition: "background 0.15s, color 0.15s",
+      }}
+    >
+      {icon}
+      {label}
+    </button>
+  )
+}
+
 export function SessionView({ initialSession, backendSessionId, readOnly = false, conversationId, sidebarTitle, onRenameToSidebar, onDeleteToSidebar, onSessionRefreshed }: SessionViewProps) {
   const { openDeleteConfirm } = useChat()
   const COLORS = useThemeColors()
@@ -268,8 +295,24 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     documentTitle: session.question,
   })
 
-  /* ── Highlight-to-create-subblock popup state (GPT-style: input + send) ── */
-  const [selectionPopup, setSelectionPopup] = useState<{ text: string; anchorTop: number; anchorLeft: number } | null>(null)
+  const setFriendlyBackendError = useCallback((error: unknown, scope: string) => {
+    const mapped = toUserFacingError(error, {
+      context: "chat_send",
+      fallback: "I ran into a temporary backend issue. Please try again.",
+    })
+    logHiddenError(scope, error, {
+      template_id: mapped.templateId,
+      raw_message: mapped.rawMessage,
+      session_id: backendId,
+    })
+    setBackendError(mapped.message)
+  }, [backendId])
+
+  /* ── Highlight-to-create-subblock toolbar state ── */
+  const [selectionPopup, setSelectionPopup] = useState<{
+    text: string; anchorTop: number; anchorLeft: number; anchorWidth: number; sourceBlockId: string
+  } | null>(null)
+  const [highlightQuote, setHighlightQuote] = useState<{ text: string; sourceBlockId: string } | null>(null)
   const [diveDeeperInput, setDiveDeeperInput] = useState("")
   const diveDeeperInputRef = useRef<HTMLInputElement>(null)
 
@@ -696,12 +739,15 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     const scrollEl = scrollRef.current
     if (!scrollEl || !scrollEl.contains(range.commonAncestorContainer)) return
 
-    // Must be within an active block's content area
+    // Must be within a block's content area
     const anchorEl = range.startContainer.nodeType === Node.ELEMENT_NODE
       ? (range.startContainer as Element)
       : range.startContainer.parentElement
     const blockContentEl = anchorEl?.closest("[data-block-content]")
     if (!blockContentEl) return
+
+    const sourceBlockId = blockContentEl.getAttribute("data-block-content")
+    if (!sourceBlockId) return
 
     // Get plain text from selection
     let text = sel.toString().trim()
@@ -736,42 +782,42 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     // Compute popup position relative to scroll container
     const scrollRect = scrollEl.getBoundingClientRect()
     const rangeRect = range.getBoundingClientRect()
-    const anchorTop = rangeRect.top - scrollRect.top + scrollEl.scrollTop
-    const anchorLeft = rangeRect.left - scrollRect.left + scrollEl.scrollLeft
 
-    setSelectionPopup({ text, anchorTop, anchorLeft })
+    setSelectionPopup({
+      text,
+      anchorTop: rangeRect.top - scrollRect.top + scrollEl.scrollTop,
+      anchorLeft: rangeRect.left - scrollRect.left + scrollEl.scrollLeft,
+      anchorWidth: rangeRect.width,
+      sourceBlockId,
+    })
   }, [])
 
-  /* Focus dive-deeper input when popup appears — delay to keep selection visible briefly */
-  useEffect(() => {
-    if (selectionPopup) {
-      setDiveDeeperInput("")
-      setTimeout(() => diveDeeperInputRef.current?.focus(), 400)
-    }
-  }, [selectionPopup])
+  const createSubBlockFromHighlight = useCallback(async (
+    highlightedText: string,
+    sourceBlockId: string,
+    userInput: string,
+    uploadedFiles?: { name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }[],
+    webSearchEnabled?: boolean,
+  ): Promise<boolean> => {
+    if (readOnly) return false
 
-  const handleDiveDeeperSend = useCallback(async () => {
-    if (readOnly) return
-    if (!selectionPopup || !activeBlock) return
-    const highlightedText = selectionPopup.text
-    const userInput = diveDeeperInput.trim()
+    const sourceBlock = session.blocks.find(b => b.id === sourceBlockId)
+    if (!sourceBlock) return false
+
     const originQuestion = userInput
       ? `${userInput}: "${highlightedText}"`
       : `"${highlightedText}"`
     const apiQuestion = userInput
       ? originQuestion
       : `Explain "${highlightedText}" in more detail`
+
     setSelectionPopup(null)
-    setDiveDeeperInput("")
+    setHighlightQuote(null)
     window.getSelection()?.removeAllRanges()
 
-    const parent = session.blocks.find((b) => b.id === session.activeBlockId)
-    if (!parent) return
-
-    /* When in a sub-block thread, use the thread root (the sub-block with highlightContext)
-       as the parent so the new block links to the map node, not the threaded response. */
+    // Parent resolution: if source is in sub-block thread, use thread root
     const parentBlockForNew =
-      activeBlock.depth > 0 ? getSiblings(session.blocks, activeBlock)[0] : activeBlock
+      sourceBlock.depth > 0 ? getSiblings(session.blocks, sourceBlock)[0] : sourceBlock
 
     setIsMutating(true)
     setBackendError(null)
@@ -783,13 +829,13 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       const newBlock: Block = {
         id: tempBlockId,
         title: originQuestion,
-        depth: activeBlock.depth + 1,
+        depth: sourceBlock.depth + 1,
         parentId: parentBlockForNew.id,
         threadId: `thread-${tempBlockId}`,
         status: "learning",
-        originQuestion: originQuestion,
+        originQuestion,
         highlightContext: highlightedText,
-        sourceBlockId: activeBlock.id,
+        sourceBlockId,
         model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
         isEditable: false,
         summary: "Generating response…",
@@ -805,8 +851,9 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       }
 
       if (!sessionId) {
+        const parent = session.blocks.find((b) => b.id === session.activeBlockId)
         const startRun = await startBackendSession({
-          question: parent.title || parent.originQuestion || `Exploring "${highlightedText}"`,
+          question: parent?.title || parent?.originQuestion || `Exploring "${highlightedText}"`,
           explanationDepth: effectiveExplanationDepth,
           stream: {
             onAnswerDelta: (delta) => setSession(prev => ({
@@ -830,6 +877,8 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         parentBlockId: parentBlockIdForApi,
         highlightContext: highlightedText,
         explanationDepth: effectiveExplanationDepth,
+        files: uploadedFiles,
+        webSearch: webSearchEnabled,
         stream: {
           onAnswerDelta: (delta) => setSession(prev => ({
             ...prev,
@@ -847,18 +896,18 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         blockId: run.blockId,
         patch: {
           highlightContext: highlightedText,
-          sourceBlockId: activeBlock.id,
+          sourceBlockId,
           parentId: parentBlockForNew.id,
         },
       }, { optimisticUpdatedAt: new Date().toISOString() })
+      return true
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown error"
-      setBackendError(message)
+      setFriendlyBackendError(error, "session.dive_deeper")
+      return false
     } finally {
       setIsMutating(false)
     }
-    return
-  }, [readOnly, selectionPopup, activeBlock, diveDeeperInput, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel])
+  }, [readOnly, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError])
 
   const handleAnalyzeTable = useCallback(
     async (blockId: string) => {
@@ -917,22 +966,42 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         programmaticScrollRef.current = true
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
-        setBackendError(message)
+        setFriendlyBackendError(error, "session.analyze_table")
       } finally {
         setIsMutating(false)
       }
     },
-    [backendId, isBackendMode, session, session.blocks, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel],
+    [backendId, isBackendMode, session, session.blocks, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError],
   )
 
-  /* Dismiss popup when clicking elsewhere */
+  /* ── Highlight toolbar handlers ── */
+
+  // "Chat" — attach highlight to input bar as a quote chip
+  const handleHighlightChat = useCallback(() => {
+    if (!selectionPopup) return
+    setHighlightQuote({ text: selectionPopup.text, sourceBlockId: selectionPopup.sourceBlockId })
+    setSelectionPopup(null)
+    window.getSelection()?.removeAllRanges()
+  }, [selectionPopup])
+
+  // "Ask Why" — immediate sub-block
+  const handleHighlightAskWhy = useCallback(() => {
+    if (!selectionPopup) return
+    void createSubBlockFromHighlight(selectionPopup.text, selectionPopup.sourceBlockId, "Why?")
+  }, [selectionPopup, createSubBlockFromHighlight])
+
+  // "Give Example" — immediate sub-block
+  const handleHighlightGiveExample = useCallback(() => {
+    if (!selectionPopup) return
+    void createSubBlockFromHighlight(selectionPopup.text, selectionPopup.sourceBlockId, "Give me an example")
+  }, [selectionPopup, createSubBlockFromHighlight])
+
+  /* Dismiss toolbar when clicking elsewhere */
   useEffect(() => {
     const dismiss = (e: MouseEvent) => {
       const target = e.target as Node
-      if (selectionPopup && !document.querySelector("[data-dive-deeper-popup]")?.contains(target)) {
+      if (selectionPopup && !document.querySelector("[data-highlight-toolbar]")?.contains(target)) {
         setSelectionPopup(null)
-        setDiveDeeperInput("")
         window.getSelection()?.removeAllRanges()
       }
     }
@@ -1089,8 +1158,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
         return true
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
-        setBackendError(message)
+        setFriendlyBackendError(error, "session.send_message")
         return true
       } finally {
         setIsSendingMessage(false)
@@ -1173,7 +1241,22 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
     setIsSendingMessage(false)
     return true
-  }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
+  }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles, setFriendlyBackendError])
+
+  /* When a highlightQuote is active, route sends through sub-block creation instead of normal thread send */
+  const handleInputSend = useCallback(async (
+    text: string, files: AttachedFile[], webSearchEnabled?: boolean,
+  ): Promise<boolean> => {
+    if (highlightQuote) {
+      const uploaded = files.length > 0 ? await uploadAttachedFiles(files) : undefined
+      const result = await createSubBlockFromHighlight(
+        highlightQuote.text, highlightQuote.sourceBlockId,
+        text.trim(), uploaded, webSearchEnabled,
+      )
+      return result !== false
+    }
+    return handleSendMessage(text, files, webSearchEnabled)
+  }, [highlightQuote, createSubBlockFromHighlight, handleSendMessage, uploadAttachedFiles])
 
   const isStreamingBlock = isSendingMessage || isMutating
   const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isStreamingBlock)
@@ -1249,76 +1332,43 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
         {/* Scrollable body — renders ALL thread siblings in a scrollable view */}
         <div ref={scrollRef} data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowX: "hidden", overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
-          {/* ── Highlight-to-create-subblock popup ── */}
+          {/* ── Highlight floating toolbar ── */}
           {selectionPopup && (
             <div
-              data-dive-deeper-popup
+              data-highlight-toolbar
               onMouseDown={(e) => e.stopPropagation()}
               style={{
                 position: "absolute",
-                left: `${selectionPopup.anchorLeft}px`,
+                left: `${selectionPopup.anchorLeft + selectionPopup.anchorWidth / 2}px`,
                 top: `${selectionPopup.anchorTop}px`,
                 zIndex: 5,
-                transform: "translateY(-100%)",
+                transform: "translate(-50%, -100%)",
                 marginTop: "-8px",
-                width: "320px",
-                maxWidth: "90vw",
+                display: "flex", gap: "2px",
                 background: COLORS.modalBg,
                 border: `1px solid ${COLORS.borderLight}`,
-                borderRadius: "12px",
-                padding: "12px 14px",
+                borderRadius: "10px", padding: "4px",
                 boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
               }}
             >
-              <p style={{ fontFamily: FONTS.sans, fontSize: "11px", color: COLORS.textTertiary, margin: "0 0 8px", lineHeight: 1.4 }}>
-                &ldquo;{selectionPopup.text.length > 50 ? selectionPopup.text.slice(0, 47) + "…" : selectionPopup.text}&rdquo;
-              </p>
-              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                <input
-                  ref={diveDeeperInputRef}
-                  type="text"
-                  value={diveDeeperInput}
-                  onChange={(e) => setDiveDeeperInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleDiveDeeperSend() } }}
-                  placeholder="Ask about this... (optional)"
-                  aria-label="Dive deeper question"
-                  style={{
-                    flex: 1,
-                    background: COLORS.bg,
-                    border: `1px solid ${COLORS.border}`,
-                    borderRadius: "8px",
-                    padding: "8px 12px",
-                    fontFamily: FONTS.sans,
-                    fontSize: "14px",
-                    color: COLORS.textPrimary,
-                    outline: "none",
-                  }}
-                />
-                <button
-                  onClick={() => handleDiveDeeperSend()}
-                  disabled={isMutating}
-                  style={{
-                    fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600,
-                    color: "#000", background: COLORS.accent,
-                    border: "none", borderRadius: "8px",
-                    padding: "8px 16px", cursor: isMutating ? "default" : "pointer",
-                    whiteSpace: "nowrap",
-                    opacity: 1,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "6px",
-                  }}
-                >
-                  {isMutating ? (
-                    <>
-                      <span style={{ width: "12px", height: "12px", border: "2px solid rgba(0,0,0,0.3)", borderTopColor: "#000", borderRadius: "50%", animation: "spin 0.8s linear infinite" }} />
-                      Creating subblock…
-                    </>
-                  ) : (
-                    "Dive deeper"
-                  )}
-                </button>
-              </div>
+              <ToolbarButton
+                label="Chat"
+                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>}
+                onClick={handleHighlightChat}
+                COLORS={COLORS}
+              />
+              <ToolbarButton
+                label="Ask Why"
+                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>}
+                onClick={handleHighlightAskWhy}
+                COLORS={COLORS}
+              />
+              <ToolbarButton
+                label="Example"
+                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21h6" /><path d="M10 21a2 2 0 0 1-1-1.73V17a6 6 0 1 1 6 0v2.27A2 2 0 0 1 14 21" /><line x1="12" y1="7" x2="12" y2="13" /><line x1="9" y1="10" x2="15" y2="10" /></svg>}
+                onClick={handleHighlightGiveExample}
+                COLORS={COLORS}
+              />
             </div>
           )}
 
@@ -1326,7 +1376,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             {backendError && (
               <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
                 <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-                  Backend error: {backendError}
+                  {backendError}
                 </p>
               </div>
             )}
@@ -1670,20 +1720,22 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                 textAlign: "left",
               }}
             >
-              Backend error: {backendError}
+              {backendError}
             </p>
           )}
 
           <BlockChatInputBar
             value={chatInput}
             onChange={setChatInput}
-            onSend={handleSendMessage}
+            onSend={handleInputSend}
             disabled={isSendingMessage || isMutating}
-            placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Add to thread… (type + Enter)"}
+            placeholder={highlightQuote ? "Ask about this\u2026" : "Add to thread\u2026 (type + Enter)"}
             model={inputModel}
             onModelChange={setInputModel}
             lengthPreset={effectiveLengthPreset}
             onLengthChange={isSubblockActive ? undefined : setInputLength}
+            highlightQuote={highlightQuote}
+            onDismissHighlightQuote={() => setHighlightQuote(null)}
           />
         </div>
       </div>
@@ -1859,7 +1911,16 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
         setCopied(true)
         setTimeout(() => setCopied(false), 2000)
       } catch (error) {
-        setShareError(error instanceof Error ? error.message : "Failed to generate share link")
+        const mapped = toUserFacingError(error, {
+          context: "share_link",
+          fallback: "Could not create a share link right now. Please try again.",
+        })
+        logHiddenError("session.share.copy", error, {
+          template_id: mapped.templateId,
+          raw_message: mapped.rawMessage,
+          session_id: backendSessionId,
+        })
+        setShareError(mapped.message)
       }
       return
     }
@@ -1872,7 +1933,16 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
     try {
       nextShareUrl = await resolveShareUrl()
     } catch (error) {
-      setShareError(error instanceof Error ? error.message : "Failed to generate share link")
+      const mapped = toUserFacingError(error, {
+        context: "share_link",
+        fallback: "Could not create a share link right now. Please try again.",
+      })
+      logHiddenError("session.share.open", error, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+        session_id: backendSessionId,
+      })
+      setShareError(mapped.message)
       return
     }
     const url = encodeURIComponent(nextShareUrl)
@@ -2206,9 +2276,12 @@ interface BlockChatInputBarProps {
   /** When true, show a green Confirm button (e.g. for block confirmation gate) */
   showConfirmButton?: boolean
   onConfirm?: () => void
+  /** Highlight quote chip — shows quoted text attached from toolbar highlight */
+  highlightQuote?: { text: string } | null
+  onDismissHighlightQuote?: () => void
 }
 
-export function BlockChatInputBar({ value, onChange, onSend, disabled, placeholder, model, onModelChange, lengthPreset, onLengthChange, showConfirmButton, onConfirm }: BlockChatInputBarProps) {
+export function BlockChatInputBar({ value, onChange, onSend, disabled, placeholder, model, onModelChange, lengthPreset, onLengthChange, showConfirmButton, onConfirm, highlightQuote, onDismissHighlightQuote }: BlockChatInputBarProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [focused, setFocused] = useState(false)
@@ -2231,7 +2304,7 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   )
   const mic = useSpeechRecognition(onTranscript)
 
-  const hasInput = value.length > 0 || attachments.length > 0
+  const hasInput = value.length > 0 || attachments.length > 0 || !!highlightQuote
   const lit = hasInput && sendHover
 
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2268,12 +2341,12 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
 
   const doSend = useCallback(async () => {
     const text = value.trim()
-    if (!text && attachments.length === 0) return
+    if (!text && attachments.length === 0 && !highlightQuote) return
     const didSend = await onSend(text || " ", attachments, webSearch)
     if (!didSend) return
     onChange("")
     setAttachments([])
-  }, [value, attachments, onSend, onChange, webSearch])
+  }, [value, attachments, onSend, onChange, webSearch, highlightQuote])
 
   const bg = isDark ? "#0A0A0A" : "#F8F8F8"
   const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
@@ -2316,6 +2389,40 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
     >
       {/* Hidden file input */}
       <input ref={fileRef} type="file" multiple accept={FILE_INPUT_ACCEPT} style={{ display: "none" }} onChange={handleFileChange} />
+
+      {/* Highlight quote chip */}
+      {highlightQuote && (
+        <div style={{
+          display: "flex", alignItems: "center", gap: "8px",
+          padding: "8px 12px",
+          background: isDark ? "rgba(196,117,0,0.10)" : "rgba(196,117,0,0.08)",
+          border: `1px solid ${isDark ? "rgba(196,117,0,0.25)" : "rgba(196,117,0,0.2)"}`,
+          borderRadius: "10px",
+        }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={COLORS.accent}
+            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <polyline points="9 10 4 15 9 20" />
+            <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+          </svg>
+          <span style={{
+            fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary,
+            lineHeight: 1.4, flex: 1,
+            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          }}>
+            &ldquo;{highlightQuote.text.length > 60
+              ? highlightQuote.text.slice(0, 57) + "\u2026"
+              : highlightQuote.text}&rdquo;
+          </span>
+          <button onClick={onDismissHighlightQuote}
+            style={{ background: "none", border: "none", padding: "2px",
+              cursor: "pointer", display: "flex", color: COLORS.textTertiary, flexShrink: 0 }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+      )}
 
       {/* Attachments row — top-left, horizontal scroll when overflow */}
       {attachments.length > 0 && (
