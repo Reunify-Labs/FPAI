@@ -1119,7 +1119,8 @@ def _build_content_nodes(created_main_block, tool_results=None):
     if not sections:
         sections = [content]
 
-    # --- 2. Collect media from tool_results -----------------------------------
+    # --- 2. Collect media from tool_results (deduplicated by URL) ---------------
+    seen_urls = set()
     media_items = []
     if isinstance(tool_results, list):
         for tr in tool_results:
@@ -1130,39 +1131,46 @@ def _build_content_nodes(created_main_block, tool_results=None):
             if isinstance(images, list):
                 for img in images:
                     if isinstance(img, dict) and img.get("url"):
+                        url = str(img["url"])
+                        if url in seen_urls:
+                            continue
+                        seen_urls.add(url)
                         media_items.append({
                             "type": "media",
                             "item": {
                                 "id": f"img-{len(media_items)}",
                                 "type": "image",
-                                "source": str(img["url"]),
+                                "source": url,
                                 "label": str(img.get("title") or img.get("description") or ""),
                             },
                         })
             # Videos from animation tools
             video_url = tr.get("video_url")
             if video_url:
-                media_items.append({
-                    "type": "media",
-                    "item": {
-                        "id": f"vid-{len(media_items)}",
-                        "type": "video",
-                        "source": str(video_url),
-                        "label": str(tr.get("arguments", {}).get("prompt", "") if isinstance(tr.get("arguments"), dict) else ""),
-                    },
-                })
+                url = str(video_url)
+                if url not in seen_urls:
+                    seen_urls.add(url)
+                    media_items.append({
+                        "type": "media",
+                        "item": {
+                            "id": f"vid-{len(media_items)}",
+                            "type": "video",
+                            "source": url,
+                            "label": str(tr.get("arguments", {}).get("prompt", "") if isinstance(tr.get("arguments"), dict) else ""),
+                        },
+                    })
 
-    # --- 3. Interleave markdown sections + media ------------------------------
+    # Cap images to at most 1 per section so they never stack consecutively.
+    max_media = max(len(sections), 1)
+    media_items = media_items[:max_media]
+
+    # --- 3. Interleave markdown sections + media (1 per section, no stacking) -
     media_idx = 0
     for section in sections:
         nodes.append({"type": "markdown", "content": section})
         if media_idx < len(media_items):
             nodes.append(media_items[media_idx])
             media_idx += 1
-    # Append remaining media at the end
-    while media_idx < len(media_items):
-        nodes.append(media_items[media_idx])
-        media_idx += 1
 
     # --- 4. Append structured nodes -------------------------------------------
     lo = created_main_block.get("learning_objectives")
