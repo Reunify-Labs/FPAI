@@ -116,11 +116,24 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ env.DEPLOY_REF }}
+          fetch-depth: 0
+
+      - name: Install gitleaks CLI
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/gitleaks/gitleaks/master/install.sh \
+            | sh -s -- -b /usr/local/bin v8.24.2
 
       - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gitleaks detect --source . --redact --report-format sarif --report-path gitleaks-report.sarif
+
+      - name: Upload gitleaks report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-gitleaks-report
+          path: gitleaks-report.sarif
+          retention-days: 7
 
   build-test:
     name: Build Verification

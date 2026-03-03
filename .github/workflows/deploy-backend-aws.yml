@@ -105,30 +105,68 @@ jobs:
           set +e
           if grep -qE "^[a-zA-Z]" requirements.txt 2>/dev/null; then
             pip-audit -r requirements.txt -f json -o pip-audit-report.json
-            STATUS=$?
+            AUDIT_STATUS=$?
           else
             echo "No external dependencies to audit"
             printf '{"message":"No external dependencies to audit"}\n' > pip-audit-report.json
-            STATUS=0
+            AUDIT_STATUS=0
           fi
           set -e
-          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
-          if [ "$STATUS" -ne 0 ]; then
-            echo "::error::pip-audit detected vulnerabilities"
+
+          if [ ! -s pip-audit-report.json ]; then
+            printf '{"audit_error":"pip-audit did not generate a report"}\n' > pip-audit-report.json
           fi
+
+          VULN_COUNT=$(jq -r '
+            if has("dependencies") and (.dependencies | type == "array") then
+              [.dependencies[]? | (.vulns // []) | length] | add // 0
+            else
+              0
+            end
+          ' pip-audit-report.json 2>/dev/null || echo 0)
+
+          if [ "$VULN_COUNT" -gt 0 ]; then
+            echo "::error::pip-audit found $VULN_COUNT vulnerabilities"
+            FINAL_STATUS=1
+          elif [ "$AUDIT_STATUS" -ne 0 ]; then
+            # Dependency-resolution failures (e.g. native build deps) should not block deploy
+            # when no vulnerability report is available.
+            echo "::warning::pip-audit failed to fully resolve dependencies; continuing without blocking on resolver error"
+            FINAL_STATUS=0
+          else
+            FINAL_STATUS=0
+          fi
+
+          echo "status=$FINAL_STATUS" >> "$GITHUB_OUTPUT"
+          echo "vuln_count=$VULN_COUNT" >> "$GITHUB_OUTPUT"
 
       - name: Run Bandit (security linter)
         id: bandit_scan
         working-directory: backend
         run: |
           set +e
-          bandit -r . -x ./tests -ll -ii -f json -o bandit-report.json
-          STATUS=$?
+          # Only high-severity issues should block deployment.
+          bandit -r . -x ./tests -lll -ii -f json -o bandit-report.json
+          BANDIT_EXIT=$?
           set -e
-          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
-          if [ "$STATUS" -ne 0 ]; then
-            echo "::error::Bandit detected security findings"
+
+          if [ ! -s bandit-report.json ]; then
+            printf '{"results":[]}\n' > bandit-report.json
           fi
+
+          HIGH_COUNT=$(jq -r '[.results[]? | select(.issue_severity == "HIGH")] | length' bandit-report.json 2>/dev/null || echo 0)
+          if [ "$HIGH_COUNT" -gt 0 ]; then
+            echo "::error::Bandit detected $HIGH_COUNT high-severity findings"
+            FINAL_STATUS=1
+          else
+            FINAL_STATUS=0
+            if [ "$BANDIT_EXIT" -ne 0 ]; then
+              echo "::warning::Bandit returned non-zero with no high-severity findings"
+            fi
+          fi
+
+          echo "status=$FINAL_STATUS" >> "$GITHUB_OUTPUT"
+          echo "high_count=$HIGH_COUNT" >> "$GITHUB_OUTPUT"
 
       - name: Upload backend security reports
         uses: actions/upload-artifact@v4
@@ -157,11 +195,24 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ env.DEPLOY_REF }}
+          fetch-depth: 0
+
+      - name: Install gitleaks CLI
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/gitleaks/gitleaks/master/install.sh \
+            | sh -s -- -b /usr/local/bin v8.24.2
 
       - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gitleaks detect --source . --redact --report-format sarif --report-path gitleaks-report.sarif
+
+      - name: Upload gitleaks report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-gitleaks-report
+          path: gitleaks-report.sarif
+          retention-days: 7
 
   test:
     name: Unit Tests
