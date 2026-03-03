@@ -1692,47 +1692,79 @@ def handle_list_documents(event):
     cursor = params.get("cursor") or None
     scanned_sessions = 0
     s3_client = boto3.client("s3") if include_preview else None
+    partial_failures = 0
 
-    try:
-        while len(documents) < limit and scanned_sessions < _MAX_DOCUMENTS_SESSION_SCAN:
-            page_size = min(100, max(limit * 2, 20))
+    while len(documents) < limit and scanned_sessions < _MAX_DOCUMENTS_SESSION_SCAN:
+        page_size = min(100, max(limit * 2, 20))
+        try:
             page = session_store.list_by_user(auth_user.user_id, limit=page_size, cursor=cursor)
-            sessions = page.get("sessions") if isinstance(page, dict) else []
-            if not isinstance(sessions, list) or not sessions:
+        except ValueError as e:
+            return create_response(400, {"success": False, "error": str(e)})
+        except Exception as e:
+            logger.error(
+                "handle_list_documents: page query failed for user_id=%s cursor=%s: %s",
+                auth_user.user_id,
+                cursor,
+                e,
+                exc_info=True,
+            )
+            if not documents:
+                return create_response(500, {
+                    "success": False,
+                    "error": "Failed to retrieve documents. Please try again.",
+                })
+            partial_failures += 1
+            break
+
+        sessions = page.get("sessions") if isinstance(page, dict) else []
+        if not isinstance(sessions, list) or not sessions:
+            break
+
+        for session_meta in sessions:
+            if len(documents) >= limit or scanned_sessions >= _MAX_DOCUMENTS_SESSION_SCAN:
                 break
 
-            for session_meta in sessions:
-                if len(documents) >= limit or scanned_sessions >= _MAX_DOCUMENTS_SESSION_SCAN:
-                    break
+            session_id = str((session_meta or {}).get("id") or "").strip()
+            if not session_id:
+                continue
+            scanned_sessions += 1
 
-                session_id = str((session_meta or {}).get("id") or "").strip()
-                if not session_id:
-                    continue
-                scanned_sessions += 1
-
+            try:
                 session = session_store.get(session_id)
-                if not session or getattr(session, "is_hidden", False):
+            except Exception as e:
+                partial_failures += 1
+                logger.error(
+                    "handle_list_documents: failed to load session_id=%s for user_id=%s: %s",
+                    session_id,
+                    auth_user.user_id,
+                    e,
+                    exc_info=True,
+                )
+                continue
+
+            if not session or getattr(session, "is_hidden", False):
+                continue
+
+            session_title = str(getattr(session, "title", "") or "").strip()
+            session_updated_at = str(getattr(session, "updated_at", "") or "").strip()
+            messages = getattr(session, "messages", [])
+            if not isinstance(messages, list):
+                continue
+
+            for msg in messages:
+                if not isinstance(msg, dict) or msg.get("role") != "user":
+                    continue
+                attachments = msg.get("attachments")
+                if not isinstance(attachments, list):
                     continue
 
-                session_title = str(getattr(session, "title", "") or "").strip()
-                session_updated_at = str(getattr(session, "updated_at", "") or "").strip()
-                messages = getattr(session, "messages", [])
-                if not isinstance(messages, list):
-                    continue
-
-                for msg in messages:
-                    if not isinstance(msg, dict) or msg.get("role") != "user":
-                        continue
-                    attachments = msg.get("attachments")
-                    if not isinstance(attachments, list):
+                for attachment in attachments:
+                    if len(documents) >= limit:
+                        break
+                    if not isinstance(attachment, dict):
                         continue
 
-                    for attachment in attachments:
-                        if len(documents) >= limit:
-                            break
-                        if not isinstance(attachment, dict):
-                            continue
-
+                    try:
                         name = str(attachment.get("name") or "").strip()
                         mime = str(attachment.get("type") or "").strip().lower()
                         if not name:
@@ -1782,28 +1814,28 @@ def handle_list_documents(event):
                         if preview_text:
                             document["preview_text"] = preview_text
                         documents.append(document)
+                    except Exception as e:
+                        partial_failures += 1
+                        logger.error(
+                            "handle_list_documents: failed to process attachment in session_id=%s user_id=%s: %s",
+                            session_id,
+                            auth_user.user_id,
+                            e,
+                            exc_info=True,
+                        )
 
-            cursor = page.get("next_cursor") if isinstance(page, dict) else None
-            if not cursor:
-                break
-    except ValueError as e:
-        return create_response(400, {"success": False, "error": str(e)})
-    except Exception as e:
-        logger.error(
-            "handle_list_documents: error for user_id=%s: %s",
-            auth_user.user_id,
-            e,
-            exc_info=True,
-        )
-        return create_response(500, {
-            "success": False,
-            "error": "Failed to retrieve documents. Please try again.",
-        })
+        cursor = page.get("next_cursor") if isinstance(page, dict) else None
+        if not cursor:
+            break
 
-    return create_response(200, {
+    payload = {
         "success": True,
         "documents": documents,
-    })
+    }
+    if partial_failures:
+        payload["partial_data"] = True
+        payload["partial_failures"] = partial_failures
+    return create_response(200, payload)
 
 
 def handle_session(event):
