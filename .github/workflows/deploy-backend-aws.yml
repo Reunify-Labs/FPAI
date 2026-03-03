@@ -482,7 +482,7 @@ jobs:
       ALLOWED_ORIGINS: ${{ vars.BACKEND_ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:5173,https://fpai.io,https://d1gyb6wodlq2q2.cloudfront.net' }}
       ASSETS_ALLOWED_ORIGINS: ${{ vars.BACKEND_ASSETS_ALLOWED_ORIGINS || 'https://fpai.io,http://localhost:3000' }}
       SHARE_PUBLIC_BASE_URL: ${{ vars.BACKEND_SHARE_PUBLIC_BASE_URL || 'https://fpai.io' }}
-      REQUIRE_BRAVE_API_KEY: ${{ vars.BACKEND_REQUIRE_BRAVE_API_KEY || 'true' }}
+      REQUIRE_BRAVE_API_KEY: ${{ vars.BACKEND_REQUIRE_BRAVE_API_KEY || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -573,7 +573,10 @@ jobs:
                  --arg gemini_key "$EFFECTIVE_GEMINI_API_KEY" \
                  --arg brave_key "$BRAVE_API_KEY" \
                  --arg firebase_sa "$FIREBASE_SERVICE_ACCOUNT_JSON" \
-              '.OPENAI_API_KEY = $openai_key | .GEMINI_API_KEY = $gemini_key | .BRAVE_API_KEY = $brave_key | .FIREBASE_SERVICE_ACCOUNT_JSON = $firebase_sa')
+              '.OPENAI_API_KEY = $openai_key
+               | .GEMINI_API_KEY = $gemini_key
+               | .FIREBASE_SERVICE_ACCOUNT_JSON = $firebase_sa
+               | if (($brave_key // "") | length) > 0 then .BRAVE_API_KEY = $brave_key else . end')
 
           if [ "$SECRET_EXISTS" = "true" ]; then
             aws secretsmanager put-secret-value \
@@ -585,7 +588,12 @@ jobs:
               --secret-string "$UPDATED_SECRET"
           fi
 
-          echo "✅ Updated OPENAI_API_KEY + GEMINI_API_KEY + BRAVE_API_KEY + FIREBASE_SERVICE_ACCOUNT_JSON in Secrets Manager ($SECRET_ID)"
+          echo "✅ Updated OPENAI_API_KEY + GEMINI_API_KEY + FIREBASE_SERVICE_ACCOUNT_JSON in Secrets Manager ($SECRET_ID)"
+          if [ -n "$BRAVE_API_KEY" ]; then
+            echo "✅ BRAVE_API_KEY was also updated in Secrets Manager"
+          else
+            echo "INFO: BRAVE_API_KEY not provided; existing Secrets Manager value preserved"
+          fi
 
       - name: Validate required Secrets Manager fields
         env:
