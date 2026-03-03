@@ -145,6 +145,8 @@ interface BlockContentRendererProps {
   temporaryHighlightChildId?: string
   /** When true, highlight is fading out before removal */
   temporaryHighlightFading?: boolean
+  /** When true, permanently highlight all child-linked text spans with clickable navigation */
+  showChildHighlights?: boolean
   /** When true, show raw content (table/latex syntax) during stream; render when complete (ChatGPT-style). */
   isStreaming?: boolean
 }
@@ -162,6 +164,7 @@ export function BlockContentRenderer({
   onAnalyzeTable,
   temporaryHighlightChildId,
   temporaryHighlightFading = false,
+  showChildHighlights = false,
   isStreaming = false,
 }: BlockContentRendererProps) {
   if (isStreaming && block.content != null) {
@@ -197,6 +200,7 @@ export function BlockContentRenderer({
           onAnalyzeTable={handleAnalyzeTable}
           temporaryHighlightChildId={temporaryHighlightChildId}
           temporaryHighlightFading={temporaryHighlightFading}
+          showChildHighlights={showChildHighlights}
         />
       ))}
     </div>
@@ -212,6 +216,7 @@ function ContentNodeView({
   onAnalyzeTable,
   temporaryHighlightChildId,
   temporaryHighlightFading = false,
+  showChildHighlights = false,
 }: {
   node: ContentNode
   variant: Variant
@@ -221,6 +226,7 @@ function ContentNodeView({
   onAnalyzeTable?: () => void
   temporaryHighlightChildId?: string
   temporaryHighlightFading?: boolean
+  showChildHighlights?: boolean
 }) {
   const COLORS = useThemeColors()
 
@@ -228,21 +234,23 @@ function ContentNodeView({
     const { text: cleanText, media: extractedMedia } = extractMediaFromText(node.content, { maxItems: 12 })
     const showExtractedMedia = !blockHasMedia && extractedMedia.length > 0
 
-    /* Root rule: no permanent highlight. Only when caller explicitly passes temporaryHighlightChildId (e.g. 2s window after Parent click) do we show one. */
-    const onlyChildForTempHighlight =
-      temporaryHighlightChildId != null
+    /* Compute highlight ranges: permanent (showChildHighlights) or temporary (2s window) */
+    const childrenForHighlight = showChildHighlights
+      ? childBlocks.filter((c) => c.highlightContext)
+      : temporaryHighlightChildId != null
         ? childBlocks.filter((c) => c.id === temporaryHighlightChildId)
         : []
     const segmentsFromClean =
-      onlyChildForTempHighlight.length > 0
-        ? splitContentByChildLinks(cleanText, onlyChildForTempHighlight)
+      childrenForHighlight.length > 0
+        ? splitContentByChildLinks(cleanText, childrenForHighlight)
         : []
     const highlightRanges: HighlightRange[] =
-      temporaryHighlightChildId != null && segmentsFromClean.length > 0
+      segmentsFromClean.length > 0
         ? segmentsFromClean
             .filter((s): s is Extract<ContentSegment, { type: "child" }> => s.type === "child")
             .map((s) => ({ start: s.start, end: s.end, blockId: s.child.id }))
         : []
+    const isFading = !showChildHighlights && temporaryHighlightFading
 
     return (
       <div style={{ marginBottom: "16px" }}>
@@ -251,7 +259,8 @@ function ContentNodeView({
           variant={variant}
           onAnalyzeTable={onAnalyzeTable}
           highlightRanges={highlightRanges.length > 0 ? highlightRanges : undefined}
-          highlightFading={temporaryHighlightFading}
+          onNavigateToChild={showChildHighlights ? onNavigateToChild : undefined}
+          highlightFading={isFading}
         />
         {showExtractedMedia && (
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>

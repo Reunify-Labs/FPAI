@@ -113,13 +113,18 @@ interface SessionViewProps {
 }
 
 function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
-  const oldMessages = new Map(previous.blocks.map((b) => [b.id, b.messages]))
+  const oldBlocks = new Map(previous.blocks.map((b) => [b.id, b]))
   return {
     ...incoming,
-    blocks: incoming.blocks.map((block) => ({
-      ...block,
-      messages: oldMessages.get(block.id) ?? block.messages,
-    })),
+    blocks: incoming.blocks.map((block) => {
+      const prev = oldBlocks.get(block.id)
+      return {
+        ...block,
+        messages: prev?.messages ?? block.messages,
+        // Preserve local-only fields that the backend doesn't return
+        originAttachments: block.originAttachments ?? prev?.originAttachments,
+      }
+    }),
   }
 }
 
@@ -312,9 +317,11 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const [selectionPopup, setSelectionPopup] = useState<{
     text: string; anchorTop: number; anchorLeft: number; anchorWidth: number; sourceBlockId: string
   } | null>(null)
+  const selectionPopupRef = useRef(false)
   const [highlightQuote, setHighlightQuote] = useState<{ text: string; sourceBlockId: string } | null>(null)
   const [diveDeeperInput, setDiveDeeperInput] = useState("")
   const diveDeeperInputRef = useRef<HTMLInputElement>(null)
+  const [showChildHighlights, setShowChildHighlights] = useState(false)
 
   /* ── Block in view for right-side TOC (avoids overlap when multiple main blocks) ── */
   const [blockInViewId, setBlockInViewId] = useState<string | null>(null)
@@ -330,6 +337,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
   const hasParent = !!activeBlock?.parentId
   const isBackendMode = !!backendId
+  const hasAnyChildHighlights = useMemo(
+    () => session.blocks.some((b) => !!b.highlightContext),
+    [session.blocks],
+  )
   const isSubblockActive = (activeBlock?.depth ?? 0) > 0
   const effectiveLengthPreset = isSubblockActive ? "medium" : inputLength
   const effectiveExplanationDepth = (effectiveLengthPreset.charAt(0).toUpperCase() + effectiveLengthPreset.slice(1)) as "Short" | "Medium" | "Long"
@@ -731,6 +742,9 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   /* ════════════ Highlight-to-create-subblock ════════════ */
 
   const handleTextSelection = useCallback(() => {
+    // Skip if toolbar is already visible — prevents race with subsequent mouseup events
+    if (selectionPopupRef.current) return
+
     const sel = window.getSelection()
     if (!sel || sel.rangeCount === 0) return
     const range = sel.getRangeAt(0)
@@ -976,6 +990,9 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     },
     [backendId, isBackendMode, session, session.blocks, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError],
   )
+
+  /* Keep popup ref in sync so handleTextSelection (stable callback) can read it */
+  useEffect(() => { selectionPopupRef.current = !!selectionPopup }, [selectionPopup])
 
   /* ── Highlight toolbar handlers ── */
 
@@ -1337,6 +1354,9 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         isSyncing={isBackendMode && (isMutating || isSendingMessage)}
         COLORS={COLORS}
         isDark={isDark}
+        showChildHighlights={showChildHighlights}
+        onToggleChildHighlights={() => setShowChildHighlights((p) => !p)}
+        hasChildHighlights={hasAnyChildHighlights}
       />
 
       {/* ══════════ Content area with Parent (left) / Child (right) edge buttons ══════════ */}
@@ -1604,6 +1624,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                             block={block.id === activeBlock.id ? { ...block, content: streamingDisplayContent } : block}
                             childBlocks={getChildren(session.blocks, block)}
                             onNavigateToChild={navigate}
+                            showChildHighlights={showChildHighlights}
                             isStreaming={block.id === activeBlock.id ? isStreamingBlock : false}
                           />
                           {(() => {
@@ -1626,6 +1647,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                                       : undefined
                                   }
                                   temporaryHighlightFading={temporaryHighlightFading}
+                                  showChildHighlights={showChildHighlights}
                                 />
                               </div>
                             )
@@ -1645,6 +1667,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                               : undefined
                           }
                           temporaryHighlightFading={temporaryHighlightFading}
+                          showChildHighlights={showChildHighlights}
                           isStreaming={block.id === activeBlock.id ? isStreamingBlock : false}
                         />
                       )}
@@ -1858,9 +1881,12 @@ export interface TopBarProps {
   isSyncing: boolean
   COLORS: import("@/context/ThemeContext").ThemeColors
   isDark?: boolean
+  showChildHighlights?: boolean
+  onToggleChildHighlights?: () => void
+  hasChildHighlights?: boolean
 }
 
-export function TopBar({ title, session, backendSessionId, readOnly = false, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS, isDark = true }: TopBarProps) {
+export function TopBar({ title, session, backendSessionId, readOnly = false, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS, isDark = true, showChildHighlights = false, onToggleChildHighlights, hasChildHighlights = false }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -2087,8 +2113,40 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
         </span>
       )}
 
-      {/* Right: Map + Share */}
+      {/* Right: Highlights toggle + Map + Share */}
       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+        {hasChildHighlights && onToggleChildHighlights && (
+          <button
+            onClick={onToggleChildHighlights}
+            title={showChildHighlights ? "Hide highlight markers" : "Show highlight markers"}
+            style={{
+              display: "flex", alignItems: "center", gap: "5px",
+              padding: "6px 10px",
+              background: showChildHighlights
+                ? (isDark ? "rgba(196,117,0,0.15)" : "rgba(196,117,0,0.10)")
+                : "transparent",
+              border: `1px solid ${showChildHighlights
+                ? (isDark ? "rgba(196,117,0,0.35)" : "rgba(196,117,0,0.25)")
+                : COLORS.border}`,
+              borderRadius: "8px",
+              cursor: "pointer",
+              fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
+              color: showChildHighlights ? COLORS.accent : COLORS.textTertiary,
+              transition: "all 0.15s",
+            }}
+            onMouseEnter={(e) => {
+              if (!showChildHighlights) e.currentTarget.style.background = COLORS.hover
+            }}
+            onMouseLeave={(e) => {
+              if (!showChildHighlights) e.currentTarget.style.background = "transparent"
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill={showChildHighlights ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: showChildHighlights ? 1 : 0.6 }}>
+              <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2z" />
+            </svg>
+            Highlights
+          </button>
+        )}
         <MapButton onClick={onOpenMap} />
 
         {/* Share button */}

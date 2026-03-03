@@ -4,6 +4,7 @@ import React, { useMemo, useCallback, useState, useRef, useEffect } from "react"
 import type { Block, MediaItem } from "@/types/block"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish } from "@/components/ui/RichText"
+import { MarkdownWithChildLinks } from "./BlockContentRenderer"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { FONTS } from "@/lib/constants"
@@ -38,6 +39,8 @@ interface TextbookRendererProps {
     block: Block
     childBlocks?: Block[]
     onNavigateToChild?: (blockId: string) => void
+    /** When true, permanently highlight all child-linked text spans with clickable navigation */
+    showChildHighlights?: boolean
     /** When true, show raw content (table syntax, latex) during stream; render fully when false (ChatGPT-style). */
     isStreaming?: boolean
 }
@@ -658,12 +661,18 @@ function SectionBlock({
     sectionIndex,
     totalSections,
     blockId,
+    childBlocks = [],
+    onNavigateToChild,
+    showChildHighlights = false,
 }: {
     section: ParsedSection
     media: MediaItem[]
     sectionIndex: number
     totalSections: number
     blockId?: string
+    childBlocks?: Block[]
+    onNavigateToChild?: (blockId: string) => void
+    showChildHighlights?: boolean
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
@@ -716,18 +725,21 @@ function SectionBlock({
             {/* Section content — split by ### to add subsection ids for TOC scroll; child highlights as clickable spans */}
             <div style={{ maxWidth: "100%" }}>
                 {(() => {
+                    const Md = showChildHighlights && childBlocks.length > 0 ? MarkdownWithChildLinks : null
                     const subs = section.subsections ?? []
                     if (subs.length === 0) {
-                        return (
-                            <Markdownish content={section.content} variant="textbook" />
-                        )
+                        return Md
+                            ? <Md content={section.content} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                            : <Markdownish content={section.content} variant="textbook" />
                     }
                     const parts = section.content.split(/(?=^###\s)/m)
                     const intro = parts[0]?.trim()
                     const elements: React.ReactNode[] = []
                     if (intro) {
                         elements.push(
-                            <Markdownish key="intro" content={intro} variant="textbook" />,
+                            Md
+                                ? <Md key="intro" content={intro} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                                : <Markdownish key="intro" content={intro} variant="textbook" />,
                         )
                     }
                     for (let i = 0; i < subs.length; i++) {
@@ -736,7 +748,9 @@ function SectionBlock({
                         const subContent = parts[i + 1]?.trim() ?? ""
                         elements.push(
                             <div key={sub.id} id={subScopeId} style={{ scrollMarginTop: "24px" }}>
-                                <Markdownish content={subContent} variant="textbook" />
+                                {Md
+                                    ? <Md content={subContent} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                                    : <Markdownish content={subContent} variant="textbook" />}
                             </div>,
                         )
                     }
@@ -786,10 +800,16 @@ function ConclusionBlock({
     section,
     media = [],
     blockId,
+    childBlocks = [],
+    onNavigateToChild,
+    showChildHighlights = false,
 }: {
     section: ParsedSection
     media?: MediaItem[]
     blockId?: string
+    childBlocks?: Block[]
+    onNavigateToChild?: (blockId: string) => void
+    showChildHighlights?: boolean
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
@@ -836,7 +856,9 @@ function ConclusionBlock({
             </h3>
 
             <div>
-                <Markdownish content={section.content} variant="textbook" />
+                {showChildHighlights && childBlocks.length > 0
+                    ? <MarkdownWithChildLinks content={section.content} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                    : <Markdownish content={section.content} variant="textbook" />}
                 {media.length > 0 && (
                     <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                         {media.map((item) => (
@@ -853,7 +875,7 @@ function ConclusionBlock({
  *  Main TextbookRenderer
  * ═══════════════════════════════════════════════════════════ */
 
-export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, isStreaming = false }: TextbookRendererProps) {
+export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, showChildHighlights = false, isStreaming = false }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
     /* While streaming, show raw content (table/latex syntax) so it appears char-by-char; render when complete */
@@ -967,7 +989,9 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, i
             {/* ── Abstract / Preamble ── */}
             {hasSections && parsed.abstract && (
                 <div style={{ marginBottom: "8px" }}>
-                    <Markdownish content={parsed.abstract} variant="textbook" />
+                    {showChildHighlights && childBlocks.length > 0
+                        ? <MarkdownWithChildLinks content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                        : <Markdownish content={parsed.abstract} variant="textbook" />}
                     {abstractMedia.length > 0 && (
                         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                             {abstractMedia.map((item) => (
@@ -993,12 +1017,17 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, i
                         sectionIndex={i}
                         totalSections={contentSections.length}
                         blockId={block.id}
+                        childBlocks={childBlocks}
+                        onNavigateToChild={onNavigateToChild}
+                        showChildHighlights={showChildHighlights}
                     />
                 ))
             ) : (
                 /* Fallback: render entire content as textbook-styled markdown */
                 <div style={{ marginBottom: "32px" }}>
-                    <Markdownish content={parsed.abstract} variant="textbook" />
+                    {showChildHighlights && childBlocks.length > 0
+                        ? <MarkdownWithChildLinks content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook" />
+                        : <Markdownish content={parsed.abstract} variant="textbook" />}
                     {abstractMedia.length > 0 && (
                         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                             {abstractMedia.map((item) => (
@@ -1015,6 +1044,9 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, i
                     section={conclusionSection}
                     media={conclusionMedia}
                     blockId={block.id}
+                    childBlocks={childBlocks}
+                    onNavigateToChild={onNavigateToChild}
+                    showChildHighlights={showChildHighlights}
                 />
             )}
 
