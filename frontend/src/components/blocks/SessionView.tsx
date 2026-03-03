@@ -1814,8 +1814,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           </div>
         </div>
 
-        {/* RIGHT edge — floating TOC (shows sections for block in view only) */}
-        <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }} />
+        {/* RIGHT edge — reserved for floating TOC overlay */}
       </div>
 
       {/* ── Right-side floating TOC: one per session, magnifier for active section. Hidden when map overlay is open. ── */}

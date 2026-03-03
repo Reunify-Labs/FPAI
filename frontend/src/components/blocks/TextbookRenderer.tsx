@@ -224,13 +224,13 @@ export function buildTocEntries(sections: ParsedSection[], blockId: string): Toc
     return entries
 }
 
-const TOC_BAR_HEIGHT = 2
-const TOC_SECTION_WIDTH = 28
-const TOC_SUBSECTION_WIDTH = 16
-const TOC_BAR_GAP = 6
-const TOC_PERSPECTIVE = 120
-const TOC_MAX_ROTATE_DEG = 65
-const TOC_CONTAINER_WIDTH = 44
+const TOC_BAR_HEIGHT = 3
+const TOC_SECTION_WIDTH = 32
+const TOC_SUBSECTION_WIDTH = 18
+const TOC_BAR_GAP = 10
+const TOC_PERSPECTIVE = 200
+const TOC_MAX_ROTATE_DEG = 60
+const TOC_STRIP_WIDTH = 52
 
 /** Scroll main content to a TOC entry (section or subsection). */
 function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObject<HTMLDivElement | null>) {
@@ -256,7 +256,7 @@ function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObjec
     }
 }
 
-/** Session-level floating TOC: minimal iOS picker-style bar indicator with 3D cylinder spin */
+/** Session-level floating TOC: edge-mounted iOS picker bar indicator — Jony Ive neumorphic design */
 export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: {
     blockId: string
     entries: TocEntry[]
@@ -267,6 +267,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
     const isDark = useIsDark()
     const [fractionalIndex, setFractionalIndex] = useState(0)
     const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
+    const [isHoveringStrip, setIsHoveringStrip] = useState(false)
     const rafRef = useRef<number>(0)
 
     /* Compute fractional index from main content scroll position */
@@ -332,37 +333,72 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
     if (entries.length < 2) return null
 
     const totalBarSpace = entries.length * (TOC_BAR_HEIGHT + TOC_BAR_GAP) - TOC_BAR_GAP
-    const containerHeight = Math.max(totalBarSpace + 40, 60)
+    const containerHeight = Math.max(totalBarSpace + 48, 80)
+
+    /* Neumorphic background — frosted glass pill that hugs right screen edge */
+    const stripBg = isDark
+        ? "rgba(255,255,255,0.04)"
+        : "rgba(0,0,0,0.03)"
+    const stripBorder = isDark
+        ? "rgba(255,255,255,0.08)"
+        : "rgba(0,0,0,0.06)"
+    const stripShadow = isDark
+        ? "0 0 0 0.5px rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.04)"
+        : "0 0 0 0.5px rgba(0,0,0,0.04), 0 2px 12px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,0.7)"
 
     return (
         <div
+            onMouseEnter={() => setIsHoveringStrip(true)}
+            onMouseLeave={() => { setIsHoveringStrip(false); setHoveredIdx(null) }}
             style={{
                 position: "fixed",
-                right: "16px",
+                right: 0,
                 top: "50%",
                 transform: "translateY(-50%)",
                 zIndex: 100,
-                width: TOC_CONTAINER_WIDTH,
+                width: TOC_STRIP_WIDTH,
                 height: containerHeight,
                 display: "flex",
                 alignItems: "center",
-                justifyContent: "flex-end",
+                justifyContent: "center",
                 perspective: TOC_PERSPECTIVE,
+                cursor: "pointer",
             }}
         >
-            {/* Center selection band */}
+            {/* Neumorphic frosted pill background — visible on hover, subtle always */}
             <div
                 aria-hidden
                 style={{
                     position: "absolute",
-                    left: 0,
+                    inset: "0 0 0 4px",
+                    borderRadius: "12px 0 0 12px",
+                    background: stripBg,
+                    border: `1px solid ${stripBorder}`,
+                    borderRight: "none",
+                    boxShadow: stripShadow,
+                    backdropFilter: "blur(16px)",
+                    WebkitBackdropFilter: "blur(16px)",
+                    opacity: isHoveringStrip ? 1 : 0,
+                    transition: "opacity 0.3s ease",
+                    pointerEvents: "none",
+                }}
+            />
+
+            {/* Active entry highlight band */}
+            <div
+                aria-hidden
+                style={{
+                    position: "absolute",
+                    left: 4,
                     right: 0,
                     top: "50%",
                     transform: "translateY(-50%)",
-                    height: TOC_BAR_HEIGHT + TOC_BAR_GAP * 2,
-                    borderRadius: 3,
-                    background: isDark ? "rgba(196,117,0,0.08)" : "rgba(196,117,0,0.06)",
+                    height: TOC_BAR_HEIGHT + TOC_BAR_GAP * 2 + 4,
+                    borderRadius: "6px 0 0 6px",
+                    background: isDark ? "rgba(196,117,0,0.10)" : "rgba(196,117,0,0.07)",
                     pointerEvents: "none",
+                    opacity: isHoveringStrip ? 1 : 0.5,
+                    transition: "opacity 0.3s ease",
                 }}
             />
 
@@ -370,7 +406,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
             <div
                 style={{
                     position: "relative",
-                    width: "100%",
+                    width: TOC_STRIP_WIDTH - 8,
                     height: totalBarSpace,
                     transformStyle: "preserve-3d",
                 }}
@@ -381,21 +417,35 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                     const isSection = entry.isSection
                     const barWidth = isSection ? TOC_SECTION_WIDTH : TOC_SUBSECTION_WIDTH
 
-                    /* 3D cylinder: rotate bars based on distance from center */
-                    const rotateDeg = Math.min(absOffset * 18, TOC_MAX_ROTATE_DEG) * Math.sign(offset)
+                    /* 3D cylinder rotation */
+                    const rotateDeg = Math.min(absOffset * 16, TOC_MAX_ROTATE_DEG) * Math.sign(offset)
                     const yShift = offset * (TOC_BAR_HEIGHT + TOC_BAR_GAP)
 
-                    /* Opacity fades with distance */
+                    /* Opacity: active = full, fades smoothly with distance */
                     const isActive = absOffset < 0.5
-                    const opacity = isActive ? 1 : Math.max(0.15, 1 - absOffset * 0.18)
-
-                    const barColor = isActive
-                        ? "#C47500"
-                        : isDark
-                            ? `rgba(255,255,255,${opacity * 0.4})`
-                            : `rgba(0,0,0,${opacity * 0.35})`
+                    const opacity = isActive ? 1 : Math.max(0.2, 1 - absOffset * 0.16)
 
                     const isHovered = hoveredIdx === idx
+
+                    /* Apple accent gold for active, muted for rest */
+                    const barColor = isActive
+                        ? "#C47500"
+                        : isHovered
+                            ? (isDark ? "rgba(255,255,255,0.6)" : "rgba(0,0,0,0.5)")
+                            : isDark
+                                ? `rgba(255,255,255,${opacity * 0.35})`
+                                : `rgba(0,0,0,${opacity * 0.3})`
+
+                    /* On hover: bar expands wider + thicker for tactile feedback */
+                    const hoverWidthBoost = isHovered ? 8 : 0
+                    const hoverHeightBoost = isHovered ? 1 : 0
+
+                    /* Active bar gets a subtle glow */
+                    const barShadow = isActive
+                        ? "0 0 6px rgba(196,117,0,0.4)"
+                        : isHovered
+                            ? (isDark ? "0 0 4px rgba(255,255,255,0.15)" : "0 0 4px rgba(0,0,0,0.1)")
+                            : "none"
 
                     return (
                         <div
@@ -403,14 +453,15 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                             style={{
                                 position: "absolute",
                                 top: "50%",
-                                right: 4,
-                                width: barWidth + (isHovered ? 4 : 0),
-                                height: TOC_BAR_HEIGHT,
-                                borderRadius: 1,
+                                right: 6,
+                                height: TOC_BAR_HEIGHT + hoverHeightBoost,
+                                width: barWidth + hoverWidthBoost,
+                                borderRadius: 2,
                                 background: barColor,
+                                boxShadow: barShadow,
                                 cursor: "pointer",
                                 transform: `translateY(${yShift}px) rotateX(${rotateDeg}deg)`,
-                                transition: "transform 0.4s cubic-bezier(0.23,1,0.32,1), opacity 0.4s, width 0.15s, background 0.3s",
+                                transition: "transform 0.4s cubic-bezier(0.23,1,0.32,1), opacity 0.35s, width 0.2s ease, height 0.2s ease, background 0.25s, box-shadow 0.25s",
                                 opacity,
                                 transformOrigin: "center center",
                                 willChange: "transform, opacity",
@@ -420,23 +471,28 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                             onMouseLeave={() => setHoveredIdx(null)}
                             onMouseDown={(e) => e.preventDefault()}
                         >
-                            {/* Tooltip on hover */}
+                            {/* Tooltip — frosted glass label to the left */}
                             {isHovered && (
                                 <div
                                     style={{
                                         position: "absolute",
-                                        right: "calc(100% + 10px)",
+                                        right: "calc(100% + 14px)",
                                         top: "50%",
                                         transform: "translateY(-50%) rotateX(0deg)",
                                         whiteSpace: "nowrap",
                                         fontFamily: FONTS.sans,
                                         fontSize: 12,
                                         fontWeight: isSection ? 600 : 400,
-                                        color: isDark ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.85)",
-                                        background: isDark ? "rgba(30,30,30,0.95)" : "rgba(255,255,255,0.95)",
-                                        padding: "4px 8px",
-                                        borderRadius: 4,
-                                        boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+                                        letterSpacing: "0.01em",
+                                        color: isDark ? "rgba(255,255,255,0.92)" : "rgba(0,0,0,0.88)",
+                                        background: isDark ? "rgba(28,28,30,0.92)" : "rgba(255,255,255,0.92)",
+                                        backdropFilter: "blur(20px)",
+                                        WebkitBackdropFilter: "blur(20px)",
+                                        padding: "6px 12px",
+                                        borderRadius: 8,
+                                        boxShadow: isDark
+                                            ? "0 4px 16px rgba(0,0,0,0.4), 0 0 0 0.5px rgba(255,255,255,0.08)"
+                                            : "0 4px 16px rgba(0,0,0,0.1), 0 0 0 0.5px rgba(0,0,0,0.04)",
                                         pointerEvents: "none",
                                         zIndex: 101,
                                     }}
