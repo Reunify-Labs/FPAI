@@ -916,16 +916,25 @@ def openai_create_vector_store(name: str, file_ids: List[str] | None = None, api
     except Exception as exc:
         raise LLMError(f"OpenAI SDK import failed: {exc}") from exc
 
+    normalized_file_ids = [str(fid).strip() for fid in (file_ids or []) if str(fid).strip()]
+    if not normalized_file_ids:
+        raise LLMError("OpenAI vector store creation failed: no valid file_ids were provided")
+
     client = OpenAI(api_key=api_key)
     try:
-        payload = {"name": name}
-        normalized_file_ids = [str(fid).strip() for fid in (file_ids or []) if str(fid).strip()]
-        if normalized_file_ids:
-            payload["file_ids"] = normalized_file_ids
-        vs = client.vector_stores.create(**payload)
+        vs = client.vector_stores.create(name=name, file_ids=normalized_file_ids)
         return vs.id
     except Exception as exc:
-        raise LLMError(f"OpenAI vector store creation failed: {exc}") from exc
+        # Some SDK/API combinations may reject file_ids on create; retry with files payload.
+        try:
+            files_payload = [
+                {"file_id": fid, "attributes": {"source_file_id": fid}}
+                for fid in normalized_file_ids
+            ]
+            vs = client.vector_stores.create(name=name, files=files_payload)
+            return vs.id
+        except Exception:
+            raise LLMError(f"OpenAI vector store creation failed: {exc}") from exc
 
 
 def openai_wait_for_vector_store_files(

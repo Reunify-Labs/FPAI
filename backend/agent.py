@@ -1687,21 +1687,35 @@ def run_agent_with_session(
                         for record in upload_records
                         if str(record.get("file_id") or "").strip()
                     ]
-                    vector_store_id = openai_create_vector_store(
-                        f"Session {session.id[:8]}",
-                        file_ids=initial_file_ids,
-                    )
-                    session.openai_vector_store_id = vector_store_id
-                    created_with_file_ids = set(initial_file_ids)
+                    if not initial_file_ids:
+                        print(
+                            "Skipping vector store creation for session "
+                            f"{session.id}: no valid file ids after upload_records={len(upload_records)}"
+                        )
+                        for record in upload_records:
+                            _mark_attachment(
+                                record.get("attachment_index"),
+                                index_status="failed",
+                                index_error="File upload did not return a valid file id for indexing.",
+                            )
+                        upload_records = []
+                    else:
+                        vector_store_id = openai_create_vector_store(
+                            f"Session {session.id[:8]}",
+                            file_ids=initial_file_ids,
+                        )
+                        session.openai_vector_store_id = vector_store_id
+                        created_with_file_ids = set(initial_file_ids)
             except Exception as e:
-                print(f"Error creating vector store for session {session.id}: {e}")
-                for record in upload_records:
-                    _mark_attachment(
-                        record.get("attachment_index"),
-                        index_status="failed",
-                        index_error=f"Vector store creation failed: {e}",
-                    )
-                upload_records = []
+                if upload_records:
+                    print(f"Error creating vector store for session {session.id}: {e}")
+                    for record in upload_records:
+                        _mark_attachment(
+                            record.get("attachment_index"),
+                            index_status="failed",
+                            index_error=f"Vector store creation failed: {e}",
+                        )
+                    upload_records = []
 
         if upload_records and vector_store_id:
             try:
