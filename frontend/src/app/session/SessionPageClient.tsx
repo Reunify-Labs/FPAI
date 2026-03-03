@@ -16,6 +16,20 @@ import { useAuth } from "@/context/AuthContext"
 import { useChat } from "@/context/ChatContext"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 
+function getSessionFingerprint(session: Session | null): string {
+  if (!session) return "null"
+  const lastBlock = session.blocks[session.blocks.length - 1]
+  return [
+    session.id,
+    session.question,
+    session.activeBlockId,
+    String(session.blocks.length),
+    lastBlock?.id || "",
+    String(lastBlock?.content?.length ?? 0),
+    String(session.preBlockConversation?.length ?? 0),
+  ].join("|")
+}
+
 function SessionRouteContent() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -40,9 +54,16 @@ function SessionRouteContent() {
   const [lastStableSessions, setLastStableSessions] = useState<Record<string, Session>>({})
   const [error, setError] = useState<string | null>(null)
   const rememberSession = useCallback((nextSession: Session | null) => {
-    setSession(nextSession)
+    setSession((prev) => {
+      if (getSessionFingerprint(prev) === getSessionFingerprint(nextSession)) return prev
+      return nextSession
+    })
     if (nextSession?.id) {
-      setLastStableSessions((prev) => ({ ...prev, [nextSession.id]: nextSession }))
+      setLastStableSessions((prev) => {
+        const existing = prev[nextSession.id] || null
+        if (getSessionFingerprint(existing) === getSessionFingerprint(nextSession)) return prev
+        return { ...prev, [nextSession.id]: nextSession }
+      })
     }
   }, [])
   /* Use cached session from context on first paint so we never show load animation when already on page / refresh */
@@ -239,8 +260,7 @@ function SessionRouteContent() {
 
     const currentSession = sessionForRender
     if (!conversationEntry) {
-      /* Don't clear session when we still have a stable session for this id (avoids black screen during transient list updates). */
-      if (currentSession?.id !== sessionId) queueMicrotask(() => setSession(null))
+      /* Sidebar list can be transient while route changes; don't clear local session state here. */
       queueMicrotask(() => setError(null))
       return
     }
@@ -251,8 +271,15 @@ function SessionRouteContent() {
         id: sessionId,
         question: conversationEntry.title ?? conversationEntry.cachedSession.question,
       }
-      /* Don't overwrite with stale cache when local session has more blocks (streaming in progress). */
-      const cacheNewer = !currentSession || fromCache.blocks.length >= currentSession.blocks.length
+      /* Don't overwrite with stale cache when local session has more blocks (streaming in progress).
+         Also avoid same-shape cache re-applies that can trigger render loops while switching sessions. */
+      const cacheNewer =
+        !currentSession
+        || currentSession.id !== sessionId
+        || (
+          getSessionFingerprint(fromCache) !== getSessionFingerprint(currentSession)
+          && fromCache.blocks.length >= currentSession.blocks.length
+        )
       if (cacheNewer) {
         queueMicrotask(() => rememberSession(fromCache))
         writeSessionCache(sessionId, fromCache)
@@ -261,10 +288,7 @@ function SessionRouteContent() {
       return
     }
 
-    /* Clear only when we have a different session (navigate away). Do not clear when same session has no cachedSession yet (avoids blackout during streaming). */
-    if (currentSession && currentSession.id !== sessionId) {
-      queueMicrotask(() => setSession(null))
-    }
+    /* No cached session yet for this conversation: keep existing render state until fetch effect resolves. */
     queueMicrotask(() => setError(null))
   }, [sessionId, user, conversationEntry, sessionForRender, rememberSession])
 
