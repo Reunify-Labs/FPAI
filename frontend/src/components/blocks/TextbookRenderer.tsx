@@ -224,13 +224,13 @@ export function buildTocEntries(sections: ParsedSection[], blockId: string): Toc
     return entries
 }
 
-const TOC_VIEWPORT_HEIGHT = 260
-const TOC_CENTER_SLOT_HEIGHT = 44
-const TOC_ROW_HEIGHT = 36
-/** Padding so first/last entry can scroll to the center (iOS picker style) */
-const TOC_PADDING_Y = (TOC_VIEWPORT_HEIGHT - TOC_CENTER_SLOT_HEIGHT) / 2
-const TOC_MIN_WIDTH = 120
-const TOC_MAX_TEXT_WIDTH = 200
+const TOC_BAR_HEIGHT = 2
+const TOC_SECTION_WIDTH = 28
+const TOC_SUBSECTION_WIDTH = 16
+const TOC_BAR_GAP = 6
+const TOC_PERSPECTIVE = 120
+const TOC_MAX_ROTATE_DEG = 65
+const TOC_CONTAINER_WIDTH = 44
 
 /** Scroll main content to a TOC entry (section or subsection). */
 function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObject<HTMLDivElement | null>) {
@@ -256,119 +256,101 @@ function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObjec
     }
 }
 
-/** Session-level floating TOC: iOS time-picker style — fixed center band, scroll/click, text visible */
-export function SessionFloatingTOC({
-    blockId,
-    entries,
-    activeEntryId,
-    contentScrollRef,
-}: {
+/** Session-level floating TOC: minimal iOS picker-style bar indicator with 3D cylinder spin */
+export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: {
     blockId: string
     entries: TocEntry[]
     activeEntryId?: string | null
-    /** Ref to the main content scroll container — used for scroll-to-section and when user scrolls TOC */
     contentScrollRef?: React.RefObject<HTMLDivElement | null>
 }) {
-    const COLORS = useThemeColors()
+    const { entries, activeEntryId, contentScrollRef } = props
     const isDark = useIsDark()
-    const scrollRef = React.useRef<HTMLDivElement>(null)
-    const entryRefs = React.useRef<Map<number, HTMLDivElement>>(new Map())
-    const scrollEndTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
-    const isProgrammaticScrollRef = React.useRef(false)
+    const [fractionalIndex, setFractionalIndex] = useState(0)
+    const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
+    const rafRef = useRef<number>(0)
 
-    /* Keep selected entry at center (iOS picker): when activeEntryId changes, scroll TOC so that entry is in the center */
-    React.useEffect(() => {
-        if (!activeEntryId || !scrollRef.current) return
-        const idx = entries.findIndex((e) => e.id === activeEntryId)
-        if (idx < 0) return
-        const scrollToCenter = () => {
-            const el = entryRefs.current.get(idx)
-            const container = scrollRef.current
-            if (!el || !container) return
-            const entryTopInContent = el.offsetTop
-            const entryCenter = entryTopInContent + el.offsetHeight / 2
-            const containerCenter = container.clientHeight / 2
-            const targetScroll = entryCenter - containerCenter
-            isProgrammaticScrollRef.current = true
-            container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
-            setTimeout(() => { isProgrammaticScrollRef.current = false }, 400)
-        }
-        requestAnimationFrame(() => requestAnimationFrame(scrollToCenter))
-    }, [activeEntryId, entries])
+    /* Compute fractional index from main content scroll position */
+    useEffect(() => {
+        const container = contentScrollRef?.current
+        if (!container || entries.length < 2) return
 
-    /* When user scrolls the TOC, after scroll ends determine centered entry and scroll main content to it */
-    const handleTocScroll = React.useCallback(() => {
-        if (isProgrammaticScrollRef.current) return
-        if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current)
-        scrollEndTimerRef.current = setTimeout(() => {
-            scrollEndTimerRef.current = null
-            const container = scrollRef.current
-            if (!container || !contentScrollRef?.current) return
-            const containerCenter = container.scrollTop + container.clientHeight / 2
-            let bestIdx = 0
-            let bestDist = Infinity
-            entries.forEach((_, idx) => {
-                const el = entryRefs.current.get(idx)
-                if (!el) return
-                const entryCenter = el.offsetTop + el.offsetHeight / 2
-                const dist = Math.abs(entryCenter - containerCenter)
-                if (dist < bestDist) {
-                    bestDist = dist
-                    bestIdx = idx
+        const computeFractional = () => {
+            const positions: number[] = []
+            const contRect = container.getBoundingClientRect()
+            for (const entry of entries) {
+                const el = document.getElementById(entry.id)
+                    ?? (entry.parentId ? document.getElementById(entry.parentId) : null)
+                if (el) {
+                    const elRect = el.getBoundingClientRect()
+                    positions.push(elRect.top - contRect.top + container.scrollTop)
+                } else {
+                    positions.push(positions.length > 0 ? positions[positions.length - 1] : 0)
                 }
-            })
-            const entry = entries[bestIdx]
-            if (entry) scrollContentToEntry(entry, contentScrollRef)
-        }, 150)
+            }
+
+            const scrollY = container.scrollTop
+            const viewportMid = scrollY + container.clientHeight * 0.3
+
+            let frac = 0
+            for (let i = 0; i < positions.length - 1; i++) {
+                if (viewportMid >= positions[i] && viewportMid < positions[i + 1]) {
+                    const range = positions[i + 1] - positions[i]
+                    frac = range > 0 ? i + (viewportMid - positions[i]) / range : i
+                    break
+                }
+                if (i === positions.length - 2 && viewportMid >= positions[i + 1]) {
+                    frac = positions.length - 1
+                }
+            }
+            setFractionalIndex(frac)
+        }
+
+        const onScroll = () => {
+            cancelAnimationFrame(rafRef.current)
+            rafRef.current = requestAnimationFrame(computeFractional)
+        }
+
+        computeFractional()
+        container.addEventListener("scroll", onScroll, { passive: true })
+        return () => {
+            container.removeEventListener("scroll", onScroll)
+            cancelAnimationFrame(rafRef.current)
+        }
     }, [entries, contentScrollRef])
 
-    React.useEffect(() => {
-        const el = scrollRef.current
-        if (!el) return
-        el.addEventListener("scroll", handleTocScroll, { passive: true })
-        return () => {
-            el.removeEventListener("scroll", handleTocScroll)
-            if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current)
-        }
-    }, [handleTocScroll])
+    /* Sync fractional index when activeEntryId changes (e.g. navigating between blocks) */
+    useEffect(() => {
+        if (!activeEntryId) return
+        const idx = entries.findIndex((e) => e.id === activeEntryId)
+        if (idx >= 0) setFractionalIndex(idx)
+    }, [activeEntryId, entries])
+
+    const handleBarClick = useCallback((entry: TocEntry) => {
+        scrollContentToEntry(entry, contentScrollRef)
+    }, [contentScrollRef])
 
     if (entries.length < 2) return null
 
-    const handleNavigate = (entry: TocEntry, idx: number) => {
-        const entryEl = entryRefs.current.get(idx)
-        const container = scrollRef.current
-        if (entryEl && container) {
-            const entryCenter = entryEl.offsetTop + entryEl.offsetHeight / 2
-            const containerCenter = container.clientHeight / 2
-            const targetScroll = entryCenter - containerCenter
-            isProgrammaticScrollRef.current = true
-            container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
-            setTimeout(() => { isProgrammaticScrollRef.current = false }, 400)
-        }
-        scrollContentToEntry(entry, contentScrollRef)
-    }
+    const totalBarSpace = entries.length * (TOC_BAR_HEIGHT + TOC_BAR_GAP) - TOC_BAR_GAP
+    const containerHeight = Math.max(totalBarSpace + 40, 60)
 
     return (
         <div
             style={{
                 position: "fixed",
-                right: "24px",
+                right: "16px",
                 top: "50%",
                 transform: "translateY(-50%)",
                 zIndex: 100,
+                width: TOC_CONTAINER_WIDTH,
+                height: containerHeight,
                 display: "flex",
-                flexDirection: "column",
-                alignItems: "stretch",
-                width: TOC_MIN_WIDTH + TOC_MAX_TEXT_WIDTH,
-                maxWidth: "min(280px, 28vw)",
-                height: TOC_VIEWPORT_HEIGHT,
-                overflow: "hidden",
-                background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)",
-                border: `1px solid ${COLORS.border}`,
-                borderRadius: "10px",
+                alignItems: "center",
+                justifyContent: "flex-end",
+                perspective: TOC_PERSPECTIVE,
             }}
         >
-            {/* Fixed center band (iOS-style selection strip) */}
+            {/* Center selection band */}
             <div
                 aria-hidden
                 style={{
@@ -377,85 +359,98 @@ export function SessionFloatingTOC({
                     right: 0,
                     top: "50%",
                     transform: "translateY(-50%)",
-                    height: TOC_CENTER_SLOT_HEIGHT,
+                    height: TOC_BAR_HEIGHT + TOC_BAR_GAP * 2,
+                    borderRadius: 3,
+                    background: isDark ? "rgba(196,117,0,0.08)" : "rgba(196,117,0,0.06)",
                     pointerEvents: "none",
-                    background: isDark ? "rgba(196,117,0,0.12)" : "rgba(196,117,0,0.08)",
-                    borderTop: `1px solid ${COLORS.border}`,
-                    borderBottom: `1px solid ${COLORS.border}`,
-                    zIndex: 1,
                 }}
             />
+
+            {/* Bar container with 3D perspective */}
             <div
-                ref={scrollRef}
                 style={{
-                    flex: 1,
-                    overflowY: "auto",
-                    overflowX: "hidden",
-                    scrollBehavior: "smooth",
-                    paddingTop: TOC_PADDING_Y,
-                    paddingBottom: TOC_PADDING_Y,
-                    paddingLeft: "12px",
-                    paddingRight: "12px",
-                    scrollbarWidth: "thin",
+                    position: "relative",
+                    width: "100%",
+                    height: totalBarSpace,
+                    transformStyle: "preserve-3d",
                 }}
             >
                 {entries.map((entry, idx) => {
+                    const offset = idx - fractionalIndex
+                    const absOffset = Math.abs(offset)
                     const isSection = entry.isSection
-                    const isActive = activeEntryId === entry.id
+                    const barWidth = isSection ? TOC_SECTION_WIDTH : TOC_SUBSECTION_WIDTH
+
+                    /* 3D cylinder: rotate bars based on distance from center */
+                    const rotateDeg = Math.min(absOffset * 18, TOC_MAX_ROTATE_DEG) * Math.sign(offset)
+                    const yShift = offset * (TOC_BAR_HEIGHT + TOC_BAR_GAP)
+
+                    /* Opacity fades with distance */
+                    const isActive = absOffset < 0.5
+                    const opacity = isActive ? 1 : Math.max(0.15, 1 - absOffset * 0.18)
+
+                    const barColor = isActive
+                        ? "#C47500"
+                        : isDark
+                            ? `rgba(255,255,255,${opacity * 0.4})`
+                            : `rgba(0,0,0,${opacity * 0.35})`
+
+                    const isHovered = hoveredIdx === idx
+
                     return (
                         <div
                             key={entry.id}
-                            ref={(el) => { if (el) entryRefs.current.set(idx, el) }}
                             style={{
-                                minHeight: TOC_ROW_HEIGHT,
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "flex-start",
-                                gap: "8px",
-                                paddingTop: "4px",
-                                paddingBottom: "4px",
+                                position: "absolute",
+                                top: "50%",
+                                right: 4,
+                                width: barWidth + (isHovered ? 4 : 0),
+                                height: TOC_BAR_HEIGHT,
+                                borderRadius: 1,
+                                background: barColor,
                                 cursor: "pointer",
-                                paddingLeft: isSection ? 0 : "12px",
+                                transform: `translateY(${yShift}px) rotateX(${rotateDeg}deg)`,
+                                transition: "transform 0.4s cubic-bezier(0.23,1,0.32,1), opacity 0.4s, width 0.15s, background 0.3s",
+                                opacity,
+                                transformOrigin: "center center",
+                                willChange: "transform, opacity",
                             }}
-                            onClick={() => handleNavigate(entry, idx)}
+                            onClick={() => handleBarClick(entry)}
+                            onMouseEnter={() => setHoveredIdx(idx)}
+                            onMouseLeave={() => setHoveredIdx(null)}
                             onMouseDown={(e) => e.preventDefault()}
                         >
-                            {/* Bar indicator (section = longer, subsection = shorter) */}
-                            <div
-                                style={{
-                                    flexShrink: 0,
-                                    width: isSection ? 6 : 4,
-                                    height: isSection ? 14 : 10,
-                                    borderRadius: 2,
-                                    background: isActive ? COLORS.accent : COLORS.textSecondary,
-                                    opacity: isActive ? 1 : 0.5,
-                                }}
-                            />
-                            {/* Section/subsection text — always visible, truncate long */}
-                            <span
-                                title={entry.title}
-                                style={{
-                                    flex: 1,
-                                    minWidth: 0,
-                                    fontFamily: FONTS.sans,
-                                    fontSize: isSection ? 13 : 12,
-                                    fontWeight: isSection ? 600 : 400,
-                                    color: isActive ? COLORS.textPrimary : COLORS.textSecondary,
-                                    overflow: "hidden",
-                                    textOverflow: "ellipsis",
-                                    whiteSpace: "nowrap",
-                                    maxWidth: TOC_MAX_TEXT_WIDTH,
-                                }}
-                            >
-                                {entry.title}
-                            </span>
+                            {/* Tooltip on hover */}
+                            {isHovered && (
+                                <div
+                                    style={{
+                                        position: "absolute",
+                                        right: "calc(100% + 10px)",
+                                        top: "50%",
+                                        transform: "translateY(-50%) rotateX(0deg)",
+                                        whiteSpace: "nowrap",
+                                        fontFamily: FONTS.sans,
+                                        fontSize: 12,
+                                        fontWeight: isSection ? 600 : 400,
+                                        color: isDark ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.85)",
+                                        background: isDark ? "rgba(30,30,30,0.95)" : "rgba(255,255,255,0.95)",
+                                        padding: "4px 8px",
+                                        borderRadius: 4,
+                                        boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+                                        pointerEvents: "none",
+                                        zIndex: 101,
+                                    }}
+                                >
+                                    {entry.title}
+                                </div>
+                            )}
                         </div>
                     )
                 })}
             </div>
         </div>
     )
-}
+})
 
 /** Table of Contents (inline, with subsections) */
 function TableOfContents({
