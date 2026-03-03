@@ -903,11 +903,11 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       return true
     } catch (error) {
       setFriendlyBackendError(error, "session.dive_deeper")
+      return false
     } finally {
       setIsMutating(false)
     }
-    return
-  }, [readOnly, selectionPopup, activeBlock, diveDeeperInput, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError])
+  }, [readOnly, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError])
 
   const handleAnalyzeTable = useCallback(
     async (blockId: string) => {
