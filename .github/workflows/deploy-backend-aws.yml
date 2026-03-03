@@ -347,6 +347,7 @@ jobs:
               "/chat",
               "/continue",
               "/documents",
+              "/events/frontend",
               "/feedback",
               "/health",
               "/images",
@@ -372,6 +373,7 @@ jobs:
               "handle_clear_memory",
               "handle_continue",
               "handle_delete_session",
+              "handle_frontend_events",
               "handle_feedback",
               "handle_get_access",
               "handle_get_job",
@@ -479,9 +481,9 @@ jobs:
       FIREBASE_PROJECT_ID: ${{ vars.BACKEND_FIREBASE_PROJECT_ID || 'fpai-cbcb2' }}
       OPENAI_MODEL: ${{ vars.BACKEND_OPENAI_MODEL || 'gpt-5.2' }}
       API_KEYS_SECRET_ID: ${{ vars.BACKEND_API_KEYS_SECRET_ID }}
-      ALLOWED_ORIGINS: ${{ vars.BACKEND_ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:5173,https://fpai.io,https://d1gyb6wodlq2q2.cloudfront.net' }}
-      ASSETS_ALLOWED_ORIGINS: ${{ vars.BACKEND_ASSETS_ALLOWED_ORIGINS || 'https://fpai.io,http://localhost:3000' }}
-      SHARE_PUBLIC_BASE_URL: ${{ vars.BACKEND_SHARE_PUBLIC_BASE_URL || 'https://fpai.io' }}
+      ALLOWED_ORIGINS: ${{ vars.BACKEND_ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:5173,https://fpai.reunifylabs.com,https://d1gyb6wodlq2q2.cloudfront.net' }}
+      ASSETS_ALLOWED_ORIGINS: ${{ vars.BACKEND_ASSETS_ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:5173,https://d1gyb6wodlq2q2.cloudfront.net,https://fpai.reunifylabs.com' }}
+      SHARE_PUBLIC_BASE_URL: ${{ vars.BACKEND_SHARE_PUBLIC_BASE_URL || 'https://fpai.reunifylabs.com' }}
       REQUIRE_BRAVE_API_KEY: ${{ vars.BACKEND_REQUIRE_BRAVE_API_KEY || 'false' }}
     steps:
       - name: Checkout
@@ -618,6 +620,29 @@ jobs:
 
           if [ "${REQUIRE_BRAVE_API_KEY}" != "false" ]; then
             echo "$SECRET_JSON" | jq -e '(.BRAVE_API_KEY // "") | length > 0' >/dev/null
+          fi
+
+      - name: Validate required dev assets CORS origins
+        run: |
+          set -euo pipefail
+          ASSETS_ALLOWED_ORIGINS_CLEAN=$(echo "${ASSETS_ALLOWED_ORIGINS}" | tr -d '[:space:]')
+          REQUIRED_ORIGINS=(
+            "http://localhost:3000"
+            "http://localhost:5173"
+            "https://d1gyb6wodlq2q2.cloudfront.net"
+            "https://fpai.reunifylabs.com"
+          )
+
+          MISSING=()
+          for origin in "${REQUIRED_ORIGINS[@]}"; do
+            if [[ ",${ASSETS_ALLOWED_ORIGINS_CLEAN}," != *",${origin},"* ]]; then
+              MISSING+=("${origin}")
+            fi
+          done
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::ASSETS_ALLOWED_ORIGINS is missing required values: ${MISSING[*]}"
+            exit 1
           fi
 
       - name: SAM Build

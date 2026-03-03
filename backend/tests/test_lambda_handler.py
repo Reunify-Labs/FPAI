@@ -177,13 +177,13 @@ def test_cors_preflight():
     event = {
         "httpMethod": "OPTIONS",
         "path": "/chat",
-        "headers": {"Origin": "https://fpai.io"},
+        "headers": {"Origin": "https://fpai.reunifylabs.com"},
     }
     
     response = handler(event, None)
     
     assert response["statusCode"] == 200
-    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.io"
+    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.reunifylabs.com"
 
 
 def test_not_found():
@@ -676,13 +676,13 @@ def test_delete_session_endpoint(monkeypatch):
 
 def test_create_response_cors():
     """Test response creation with CORS headers."""
-    lambda_handler._current_cors_origin = "https://fpai.io"
+    lambda_handler._current_cors_origin = "https://fpai.reunifylabs.com"
     response = create_response(200, {"test": "data"})
     lambda_handler._current_cors_origin = ""
     
     assert response["statusCode"] == 200
     assert "Access-Control-Allow-Origin" in response["headers"]
-    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.io"
+    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.reunifylabs.com"
 
 
 def test_create_response_no_cors():
@@ -1678,3 +1678,79 @@ def test_documents_download_prefers_session_attachment_bucket():
     assert response["statusCode"] == 200
     _, kwargs = mock_s3.generate_presigned_url.call_args
     assert kwargs["Params"]["Bucket"] == "correct-bucket"
+
+
+def test_frontend_events_ingestion_accepts_valid_batch(monkeypatch):
+    monkeypatch.setenv("FRONTEND_EVENTS_TABLE", "fpai-frontend-events-test")
+    lambda_handler._frontend_events_table = None
+    mock_table = MagicMock()
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/events/frontend",
+        "body": json.dumps(
+            {
+                "events": [
+                    {
+                        "name": "navigation.page_view",
+                        "occurred_at": "2026-03-04T10:00:00Z",
+                        "page_path": "/app",
+                        "surface": "app_shell",
+                        "props": {"source": "sidebar"},
+                    },
+                    {
+                        "name": "chat.send_succeeded",
+                        "occurred_at": "2026-03-04T10:00:01Z",
+                        "session_id": "sess-1",
+                        "duration_ms": 4200,
+                        "outcome": "success",
+                    },
+                ]
+            }
+        ),
+    }
+
+    with patch("lambda_handler.get_frontend_events_table", return_value=mock_table):
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["accepted"] == 2
+    assert body["rejected"] == 0
+    assert mock_table.put_item.call_count == 2
+
+
+def test_frontend_events_ingestion_rejects_unknown_event_name(monkeypatch):
+    monkeypatch.setenv("FRONTEND_EVENTS_TABLE", "fpai-frontend-events-test")
+    lambda_handler._frontend_events_table = None
+    mock_table = MagicMock()
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/events/frontend",
+        "body": json.dumps(
+            {
+                "events": [
+                    {
+                        "name": "navigation.page_view",
+                        "occurred_at": "2026-03-04T10:00:00Z",
+                    },
+                    {
+                        "name": "unknown.event",
+                        "occurred_at": "2026-03-04T10:00:01Z",
+                    },
+                ]
+            }
+        ),
+    }
+
+    with patch("lambda_handler.get_frontend_events_table", return_value=mock_table):
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert body["accepted"] == 1
+    assert body["rejected"] == 1
+    assert any(err.get("code") == "unknown_event_name" for err in body.get("errors", []))

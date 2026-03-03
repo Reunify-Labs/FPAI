@@ -50,17 +50,17 @@ Parameters:
 
   AllowedOrigins:
     Type: String
-    Default: http://localhost:3000,http://localhost:5173,https://fpai.io,https://d1gyb6wodlq2q2.cloudfront.net
+    Default: http://localhost:3000,http://localhost:5173,https://fpai.reunifylabs.com,https://d1gyb6wodlq2q2.cloudfront.net
     Description: Comma-separated allowed origins for API CORS and share URL fallback
 
   AssetsAllowedOrigins:
     Type: String
-    Default: https://fpai.io,http://localhost:3000
+    Default: http://localhost:3000,http://localhost:5173,https://d1gyb6wodlq2q2.cloudfront.net,https://fpai.reunifylabs.com
     Description: Comma-separated allowed origins for S3 asset CORS
 
   SharePublicBaseUrl:
     Type: String
-    Default: https://fpai.io
+    Default: https://fpai.reunifylabs.com
     Description: Canonical public base URL for generated share links
 
 Globals:
@@ -105,6 +105,7 @@ Resources:
           UPLOAD_PREP_TABLE: !Ref UploadPrepTable
           INVITES_TABLE: !Ref InvitesTable
           FEEDBACK_TABLE: !Ref FeedbackTable
+          FRONTEND_EVENTS_TABLE: !Ref FrontendEventsTable
           WAITLIST_TABLE: !Ref WaitlistTable
           ASSETS_BUCKET: !Ref AssetsBucket
       Policies:
@@ -126,6 +127,8 @@ Resources:
             TableName: !Ref InvitesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref FeedbackTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FrontendEventsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref WaitlistTable
         - S3CrudPolicy:
@@ -303,6 +306,12 @@ Resources:
             Path: /uploads/prepare
             Method: POST
             RestApiId: !Ref FPAIApi
+        FrontendEvents:
+          Type: Api
+          Properties:
+            Path: /events/frontend
+            Method: POST
+            RestApiId: !Ref FPAIApi
         UploadPrepCleanup:
           Type: Schedule
           Properties:
@@ -324,10 +333,6 @@ Resources:
     Properties:
       Name: !Sub fpai-backend-api-${Environment}
       StageName: !Ref Environment
-      Cors:
-        AllowOrigin: !Sub "'${AllowedOrigins}'"
-        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
-        AllowHeaders: "'Content-Type,Authorization'"
       EndpointConfiguration:
         Type: REGIONAL
 
@@ -551,6 +556,26 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
+
+  # DynamoDB table for frontend analytics events (time-bucketed with TTL)
+  FrontendEventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-frontend-events-${Environment}
+      AttributeDefinitions:
+        - AttributeName: bucket
+          AttributeType: S
+        - AttributeName: ts_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: bucket
+          KeyType: HASH
+        - AttributeName: ts_id
+          KeyType: RANGE
+      BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
 
   # DynamoDB Table for marketing waitlist signups
   WaitlistTable:

@@ -23,6 +23,7 @@ import html
 import io
 import json
 import logging
+import math
 import mimetypes
 import os
 import re
@@ -84,6 +85,7 @@ _invites_table = None
 _waitlist_table = None
 _session_shares_table = None
 _upload_prep_table = None
+_frontend_events_table = None
 
 logger = logging.getLogger(__name__)
 if not logger.handlers:
@@ -116,7 +118,7 @@ _DEFAULT_ALLOWED_ORIGINS = {
     "http://localhost:3000",
     "http://localhost:5173",
     "https://d1gyb6wodlq2q2.cloudfront.net",
-    "https://fpai.io",
+    "https://fpai.reunifylabs.com",
 }
 
 _DEFAULT_ALLOWED_ORIGIN_SUFFIXES = (
@@ -212,6 +214,34 @@ _SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
 _UPLOAD_PREP_TTL_SECONDS = 24 * 60 * 60
 _UPLOAD_PREP_MAX_FILES = 12
 _UPLOAD_PREP_CLEANUP_BATCH_LIMIT = 100
+_FRONTEND_EVENTS_MAX_BATCH = 50
+_FRONTEND_EVENTS_MAX_BODY_BYTES = 256 * 1024
+_FRONTEND_EVENTS_RETENTION_SECONDS = 30 * 24 * 60 * 60
+_FRONTEND_EVENTS_MAX_PAGE_PATH = 300
+_FRONTEND_EVENTS_MAX_SURFACE = 64
+_FRONTEND_EVENTS_MAX_SESSION_ID = 96
+_FRONTEND_EVENTS_MAX_JOB_ID = 96
+_FRONTEND_EVENTS_MAX_OUTCOME = 24
+_FRONTEND_EVENTS_MAX_MODEL = 80
+_FRONTEND_EVENTS_MAX_PROPS = 24
+_FRONTEND_EVENTS_MAX_PROP_KEY_LEN = 64
+_FRONTEND_EVENTS_MAX_PROP_STR_VALUE_LEN = 400
+_FRONTEND_EVENTS_ALLOWED_NAMES = {
+    "navigation.page_view",
+    "chat.send_started",
+    "chat.send_succeeded",
+    "chat.send_failed",
+    "upload.presign_requested",
+    "upload.put_succeeded",
+    "upload.put_failed",
+    "session.created",
+    "session.renamed",
+    "session.deleted",
+    "session.share_link_created",
+    "session.share_link_copied",
+    "feedback.submitted",
+    "auth.session_expired",
+}
 
 def get_lambda_client():
     global _lambda_client
@@ -422,6 +452,19 @@ def get_upload_prep_table():
             except Exception as e:
                 print(f"Warning: Failed to initialize upload prep table: {e}")
     return _upload_prep_table
+
+
+def get_frontend_events_table():
+    global _frontend_events_table
+    if _frontend_events_table is None:
+        table_name = os.getenv("FRONTEND_EVENTS_TABLE")
+        if table_name:
+            try:
+                _dynamodb = boto3.resource("dynamodb")
+                _frontend_events_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize frontend events table: {e}")
+    return _frontend_events_table
 
 
 @dataclass
@@ -4607,6 +4650,233 @@ def handle_feedback(event):
         return create_response(500, {"error": str(e)})
 
 
+def _parse_frontend_event_datetime(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    candidate = value.strip()
+    if candidate.endswith("Z"):
+        candidate = candidate[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except Exception:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _normalize_frontend_event_props(value: Any) -> Dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("props must be an object")
+    if len(value) > _FRONTEND_EVENTS_MAX_PROPS:
+        raise ValueError(f"props cannot contain more than {_FRONTEND_EVENTS_MAX_PROPS} keys")
+
+    normalized: Dict[str, Any] = {}
+    for raw_key, raw_val in value.items():
+        key = _normalize_text(raw_key, _FRONTEND_EVENTS_MAX_PROP_KEY_LEN)
+        if not key:
+            raise ValueError("props contains an empty key")
+
+        if isinstance(raw_val, str):
+            normalized[key] = raw_val[:_FRONTEND_EVENTS_MAX_PROP_STR_VALUE_LEN]
+        elif isinstance(raw_val, bool) or raw_val is None:
+            normalized[key] = raw_val
+        elif isinstance(raw_val, int):
+            normalized[key] = raw_val
+        elif isinstance(raw_val, float):
+            if not math.isfinite(raw_val):
+                raise ValueError(f"props.{key} must be a finite number")
+            normalized[key] = raw_val
+        else:
+            raise ValueError(f"props.{key} must be string, number, boolean, or null")
+
+    return normalized
+
+
+def _validate_frontend_event_item(raw_item: Any, index: int) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    if not isinstance(raw_item, dict):
+        return None, {
+            "index": index,
+            "code": "invalid_item",
+            "message": "Event item must be an object",
+        }
+
+    name = str(raw_item.get("name") or "").strip()
+    if not name:
+        return None, {"index": index, "code": "missing_name", "message": "Missing required field: name"}
+    if name not in _FRONTEND_EVENTS_ALLOWED_NAMES:
+        return None, {"index": index, "code": "unknown_event_name", "message": f"Unsupported event name: {name}"}
+
+    occurred_raw = raw_item.get("occurred_at")
+    occurred_dt = _parse_frontend_event_datetime(occurred_raw)
+    if occurred_raw is not None and occurred_dt is None:
+        return None, {"index": index, "code": "invalid_occurred_at", "message": "occurred_at must be an ISO-8601 timestamp"}
+    if occurred_dt is None:
+        occurred_dt = datetime.now(timezone.utc)
+
+    page_path = str(raw_item.get("page_path") or "").strip()
+    if page_path and len(page_path) > _FRONTEND_EVENTS_MAX_PAGE_PATH:
+        return None, {
+            "index": index,
+            "code": "invalid_page_path",
+            "message": f"page_path exceeds {_FRONTEND_EVENTS_MAX_PAGE_PATH} chars",
+        }
+
+    surface = _normalize_text(raw_item.get("surface"), _FRONTEND_EVENTS_MAX_SURFACE)
+    session_id = _normalize_text(raw_item.get("session_id"), _FRONTEND_EVENTS_MAX_SESSION_ID)
+    job_id = _normalize_text(raw_item.get("job_id"), _FRONTEND_EVENTS_MAX_JOB_ID)
+    outcome = _normalize_text(raw_item.get("outcome"), _FRONTEND_EVENTS_MAX_OUTCOME)
+    model = _normalize_text(raw_item.get("model"), _FRONTEND_EVENTS_MAX_MODEL)
+
+    duration_ms: Optional[int] = None
+    duration_raw = raw_item.get("duration_ms")
+    if duration_raw is not None and str(duration_raw).strip() != "":
+        try:
+            duration_ms = int(duration_raw)
+        except (TypeError, ValueError):
+            return None, {
+                "index": index,
+                "code": "invalid_duration_ms",
+                "message": "duration_ms must be an integer",
+            }
+        if duration_ms < 0 or duration_ms > 86_400_000:
+            return None, {
+                "index": index,
+                "code": "invalid_duration_ms",
+                "message": "duration_ms must be between 0 and 86400000",
+            }
+
+    try:
+        props = _normalize_frontend_event_props(raw_item.get("props"))
+    except ValueError as exc:
+        return None, {
+            "index": index,
+            "code": "invalid_props",
+            "message": str(exc),
+        }
+
+    return {
+        "name": name,
+        "occurred_dt": occurred_dt,
+        "page_path": page_path,
+        "surface": surface,
+        "session_id": session_id,
+        "job_id": job_id,
+        "outcome": outcome,
+        "duration_ms": duration_ms,
+        "model": model,
+        "props": props,
+    }, None
+
+
+def _frontend_event_bucket(dt: datetime) -> str:
+    return f"B#{dt.strftime('%Y%m%d%H')}"
+
+
+def handle_frontend_events(event):
+    """POST /events/frontend — ingest explicit frontend analytics events."""
+    auth_user = _get_authenticated_user(event)
+    table = get_frontend_events_table()
+    if not table:
+        return create_response(500, {"success": False, "error": "Frontend events storage not configured"})
+
+    raw_body = event.get("body") or ""
+    if not isinstance(raw_body, str):
+        raw_body = str(raw_body)
+    if len(raw_body.encode("utf-8")) > _FRONTEND_EVENTS_MAX_BODY_BYTES:
+        return create_response(413, {"success": False, "error": "Request body is too large"})
+
+    try:
+        body = json.loads(raw_body or "{}")
+    except json.JSONDecodeError:
+        return create_response(400, {"success": False, "error": "Invalid JSON body"})
+    if not isinstance(body, dict):
+        return create_response(400, {"success": False, "error": "Invalid JSON body"})
+
+    events = body.get("events")
+    if not isinstance(events, list) or not events:
+        return create_response(400, {"success": False, "error": "events must be a non-empty array"})
+
+    user_key = hashlib.sha256(auth_user.user_id.encode("utf-8")).hexdigest()
+    accepted = 0
+    rejected = 0
+    errors: List[Dict[str, Any]] = []
+
+    for idx, raw_item in enumerate(events):
+        if idx >= _FRONTEND_EVENTS_MAX_BATCH:
+            rejected += 1
+            errors.append(
+                {
+                    "index": idx,
+                    "code": "batch_limit_exceeded",
+                    "message": f"Maximum {_FRONTEND_EVENTS_MAX_BATCH} events per request",
+                }
+            )
+            continue
+
+        normalized, item_error = _validate_frontend_event_item(raw_item, idx)
+        if item_error:
+            rejected += 1
+            errors.append(item_error)
+            continue
+
+        occurred_dt = normalized["occurred_dt"]
+        occurred_ms = int(occurred_dt.timestamp() * 1000)
+        event_id = uuid.uuid4().hex
+        item = {
+            "bucket": _frontend_event_bucket(occurred_dt),
+            "ts_id": f"{occurred_ms:013d}#{event_id}",
+            "event_id": event_id,
+            "name": normalized["name"],
+            "occurred_at": occurred_dt.isoformat().replace("+00:00", "Z"),
+            "occurred_at_ms": occurred_ms,
+            "received_at": _utc_now_iso(),
+            "expires_at": int(occurred_dt.timestamp()) + _FRONTEND_EVENTS_RETENTION_SECONDS,
+            "user_key": user_key,
+        }
+        if normalized["page_path"]:
+            item["page_path"] = normalized["page_path"]
+        if normalized["surface"]:
+            item["surface"] = normalized["surface"]
+        if normalized["session_id"]:
+            item["session_id"] = normalized["session_id"]
+        if normalized["job_id"]:
+            item["job_id"] = normalized["job_id"]
+        if normalized["outcome"]:
+            item["outcome"] = normalized["outcome"]
+        if normalized["duration_ms"] is not None:
+            item["duration_ms"] = int(normalized["duration_ms"])
+        if normalized["model"]:
+            item["model"] = normalized["model"]
+        if normalized["props"]:
+            item["props"] = normalized["props"]
+
+        try:
+            table.put_item(Item=item)
+            accepted += 1
+        except Exception as exc:
+            rejected += 1
+            errors.append(
+                {
+                    "index": idx,
+                    "code": "storage_error",
+                    "message": f"Failed to store event: {exc}",
+                }
+            )
+
+    return create_response(
+        200,
+        {
+            "success": rejected == 0,
+            "accepted": accepted,
+            "rejected": rejected,
+            "errors": errors,
+        },
+    )
+
+
 def handler(event, context):
     """
     Main Lambda handler - routes requests to appropriate handlers.
@@ -4698,6 +4968,8 @@ def handler(event, context):
         return handle_clear_memory(event)
     elif path == "/feedback" and method == "POST":
         return handle_feedback(event)
+    elif path == "/events/frontend" and method == "POST":
+        return handle_frontend_events(event)
     elif path == "/access" and method == "GET":
         return handle_get_access(event)
     elif path == "/invites/redeem" and method == "POST":
