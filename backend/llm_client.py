@@ -911,14 +911,14 @@ def openai_create_vector_store(name: str, file_ids: List[str] | None = None, api
     if not api_key:
         raise LLMError("Missing OPENAI_API_KEY")
 
+    normalized_file_ids = [str(fid).strip() for fid in (file_ids or []) if str(fid).strip()]
+    if not normalized_file_ids:
+        raise LLMError("OpenAI vector store creation failed: no valid file_ids were provided")
+
     try:
         from openai import OpenAI
     except Exception as exc:
         raise LLMError(f"OpenAI SDK import failed: {exc}") from exc
-
-    normalized_file_ids = [str(fid).strip() for fid in (file_ids or []) if str(fid).strip()]
-    if not normalized_file_ids:
-        raise LLMError("OpenAI vector store creation failed: no valid file_ids were provided")
 
     client = OpenAI(api_key=api_key)
     try:
