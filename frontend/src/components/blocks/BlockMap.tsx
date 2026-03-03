@@ -600,7 +600,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
             const pos = mergedPositions[block.id]
             if (!pos) return null
 
-            const isMainBlock = block.depth === 0 && block.responseKind === "answer"
+            const isMainBlock = block.depth === 0 && !!(block.content && /^##\s+Section\s+[A-Z]:/im.test(block.content))
             const isResponse = block.depth === 0 && !isMainBlock
             const typeLabel =
               block.depth === 0

@@ -250,6 +250,27 @@ function BreadcrumbHoverReveal({
   )
 }
 
+/** Detect main blocks by content: main blocks always have structured sections (## Section A:) producing a TOC.
+ *  Falls back to responseKind === "answer" only when depth === 0 and content has sections. */
+const MAIN_BLOCK_SECTION_RE = /^##\s+Section\s+[A-Z]:/im
+function isMainBlockContent(block: Block): boolean {
+  if (block.depth !== 0) return false
+  if (block.content && MAIN_BLOCK_SECTION_RE.test(block.content)) return true
+  return false
+}
+
+/** Get all blocks relevant for highlighting in a parent block.
+ *  Merges children by parentId (for tree nav) with blocks whose sourceBlockId matches (for highlight text).
+ *  This handles the case where a sub-block is created from a threaded response — parentId points to
+ *  thread root, but sourceBlockId points to the actual block with the highlighted text. */
+function getHighlightChildren(blocks: Block[], block: Block): Block[] {
+  const byParent = getChildren(blocks, block)
+  const bySource = blocks.filter(
+    (b) => b.sourceBlockId === block.id && b.parentId !== block.id && !!b.highlightContext,
+  )
+  return bySource.length === 0 ? byParent : [...byParent, ...bySource]
+}
+
 /* ── Highlight toolbar button (private helper) ── */
 function ToolbarButton({ label, icon, onClick, COLORS }: {
   label: string; icon: React.ReactNode; onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors
@@ -530,6 +551,8 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   useEffect(() => {
     if (!shouldScrollToBlockRef.current) return
     shouldScrollToBlockRef.current = false
+    /* If we have a child highlight to scroll to, skip the generic block-top scroll — let the highlight scroll handle it */
+    if (scrollToChildHighlightRef.current) return
     const rafId = requestAnimationFrame(() => {
       requestAnimationFrame(scrollToActiveBlock)
     })
@@ -582,18 +605,36 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     }
   }, [displayedBlocks, activeBlock?.depth, session.activeBlockId, isSendingMessage, isMutating])
 
-  /* Scroll to child highlight when returning to parent block */
+  /* Scroll to child highlight when returning to parent block.
+     Retries over multiple frames because React may need time to render the parent block
+     with temporaryHighlightChildId before the highlight-${childId} element exists. */
   useEffect(() => {
     const childId = scrollToChildHighlightRef.current
     if (!childId) return
     scrollToChildHighlightRef.current = null
-    const el = document.getElementById(`highlight-${childId}`)
-    if (el) {
-      requestAnimationFrame(() => {
+
+    let attempts = 0
+    const maxAttempts = 30 // ~500ms at 60fps
+    let rafId: number
+    const tryScroll = () => {
+      const el = document.getElementById(`highlight-${childId}`)
+      if (el) {
+        programmaticScrollRef.current = true
         el.scrollIntoView({ behavior: "smooth", block: "center" })
-      })
+        setTimeout(() => { programmaticScrollRef.current = false }, 1500)
+        return
+      }
+      attempts++
+      if (attempts < maxAttempts) {
+        rafId = requestAnimationFrame(tryScroll)
+      } else {
+        /* Fallback: scroll to block top if highlight element never appeared */
+        scrollToActiveBlock()
+      }
     }
-  }, [session.activeBlockId])
+    rafId = requestAnimationFrame(tryScroll)
+    return () => cancelAnimationFrame(rafId)
+  }, [session.activeBlockId, scrollToActiveBlock])
 
 
   const refreshFromBackend = useCallback(
@@ -1317,10 +1358,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             <h2 style={{ fontSize: "20px", fontWeight: 600, marginBottom: "12px" }}>{activeBlock.title}</h2>
             <BlockContentRenderer
               block={activeBlock}
-              childBlocks={getChildren(session.blocks, activeBlock)}
+              childBlocks={getHighlightChildren(session.blocks, activeBlock)}
               temporaryHighlightChildId={
                 temporaryHighlightChildId &&
-                  getChildren(session.blocks, activeBlock).some((c) => c.id === temporaryHighlightChildId)
+                  getHighlightChildren(session.blocks, activeBlock).some((c) => c.id === temporaryHighlightChildId)
                   ? temporaryHighlightChildId
                   : undefined
               }
@@ -1551,7 +1592,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                     {/* ── 3. Block header: #/#, depth, model only (no duplicate title) ── */}
                     <div style={{ marginBottom: "16px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        {block.depth === 0 && block.responseKind === "answer" && (
+                        {isMainBlockContent(block) && (
                           <>
                             <span
                               style={{
@@ -1628,12 +1669,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                         <>
                           <TextbookRenderer
                             block={block.id === activeBlock.id ? { ...block, content: streamingDisplayContent } : block}
-                            childBlocks={getChildren(session.blocks, block)}
+                            childBlocks={getHighlightChildren(session.blocks, block)}
                             onNavigateToChild={navigate}
                             showChildHighlights={showChildHighlights}
                             temporaryHighlightChildId={
                               temporaryHighlightChildId &&
-                                getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                                getHighlightChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
                                 ? temporaryHighlightChildId
                                 : undefined
                             }
@@ -1650,12 +1691,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                                 <BlockContentRenderer
                                   block={{ ...block, contentNodes: auxNodes }}
                                   variant="view"
-                                  childBlocks={getChildren(session.blocks, block)}
+                                  childBlocks={getHighlightChildren(session.blocks, block)}
                                   onNavigateToChild={navigate}
                                   onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
                                   temporaryHighlightChildId={
                                     temporaryHighlightChildId &&
-                                      getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                                      getHighlightChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
                                       ? temporaryHighlightChildId
                                       : undefined
                                   }
@@ -1670,12 +1711,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                         <BlockContentRenderer
                           block={block.id === activeBlock.id ? { ...block, content: streamingDisplayContent } : block}
                           variant="view"
-                          childBlocks={getChildren(session.blocks, block)}
+                          childBlocks={getHighlightChildren(session.blocks, block)}
                           onNavigateToChild={navigate}
                           onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
                           temporaryHighlightChildId={
                             temporaryHighlightChildId &&
-                              getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                              getHighlightChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
                               ? temporaryHighlightChildId
                               : undefined
                           }
@@ -2129,36 +2170,7 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
       {/* Right: Highlights toggle + Map + Share */}
       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
         {hasChildHighlights && onToggleChildHighlights && (
-          <button
-            onClick={onToggleChildHighlights}
-            title={showChildHighlights ? "Hide highlight markers" : "Show highlight markers"}
-            style={{
-              display: "flex", alignItems: "center", gap: "5px",
-              padding: "6px 10px",
-              background: showChildHighlights
-                ? (isDark ? "rgba(196,117,0,0.15)" : "rgba(196,117,0,0.10)")
-                : "transparent",
-              border: `1px solid ${showChildHighlights
-                ? (isDark ? "rgba(196,117,0,0.35)" : "rgba(196,117,0,0.25)")
-                : COLORS.border}`,
-              borderRadius: "8px",
-              cursor: "pointer",
-              fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
-              color: showChildHighlights ? COLORS.accent : COLORS.textTertiary,
-              transition: "all 0.15s",
-            }}
-            onMouseEnter={(e) => {
-              if (!showChildHighlights) e.currentTarget.style.background = COLORS.hover
-            }}
-            onMouseLeave={(e) => {
-              if (!showChildHighlights) e.currentTarget.style.background = "transparent"
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill={showChildHighlights ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: showChildHighlights ? 1 : 0.6 }}>
-              <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2z" />
-            </svg>
-            Highlights
-          </button>
+          <HighlightsToggleButton active={showChildHighlights} onClick={onToggleChildHighlights} COLORS={COLORS} isDark={isDark} />
         )}
         <MapButton onClick={onOpenMap} />
 
@@ -2235,19 +2247,57 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
   )
 }
 
-function ShareButton({ onClick, COLORS }: { onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors }) {
+function HighlightsToggleButton({ active, onClick, COLORS, isDark }: {
+  active: boolean; onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors; isDark: boolean
+}) {
   const [h, setH] = useState(false)
+  const [pressed, setPressed] = useState(false)
+  const accentBg = active
+    ? (isDark ? "rgba(196,117,0,0.14)" : "rgba(196,117,0,0.08)")
+    : (isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)")
+  const accentBgHover = active
+    ? (isDark ? "rgba(196,117,0,0.22)" : "rgba(196,117,0,0.14)")
+    : (isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.06)")
   return (
     <button
       onClick={onClick}
       onMouseEnter={() => setH(true)}
-      onMouseLeave={() => setH(false)}
+      onMouseLeave={() => { setH(false); setPressed(false) }}
+      onMouseDown={() => setPressed(true)}
+      onMouseUp={() => setPressed(false)}
+      title={active ? "Hide highlight markers" : "Show highlight markers"}
+      style={{
+        ...neuBtnStyle(isDark, h, pressed),
+        color: active ? COLORS.accent : (h ? COLORS.textPrimary : COLORS.textSecondary),
+        background: h ? accentBgHover : accentBg,
+      }}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill={active ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: active ? 1 : 0.5 }}>
+        <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2z" />
+      </svg>
+      Highlights
+    </button>
+  )
+}
+
+function ShareButton({ onClick, COLORS }: { onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors }) {
+  const isDark = useIsDark()
+  const [h, setH] = useState(false)
+  const [pressed, setPressed] = useState(false)
+  return (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setH(true)}
+      onMouseLeave={() => { setH(false); setPressed(false) }}
+      onMouseDown={() => setPressed(true)}
+      onMouseUp={() => setPressed(false)}
       title="Share & Export"
       style={{
-        ...TOP_BAR_BTN_STYLE,
+        ...neuBtnStyle(isDark, h, pressed),
         color: h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: h ? COLORS.active : COLORS.hover,
-        border: `1px solid ${h ? COLORS.borderLight : COLORS.border}`,
+        background: isDark
+          ? (h ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)")
+          : (h ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.02)"),
       }}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -2288,38 +2338,57 @@ function EdgeNavBtn({ label, sublabel, onClick, disabled }: { label: string; sub
   )
 }
 
-/* Shared top-bar button style for Map and Share */
-const TOP_BAR_BTN_STYLE = {
-  display: "flex" as const,
-  alignItems: "center" as const,
-  gap: "8px",
-  fontFamily: FONTS.sans,
-  fontSize: "13px",
-  fontWeight: 600,
-  borderRadius: "8px",
-  padding: "8px 16px",
-  cursor: "pointer" as const,
-  transition: "all 0.15s",
-  outline: "none" as const,
-  flexShrink: 0,
-  textTransform: "uppercase" as const,
-  letterSpacing: "0.03em",
+/* Shared neumorphic top-bar button style */
+function neuBtnStyle(isDark: boolean, hovered: boolean, pressed: boolean): React.CSSProperties {
+  const shadowLight = hovered
+    ? pressed
+      ? "inset 2px 2px 4px rgba(0,0,0,0.12), inset -2px -2px 4px rgba(255,255,255,0.05)"
+      : "2px 2px 6px rgba(0,0,0,0.15), -1px -1px 4px rgba(255,255,255,0.04)"
+    : "1px 1px 3px rgba(0,0,0,0.08), -1px -1px 2px rgba(255,255,255,0.03)"
+  const shadowDark = hovered
+    ? pressed
+      ? "inset 2px 2px 5px rgba(0,0,0,0.4), inset -2px -2px 5px rgba(255,255,255,0.03)"
+      : "2px 2px 8px rgba(0,0,0,0.35), -1px -1px 4px rgba(255,255,255,0.05)"
+    : "1px 1px 4px rgba(0,0,0,0.2), -1px -1px 3px rgba(255,255,255,0.03)"
+  return {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    fontFamily: FONTS.sans,
+    fontSize: "12px",
+    fontWeight: 600,
+    borderRadius: "10px",
+    padding: "7px 14px",
+    cursor: "pointer",
+    transition: "all 0.2s ease",
+    outline: "none",
+    flexShrink: 0,
+    letterSpacing: "0.02em",
+    border: "none",
+    boxShadow: isDark ? shadowDark : shadowLight,
+    transform: pressed ? "scale(0.97)" : hovered ? "translateY(-1px)" : "none",
+  }
 }
 
 function MapButton({ onClick }: { onClick: () => void }) {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [h, setH] = useState(false)
+  const [pressed, setPressed] = useState(false)
   return (
     <button
       onClick={onClick}
       onMouseEnter={() => setH(true)}
-      onMouseLeave={() => setH(false)}
+      onMouseLeave={() => { setH(false); setPressed(false) }}
+      onMouseDown={() => setPressed(true)}
+      onMouseUp={() => setPressed(false)}
       title="Open Block Map"
       style={{
-        ...TOP_BAR_BTN_STYLE,
+        ...neuBtnStyle(isDark, h, pressed),
         color: h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: h ? COLORS.active : COLORS.hover,
-        border: `1px solid ${h ? COLORS.borderLight : COLORS.border}`,
+        background: isDark
+          ? (h ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)")
+          : (h ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.02)"),
       }}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">

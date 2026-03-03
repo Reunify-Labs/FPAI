@@ -553,14 +553,47 @@ export function Markdownish({
   }, [lines])
 
   let tableRows: string[][] = []
+  let tableRowLineIndices: number[] = []
   let inTable = false
-
-  const renderCell = (text: string) => <InlineRich text={text} variant={variant} />
 
   const flushTable = () => {
     if (tableRows.length < 2) return
     const headers = tableRows[0]
     const body = tableRows.slice(2)
+
+    /* Pre-compute offsets for every cell (headers + body, skip separator row 1) */
+    const cellOffsets: { start: number; len: number }[] = []
+    for (let rowIdx = 0; rowIdx < tableRows.length; rowIdx++) {
+      if (rowIdx === 1) continue // separator row
+      const lineIdx = tableRowLineIndices[rowIdx]
+      const originalLine = lines[lineIdx]
+      let searchPos = 0
+      for (const cell of tableRows[rowIdx]) {
+        const cellTrimmed = cell.trim()
+        if (!cellTrimmed) {
+          cellOffsets.push({ start: 0, len: 0 })
+          continue
+        }
+        const cellIdx = originalLine.indexOf(cellTrimmed, searchPos)
+        if (cellIdx >= 0) {
+          cellOffsets.push({ start: lineStarts[lineIdx] + cellIdx, len: cellTrimmed.length })
+          searchPos = cellIdx + cellTrimmed.length
+        } else {
+          cellOffsets.push({ start: lineStarts[lineIdx], len: cellTrimmed.length })
+        }
+      }
+    }
+
+    let cellCounter = 0
+    const renderCellHighlight = (text: string) => {
+      const offset = cellOffsets[cellCounter] || { start: 0, len: text.length }
+      cellCounter++
+      return renderLineWithHighlights(
+        text, offset.start, offset.start + offset.len,
+        highlightRanges, onNavigateToChild, variant, COLORS, highlightFading,
+      )
+    }
+
     elements.push(
       <TableBlock
         key={`tbl-${elements.length}`}
@@ -568,11 +601,12 @@ export function Markdownish({
         body={body}
         variant={variant}
         COLORS={COLORS}
-        renderCell={renderCell}
+        renderCell={renderCellHighlight}
         onAnalyze={onAnalyzeTable}
       />,
     )
     tableRows = []
+    tableRowLineIndices = []
     inTable = false
   }
 
@@ -691,6 +725,7 @@ export function Markdownish({
     // Tables
     if (isTableLine(line)) {
       tableRows.push(line.split("|").filter((c) => c.trim() !== ""))
+      tableRowLineIndices.push(i)
       if (!inTable) inTable = true
       continue
     }
@@ -702,8 +737,11 @@ export function Markdownish({
     if (trimmed.startsWith("> ")) {
       const quoteText = trimmed.replace(/^>\s*/, "")
       const isDefinition = quoteText.startsWith("**Definition") || quoteText.startsWith("**definition")
-      const lineStart = lineStarts[i]
-      const lineEnd = lineStart + line.length
+      const fullLineStart = lineStarts[i]
+      /* Adjust offset to account for stripped prefix (leading whitespace + "> ") */
+      const strippedPrefixLen = line.length - quoteText.length
+      const lineStart = fullLineStart + strippedPrefixLen
+      const lineEnd = lineStart + quoteText.length
       const content = renderLineWithHighlights(
         quoteText,
         lineStart,
@@ -939,9 +977,12 @@ export function Markdownish({
 
     /* ── Headings: # / ## / ### ── */
     if (trimmed.startsWith("# ") && !trimmed.startsWith("## ")) {
+      const hText = trimmed.replace(/^#\s+/, "")
+      const hPrefixLen = line.length - hText.length
+      const hStart = lineStarts[i] + hPrefixLen
       elements.push(
         <HeadingBlock key={i} level={1} variant={variant} COLORS={COLORS}>
-          <InlineRich text={trimmed.replace(/^#\s+/, "")} variant={variant} />
+          {renderLineWithHighlights(hText, hStart, hStart + hText.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         </HeadingBlock>,
       )
       continue
@@ -949,9 +990,11 @@ export function Markdownish({
 
     if (trimmed.startsWith("### ")) {
       const headingText = trimmed.replace(/^###\s+/, "")
+      const hPrefixLen = line.length - headingText.length
+      const hStart = lineStarts[i] + hPrefixLen
       elements.push(
         <HeadingBlock key={i} level={4} variant={variant} COLORS={COLORS} id={slugify(headingText)}>
-          <InlineRich text={headingText} variant={variant} />
+          {renderLineWithHighlights(headingText, hStart, hStart + headingText.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         </HeadingBlock>,
       )
       continue
@@ -959,9 +1002,11 @@ export function Markdownish({
 
     if (trimmed.startsWith("## ")) {
       const headingText = trimmed.replace(/^##\s+/, "")
+      const hPrefixLen = line.length - headingText.length
+      const hStart = lineStarts[i] + hPrefixLen
       elements.push(
         <HeadingBlock key={i} level={2} variant={variant} COLORS={COLORS} id={slugify(headingText)}>
-          <InlineRich text={headingText} variant={variant} />
+          {renderLineWithHighlights(headingText, hStart, hStart + headingText.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         </HeadingBlock>,
       )
       continue
@@ -971,6 +1016,8 @@ export function Markdownish({
     if (ordered) {
       const label = `${ordered[1]}${ordered[2]}`
       const text = ordered[3]
+      const bulletPrefixLen = line.length - text.length
+      const bStart = lineStarts[i] + bulletPrefixLen
       elements.push(
         <BulletListBlock
           key={i}
@@ -978,7 +1025,7 @@ export function Markdownish({
           ordered
           variant={variant}
           COLORS={COLORS}
-          renderItem={(t) => <InlineRich text={t} variant={variant} />}
+          renderItem={(t) => renderLineWithHighlights(t, bStart, bStart + t.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         />,
       )
       continue
@@ -991,26 +1038,32 @@ export function Markdownish({
     }
 
     if (trimmed.startsWith("- ")) {
+      const bulletText = trimmed.replace(/^-\s+/, "")
+      const bulletPrefixLen = line.length - bulletText.length
+      const bStart = lineStarts[i] + bulletPrefixLen
       elements.push(
         <BulletListBlock
           key={i}
-          items={[{ text: trimmed.replace(/^-\s+/, "") }]}
+          items={[{ text: bulletText }]}
           variant={variant}
           COLORS={COLORS}
-          renderItem={(t) => <InlineRich text={t} variant={variant} />}
+          renderItem={(t) => renderLineWithHighlights(t, bStart, bStart + t.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         />,
       )
       continue
     }
 
     if (trimmed.startsWith("• ")) {
+      const bulletText = trimmed.replace(/^•\s+/, "")
+      const bulletPrefixLen = line.length - bulletText.length
+      const bStart = lineStarts[i] + bulletPrefixLen
       elements.push(
         <BulletListBlock
           key={i}
-          items={[{ text: trimmed.replace(/^•\s+/, "") }]}
+          items={[{ text: bulletText }]}
           variant={variant}
           COLORS={COLORS}
-          renderItem={(t) => <InlineRich text={t} variant={variant} />}
+          renderItem={(t) => renderLineWithHighlights(t, bStart, bStart + t.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         />,
       )
       continue
