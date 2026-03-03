@@ -114,15 +114,32 @@ interface SessionViewProps {
 
 function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
   const oldBlocks = new Map(previous.blocks.map((b) => [b.id, b]))
+
+  // Collect originAttachments from previous blocks that disappeared (temp blocks replaced by real backend blocks).
+  // These need to be transferred to the new backend block since the backend doesn't store originAttachments.
+  const disappearedAttachments: { originQuestion: string; attachments: NonNullable<Block["originAttachments"]> }[] = []
+  for (const b of previous.blocks) {
+    if (b.originAttachments && b.originAttachments.length > 0 && !incoming.blocks.some((ib) => ib.id === b.id)) {
+      disappearedAttachments.push({ originQuestion: b.originQuestion ?? "", attachments: b.originAttachments })
+    }
+  }
+
   return {
     ...incoming,
     blocks: incoming.blocks.map((block) => {
       const prev = oldBlocks.get(block.id)
+      let attachments = block.originAttachments ?? prev?.originAttachments
+      // Fallback: if a disappeared block's originQuestion is contained in this block's question, transfer its attachments
+      if (!attachments && block.originQuestion && disappearedAttachments.length > 0) {
+        const match = disappearedAttachments.find(
+          (t) => t.originQuestion && block.originQuestion!.includes(t.originQuestion),
+        )
+        if (match) attachments = match.attachments
+      }
       return {
         ...block,
         messages: prev?.messages ?? block.messages,
-        // Preserve local-only fields that the backend doesn't return
-        originAttachments: block.originAttachments ?? prev?.originAttachments,
+        originAttachments: attachments,
       }
     }),
   }
@@ -1556,8 +1573,13 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                           </div>
                         )}
                         {(() => {
-                          const userInput = getUserInputOnly(block.originQuestion ?? "", block.highlightContext)
+                          let userInput = getUserInputOnly(block.originQuestion ?? "", block.highlightContext)
                           const hasAttachments = block.originAttachments && block.originAttachments.length > 0
+                          // Strip file boilerplate when attachment cards are shown
+                          if (hasAttachments && userInput) {
+                            userInput = userInput.replace(/\s*\[Attached file:[^\]]*\]/g, "").trim()
+                            if (/^See attached files\.?$/.test(userInput)) userInput = ""
+                          }
                           if (!userInput && !hasAttachments) return null
                           return (
                             <div style={{
@@ -2671,11 +2693,6 @@ export function BlockChatInputBar({
               />
             </div>
           ))}
-        </div>
-      )}
-      {isPreparing && (
-        <div style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
-          Preparing attachments before send...
         </div>
       )}
       {hasFailed && (

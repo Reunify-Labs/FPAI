@@ -235,11 +235,6 @@ const ChatInput = memo(function ChatInput() {
           ))}
         </div>
       )}
-      {isPreparing && (
-        <div style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
-          Preparing attachments before send...
-        </div>
-      )}
       {hasFailed && (
         <div style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
           One or more attachments failed. Remove or retry before sending.

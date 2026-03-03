@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useMemo, useRef, useEffect, useCallback } from "react"
+import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback } from "react"
 import type { Session, Block } from "@/types/block"
 import { getSiblings } from "@/lib/blockNavigation"
 import { FONTS, EASE_OUT } from "@/lib/constants"
@@ -362,27 +362,27 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     return () => cancelAnimationFrame(frame)
   }, [computeLines, mergedPositions])
 
-  /* Pinch-to-zoom: wheel with ctrl/meta (trackpad) — preserves viewport center */
+  /* Ref storing the canvas-space anchor point and viewport-space cursor position for zoom scroll adjustment.
+     Set by wheel handler (cursor position) or button handler (viewport center). Applied in useLayoutEffect. */
+  const zoomAnchorRef = useRef<{ canvasX: number; canvasY: number; viewX: number; viewY: number } | null>(null)
+
+  /* Pinch-to-zoom: wheel with ctrl/meta (trackpad) — preserves point under cursor */
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
-        const delta = e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP
+        const rect = container.getBoundingClientRect()
+        const viewX = e.clientX - rect.left
+        const viewY = e.clientY - rect.top
         setZoom((prev) => {
-          const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, prev + delta))
+          const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, prev + (e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP)))
           if (next === prev) return prev
-          /* Preserve the point under the cursor by adjusting scroll */
-          const rect = container.getBoundingClientRect()
-          const cursorX = e.clientX - rect.left
-          const cursorY = e.clientY - rect.top
-          const pointX = (container.scrollLeft + cursorX) / prev
-          const pointY = (container.scrollTop + cursorY) / prev
-          requestAnimationFrame(() => {
-            container.scrollLeft = pointX * next - cursorX
-            container.scrollTop = pointY * next - cursorY
-          })
+          /* Compute the canvas-space point under cursor at the OLD zoom */
+          const canvasX = (container.scrollLeft + viewX) / prev
+          const canvasY = (container.scrollTop + viewY) / prev
+          zoomAnchorRef.current = { canvasX, canvasY, viewX, viewY }
           return next
         })
       }
@@ -391,7 +391,18 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     return () => container.removeEventListener("wheel", onWheel)
   }, [])
 
-  /* Center canvas on initial open only (not on zoom changes) */
+  /* Apply scroll adjustment synchronously after DOM updates from zoom change */
+  useLayoutEffect(() => {
+    const anchor = zoomAnchorRef.current
+    if (!anchor) return
+    zoomAnchorRef.current = null
+    const container = containerRef.current
+    if (!container) return
+    container.scrollLeft = anchor.canvasX * zoom - anchor.viewX
+    container.scrollTop = anchor.canvasY * zoom - anchor.viewY
+  }, [zoom])
+
+  /* Center canvas on initial open only */
   const hasCenteredRef = useRef(false)
   useEffect(() => {
     if (hasCenteredRef.current) return
@@ -747,7 +758,18 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       >
         <button
           type="button"
-          onClick={(e) => { e.stopPropagation(); setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP)) }}
+          onClick={(e) => {
+            e.stopPropagation()
+            const container = containerRef.current
+            if (container) {
+              const viewX = container.clientWidth / 2
+              const viewY = container.clientHeight / 2
+              const canvasX = (container.scrollLeft + viewX) / zoom
+              const canvasY = (container.scrollTop + viewY) / zoom
+              zoomAnchorRef.current = { canvasX, canvasY, viewX, viewY }
+            }
+            setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP))
+          }}
           disabled={zoom <= ZOOM_MIN}
           style={{
             fontFamily: FONTS.sans,
@@ -781,7 +803,18 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
         </span>
         <button
           type="button"
-          onClick={(e) => { e.stopPropagation(); setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP)) }}
+          onClick={(e) => {
+            e.stopPropagation()
+            const container = containerRef.current
+            if (container) {
+              const viewX = container.clientWidth / 2
+              const viewY = container.clientHeight / 2
+              const canvasX = (container.scrollLeft + viewX) / zoom
+              const canvasY = (container.scrollTop + viewY) / zoom
+              zoomAnchorRef.current = { canvasX, canvasY, viewX, viewY }
+            }
+            setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))
+          }}
           disabled={zoom >= ZOOM_MAX}
           style={{
             fontFamily: FONTS.sans,
