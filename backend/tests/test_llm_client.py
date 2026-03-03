@@ -2,13 +2,17 @@ import sys
 import types
 from types import SimpleNamespace
 
+import llm_client
 from llm_client import (
+    LLMError,
     _convert_messages_to_responses_input,
     _extract_reasoning_summary,
     gemini_chat,
     openai_add_files_to_vector_store,
     openai_chat,
     openai_chat_stream,
+    openai_create_vector_store,
+    openai_wait_for_vector_store_files,
 )
 
 
@@ -332,21 +336,13 @@ def test_openai_chat_stream_emits_text_and_reasoning_deltas(monkeypatch):
 
 
 def test_openai_add_files_to_vector_store_returns_per_file_status(monkeypatch):
-    class FakeVectorStoreFile:
-        def __init__(self, source_file_id, status, error=None):
-            self.attributes = {"source_file_id": source_file_id}
-            self.status = status
-            self.last_error = SimpleNamespace(message=error) if error else None
-
     class FakeFileBatches:
-        def create_and_poll(self, **_kwargs):
-            return SimpleNamespace(id="batch-1")
+        def __init__(self):
+            self.calls = []
 
-        def list_files(self, **_kwargs):
-            return [
-                FakeVectorStoreFile("file_a", "completed"),
-                FakeVectorStoreFile("file_b", "failed", error="unsupported file"),
-            ]
+        def create_and_poll(self, **_kwargs):
+            self.calls.append(_kwargs)
+            return SimpleNamespace(id="vsfb_1")
 
     class FakeVectorStores:
         def __init__(self):
@@ -358,6 +354,14 @@ def test_openai_add_files_to_vector_store_returns_per_file_status(monkeypatch):
 
     fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
     monkeypatch.setitem(sys.modules, "openai", fake_module)
+    monkeypatch.setattr(
+        llm_client,
+        "openai_wait_for_vector_store_files",
+        lambda vector_store_id, file_ids, api_key=None, timeout_seconds=120, poll_interval_seconds=1.5: {
+            "file_a": {"status": "indexed"},
+            "file_b": {"status": "failed", "error": "unsupported file"},
+        },
+    )
 
     result = openai_add_files_to_vector_store(
         vector_store_id="vs_123",
@@ -368,3 +372,88 @@ def test_openai_add_files_to_vector_store_returns_per_file_status(monkeypatch):
     assert result["file_a"]["status"] == "indexed"
     assert result["file_b"]["status"] == "failed"
     assert "unsupported file" in result["file_b"]["error"]
+
+
+def test_openai_wait_for_vector_store_files_maps_vector_store_file_id_field(monkeypatch):
+    class FakeVectorStoreFile:
+        def __init__(self, file_id, status, error=None):
+            self.id = file_id
+            self.file_id = None
+            self.attributes = {}
+            self.status = status
+            self.last_error = SimpleNamespace(message=error) if error else None
+
+    class FakeVectorStoreFiles:
+        def list(self, **_kwargs):
+            return [
+                FakeVectorStoreFile("file_a", "completed"),
+                FakeVectorStoreFile("file_b", "failed", error="bad file"),
+            ]
+
+    class FakeVectorStores:
+        def __init__(self):
+            self.files = FakeVectorStoreFiles()
+
+    class FakeOpenAI:
+        def __init__(self, **_kwargs):
+            self.vector_stores = FakeVectorStores()
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    result = openai_wait_for_vector_store_files(
+        vector_store_id="vs_123",
+        file_ids=["file_a", "file_b"],
+        api_key="test-key",
+        timeout_seconds=1,
+        poll_interval_seconds=0.01,
+    )
+
+    assert result["file_a"]["status"] == "indexed"
+    assert result["file_b"]["status"] == "failed"
+    assert result["file_b"]["error"] == "bad file"
+
+
+def test_openai_create_vector_store_requires_non_empty_file_ids():
+    try:
+        openai_create_vector_store(name="Session test", file_ids=[], api_key="test-key")
+        raise AssertionError("Expected LLMError for empty file_ids")
+    except LLMError as exc:
+        assert "no valid file_ids were provided" in str(exc)
+
+
+def test_openai_create_vector_store_retries_with_files_payload(monkeypatch):
+    class FakeVectorStores:
+        def __init__(self):
+            self.calls = []
+
+        def create(self, **kwargs):
+            self.calls.append(kwargs)
+            if "file_ids" in kwargs:
+                raise RuntimeError("file_ids or files must be provided")
+            return SimpleNamespace(id="vs_123")
+
+    class FakeOpenAI:
+        instances = []
+
+        def __init__(self, **_kwargs):
+            self.vector_stores = FakeVectorStores()
+            FakeOpenAI.instances.append(self)
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    vs_id = openai_create_vector_store(
+        name="Session test",
+        file_ids=["file_1", " file_2 "],
+        api_key="test-key",
+    )
+
+    assert vs_id == "vs_123"
+    calls = FakeOpenAI.instances[-1].vector_stores.calls
+    assert len(calls) == 2
+    assert calls[0]["file_ids"] == ["file_1", "file_2"]
+    assert calls[1]["files"] == [
+        {"file_id": "file_1", "attributes": {"source_file_id": "file_1"}},
+        {"file_id": "file_2", "attributes": {"source_file_id": "file_2"}},
+    ]

@@ -1,12 +1,39 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
-import { useThemeColors } from "@/context/ThemeContext"
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react"
+import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
 import { fetchUserDocuments, type UserDocument } from "@/lib/api"
 import { RefreshIcon } from "@/components/app/Icons"
-import { getFileTypeLabel } from "@/lib/fileUtils"
+import { getFileTypeLabel, SUPPORTED_EXTENSIONS } from "@/lib/fileUtils"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
+import { FileViewerOverlay } from "@/components/ui/FileViewerOverlay"
+import type { AttachedFile } from "@/types/file"
+
+const DOCUMENTS_CACHE_KEY = "fpai:documents-cache:v1"
+
+function readDocumentsCache(): UserDocument[] | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = sessionStorage.getItem(DOCUMENTS_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as UserDocument[]
+    if (!Array.isArray(parsed)) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function writeDocumentsCache(docs: UserDocument[]): void {
+  if (typeof window === "undefined") return
+  try {
+    sessionStorage.setItem(DOCUMENTS_CACHE_KEY, JSON.stringify(docs))
+  } catch {
+    // ignore
+  }
+}
 
 function formatBytes(size?: number | null): string {
   if (!Number.isFinite(size) || !size || size <= 0) return "-"
@@ -34,33 +61,96 @@ function statusLabel(status?: string | null): string {
   return normalized.replace(/_/g, " ")
 }
 
+/** Convert a UserDocument to an AttachedFile for the viewer overlay */
+function docToAttachedFile(doc: UserDocument): AttachedFile {
+  const ext = (doc.name || "").split(".").pop()?.toLowerCase() ?? ""
+  const isTextViewable = [
+    "txt", "md", "tex", "csv", "tsv", "rtf",
+    ...(SUPPORTED_EXTENSIONS.code as readonly string[]),
+  ].includes(ext)
+
+  // For text-viewable files, encode preview_text as base64 so the viewer can render it
+  let base64: string | undefined
+  if (isTextViewable && doc.preview_text) {
+    try {
+      base64 = btoa(unescape(encodeURIComponent(doc.preview_text)))
+    } catch {
+      // ignore encoding errors
+    }
+  }
+
+  return {
+    id: doc.s3_key ?? doc.name,
+    name: doc.name,
+    type: doc.type || "application/octet-stream",
+    base64,
+    previewText: doc.preview_text || undefined,
+    s3_key: doc.s3_key || undefined,
+    s3_bucket: doc.s3_bucket || undefined,
+    session_id: doc.session_id || undefined,
+  }
+}
+
 export function DocumentsView() {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [documents, setDocuments] = useState<UserDocument[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [viewerDoc, setViewerDoc] = useState<AttachedFile | null>(null)
+  const loggedDocumentErrorsRef = useRef<Set<string>>(new Set())
   const listScrollRef = useRef<HTMLDivElement>(null)
   useScrollbarOnScroll(listScrollRef)
 
-  const loadDocuments = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
+  const loadDocuments = useCallback(async (signal?: AbortSignal, setLoadingFn?: (v: SetStateAction<boolean>) => void) => {
+    const setLoadingState = setLoadingFn ?? setLoading
+    setLoadingState(true)
     setError(null)
     try {
       const data = await fetchUserDocuments({ limit: 200, includePreview: true, signal })
-      setDocuments(data)
+      if (!signal?.aborted) {
+        setDocuments(data)
+        writeDocumentsCache(data)
+        data.forEach((doc, index) => {
+          if (!doc.index_error) return
+          const key = doc.s3_bucket && doc.s3_key ? `${doc.s3_bucket}/${doc.s3_key}` : `${doc.name}-${index}`
+          if (loggedDocumentErrorsRef.current.has(key)) return
+          loggedDocumentErrorsRef.current.add(key)
+          logHiddenError("documents.index_error", doc.index_error, {
+            document_name: doc.name,
+            document_key: key,
+          })
+        })
+      }
     } catch (err) {
       if (signal?.aborted) return
-      setError(err instanceof Error ? err.message : "Failed to load documents")
+      const mapped = toUserFacingError(err, {
+        context: "documents_list",
+        fallback: "We could not load your documents right now. Please try again.",
+      })
+      logHiddenError("documents.load", err, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+      })
+      setError(mapped.message)
     } finally {
       if (!signal?.aborted) {
-        setLoading(false)
+        setLoadingState(false)
       }
     }
   }, [])
 
   useEffect(() => {
     const controller = new AbortController()
-    void loadDocuments(controller.signal)
+    const cached = readDocumentsCache()
+    if (cached && cached.length > 0) {
+      setDocuments(cached)
+      setLoading(false)
+      // Background refresh — don't show spinner
+      void loadDocuments(controller.signal, () => {})
+    } else {
+      void loadDocuments(controller.signal)
+    }
     return () => controller.abort()
   }, [loadDocuments])
 
@@ -100,7 +190,7 @@ export function DocumentsView() {
         </p>
       )}
 
-      <div ref={listScrollRef} data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px" }}>
+      <div ref={listScrollRef} data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px" }}>
         {!loading && documents.length === 0 && !error && (
           <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textTertiary }}>
             No documents found yet.
@@ -111,79 +201,130 @@ export function DocumentsView() {
           const key = doc.s3_bucket && doc.s3_key ? `${doc.s3_bucket}/${doc.s3_key}` : `${doc.name}-${index}`
           const status = statusLabel(doc.index_status)
           const hasError = Boolean(doc.index_error)
+          const indexErrorMessage = doc.index_error
+            ? toUserFacingError(doc.index_error, { context: "document_index" }).message
+            : null
+          const typeLabel = getFileTypeLabel(doc.name)
           return (
             <article
               key={key}
               style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "14px",
+                padding: "14px 16px",
                 border: `1px solid ${COLORS.border}`,
                 borderRadius: "12px",
                 background: COLORS.hover,
-                padding: "14px",
+                minHeight: "72px",
+                transition: "background 0.15s, border-color 0.15s",
+                cursor: "default",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = COLORS.active
+                e.currentTarget.style.borderColor = COLORS.borderLight
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = COLORS.hover
+                e.currentTarget.style.borderColor = COLORS.border
               }}
             >
-              <div style={{ display: "flex", gap: "10px", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap" }}>
-                <div style={{ minWidth: 0 }}>
-                  <p style={{ margin: "0 0 4px", fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, wordBreak: "break-word" }}>
-                    {doc.name}
-                  </p>
-                  <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
-                    {getFileTypeLabel(doc.name)} | {formatBytes(doc.size_bytes)} | {formatUpdatedAt(doc.updated_at)}
-                  </p>
-                  {doc.session_title && (
-                    <p style={{ margin: "4px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
-                      Session: {doc.session_title}
-                    </p>
-                  )}
-                </div>
-
-                <span
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    borderRadius: "999px",
-                    padding: "4px 10px",
-                    fontFamily: FONTS.sans,
-                    fontSize: "11px",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.03em",
-                    background: hasError ? "rgba(255,107,107,0.12)" : COLORS.bg,
-                    color: hasError ? COLORS.danger : COLORS.textSecondary,
-                    border: `1px solid ${hasError ? "rgba(255,107,107,0.28)" : COLORS.border}`,
-                  }}
-                >
-                  {status}
-                </span>
-              </div>
-
+              {/* File icon */}
               <div
                 style={{
-                  marginTop: "10px",
+                  width: "40px",
+                  height: "40px",
                   borderRadius: "8px",
-                  border: `1px solid ${COLORS.border}`,
                   background: COLORS.bg,
-                  padding: "10px",
+                  border: `1px solid ${COLORS.border}`,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
                 }}
               >
-                {doc.preview_text ? (
-                  <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary, lineHeight: 1.6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-                    {doc.preview_text}
-                  </p>
-                ) : (
-                  <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary }}>
-                    Preview unavailable for this file.
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={COLORS.textTertiary} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="16" y1="13" x2="8" y2="13" />
+                  <line x1="16" y1="17" x2="8" y2="17" />
+                </svg>
+              </div>
+
+              {/* Name + metadata */}
+              <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "2px" }}>
+                <p style={{
+                  margin: 0, fontFamily: FONTS.sans, fontSize: "14px", fontWeight: 600,
+                  color: COLORS.textPrimary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                }}>
+                  {doc.name}
+                </p>
+                <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+                  {typeLabel} | {formatBytes(doc.size_bytes)} | {formatUpdatedAt(doc.updated_at)}
+                </p>
+                {indexErrorMessage && (
+                  <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "11px", color: COLORS.danger }}>
+                    {indexErrorMessage}
                   </p>
                 )}
               </div>
 
-              {doc.index_error && (
-                <p style={{ margin: "10px 0 0", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-                  {doc.index_error}
-                </p>
-              )}
+              {/* Status badge */}
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  borderRadius: "999px",
+                  padding: "4px 10px",
+                  fontFamily: FONTS.sans,
+                  fontSize: "11px",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.03em",
+                  flexShrink: 0,
+                  background: hasError ? "rgba(255,107,107,0.12)" : COLORS.bg,
+                  color: hasError ? COLORS.danger : COLORS.textSecondary,
+                  border: `1px solid ${hasError ? "rgba(255,107,107,0.28)" : COLORS.border}`,
+                }}
+              >
+                {status}
+              </span>
+
+              {/* Open button */}
+              <button
+                onClick={() => setViewerDoc(docToAttachedFile(doc))}
+                style={{
+                  fontFamily: FONTS.sans,
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  color: isDark ? "#000" : "#fff",
+                  background: COLORS.accent,
+                  border: "none",
+                  borderRadius: "8px",
+                  padding: "7px 16px",
+                  cursor: "pointer",
+                  flexShrink: 0,
+                  whiteSpace: "nowrap",
+                  transition: "opacity 0.15s",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.opacity = "0.85" }}
+                onMouseLeave={(e) => { e.currentTarget.style.opacity = "1" }}
+              >
+                Open
+              </button>
             </article>
           )
         })}
       </div>
+
+      {/* File viewer overlay */}
+      {viewerDoc && (
+        <FileViewerOverlay
+          file={viewerDoc}
+          open
+          onClose={() => setViewerDoc(null)}
+          COLORS={COLORS}
+        />
+      )}
     </div>
   )
 }

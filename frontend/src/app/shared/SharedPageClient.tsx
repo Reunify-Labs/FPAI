@@ -15,6 +15,7 @@ import { ChatProvider } from "@/context/ChatContext"
 import { SessionView } from "@/components/blocks/SessionView"
 import { toUiSession } from "@/lib/blockSession"
 import type { Block, Session } from "@/types/block"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 
 function toRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {}
@@ -119,6 +120,7 @@ export default function SharedPageClient() {
   const requestKey = `${token}::${user?.uid || ""}`
   const [resolvedKey, setResolvedKey] = useState("")
   const [error, setError] = useState<string | null>(null)
+  const [errorTemplateId, setErrorTemplateId] = useState<string | null>(null)
   const [accessLevel, setAccessLevel] = useState<"preview" | "full" | null>(null)
   const [previewPayload, setPreviewPayload] = useState<SharedSessionPreviewPayload | null>(null)
   const [fullPayload, setFullPayload] = useState<SharedSessionFullPayload | null>(null)
@@ -140,12 +142,22 @@ export default function SharedPageClient() {
           setFullPayload(null)
         }
         setError(null)
+        setErrorTemplateId(null)
         setResolvedKey(requestKey)
       })
       .catch((e) => {
         if (cancelled) return
-        const message = e instanceof Error ? e.message : "Failed to load shared session"
-        setError(message)
+        const mapped = toUserFacingError(e, {
+          context: "shared_session",
+          fallback: "Could not load this shared session. Please try again.",
+        })
+        logHiddenError("shared_session.load", e, {
+          template_id: mapped.templateId,
+          raw_message: mapped.rawMessage,
+          token_prefix: token.slice(0, 8),
+        })
+        setError(mapped.message)
+        setErrorTemplateId(mapped.templateId)
         setResolvedKey(requestKey)
       })
 
@@ -165,7 +177,9 @@ export default function SharedPageClient() {
 
   const title = fullPayload?.session?.title || previewPayload?.title || "Shared Session"
   const shouldShowLoading = !missingToken && resolvedKey !== requestKey
-  const effectiveError = missingToken ? "Invalid share token" : resolvedKey === requestKey ? error : null
+  const effectiveError = missingToken ? "Invalid share token." : resolvedKey === requestKey ? error : null
+  const isInvalidShareError = missingToken || errorTemplateId === "shared_link_invalid"
+  const isRevokedShareError = errorTemplateId === "shared_link_revoked"
 
   return (
     <section style={{ width: "min(1200px, calc(100vw - 24px))", margin: "24px auto" }}>
@@ -179,8 +193,8 @@ export default function SharedPageClient() {
       {!shouldShowLoading && effectiveError ? (
         <div style={{ border: "1px solid rgba(255,120,120,0.5)", borderRadius: "10px", padding: "12px", background: "rgba(120,20,20,0.2)" }}>
           <p style={{ marginBottom: "10px" }}>{effectiveError}</p>
-          {(effectiveError.includes("404") || /not found/i.test(effectiveError)) ? <p>This share link is invalid or no longer exists.</p> : null}
-          {(effectiveError.includes("410") || /revoked/i.test(effectiveError)) ? <p>This share link has been revoked by its owner.</p> : null}
+          {isInvalidShareError ? <p>This share link is invalid or no longer exists.</p> : null}
+          {isRevokedShareError ? <p>This share link has been revoked by its owner.</p> : null}
           <button
             onClick={() => {
               window.location.reload()

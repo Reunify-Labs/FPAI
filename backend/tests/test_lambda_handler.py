@@ -6,6 +6,7 @@ import json
 import sys
 import os
 import time
+import types
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -436,6 +437,77 @@ def test_documents_endpoint_builds_preview_from_s3_text_file():
     assert "This is a test." in preview
 
 
+def test_extract_pdf_preview_falls_back_to_pypdf_when_regex_scan_is_empty(monkeypatch):
+    class FakePage:
+        def __init__(self, text):
+            self._text = text
+
+        def extract_text(self):
+            return self._text
+
+    class FakePdfReader:
+        def __init__(self, _stream):
+            self.pages = [
+                FakePage("Hydroworks roadmap stage overview"),
+                FakePage("Milestones and deliverables for Q2"),
+            ]
+
+    monkeypatch.setattr(lambda_handler.re, "findall", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(lambda_handler.re, "finditer", lambda *_args, **_kwargs: [])
+    monkeypatch.setitem(sys.modules, "pypdf", types.SimpleNamespace(PdfReader=FakePdfReader))
+
+    preview = lambda_handler._extract_pdf_preview(b"%PDF-1.7 fake")
+
+    assert "Hydroworks roadmap stage overview" in preview
+    assert "Milestones and deliverables for Q2" in preview
+
+
+def test_documents_endpoint_returns_partial_data_when_a_session_fails():
+    event = {
+        "httpMethod": "GET",
+        "path": "/documents",
+    }
+
+    with patch("lambda_handler.session_store") as mock_store:
+        mock_store.list_by_user.return_value = {
+            "sessions": [{"id": "broken-session"}, {"id": "good-session"}],
+            "next_cursor": None,
+        }
+
+        good_session = MagicMock()
+        good_session.is_hidden = False
+        good_session.title = "Working session"
+        good_session.updated_at = "2026-03-03T00:00:00"
+        good_session.messages = [
+            {
+                "role": "user",
+                "attachments": [
+                    {
+                        "name": "good.txt",
+                        "type": "text/plain",
+                        "s3_key": "uploads/u/good.txt",
+                        "s3_bucket": "bucket",
+                        "size_bytes": 22,
+                        "index_status": "indexed",
+                        "preview_text": "good preview",
+                    }
+                ],
+            }
+        ]
+
+        mock_store.get.side_effect = [RuntimeError("broken record"), good_session]
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["partial_data"] is True
+    assert body["partial_failures"] >= 1
+    assert len(body["documents"]) == 1
+    assert body["documents"][0]["name"] == "good.txt"
+
+
 def test_images_invalid_limit_post_body():
     """Invalid POST limit should return 400."""
     event = {
@@ -690,6 +762,185 @@ def test_chat_web_search_flag_forwarded_to_async_job():
 
     assert response["statusCode"] == 202
     assert mock_create_async_job.call_args.kwargs["web_search"] is True
+
+
+def test_prepare_uploads_requires_uploads_array(monkeypatch):
+    monkeypatch.setenv("UPLOAD_PREP_TABLE", "fpai-upload-prep-test")
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/prepare",
+        "body": json.dumps({}),
+    }
+
+    with patch("lambda_handler.get_upload_prep_table") as mock_get_table:
+        mock_get_table.return_value = MagicMock()
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "uploads" in body.get("error", "")
+
+
+def test_prepare_uploads_success_for_session_document(monkeypatch):
+    monkeypatch.setenv("UPLOAD_PREP_TABLE", "fpai-upload-prep-test")
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/prepare",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "uploads": [
+                    {
+                        "name": "notes.pdf",
+                        "type": "application/pdf",
+                        "s3_key": "uploads/auth-bypass-user/u1/notes.pdf",
+                        "s3_bucket": "bucket-1",
+                        "size_bytes": 128,
+                    }
+                ],
+            }
+        ),
+    }
+
+    with patch("lambda_handler.get_upload_prep_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_session_store, patch("lambda_handler.boto3.client") as mock_boto_client, patch(
+        "lambda_handler.openai_upload_file"
+    ) as mock_openai_upload, patch("lambda_handler.openai_create_vector_store") as mock_create_store, patch(
+        "lambda_handler.openai_wait_for_vector_store_files"
+    ) as mock_wait_files:
+        prep_table = MagicMock()
+        prep_table.get_item.return_value = {}
+        mock_get_table.return_value = prep_table
+
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.openai_vector_store_id = ""
+        mock_session_store.get.return_value = mock_session
+
+        mock_s3 = MagicMock()
+        mock_s3.get_object.return_value = {"Body": MagicMock(read=MagicMock(return_value=b"pdf-bytes"))}
+        mock_boto_client.return_value = mock_s3
+
+        mock_openai_upload.return_value = "file_123"
+        mock_create_store.return_value = "vs_123"
+        mock_wait_files.return_value = {"file_123": {"status": "indexed"}}
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["vector_store_id"] == "vs_123"
+    assert body["prepared_uploads"][0]["status"] == "ready"
+    assert body["prepared_uploads"][0]["file_search_file_id"] == "file_123"
+
+
+def test_chat_prepared_uploads_forwarded_to_async_job():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps(
+            {
+                "question": "Use these prepared docs",
+                "prepared_upload_ids": ["up_1"],
+                "prepared_bundle_id": "bundle-1",
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler._load_prepared_upload_rows_for_send"
+    ) as mock_load_prepared, patch("lambda_handler._consume_prepared_upload_rows") as mock_consume, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.openai_vector_store_id = ""
+        mock_session_store.create.return_value = mock_session
+        mock_load_prepared.return_value = (
+            [
+                {
+                    "upload_id": "up_1",
+                    "name": "doc.pdf",
+                    "type": "application/pdf",
+                    "s3_key": "uploads/auth-bypass-user/u1/doc.pdf",
+                    "s3_bucket": "bucket-1",
+                    "size_bytes": 100,
+                    "vector_store_id": "vs_123",
+                    "file_search_file_id": "file_123",
+                    "status": "ready",
+                }
+            ],
+            None,
+        )
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["prepared_bundle_id"] == "bundle-1"
+    assert kwargs["prepared_uploads"][0]["prepared"] is True
+    assert kwargs["prepared_uploads"][0]["file_search_file_id"] == "file_123"
+    mock_consume.assert_called_once()
+    mock_session_store.save.assert_called_once_with(mock_session)
+
+
+def test_continue_prepared_uploads_forwarded_to_async_job():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "question": "Continue with prepared docs",
+                "prepared_upload_ids": ["up_1"],
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler._load_prepared_upload_rows_for_send"
+    ) as mock_load_prepared, patch("lambda_handler._consume_prepared_upload_rows") as mock_consume, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.user_profile = {}
+        mock_session.openai_vector_store_id = "vs_123"
+        mock_session_store.get.return_value = mock_session
+        mock_load_prepared.return_value = (
+            [
+                {
+                    "upload_id": "up_1",
+                    "name": "doc.pdf",
+                    "type": "application/pdf",
+                    "s3_key": "uploads/auth-bypass-user/u1/doc.pdf",
+                    "s3_bucket": "bucket-1",
+                    "size_bytes": 100,
+                    "vector_store_id": "vs_123",
+                    "file_search_file_id": "file_123",
+                    "status": "ready",
+                }
+            ],
+            None,
+        )
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["prepared_uploads"][0]["prepared"] is True
+    assert kwargs["prepared_uploads"][0]["file_search_file_id"] == "file_123"
+    mock_consume.assert_called_once()
 
 
 def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
@@ -1209,3 +1460,201 @@ def test_waitlist_signup_rejects_invalid_email(monkeypatch):
     assert body["success"] is False
     assert body["code"] == "WAITLIST_CLOSED"
     mock_get_table.assert_not_called()
+
+
+def test_documents_download_inline_pdf_forces_pdf_content_type():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "uploads/user-1/example.pdf",
+            "s3_bucket": "assets-bucket",
+            "name": "example.pdf",
+            "type": "application/octet-stream",
+            "disposition": "inline",
+        }
+    }
+
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/presigned.pdf"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.boto3.client") as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = True
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["download_url"] == "https://example.com/presigned.pdf"
+
+    args, kwargs = mock_s3.generate_presigned_url.call_args
+    assert args[0] == "get_object"
+    assert kwargs["Params"]["ResponseContentType"] == "application/pdf"
+    assert kwargs["Params"]["ResponseContentDisposition"].startswith("inline;")
+
+
+def test_documents_download_uses_filename_mime_when_type_missing():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "uploads/user-1/data.csv",
+            "s3_bucket": "assets-bucket",
+            "name": "data.csv",
+            "disposition": "attachment",
+        }
+    }
+
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/presigned.csv"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.boto3.client") as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = True
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    args, kwargs = mock_s3.generate_presigned_url.call_args
+    assert args[0] == "get_object"
+    assert kwargs["Params"]["ResponseContentType"] == "text/csv"
+
+
+def test_documents_download_allows_legacy_key_when_attached_to_owned_session():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "legacy/user-1/old-file.pdf",
+            "s3_bucket": "assets-bucket",
+            "session_id": "sess-1",
+            "name": "old-file.pdf",
+            "disposition": "inline",
+        }
+    }
+
+    owned_session = types.SimpleNamespace(
+        user_id="user-1",
+        messages=[
+            {
+                "role": "user",
+                "attachments": [
+                    {
+                        "s3_key": "legacy/user-1/old-file.pdf",
+                        "s3_bucket": "assets-bucket",
+                    }
+                ],
+            }
+        ],
+    )
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/legacy.pdf"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.session_store.get") as mock_session_get, patch(
+        "lambda_handler.boto3.client"
+    ) as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = False
+        mock_session_get.return_value = owned_session
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["download_url"] == "https://example.com/legacy.pdf"
+
+
+def test_documents_download_uses_assets_bucket_when_bucket_missing(monkeypatch):
+    monkeypatch.setenv("ASSETS_BUCKET", "assets-bucket")
+    event = {
+        "queryStringParameters": {
+            "s3_key": "uploads/user-1/data.csv",
+            "name": "data.csv",
+            "disposition": "attachment",
+        }
+    }
+
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/presigned.csv"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.boto3.client") as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = True
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    args, kwargs = mock_s3.generate_presigned_url.call_args
+    assert args[0] == "get_object"
+    assert kwargs["Params"]["Bucket"] == "assets-bucket"
+
+
+def test_documents_download_normalizes_s3_url_key(monkeypatch):
+    monkeypatch.setenv("ASSETS_BUCKET", "assets-bucket")
+    event = {
+        "queryStringParameters": {
+            "s3_key": "s3://assets-bucket/uploads/user-1/file.pdf",
+            "name": "file.pdf",
+            "disposition": "inline",
+        }
+    }
+
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/presigned.pdf"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.boto3.client") as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = True
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    _, kwargs = mock_s3.generate_presigned_url.call_args
+    assert kwargs["Params"]["Bucket"] == "assets-bucket"
+    assert kwargs["Params"]["Key"] == "uploads/user-1/file.pdf"
+
+
+def test_documents_download_prefers_session_attachment_bucket():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "legacy/file.pdf",
+            "s3_bucket": "wrong-bucket",
+            "session_id": "sess-1",
+            "name": "file.pdf",
+            "disposition": "inline",
+        }
+    }
+    owned_session = types.SimpleNamespace(
+        user_id="user-1",
+        messages=[{"role": "user", "attachments": [{"s3_key": "legacy/file.pdf", "s3_bucket": "correct-bucket"}]}],
+    )
+    mock_s3 = MagicMock()
+    mock_s3.generate_presigned_url.return_value = "https://example.com/presigned.pdf"
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user"
+    ) as mock_belongs, patch("lambda_handler.session_store.get") as mock_session_get, patch(
+        "lambda_handler.boto3.client"
+    ) as mock_client:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        mock_belongs.return_value = False
+        mock_session_get.return_value = owned_session
+        mock_client.return_value = mock_s3
+
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 200
+    _, kwargs = mock_s3.generate_presigned_url.call_args
+    assert kwargs["Params"]["Bucket"] == "correct-bucket"

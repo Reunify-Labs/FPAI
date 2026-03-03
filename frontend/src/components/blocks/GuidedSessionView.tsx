@@ -344,7 +344,8 @@ export function GuidedSessionView({
       objective: string,
       constraints: string,
       filesFromSend?: ApiFileRef[],
-      webSearchEnabled = false,
+      preparedFromSend?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+      webSearchEnabled = true,
       persistLearnerContext = false,
       existingSessionId?: string,
       topicForBlock?: string,
@@ -365,9 +366,11 @@ export function GuidedSessionView({
       void (async () => {
         try {
           /* Use files from current send, then stashed from idle/clarification, then landing page sessionStorage */
+          const preparedUploadIds = preparedFromSend?.preparedUploadIds
+          const preparedBundleId = preparedFromSend?.preparedBundleId || undefined
           let filesForApi: ApiFileRef[] | undefined = filesFromSend?.length ? filesFromSend : undefined
-          if (!filesForApi?.length && stashedFiles.length > 0) filesForApi = stashedFiles
-          if (!filesForApi?.length) {
+          if (!filesForApi?.length && !preparedUploadIds?.length && stashedFiles.length > 0) filesForApi = stashedFiles
+          if (!filesForApi?.length && !preparedUploadIds?.length) {
             filesForApi = await uploadLandingStashedFiles()
           }
           setStashedFiles([])
@@ -380,6 +383,7 @@ export function GuidedSessionView({
               topicName: topicForBlock,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
               files: filesForApi,
+              preparedUploadIds,
               stream: {
                 onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
                 onReasoningDelta: (delta) => setLiveThinking((prev) => prev + delta),
@@ -392,6 +396,8 @@ export function GuidedSessionView({
               topicName: topicForBlock || question,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
               files: filesForApi,
+              preparedUploadIds,
+              preparedBundleId,
               stream: {
                 onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
                 onReasoningDelta: (delta) => setLiveThinking((prev) => prev + delta),
@@ -441,7 +447,8 @@ export function GuidedSessionView({
       textOverride?: string,
       files?: { name: string; type: string; url?: string; size?: number }[],
       filesFromSend?: ApiFileRef[],
-      webSearchEnabled = false,
+      preparedFromSend?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+      webSearchEnabled = true,
     ) => {
       const text = (textOverride ?? inputValue).trim()
       if (!text && !filesFromSend?.length) return
@@ -459,6 +466,7 @@ export function GuidedSessionView({
           "Understand the fundamentals",
           `${lengthPreset} length`,
           filesFromSend,
+          preparedFromSend,
           webSearchEnabled,
           false,
           undefined,
@@ -477,6 +485,7 @@ export function GuidedSessionView({
           userObjective || "Understand the fundamentals",
           userConstraints || `${lengthPreset} length`,
           filesFromSend,
+          preparedFromSend,
           webSearchEnabled,
           false,
           backendSessionId || undefined,
@@ -488,7 +497,12 @@ export function GuidedSessionView({
     [step, inputValue, userTopic, userBackground, userContext, userObjective, userConstraints, lengthPreset, backendSessionId, addUserMsg, generateMainBlock],
   )
 
-  const handleSend = useCallback(async (text?: string, attachments?: AttachedFile[], webSearchEnabled = false): Promise<boolean> => {
+  const handleSend = useCallback(async (
+    text?: string,
+    attachments?: AttachedFile[],
+    webSearchEnabled = true,
+    prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+  ): Promise<boolean> => {
     if (loading || !user) {
       openLoginModal("Sign in to continue.")
       return false
@@ -496,15 +510,18 @@ export function GuidedSessionView({
 
     const msgAttachments = attachments?.length ? attachedToMessageFormat(attachments) : undefined
     let filesForApi: ApiFileRef[] | undefined
-    try {
-      filesForApi = attachments?.length ? await uploadAttachedFiles(attachments) : undefined
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "File upload failed"
-      setApiError(msg)
-      return false
+    const hasPreparedUploads = !!prepared?.preparedUploadIds?.length
+    if (!hasPreparedUploads) {
+      try {
+        filesForApi = attachments?.length ? await uploadAttachedFiles(attachments) : undefined
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "File upload failed"
+        setApiError(msg)
+        return false
+      }
     }
 
-    void handleSubmit(text, msgAttachments, filesForApi, webSearchEnabled)
+    void handleSubmit(text, msgAttachments, filesForApi, prepared, webSearchEnabled)
     return true
   }, [loading, user, openLoginModal, handleSubmit, uploadAttachedFiles])
 
@@ -549,7 +566,7 @@ export function GuidedSessionView({
         )}
 
         {timeline.length > 0 && (
-          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "32px 40px 120px 40px", display: "flex", flexDirection: "column", gap: "20px" }}>
+          <div style={{ maxWidth: "720px", width: "100%", margin: "0 auto", padding: "32px 40px 180px 40px", display: "flex", flexDirection: "column", gap: "20px" }}>
             {timeline.map((item) => (
               <TimelineItemRenderer key={item.id} item={item} sessionId={backendSessionId ?? undefined} />
             ))}
@@ -606,6 +623,7 @@ export function GuidedSessionView({
             value={inputValue}
             onChange={setInputValue}
             onSend={handleSend}
+            prepareSessionId={backendSessionId}
             disabled={isInputDisabled}
             lengthPreset={lengthPreset}
             onLengthChange={setLengthPreset}

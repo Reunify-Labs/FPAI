@@ -15,16 +15,17 @@ import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNaviga
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
-import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
-import { filesToAttached } from "@/lib/attachFiles"
+import { FILE_INPUT_ACCEPT } from "@/lib/fileUtils"
 import type { AttachedFile } from "@/types/file"
 import { BlockContentRenderer } from "./BlockContentRenderer"
 import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatingTOC } from "./TextbookRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
+import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 import {
   MODEL_OPTIONS,
   DEFAULT_MODEL_ID,
@@ -112,13 +113,35 @@ interface SessionViewProps {
 }
 
 function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
-  const oldMessages = new Map(previous.blocks.map((b) => [b.id, b.messages]))
+  const oldBlocks = new Map(previous.blocks.map((b) => [b.id, b]))
+
+  // Collect originAttachments from previous blocks that disappeared (temp blocks replaced by real backend blocks).
+  // These need to be transferred to the new backend block since the backend doesn't store originAttachments.
+  const disappearedAttachments: { originQuestion: string; attachments: NonNullable<Block["originAttachments"]> }[] = []
+  for (const b of previous.blocks) {
+    if (b.originAttachments && b.originAttachments.length > 0 && !incoming.blocks.some((ib) => ib.id === b.id)) {
+      disappearedAttachments.push({ originQuestion: b.originQuestion ?? "", attachments: b.originAttachments })
+    }
+  }
+
   return {
     ...incoming,
-    blocks: incoming.blocks.map((block) => ({
-      ...block,
-      messages: oldMessages.get(block.id) ?? block.messages,
-    })),
+    blocks: incoming.blocks.map((block) => {
+      const prev = oldBlocks.get(block.id)
+      let attachments = block.originAttachments ?? prev?.originAttachments
+      // Fallback: if a disappeared block's originQuestion is contained in this block's question, transfer its attachments
+      if (!attachments && block.originQuestion && disappearedAttachments.length > 0) {
+        const match = disappearedAttachments.find(
+          (t) => t.originQuestion && block.originQuestion!.includes(t.originQuestion),
+        )
+        if (match) attachments = match.attachments
+      }
+      return {
+        ...block,
+        messages: prev?.messages ?? block.messages,
+        originAttachments: attachments,
+      }
+    }),
   }
 }
 
@@ -244,6 +267,61 @@ function BreadcrumbHoverReveal({
   )
 }
 
+/** Detect main blocks: any depth-0 block with a Table of Contents is a main block.
+ *  1. Check structured contentNodes for explicit tableOfContents node.
+ *  2. Parse content with the same logic TextbookRenderer uses — if it has sections, a TOC is rendered. */
+function isMainBlockContent(block: Block): boolean {
+  if (block.depth !== 0) return false
+  // Structured contentNodes with explicit TOC
+  if (block.contentNodes?.some((n) => n.type === "tableOfContents")) return true
+  // Parse content — same logic as TextbookRenderer (sections → TOC is shown)
+  if (block.content) {
+    const parsed = parseTextbookContent(block.content.trim())
+    const contentSections = parsed.sections.filter((s) => s.type === "section")
+    const hasConclusion = parsed.sections.some((s) => s.type === "conclusion")
+    if (contentSections.length > 0 || hasConclusion) return true
+  }
+  return false
+}
+
+/** Get all blocks relevant for highlighting in a parent block.
+ *  Merges children by parentId (for tree nav) with blocks whose sourceBlockId matches (for highlight text).
+ *  This handles the case where a sub-block is created from a threaded response — parentId points to
+ *  thread root, but sourceBlockId points to the actual block with the highlighted text. */
+function getHighlightChildren(blocks: Block[], block: Block): Block[] {
+  const byParent = getChildren(blocks, block)
+  const bySource = blocks.filter(
+    (b) => b.sourceBlockId === block.id && b.parentId !== block.id && !!b.highlightContext,
+  )
+  return bySource.length === 0 ? byParent : [...byParent, ...bySource]
+}
+
+/* ── Highlight toolbar button (private helper) ── */
+function ToolbarButton({ label, icon, onClick, COLORS }: {
+  label: string; icon: React.ReactNode; onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors
+}) {
+  const [hovered, setHovered] = useState(false)
+  return (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        display: "flex", alignItems: "center", gap: "5px",
+        padding: "6px 12px",
+        background: hovered ? COLORS.hover : "transparent",
+        border: "none", borderRadius: "8px", cursor: "pointer",
+        fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
+        color: hovered ? COLORS.textPrimary : COLORS.textSecondary,
+        whiteSpace: "nowrap", transition: "background 0.15s, color 0.15s",
+      }}
+    >
+      {icon}
+      {label}
+    </button>
+  )
+}
+
 export function SessionView({ initialSession, backendSessionId, readOnly = false, conversationId, sidebarTitle, onRenameToSidebar, onDeleteToSidebar, onSessionRefreshed }: SessionViewProps) {
   const { openDeleteConfirm } = useChat()
   const COLORS = useThemeColors()
@@ -268,10 +346,28 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     documentTitle: session.question,
   })
 
-  /* ── Highlight-to-create-subblock popup state (GPT-style: input + send) ── */
-  const [selectionPopup, setSelectionPopup] = useState<{ text: string; rects: DOMRect[] } | null>(null)
+  const setFriendlyBackendError = useCallback((error: unknown, scope: string) => {
+    const mapped = toUserFacingError(error, {
+      context: "chat_send",
+      fallback: "I ran into a temporary backend issue. Please try again.",
+    })
+    logHiddenError(scope, error, {
+      template_id: mapped.templateId,
+      raw_message: mapped.rawMessage,
+      session_id: backendId,
+    })
+    setBackendError(mapped.message)
+  }, [backendId])
+
+  /* ── Highlight-to-create-subblock toolbar state ── */
+  const [selectionPopup, setSelectionPopup] = useState<{
+    text: string; anchorTop: number; anchorLeft: number; anchorWidth: number; sourceBlockId: string
+  } | null>(null)
+  const selectionPopupRef = useRef(false)
+  const [highlightQuote, setHighlightQuote] = useState<{ text: string; sourceBlockId: string } | null>(null)
   const [diveDeeperInput, setDiveDeeperInput] = useState("")
   const diveDeeperInputRef = useRef<HTMLInputElement>(null)
+  const [showChildHighlights, setShowChildHighlights] = useState(false)
 
   /* ── Block in view for right-side TOC (avoids overlap when multiple main blocks) ── */
   const [blockInViewId, setBlockInViewId] = useState<string | null>(null)
@@ -287,6 +383,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
   const hasParent = !!activeBlock?.parentId
   const isBackendMode = !!backendId
+  const hasAnyChildHighlights = useMemo(
+    () => session.blocks.some((b) => !!b.highlightContext),
+    [session.blocks],
+  )
   const isSubblockActive = (activeBlock?.depth ?? 0) > 0
   const effectiveLengthPreset = isSubblockActive ? "medium" : inputLength
   const effectiveExplanationDepth = (effectiveLengthPreset.charAt(0).toUpperCase() + effectiveLengthPreset.slice(1)) as "Short" | "Medium" | "Long"
@@ -457,22 +557,41 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     setBackendId(backendSessionId)
   }, [backendSessionId])
 
-  /* Scroll to the active block so it sits near the top (ChatGPT-style: input stays at bottom, decent spacing below response) */
+  /* Scroll to active block so new response area is at top (below top bar); then generate (ChatGPT-style). */
+  const scrollToActiveBlock = useCallback(() => {
+    const container = scrollRef.current
+    const activeId = session.activeBlockId
+    if (!container || !activeId) return
+    const el = document.getElementById(`thread-block-${activeId}`)
+    if (!el) return
+    programmaticScrollRef.current = true
+    const containerRect = container.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    const blockTopInContent = elRect.top - containerRect.top + container.scrollTop
+    const targetTop = Math.max(0, blockTopInContent - 32)
+    container.scrollTo({ top: targetTop, behavior: "auto" })
+    setTimeout(() => { programmaticScrollRef.current = false }, 1500)
+  }, [session.activeBlockId])
+
   useEffect(() => {
     if (!shouldScrollToBlockRef.current) return
     shouldScrollToBlockRef.current = false
-    const container = scrollRef.current
-    const el = document.getElementById(`thread-block-${session.activeBlockId}`)
-    if (container && el) {
-      programmaticScrollRef.current = true
-      const containerRect = container.getBoundingClientRect()
-      const elRect = el.getBoundingClientRect()
-      const blockTopInContent = elRect.top - containerRect.top + container.scrollTop
-      /* Place block near top of viewport so response has room below and input stays at bottom */
-      container.scrollTo({ top: Math.max(0, blockTopInContent - 24), behavior: "smooth" })
-      setTimeout(() => { programmaticScrollRef.current = false }, 1500)
-    }
-  }, [session.activeBlockId])
+    /* If we have a child highlight to scroll to, skip the generic block-top scroll — let the highlight scroll handle it */
+    if (scrollToChildHighlightRef.current) return
+    const rafId = requestAnimationFrame(() => {
+      requestAnimationFrame(scrollToActiveBlock)
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [session.activeBlockId, scrollToActiveBlock])
+
+  /* When user sends (type/attach/send), scroll so input/response area is at top then generate — no static view. */
+  useEffect(() => {
+    if (!isSendingMessage && !isMutating) return
+    const rafId = requestAnimationFrame(() => {
+      requestAnimationFrame(scrollToActiveBlock)
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [isSendingMessage, isMutating, scrollToActiveBlock])
 
   /* Scroll-based active block: meter selector — follows scroll top-to-bottom. Skip during generation so we don't jump to top. */
   useEffect(() => {
@@ -511,18 +630,36 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     }
   }, [displayedBlocks, activeBlock?.depth, session.activeBlockId, isSendingMessage, isMutating])
 
-  /* Scroll to child highlight when returning to parent block */
+  /* Scroll to child highlight when returning to parent block.
+     Retries over multiple frames because React may need time to render the parent block
+     with temporaryHighlightChildId before the highlight-${childId} element exists. */
   useEffect(() => {
     const childId = scrollToChildHighlightRef.current
     if (!childId) return
     scrollToChildHighlightRef.current = null
-    const el = document.getElementById(`highlight-${childId}`)
-    if (el) {
-      requestAnimationFrame(() => {
+
+    let attempts = 0
+    const maxAttempts = 30 // ~500ms at 60fps
+    let rafId: number
+    const tryScroll = () => {
+      const el = document.getElementById(`highlight-${childId}`)
+      if (el) {
+        programmaticScrollRef.current = true
         el.scrollIntoView({ behavior: "smooth", block: "center" })
-      })
+        setTimeout(() => { programmaticScrollRef.current = false }, 1500)
+        return
+      }
+      attempts++
+      if (attempts < maxAttempts) {
+        rafId = requestAnimationFrame(tryScroll)
+      } else {
+        /* Fallback: scroll to block top if highlight element never appeared */
+        scrollToActiveBlock()
+      }
     }
-  }, [session.activeBlockId])
+    rafId = requestAnimationFrame(tryScroll)
+    return () => cancelAnimationFrame(rafId)
+  }, [session.activeBlockId, scrollToActiveBlock])
 
 
   const refreshFromBackend = useCallback(
@@ -671,70 +808,103 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   /* ════════════ Highlight-to-create-subblock ════════════ */
 
   const handleTextSelection = useCallback(() => {
+    // Skip if toolbar is already visible — prevents race with subsequent mouseup events
+    if (selectionPopupRef.current) return
+
     const sel = window.getSelection()
     if (!sel || sel.rangeCount === 0) return
-    const text = sel.toString().trim()
-    if (!text || text.length < 3) return
     const range = sel.getRangeAt(0)
-    const clientRects = range.getClientRects()
+
+    // Only process selections within our scroll container
     const scrollEl = scrollRef.current
-    const scrollRect = scrollEl?.getBoundingClientRect()
-    if (!scrollRect || !scrollEl) return
-    /* Use getClientRects() for accurate multi-line partial selection (one rect per line) */
-    const rects: DOMRect[] = []
-    for (let i = 0; i < clientRects.length; i++) {
-      const r = clientRects[i]
-      if (r.width > 0 || r.height > 0) {
-        rects.push(new DOMRect(
-          r.left - scrollRect.left + scrollEl.scrollLeft,
-          r.top - scrollRect.top + scrollEl.scrollTop,
-          r.width,
-          r.height,
-        ))
-      }
+    if (!scrollEl || !scrollEl.contains(range.commonAncestorContainer)) return
+
+    // Must be within a single block's content area (no cross-block selections)
+    const anchorEl = range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.startContainer as Element)
+      : range.startContainer.parentElement
+    const blockContentEl = anchorEl?.closest("[data-block-content]")
+    if (!blockContentEl) return
+
+    const focusEl = range.endContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.endContainer as Element)
+      : range.endContainer.parentElement
+    const endBlockContentEl = focusEl?.closest("[data-block-content]")
+    if (!endBlockContentEl || endBlockContentEl !== blockContentEl) return
+
+    const sourceBlockId = blockContentEl.getAttribute("data-block-content")
+    if (!sourceBlockId) return
+
+    // Get plain text from selection
+    let text = sel.toString().trim()
+
+    // Extract media URLs from elements within the selection range
+    const mediaUrls: string[] = []
+    const root = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.commonAncestorContainer as Element)
+      : range.commonAncestorContainer.parentElement
+    if (root) {
+      root.querySelectorAll("img, video, iframe").forEach((el) => {
+        if (!range.intersectsNode(el)) return
+        if (el instanceof HTMLImageElement && el.src) {
+          mediaUrls.push(el.src)
+        } else if (el instanceof HTMLVideoElement && el.src) {
+          mediaUrls.push(el.src)
+        } else if (el instanceof HTMLIFrameElement && el.src?.includes("youtube")) {
+          const match = el.src.match(/youtube\.com\/embed\/([^?&]+)/)
+          if (match) mediaUrls.push(`https://www.youtube.com/watch?v=${match[1]}`)
+          else mediaUrls.push(el.src)
+        }
+      })
     }
-    if (rects.length === 0) {
-      const rect = range.getBoundingClientRect()
-      rects.push(new DOMRect(
-        rect.left - scrollRect.left + scrollEl.scrollLeft,
-        rect.top - scrollRect.top + scrollEl.scrollTop,
-        rect.width,
-        rect.height,
-      ))
+
+    // Combine text + media URLs
+    if (mediaUrls.length > 0) {
+      text = [text, ...mediaUrls].filter(Boolean).join("\n")
     }
-    setSelectionPopup({ text, rects })
+
+    if (!text || text.length < 3) return
+
+    // Compute popup position relative to scroll container
+    const scrollRect = scrollEl.getBoundingClientRect()
+    const rangeRect = range.getBoundingClientRect()
+
+    setSelectionPopup({
+      text,
+      anchorTop: rangeRect.top - scrollRect.top + scrollEl.scrollTop,
+      anchorLeft: rangeRect.left - scrollRect.left + scrollEl.scrollLeft,
+      anchorWidth: rangeRect.width,
+      sourceBlockId,
+    })
   }, [])
 
-  /* Focus dive-deeper input when popup appears — delay to keep selection visible briefly */
-  useEffect(() => {
-    if (selectionPopup) {
-      setDiveDeeperInput("")
-      setTimeout(() => diveDeeperInputRef.current?.focus(), 400)
-    }
-  }, [selectionPopup])
+  const createSubBlockFromHighlight = useCallback(async (
+    highlightedText: string,
+    sourceBlockId: string,
+    userInput: string,
+    uploadedFiles?: { name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }[],
+    webSearchEnabled?: boolean,
+    prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+  ): Promise<boolean> => {
+    if (readOnly) return false
 
-  const handleDiveDeeperSend = useCallback(async () => {
-    if (readOnly) return
-    if (!selectionPopup || !activeBlock) return
-    const highlightedText = selectionPopup.text
-    const userInput = diveDeeperInput.trim()
+    const sourceBlock = session.blocks.find(b => b.id === sourceBlockId)
+    if (!sourceBlock) return false
+
     const originQuestion = userInput
       ? `${userInput}: "${highlightedText}"`
       : `"${highlightedText}"`
     const apiQuestion = userInput
       ? originQuestion
       : `Explain "${highlightedText}" in more detail`
+
     setSelectionPopup(null)
-    setDiveDeeperInput("")
+    setHighlightQuote(null)
     window.getSelection()?.removeAllRanges()
 
-    const parent = session.blocks.find((b) => b.id === session.activeBlockId)
-    if (!parent) return
-
-    /* When in a sub-block thread, use the thread root (the sub-block with highlightContext)
-       as the parent so the new block links to the map node, not the threaded response. */
+    // Parent resolution: if source is in sub-block thread, use thread root
     const parentBlockForNew =
-      activeBlock.depth > 0 ? getSiblings(session.blocks, activeBlock)[0] : activeBlock
+      sourceBlock.depth > 0 ? getSiblings(session.blocks, sourceBlock)[0] : sourceBlock
 
     setIsMutating(true)
     setBackendError(null)
@@ -746,13 +916,13 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       const newBlock: Block = {
         id: tempBlockId,
         title: originQuestion,
-        depth: activeBlock.depth + 1,
+        depth: sourceBlock.depth + 1,
         parentId: parentBlockForNew.id,
         threadId: `thread-${tempBlockId}`,
         status: "learning",
-        originQuestion: originQuestion,
+        originQuestion,
         highlightContext: highlightedText,
-        sourceBlockId: activeBlock.id,
+        sourceBlockId,
         model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
         isEditable: false,
         summary: "Generating response…",
@@ -768,8 +938,9 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       }
 
       if (!sessionId) {
+        const parent = session.blocks.find((b) => b.id === session.activeBlockId)
         const startRun = await startBackendSession({
-          question: parent.title || parent.originQuestion || `Exploring "${highlightedText}"`,
+          question: parent?.title || parent?.originQuestion || `Exploring "${highlightedText}"`,
           explanationDepth: effectiveExplanationDepth,
           stream: {
             onAnswerDelta: (delta) => setSession(prev => ({
@@ -793,6 +964,9 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         parentBlockId: parentBlockIdForApi,
         highlightContext: highlightedText,
         explanationDepth: effectiveExplanationDepth,
+        files: uploadedFiles,
+        preparedUploadIds: prepared?.preparedUploadIds,
+        webSearch: webSearchEnabled,
         stream: {
           onAnswerDelta: (delta) => setSession(prev => ({
             ...prev,
@@ -810,18 +984,19 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         blockId: run.blockId,
         patch: {
           highlightContext: highlightedText,
-          sourceBlockId: activeBlock.id,
+          sourceBlockId,
           parentId: parentBlockForNew.id,
         },
       }, { optimisticUpdatedAt: new Date().toISOString() })
+      return true
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown error"
-      setBackendError(message)
+      setFriendlyBackendError(error, "session.dive_deeper")
+      return false
     } finally {
       setIsMutating(false)
     }
-    return
-  }, [readOnly, selectionPopup, activeBlock, diveDeeperInput, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel])
+    return false
+  }, [readOnly, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError])
 
   const handleAnalyzeTable = useCallback(
     async (blockId: string) => {
@@ -880,27 +1055,61 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         programmaticScrollRef.current = true
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
-        setBackendError(message)
+        setFriendlyBackendError(error, "session.analyze_table")
       } finally {
         setIsMutating(false)
       }
     },
-    [backendId, isBackendMode, session, session.blocks, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel],
+    [backendId, isBackendMode, session, session.blocks, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError],
   )
 
-  /* Dismiss popup when clicking elsewhere */
+  /* Keep popup ref in sync so handleTextSelection (stable callback) can read it */
+  useEffect(() => { selectionPopupRef.current = !!selectionPopup }, [selectionPopup])
+
+  /* ── Highlight toolbar handlers ── */
+
+  // "Chat" — attach highlight to input bar as a quote chip
+  const handleHighlightChat = useCallback(() => {
+    if (!selectionPopup) return
+    setHighlightQuote({ text: selectionPopup.text, sourceBlockId: selectionPopup.sourceBlockId })
+    setSelectionPopup(null)
+    window.getSelection()?.removeAllRanges()
+  }, [selectionPopup])
+
+  // "Ask Why" — immediate sub-block
+  const handleHighlightAskWhy = useCallback(() => {
+    if (!selectionPopup) return
+    void createSubBlockFromHighlight(selectionPopup.text, selectionPopup.sourceBlockId, "Why?")
+  }, [selectionPopup, createSubBlockFromHighlight])
+
+  // "Give Example" — immediate sub-block
+  const handleHighlightGiveExample = useCallback(() => {
+    if (!selectionPopup) return
+    void createSubBlockFromHighlight(selectionPopup.text, selectionPopup.sourceBlockId, "Give me an example")
+  }, [selectionPopup, createSubBlockFromHighlight])
+
+  /* Dismiss toolbar when clicking elsewhere */
   useEffect(() => {
     const dismiss = (e: MouseEvent) => {
       const target = e.target as Node
-      if (selectionPopup && !document.querySelector("[data-dive-deeper-popup]")?.contains(target)) {
+      if (selectionPopup && !document.querySelector("[data-highlight-toolbar]")?.contains(target)) {
         setSelectionPopup(null)
-        setDiveDeeperInput("")
+        window.getSelection()?.removeAllRanges()
       }
     }
     document.addEventListener("mousedown", dismiss)
     return () => document.removeEventListener("mousedown", dismiss)
   }, [selectionPopup])
+
+  /* Document-level mouseup listener — triggers selection popup even when mouse released on padding */
+  useEffect(() => {
+    const onMouseUp = () => {
+      if (readOnly) return
+      handleTextSelection()
+    }
+    document.addEventListener("mouseup", onMouseUp)
+    return () => document.removeEventListener("mouseup", onMouseUp)
+  }, [readOnly, handleTextSelection])
 
   /* ════════════ Send message → Creates a new THREAD BLOCK ════════════
    *
@@ -945,7 +1154,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     )
   }, [])
 
-  const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false): Promise<boolean> => {
+  const handleSendMessage = useCallback(async (
+    text: string,
+    files: AttachedFile[] = [],
+    webSearchEnabled = true,
+    prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+  ): Promise<boolean> => {
     if (readOnly) return false
     const trimmed = text.trim()
 
@@ -1016,7 +1230,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           return { ...prev, blocks: newBlocks, activeBlockId: tempBlockId }
         })
         shouldScrollToBlockRef.current = true
-        const uploadedFiles = files.length > 0 ? await uploadAttachedFiles(files) : undefined
+        const preparedUploadIds = prepared?.preparedUploadIds && prepared.preparedUploadIds.length > 0
+          ? prepared.preparedUploadIds
+          : undefined
+        const uploadedFiles = preparedUploadIds ? undefined : (files.length > 0 ? await uploadAttachedFiles(files) : undefined)
         const run = await continueBackendSession({
           sessionId: backendId,
           question: messageText,
@@ -1025,6 +1242,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           webSearch: webSearchEnabled,
           explanationDepth: effectiveExplanationDepth,
           files: uploadedFiles,
+          preparedUploadIds,
           stream: {
             onAnswerDelta: (delta) => setSession((prev) => ({
               ...prev,
@@ -1041,8 +1259,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
         return true
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
-        setBackendError(message)
+        setFriendlyBackendError(error, "session.send_message")
         return true
       } finally {
         setIsSendingMessage(false)
@@ -1125,7 +1342,26 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
     setIsSendingMessage(false)
     return true
-  }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles])
+  }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles, setFriendlyBackendError])
+
+  /* When a highlightQuote is active, route sends through sub-block creation instead of normal thread send */
+  const handleInputSend = useCallback(async (
+    text: string,
+    files: AttachedFile[],
+    webSearchEnabled?: boolean,
+    prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+  ): Promise<boolean> => {
+    if (highlightQuote) {
+      const usePrepared = !!prepared?.preparedUploadIds?.length
+      const uploaded = usePrepared ? undefined : (files.length > 0 ? await uploadAttachedFiles(files) : undefined)
+      const result = await createSubBlockFromHighlight(
+        highlightQuote.text, highlightQuote.sourceBlockId,
+        text.trim(), uploaded, webSearchEnabled, prepared,
+      )
+      return result !== false
+    }
+    return handleSendMessage(text, files, webSearchEnabled, prepared)
+  }, [highlightQuote, createSubBlockFromHighlight, handleSendMessage, uploadAttachedFiles])
 
   const isStreamingBlock = isSendingMessage || isMutating
   const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isStreamingBlock)
@@ -1147,10 +1383,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             <h2 style={{ fontSize: "20px", fontWeight: 600, marginBottom: "12px" }}>{activeBlock.title}</h2>
             <BlockContentRenderer
               block={activeBlock}
-              childBlocks={getChildren(session.blocks, activeBlock)}
+              childBlocks={getHighlightChildren(session.blocks, activeBlock)}
               temporaryHighlightChildId={
                 temporaryHighlightChildId &&
-                  getChildren(session.blocks, activeBlock).some((c) => c.id === temporaryHighlightChildId)
+                  getHighlightChildren(session.blocks, activeBlock).some((c) => c.id === temporaryHighlightChildId)
                   ? temporaryHighlightChildId
                   : undefined
               }
@@ -1190,6 +1426,9 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         isSyncing={isBackendMode && (isMutating || isSendingMessage)}
         COLORS={COLORS}
         isDark={isDark}
+        showChildHighlights={showChildHighlights}
+        onToggleChildHighlights={() => setShowChildHighlights((p) => !p)}
+        hasChildHighlights={hasAnyChildHighlights}
       />
 
       {/* ══════════ Content area with Parent (left) / Child (right) edge buttons ══════════ */}
@@ -1201,102 +1440,51 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
         {/* Scrollable body — renders ALL thread siblings in a scrollable view */}
         <div ref={scrollRef} data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowX: "hidden", overflowY: "auto", display: "flex", flexDirection: "column", position: "relative" }}>
-          {/* ── Highlight overlay (one rect per line for accurate partial-line selection) ── */}
-          {selectionPopup && selectionPopup.rects.map((rect, i) => (
+          {/* ── Highlight floating toolbar ── */}
+          {selectionPopup && (
             <div
-              key={i}
-              aria-hidden
-              style={{
-                position: "absolute",
-                left: `${rect.left}px`,
-                top: `${rect.top}px`,
-                width: `${Math.max(rect.width, 2)}px`,
-                height: `${Math.max(rect.height, 2)}px`,
-                background: "rgba(196,117,0,0.25)",
-                borderRadius: "2px",
-                pointerEvents: "none",
-                zIndex: 1,
-              }}
-            />
-          ))}
-          {/* ── Highlight-to-create-subblock popup ── */}
-          {selectionPopup && selectionPopup.rects[0] && (
-            <div
-              data-dive-deeper-popup
+              data-highlight-toolbar
               onMouseDown={(e) => e.stopPropagation()}
               style={{
                 position: "absolute",
-                left: `${selectionPopup.rects[0].left}px`,
-                top: `${selectionPopup.rects[0].top}px`,
+                left: `${selectionPopup.anchorLeft + selectionPopup.anchorWidth / 2}px`,
+                top: `${selectionPopup.anchorTop}px`,
                 zIndex: 5,
-                transform: "translateY(-100%)",
+                transform: "translate(-50%, -100%)",
                 marginTop: "-8px",
-                width: "320px",
-                maxWidth: "90vw",
+                display: "flex", gap: "2px",
                 background: COLORS.modalBg,
                 border: `1px solid ${COLORS.borderLight}`,
-                borderRadius: "12px",
-                padding: "12px 14px",
+                borderRadius: "10px", padding: "4px",
                 boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
               }}
             >
-              <p style={{ fontFamily: FONTS.sans, fontSize: "11px", color: COLORS.textTertiary, margin: "0 0 8px", lineHeight: 1.4 }}>
-                &ldquo;{selectionPopup.text.length > 50 ? selectionPopup.text.slice(0, 47) + "…" : selectionPopup.text}&rdquo;
-              </p>
-              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                <input
-                  ref={diveDeeperInputRef}
-                  type="text"
-                  value={diveDeeperInput}
-                  onChange={(e) => setDiveDeeperInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleDiveDeeperSend() } }}
-                  placeholder="Ask about this... (optional)"
-                  aria-label="Dive deeper question"
-                  style={{
-                    flex: 1,
-                    background: COLORS.bg,
-                    border: `1px solid ${COLORS.border}`,
-                    borderRadius: "8px",
-                    padding: "8px 12px",
-                    fontFamily: FONTS.sans,
-                    fontSize: "14px",
-                    color: COLORS.textPrimary,
-                    outline: "none",
-                  }}
-                />
-                <button
-                  onClick={() => handleDiveDeeperSend()}
-                  disabled={isMutating}
-                  style={{
-                    fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 600,
-                    color: "#000", background: COLORS.accent,
-                    border: "none", borderRadius: "8px",
-                    padding: "8px 16px", cursor: isMutating ? "default" : "pointer",
-                    whiteSpace: "nowrap",
-                    opacity: 1,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "6px",
-                  }}
-                >
-                  {isMutating ? (
-                    <>
-                      <span style={{ width: "12px", height: "12px", border: "2px solid rgba(0,0,0,0.3)", borderTopColor: "#000", borderRadius: "50%", animation: "spin 0.8s linear infinite" }} />
-                      Creating subblock…
-                    </>
-                  ) : (
-                    "Dive deeper"
-                  )}
-                </button>
-              </div>
+              <ToolbarButton
+                label="Chat"
+                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>}
+                onClick={handleHighlightChat}
+                COLORS={COLORS}
+              />
+              <ToolbarButton
+                label="Ask Why"
+                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>}
+                onClick={handleHighlightAskWhy}
+                COLORS={COLORS}
+              />
+              <ToolbarButton
+                label="Example"
+                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21h6" /><path d="M10 21a2 2 0 0 1-1-1.73V17a6 6 0 1 1 6 0v2.27A2 2 0 0 1 14 21" /><line x1="12" y1="7" x2="12" y2="13" /><line x1="9" y1="10" x2="15" y2="10" /></svg>}
+                onClick={handleHighlightGiveExample}
+                COLORS={COLORS}
+              />
             </div>
           )}
 
-          <div style={{ maxWidth: "720px", width: "100%", minWidth: 0, margin: "0 auto", padding: "28px 40px 120px 40px", flex: 1 }}>
+          <div style={{ maxWidth: "720px", width: "100%", minWidth: 0, margin: "0 auto", padding: "28px 40px 180px 40px", flex: 1 }}>
             {backendError && (
               <div style={{ marginBottom: "16px", borderRadius: "10px", border: `1px solid rgba(255,77,79,0.25)`, background: "rgba(255,77,79,0.08)", padding: "10px 12px" }}>
                 <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
-                  Backend error: {backendError}
+                  {backendError}
                 </p>
               </div>
             )}
@@ -1385,8 +1573,13 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                           </div>
                         )}
                         {(() => {
-                          const userInput = getUserInputOnly(block.originQuestion ?? "", block.highlightContext)
+                          let userInput = getUserInputOnly(block.originQuestion ?? "", block.highlightContext)
                           const hasAttachments = block.originAttachments && block.originAttachments.length > 0
+                          // Strip file boilerplate when attachment cards are shown
+                          if (hasAttachments && userInput) {
+                            userInput = userInput.replace(/\s*\[Attached file:[^\]]*\]/g, "").trim()
+                            if (/^See attached files\.?$/.test(userInput)) userInput = ""
+                          }
                           if (!userInput && !hasAttachments) return null
                           return (
                             <div style={{
@@ -1429,7 +1622,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                     {/* ── 3. Block header: #/#, depth, model only (no duplicate title) ── */}
                     <div style={{ marginBottom: "16px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        {block.depth === 0 && block.responseKind === "answer" && (
+                        {isMainBlockContent(block) && (
                           <>
                             <span
                               style={{
@@ -1499,19 +1692,23 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
                     {/* ── 4. Block content (textbook for main blocks, interleaved for sub-blocks) ── */}
                     <div
+                      data-block-content={block.id}
                       style={{ marginBottom: "16px", minWidth: 0, overflow: "hidden" }}
-                      onMouseUp={() => {
-                        if (readOnly) return
-                        if (!isActive) return
-                        handleTextSelection()
-                      }}
                     >
                       {block.depth === 0 ? (
                         <>
                           <TextbookRenderer
                             block={block.id === activeBlock.id ? { ...block, content: streamingDisplayContent } : block}
-                            childBlocks={getChildren(session.blocks, block)}
+                            childBlocks={getHighlightChildren(session.blocks, block)}
                             onNavigateToChild={navigate}
+                            showChildHighlights={showChildHighlights}
+                            temporaryHighlightChildId={
+                              temporaryHighlightChildId &&
+                                getHighlightChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                                ? temporaryHighlightChildId
+                                : undefined
+                            }
+                            temporaryHighlightFading={temporaryHighlightFading}
                             isStreaming={block.id === activeBlock.id ? isStreamingBlock : false}
                           />
                           {(() => {
@@ -1524,16 +1721,17 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                                 <BlockContentRenderer
                                   block={{ ...block, contentNodes: auxNodes }}
                                   variant="view"
-                                  childBlocks={getChildren(session.blocks, block)}
+                                  childBlocks={getHighlightChildren(session.blocks, block)}
                                   onNavigateToChild={navigate}
                                   onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
                                   temporaryHighlightChildId={
                                     temporaryHighlightChildId &&
-                                      getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                                      getHighlightChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
                                       ? temporaryHighlightChildId
                                       : undefined
                                   }
                                   temporaryHighlightFading={temporaryHighlightFading}
+                                  showChildHighlights={showChildHighlights}
                                 />
                               </div>
                             )
@@ -1543,16 +1741,17 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                         <BlockContentRenderer
                           block={block.id === activeBlock.id ? { ...block, content: streamingDisplayContent } : block}
                           variant="view"
-                          childBlocks={getChildren(session.blocks, block)}
+                          childBlocks={getHighlightChildren(session.blocks, block)}
                           onNavigateToChild={navigate}
                           onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
                           temporaryHighlightChildId={
                             temporaryHighlightChildId &&
-                              getChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
+                              getHighlightChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
                               ? temporaryHighlightChildId
                               : undefined
                           }
                           temporaryHighlightFading={temporaryHighlightFading}
+                          showChildHighlights={showChildHighlights}
                           isStreaming={block.id === activeBlock.id ? isStreamingBlock : false}
                         />
                       )}
@@ -1615,12 +1814,11 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           </div>
         </div>
 
-        {/* RIGHT edge — floating TOC (shows sections for block in view only) */}
-        <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }} />
+        {/* RIGHT edge — reserved for floating TOC overlay */}
       </div>
 
-      {/* ── Right-side floating TOC: one per session, magnifier for active section ── */}
-      {tocBlock && tocEntries.length >= 1 && (
+      {/* ── Right-side floating TOC: one per session, magnifier for active section. Hidden when map overlay is open. ── */}
+      {tocBlock && tocEntries.length >= 1 && !mapOpen && (
         <SessionFloatingTOC
           blockId={tocBlock.id}
           entries={tocEntries}
@@ -1644,20 +1842,23 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                 textAlign: "left",
               }}
             >
-              Backend error: {backendError}
+              {backendError}
             </p>
           )}
 
           <BlockChatInputBar
             value={chatInput}
             onChange={setChatInput}
-            onSend={handleSendMessage}
+            onSend={handleInputSend}
+            prepareSessionId={backendId}
             disabled={isSendingMessage || isMutating}
-            placeholder={activeBlock?.depth === 0 ? "Add to thread… (type + Enter)" : "Add to thread… (type + Enter)"}
+            placeholder={highlightQuote ? "Ask about this\u2026" : "Add to thread\u2026 (type + Enter)"}
             model={inputModel}
             onModelChange={setInputModel}
             lengthPreset={effectiveLengthPreset}
             onLengthChange={isSubblockActive ? undefined : setInputLength}
+            highlightQuote={highlightQuote}
+            onDismissHighlightQuote={() => setHighlightQuote(null)}
           />
         </div>
       </div>
@@ -1763,9 +1964,12 @@ export interface TopBarProps {
   isSyncing: boolean
   COLORS: import("@/context/ThemeContext").ThemeColors
   isDark?: boolean
+  showChildHighlights?: boolean
+  onToggleChildHighlights?: () => void
+  hasChildHighlights?: boolean
 }
 
-export function TopBar({ title, session, backendSessionId, readOnly = false, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS, isDark = true }: TopBarProps) {
+export function TopBar({ title, session, backendSessionId, readOnly = false, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS, isDark = true, showChildHighlights = false, onToggleChildHighlights, hasChildHighlights = false }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -1833,7 +2037,16 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
         setCopied(true)
         setTimeout(() => setCopied(false), 2000)
       } catch (error) {
-        setShareError(error instanceof Error ? error.message : "Failed to generate share link")
+        const mapped = toUserFacingError(error, {
+          context: "share_link",
+          fallback: "Could not create a share link right now. Please try again.",
+        })
+        logHiddenError("session.share.copy", error, {
+          template_id: mapped.templateId,
+          raw_message: mapped.rawMessage,
+          session_id: backendSessionId,
+        })
+        setShareError(mapped.message)
       }
       return
     }
@@ -1846,7 +2059,16 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
     try {
       nextShareUrl = await resolveShareUrl()
     } catch (error) {
-      setShareError(error instanceof Error ? error.message : "Failed to generate share link")
+      const mapped = toUserFacingError(error, {
+        context: "share_link",
+        fallback: "Could not create a share link right now. Please try again.",
+      })
+      logHiddenError("session.share.open", error, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+        session_id: backendSessionId,
+      })
+      setShareError(mapped.message)
       return
     }
     const url = encodeURIComponent(nextShareUrl)
@@ -1974,8 +2196,11 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
         </span>
       )}
 
-      {/* Right: Map + Share */}
+      {/* Right: Highlights toggle + Map + Share */}
       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+        {hasChildHighlights && onToggleChildHighlights && (
+          <HighlightsToggleButton active={showChildHighlights} onClick={onToggleChildHighlights} COLORS={COLORS} isDark={isDark} />
+        )}
         <MapButton onClick={onOpenMap} />
 
         {/* Share button */}
@@ -2051,19 +2276,88 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
   )
 }
 
-function ShareButton({ onClick, COLORS }: { onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors }) {
+function HighlightsToggleButton({ active, onClick, COLORS, isDark }: {
+  active: boolean; onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors; isDark: boolean
+}) {
   const [h, setH] = useState(false)
+  const trackW = 32
+  const trackH = 16
+  const knobSize = 12
+  const knobOffset = active ? trackW - knobSize - 2 : 2
   return (
     <button
       onClick={onClick}
       onMouseEnter={() => setH(true)}
       onMouseLeave={() => setH(false)}
+      title={active ? "Hide highlight markers" : "Show highlight markers"}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "7px",
+        fontFamily: FONTS.sans,
+        fontSize: "12px",
+        fontWeight: 500,
+        color: active ? COLORS.accent : (h ? COLORS.textPrimary : COLORS.textSecondary),
+        background: "none",
+        border: "none",
+        borderRadius: "8px",
+        padding: "5px 10px",
+        cursor: "pointer",
+        transition: "color 0.15s ease",
+        outline: "none",
+        flexShrink: 0,
+        letterSpacing: "0.02em",
+      }}
+    >
+      Highlights
+      {/* Toggle track */}
+      <span style={{
+        position: "relative",
+        display: "inline-block",
+        width: trackW,
+        height: trackH,
+        borderRadius: trackH / 2,
+        background: active
+          ? (isDark ? "rgba(196,117,0,0.5)" : "rgba(196,117,0,0.4)")
+          : (isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
+        transition: "background 0.2s ease",
+        flexShrink: 0,
+      }}>
+        {/* Toggle knob */}
+        <span style={{
+          position: "absolute",
+          top: 2,
+          left: knobOffset,
+          width: knobSize,
+          height: knobSize,
+          borderRadius: "50%",
+          background: active ? COLORS.accent : (isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.35)"),
+          transition: "left 0.2s ease, background 0.2s ease",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.3)",
+        }} />
+      </span>
+    </button>
+  )
+}
+
+function ShareButton({ onClick, COLORS }: { onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors }) {
+  const isDark = useIsDark()
+  const [h, setH] = useState(false)
+  const [pressed, setPressed] = useState(false)
+  return (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setH(true)}
+      onMouseLeave={() => { setH(false); setPressed(false) }}
+      onMouseDown={() => setPressed(true)}
+      onMouseUp={() => setPressed(false)}
       title="Share & Export"
       style={{
-        ...TOP_BAR_BTN_STYLE,
+        ...neuBtnStyle(isDark, h, pressed),
         color: h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: h ? COLORS.active : COLORS.hover,
-        border: `1px solid ${h ? COLORS.borderLight : COLORS.border}`,
+        background: isDark
+          ? (h ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)")
+          : (h ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.02)"),
       }}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -2104,38 +2398,57 @@ function EdgeNavBtn({ label, sublabel, onClick, disabled }: { label: string; sub
   )
 }
 
-/* Shared top-bar button style for Map and Share */
-const TOP_BAR_BTN_STYLE = {
-  display: "flex" as const,
-  alignItems: "center" as const,
-  gap: "8px",
-  fontFamily: FONTS.sans,
-  fontSize: "13px",
-  fontWeight: 600,
-  borderRadius: "8px",
-  padding: "8px 16px",
-  cursor: "pointer" as const,
-  transition: "all 0.15s",
-  outline: "none" as const,
-  flexShrink: 0,
-  textTransform: "uppercase" as const,
-  letterSpacing: "0.03em",
+/* Shared neumorphic top-bar button style */
+function neuBtnStyle(isDark: boolean, hovered: boolean, pressed: boolean): React.CSSProperties {
+  const shadowLight = hovered
+    ? pressed
+      ? "inset 2px 2px 4px rgba(0,0,0,0.12), inset -2px -2px 4px rgba(255,255,255,0.05)"
+      : "2px 2px 6px rgba(0,0,0,0.15), -1px -1px 4px rgba(255,255,255,0.04)"
+    : "1px 1px 3px rgba(0,0,0,0.08), -1px -1px 2px rgba(255,255,255,0.03)"
+  const shadowDark = hovered
+    ? pressed
+      ? "inset 2px 2px 5px rgba(0,0,0,0.4), inset -2px -2px 5px rgba(255,255,255,0.03)"
+      : "2px 2px 8px rgba(0,0,0,0.35), -1px -1px 4px rgba(255,255,255,0.05)"
+    : "1px 1px 4px rgba(0,0,0,0.2), -1px -1px 3px rgba(255,255,255,0.03)"
+  return {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    fontFamily: FONTS.sans,
+    fontSize: "12px",
+    fontWeight: 600,
+    borderRadius: "10px",
+    padding: "7px 14px",
+    cursor: "pointer",
+    transition: "all 0.2s ease",
+    outline: "none",
+    flexShrink: 0,
+    letterSpacing: "0.02em",
+    border: "none",
+    boxShadow: isDark ? shadowDark : shadowLight,
+    transform: pressed ? "scale(0.97)" : hovered ? "translateY(-1px)" : "none",
+  }
 }
 
 function MapButton({ onClick }: { onClick: () => void }) {
   const COLORS = useThemeColors()
+  const isDark = useIsDark()
   const [h, setH] = useState(false)
+  const [pressed, setPressed] = useState(false)
   return (
     <button
       onClick={onClick}
       onMouseEnter={() => setH(true)}
-      onMouseLeave={() => setH(false)}
+      onMouseLeave={() => { setH(false); setPressed(false) }}
+      onMouseDown={() => setPressed(true)}
+      onMouseUp={() => setPressed(false)}
       title="Open Block Map"
       style={{
-        ...TOP_BAR_BTN_STYLE,
+        ...neuBtnStyle(isDark, h, pressed),
         color: h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: h ? COLORS.active : COLORS.hover,
-        border: `1px solid ${h ? COLORS.borderLight : COLORS.border}`,
+        background: isDark
+          ? (h ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)")
+          : (h ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.02)"),
       }}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -2170,7 +2483,13 @@ interface BlockChatInputBarProps {
   value: string
   onChange: (v: string) => void
   /** Called with text and attachments when user sends */
-  onSend: (text: string, files: AttachedFile[], webSearch?: boolean) => boolean | Promise<boolean>
+  onSend: (
+    text: string,
+    files: AttachedFile[],
+    webSearch?: boolean,
+    prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+  ) => boolean | Promise<boolean>
+  prepareSessionId?: string | null
   disabled?: boolean
   placeholder?: string
   model?: ModelOptionId
@@ -2180,9 +2499,27 @@ interface BlockChatInputBarProps {
   /** When true, show a green Confirm button (e.g. for block confirmation gate) */
   showConfirmButton?: boolean
   onConfirm?: () => void
+  /** Highlight quote chip — shows quoted text attached from toolbar highlight */
+  highlightQuote?: { text: string } | null
+  onDismissHighlightQuote?: () => void
 }
 
-export function BlockChatInputBar({ value, onChange, onSend, disabled, placeholder, model, onModelChange, lengthPreset, onLengthChange, showConfirmButton, onConfirm }: BlockChatInputBarProps) {
+export function BlockChatInputBar({
+  value,
+  onChange,
+  onSend,
+  prepareSessionId,
+  disabled,
+  placeholder,
+  model,
+  onModelChange,
+  lengthPreset,
+  onLengthChange,
+  showConfirmButton,
+  onConfirm,
+  highlightQuote,
+  onDismissHighlightQuote,
+}: BlockChatInputBarProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [focused, setFocused] = useState(false)
@@ -2190,8 +2527,19 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const [attachHover, setAttachHover] = useState(false)
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
-  const [webSearch, setWebSearch] = useState(false)
-  const [attachments, setAttachments] = useState<AttachedFile[]>([])
+  const [webSearch, setWebSearch] = useState(true)
+  const {
+    attachments,
+    addFiles,
+    removeAttachment,
+    retryAttachment,
+    clearAttachments,
+    isPreparing,
+    hasFailed,
+    canSend,
+    preparedUploadIds,
+    preparedBundleId,
+  } = usePreparedAttachments({ sessionId: prepareSessionId })
   const fileRef = useRef<HTMLInputElement>(null)
   const { textareaRef, handleChange: handleInputChange, inputHeight } = useAutoResize(onChange, value)
 
@@ -2205,18 +2553,15 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   )
   const mic = useSpeechRecognition(onTranscript)
 
-  const hasInput = value.length > 0 || attachments.length > 0
+  const hasInput = value.length > 0 || attachments.length > 0 || !!highlightQuote
   const lit = hasInput && sendHover
 
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (!files?.length) return
-    const supported = Array.from(files).filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
-    if (supported.length === 0) return
-    const attached = await filesToAttached(supported)
-    setAttachments((prev) => [...prev, ...attached])
+    await addFiles(Array.from(files))
     e.target.value = ""
-  }, [])
+  }, [addFiles])
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
     const items = e.clipboardData?.items
@@ -2230,24 +2575,21 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
     }
     if (files.length === 0) return
     e.preventDefault()
-    const supported = files.filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
-    if (supported.length === 0) return
-    const attached = await filesToAttached(supported)
-    setAttachments((prev) => [...prev, ...attached])
-  }, [])
-
-  const removeAttachment = useCallback((id: string) => {
-    setAttachments((prev) => prev.filter((a) => a.id !== id))
-  }, [])
+    await addFiles(files)
+  }, [addFiles])
 
   const doSend = useCallback(async () => {
     const text = value.trim()
-    if (!text && attachments.length === 0) return
-    const didSend = await onSend(text || " ", attachments, webSearch)
+    if (!text && attachments.length === 0 && !highlightQuote) return
+    if (!canSend) return
+    const didSend = await onSend(text || " ", attachments, webSearch, {
+      preparedUploadIds: preparedUploadIds.length ? preparedUploadIds : undefined,
+      preparedBundleId,
+    })
     if (!didSend) return
     onChange("")
-    setAttachments([])
-  }, [value, attachments, onSend, onChange, webSearch])
+    clearAttachments()
+  }, [value, attachments, onSend, onChange, webSearch, highlightQuote, canSend, preparedUploadIds, preparedBundleId, clearAttachments])
 
   const bg = isDark ? "#0A0A0A" : "#F8F8F8"
   const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
@@ -2291,6 +2633,40 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
       {/* Hidden file input */}
       <input ref={fileRef} type="file" multiple accept={FILE_INPUT_ACCEPT} style={{ display: "none" }} onChange={handleFileChange} />
 
+      {/* Highlight quote chip */}
+      {highlightQuote && (
+        <div style={{
+          display: "flex", alignItems: "center", gap: "8px",
+          padding: "8px 12px",
+          background: isDark ? "rgba(196,117,0,0.10)" : "rgba(196,117,0,0.08)",
+          border: `1px solid ${isDark ? "rgba(196,117,0,0.25)" : "rgba(196,117,0,0.2)"}`,
+          borderRadius: "10px",
+        }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={COLORS.accent}
+            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <polyline points="9 10 4 15 9 20" />
+            <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+          </svg>
+          <span style={{
+            fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textSecondary,
+            lineHeight: 1.4, flex: 1,
+            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          }}>
+            &ldquo;{highlightQuote.text.length > 60
+              ? highlightQuote.text.slice(0, 57) + "\u2026"
+              : highlightQuote.text}&rdquo;
+          </span>
+          <button onClick={onDismissHighlightQuote}
+            style={{ background: "none", border: "none", padding: "2px",
+              cursor: "pointer", display: "flex", color: COLORS.textTertiary, flexShrink: 0 }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+      )}
+
       {/* Attachments row — top-left, horizontal scroll when overflow */}
       {attachments.length > 0 && (
         <div
@@ -2307,9 +2683,20 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
         >
           {attachments.map((f) => (
             <div key={f.id} style={{ flexShrink: 0 }}>
-              <FileAttachmentCard file={f} COLORS={COLORS} onRemove={() => removeAttachment(f.id)} removable />
+              <FileAttachmentCard
+                file={f}
+                COLORS={COLORS}
+                onRemove={() => removeAttachment(f.id)}
+                onRetry={() => void retryAttachment(f.id)}
+                removable
+              />
             </div>
           ))}
+        </div>
+      )}
+      {hasFailed && (
+        <div style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+          One or more attachments failed. Remove or retry before sending.
         </div>
       )}
 
@@ -2477,14 +2864,14 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
             onClick={doSend}
             onMouseEnter={() => setSendHover(true)}
             onMouseLeave={() => setSendHover(false)}
-            disabled={!hasInput || disabled}
+            disabled={!hasInput || disabled || !canSend}
             style={{
               width: "32px", height: "32px", borderRadius: "50%",
               background: isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)",
               border: "none", outline: "none", padding: 0,
               display: "flex", alignItems: "center", justifyContent: "center",
-              cursor: hasInput && !disabled ? "pointer" : "default",
-              opacity: hasInput && !disabled ? 1 : 0.25,
+              cursor: hasInput && !disabled && canSend ? "pointer" : "default",
+              opacity: hasInput && !disabled && canSend ? 1 : 0.25,
               boxShadow: lit
                 ? isDark
                   ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"

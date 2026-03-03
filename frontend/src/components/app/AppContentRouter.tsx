@@ -16,6 +16,7 @@ import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { DUMMY_BLOCK_SESSION } from "@/data/dummy-block-session"
 import type { Session } from "@/types/block"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 
 function ChatSessionView({ chatId }: { chatId: string }) {
   const COLORS = useThemeColors()
@@ -71,8 +72,16 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
       if (nextSession) setSession(nextSession)
       setError(null)
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Unknown error"
-      setError(message)
+      const mapped = toUserFacingError(e, {
+        context: "session_load",
+        fallback: "We could not load this session right now. Please try again shortly.",
+      })
+      logHiddenError("app.session.hydrate", e, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+        session_id: id,
+      })
+      setError(mapped.message)
     }
   }, [conversation?.title])
 
@@ -98,8 +107,16 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
       } catch (e) {
         if (cancelled) return
         if (!conversation?.cachedSession) {
-          const message = e instanceof Error ? e.message : "Unknown error"
-          setError(message)
+          const mapped = toUserFacingError(e, {
+            context: "session_load",
+            fallback: "We could not load this session right now. Please try again shortly.",
+          })
+          logHiddenError("app.session.initial_load", e, {
+            template_id: mapped.templateId,
+            raw_message: mapped.rawMessage,
+            session_id: sessionId,
+          })
+          setError(mapped.message)
         }
       }
     })()
@@ -115,7 +132,6 @@ function BackendBlockSessionView({ sessionId }: { sessionId: string }) {
         colors={COLORS}
         title="Failed to load session"
         message="We couldn't load this session right now."
-        detail={error}
         tone="error"
         insetMode="inline"
       />

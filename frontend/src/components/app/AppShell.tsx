@@ -6,6 +6,7 @@ import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
+import { ShellLayoutProvider } from "@/context/ShellLayoutContext"
 import { fetchUserMemory, fetchUserStatus } from "@/lib/api"
 import { setSettingsCache } from "@/lib/settingsCache"
 
@@ -16,6 +17,8 @@ const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModa
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { user, loading } = useAuth()
+  const hadUserRef = useRef(false)
+  if (user) hadUserRef.current = true
 
   useEffect(() => {
     if (!loading && !user) {
@@ -24,10 +27,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user])
 
-  if (loading || !user) {
-    return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
-  }
-
+  // Once authenticated, never show the blank gate — redirect effect handles sign-out
+  if (hadUserRef.current) return <>{children}</>
+  // First visit, auth loading
+  if (loading) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
+  // Not authenticated
+  if (!user) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
   return <>{children}</>
 }
 
@@ -82,7 +87,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
             background: COLORS.bg,
           }}
         >
-          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: COLORS.bg }}>
             <ErrorBoundary>{children}</ErrorBoundary>
           </div>
         </main>
@@ -95,7 +100,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider>
       <ChatProvider>
-        <ShellInner>{children}</ShellInner>
+        <ShellLayoutProvider inShell={true}>
+          <ShellInner>{children}</ShellInner>
+        </ShellLayoutProvider>
       </ChatProvider>
     </ThemeProvider>
   )

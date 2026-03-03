@@ -4,7 +4,10 @@ Separate admin dashboard app for operational monitoring.
 
 ## Env vars
 
-- `NEXT_PUBLIC_ADMIN_API_URL`
+- `NEXT_PUBLIC_ADMIN_API_URL` (legacy fallback)
+- `NEXT_PUBLIC_ADMIN_API_URL_PROD`
+- `NEXT_PUBLIC_ADMIN_API_URL_DEV`
+- `NEXT_PUBLIC_ADMIN_DEFAULT_ENV` (optional, default: `prod`)
 - `NEXT_PUBLIC_COGNITO_DOMAIN`
 - `NEXT_PUBLIC_COGNITO_CLIENT_ID`
 - `NEXT_PUBLIC_COGNITO_REDIRECT_URI`

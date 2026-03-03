@@ -17,15 +17,79 @@ interface FileAttachmentCardProps {
   file: AttachedFile
   COLORS: ThemeColors
   onRemove?: () => void
+  onRetry?: () => void
   /** When false, no remove button (e.g. in sent messages) */
   removable?: boolean
 }
 
-export function FileAttachmentCard({ file, COLORS, onRemove, removable = true }: FileAttachmentCardProps) {
+export function FileAttachmentCard({ file, COLORS, onRemove, onRetry, removable = true }: FileAttachmentCardProps) {
   const [viewerOpen, setViewerOpen] = useState(false)
 
   const typeLabel = getFileTypeLabel(file.name)
   const isImage = file.dataUrl && (file.type.startsWith("image/") || isImageFile({ name: file.name } as File))
+  const prepStatus = file.prepareStatus
+  const prepLabel =
+    prepStatus === "local_selected"
+      ? "Queued..."
+      : prepStatus === "uploading_s3"
+      ? "Uploading..."
+      : prepStatus === "preparing_index"
+        ? "Preparing..."
+        : prepStatus === "ready"
+          ? "Ready"
+          : prepStatus === "failed"
+            ? "Failed"
+            : undefined
+  const prepColor =
+    prepStatus === "failed" ? COLORS.danger : prepStatus === "ready" ? COLORS.accent : COLORS.textTertiary
+
+  const prepIndicator = prepStatus ? (
+    prepStatus === "ready" ? (
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-label="Attachment ready">
+        <circle cx="7" cy="7" r="6" fill="none" stroke={COLORS.accent} strokeWidth="1.5" />
+        <path
+          d="M4 7.3l1.8 1.9L10 5"
+          fill="none"
+          stroke={COLORS.accent}
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    ) : prepStatus === "failed" ? (
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-label="Attachment failed">
+        <circle cx="7" cy="7" r="6" fill="none" stroke={COLORS.danger} strokeWidth="1.5" />
+        <path
+          d="M7 4.1v3.7M7 10.2h.01"
+          fill="none"
+          stroke={COLORS.danger}
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    ) : (
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-label="Attachment processing">
+        <circle cx="7" cy="7" r="5.3" fill="none" stroke={COLORS.borderLight} strokeWidth="1.5" />
+        <path
+          d="M7 1.7a5.3 5.3 0 0 1 4.6 2.6"
+          fill="none"
+          stroke={COLORS.textTertiary}
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        >
+          <animateTransform
+            attributeName="transform"
+            type="rotate"
+            from="0 7 7"
+            to="360 7 7"
+            dur="0.9s"
+            repeatCount="indefinite"
+          />
+        </path>
+      </svg>
+    )
+  ) : null
 
   return (
     <>
@@ -113,6 +177,22 @@ export function FileAttachmentCard({ file, COLORS, onRemove, removable = true }:
           >
             {typeLabel}
           </p>
+          {prepLabel && (
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "2px" }}>
+              {prepIndicator}
+              <p
+                style={{
+                  fontFamily: FONTS.sans,
+                  fontSize: "11px",
+                  fontWeight: 600,
+                  color: prepColor,
+                  margin: 0,
+                }}
+              >
+                {prepLabel}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Open / Remove */}
@@ -127,6 +207,24 @@ export function FileAttachmentCard({ file, COLORS, onRemove, removable = true }:
           >
             Open
           </span>
+          {prepStatus === "failed" && onRetry && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onRetry() }}
+              aria-label="Retry file preparation"
+              style={{
+                background: "none",
+                border: "none",
+                padding: "2px 4px",
+                cursor: "pointer",
+                color: COLORS.accent,
+                fontFamily: FONTS.sans,
+                fontSize: "11px",
+                fontWeight: 600,
+              }}
+            >
+              Retry
+            </button>
+          )}
           {removable && onRemove && (
             <button
               onClick={(e) => { e.stopPropagation(); onRemove() }}

@@ -6,6 +6,7 @@ import {
   useReducer,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -25,12 +26,14 @@ import {
   requestAssistantReply,
   fetchUserSessions,
   fetchBackendSession,
+  fetchSessionTitle,
   updateBackendSessionTitle,
   deleteBackendSession,
   getPresignedUrl,
 } from "@/lib/api"
 import { normalizeSessionFacingText } from "@/lib/sessionText"
 import { useAuth } from "@/context/AuthContext"
+import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 
 /* ═══════════════════════════════════════════════════════════
  *  Chat Reducer — pure function, easy to test, no side effects.
@@ -125,7 +128,7 @@ const initialState: ChatState = {
   guideOpen: false,
   searchOpen: false,
   inputValue: "",
-  inputFeatures: { webSearch: false, lengthPreset: "medium" as const },
+  inputFeatures: { webSearch: true, lengthPreset: "medium" as const },
   isSending: false,
   sessionsNextCursor: null,
   sessionsLoading: false,
@@ -204,9 +207,8 @@ function isBetaAccessRequiredError(error: unknown): boolean {
   return code === "BETA_ACCESS_REQUIRED"
 }
 
-function getSessionsErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message.trim()) return error.message
-  return fallback
+function getSessionsError(error: unknown, fallback: string): ReturnType<typeof toUserFacingError> {
+  return toUserFacingError(error, { context: "sessions_list", fallback })
 }
 
 function chatReducer(state: ChatState, action: ChatAction): ChatState {
@@ -275,6 +277,25 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case "SET_SESSIONS_NEXT_CURSOR":
       return { ...state, sessionsNextCursor: action.cursor }
+
+    case "MERGE_SESSIONS_FROM_API": {
+      const incoming = action.conversations
+      const updated = state.conversations.map((prev) => {
+        const match = incoming.find((c) => c.id === prev.id || c.backendSessionId === prev.backendSessionId || c.id === prev.backendSessionId || c.backendSessionId === prev.id)
+        if (!match) return prev
+        return {
+          ...prev,
+          title: match.title ?? prev.title,
+          updatedAt: match.updatedAt ?? prev.updatedAt,
+          createdAt: match.createdAt ?? prev.createdAt,
+          cachedSession: prev.cachedSession ?? match.cachedSession,
+        }
+      })
+      const added = incoming.filter((c) => !state.conversations.some((p) => p.id === c.id || p.backendSessionId === c.backendSessionId))
+      const merged = [...updated, ...added]
+      merged.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      return { ...state, conversations: merged, sessionsNextCursor: action.nextCursor }
+    }
 
     case "ADD_CONVERSATION":
       return {
@@ -433,6 +454,7 @@ interface ChatContextValue {
     conversationId: string,
     content: string,
     attachments?: Message["attachments"],
+    options?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
   ) => Promise<{ started: boolean; sessionId?: string }>
   setInputValue: (value: string) => void
   setInputFeatures: (features: Partial<InputFeatures>) => void
@@ -544,6 +566,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
     }
 
+    const hadCache = !!hasCache
     runWithBetaAccessRetry(
       () => fetchUserSessions({ limit: 20, signal: controller.signal }),
       controller.signal,
@@ -554,17 +577,24 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const loaded = await buildConversationsFromSessions(sessions, controller.signal)
         if (controller.signal.aborted) return
 
-        /* Use API as source of truth so deleted/renamed sessions stay in sync (no merge of stale cache) */
-        const toShow = loaded.slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
-
-        dispatch({ type: "SET_CONVERSATIONS", conversations: toShow })
-        dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
-        writeSidebarSessionsCache(toShow, nextCursor)
+        if (hadCache) {
+          /* Merge into existing list so sidebar doesn't flash/reorder (ChatGPT-style). Cache is persisted by the effect that runs when state.conversations changes. */
+          dispatch({ type: "MERGE_SESSIONS_FROM_API", conversations: loaded, nextCursor })
+        } else {
+          const toShow = loaded.slice(0, SIDEBAR_SESSIONS_CACHE_MAX)
+          dispatch({ type: "SET_CONVERSATIONS", conversations: toShow })
+          dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
+          writeSidebarSessionsCache(toShow, nextCursor)
+        }
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        const message = getSessionsErrorMessage(err, "Failed to load sessions")
-        dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+        const mapped = getSessionsError(err, "We could not load your sessions right now. Please refresh and try again.")
+        logHiddenError("sessions.load", err, {
+          template_id: mapped.templateId,
+          raw_message: mapped.rawMessage,
+        })
+        dispatch({ type: "SET_SESSIONS_ERROR", error: mapped.message })
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -648,8 +678,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "SET_SESSIONS_ERROR", error: null })
       void deleteBackendSession(backendSessionId)
         .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : "Failed to delete session"
-          dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+          const mapped = toUserFacingError(err, {
+            context: "sessions_list",
+            fallback: "Could not delete this session right now. Please try again.",
+          })
+          logHiddenError("sessions.delete", err, {
+            template_id: mapped.templateId,
+            raw_message: mapped.rawMessage,
+            session_id: backendSessionId,
+          })
+          dispatch({ type: "SET_SESSIONS_ERROR", error: mapped.message })
         })
     },
     [state.conversations, state.sessionsNextCursor],
@@ -702,15 +740,28 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           applyRenameToState(newTitle, updatedAt)
         })
         .catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : "Failed to rename session"
-          dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+          const mapped = toUserFacingError(err, {
+            context: "sessions_list",
+            fallback: "Could not rename this session right now. Please try again.",
+          })
+          logHiddenError("sessions.rename", err, {
+            template_id: mapped.templateId,
+            raw_message: mapped.rawMessage,
+            session_id: backendSessionId,
+          })
+          dispatch({ type: "SET_SESSIONS_ERROR", error: mapped.message })
         })
     },
     [state.conversations, state.sessionsNextCursor],
   )
 
   const sendMessage = useCallback(
-    async (conversationId: string, content: string, attachments?: Message["attachments"]) => {
+    async (
+      conversationId: string,
+      content: string,
+      attachments?: Message["attachments"],
+      options?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+    ) => {
       const trimmed = content.trim()
       if (!trimmed || sendingRef.current) return { started: false }
 
@@ -737,37 +788,45 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "ADD_MESSAGE", conversationId, message: assistantPlaceholder })
 
       try {
-        const filesForApi = await Promise.all(
-          (attachments || []).map(async (a) => {
-            const sourceBlob =
-              a.file
-              || (a.url ? await fetch(a.url).then((resp) => resp.blob()) : null)
-            if (!sourceBlob) {
-              throw new Error(`Missing file data for attachment: ${a.name}`)
-            }
-            const fileType = a.type || sourceBlob.type || "application/octet-stream"
-            const sizeBytes = Number(a.size || sourceBlob.size || 0)
-            if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
-              throw new Error(`Missing file size for attachment: ${a.name}`)
-            }
+        const preparedUploadIds = (options?.preparedUploadIds || [])
+          .map((id) => String(id || "").trim())
+          .filter(Boolean)
+        const preparedBundleId =
+          typeof options?.preparedBundleId === "string" && options.preparedBundleId.trim()
+            ? options.preparedBundleId.trim()
+            : undefined
 
-            // Get a pre-signed URL for the upload
-            const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(a.name, fileType, sizeBytes)
+        let filesForApi: { name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }[] | undefined
+        if (preparedUploadIds.length === 0) {
+          filesForApi = await Promise.all(
+            (attachments || []).map(async (a) => {
+              const sourceBlob =
+                a.file
+                || (a.url ? await fetch(a.url).then((resp) => resp.blob()) : null)
+              if (!sourceBlob) {
+                throw new Error(`Missing file data for attachment: ${a.name}`)
+              }
+              const fileType = a.type || sourceBlob.type || "application/octet-stream"
+              const sizeBytes = Number(a.size || sourceBlob.size || 0)
+              if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+                throw new Error(`Missing file size for attachment: ${a.name}`)
+              }
 
-            // Upload directly to S3
-            const uploadResp = await fetch(upload_url, {
-              method: "PUT",
-              body: sourceBlob,
-              headers: { "Content-Type": fileType },
-            })
+              const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(a.name, fileType, sizeBytes)
+              const uploadResp = await fetch(upload_url, {
+                method: "PUT",
+                body: sourceBlob,
+                headers: { "Content-Type": fileType },
+              })
 
-            if (!uploadResp.ok) {
-              throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
-            }
+              if (!uploadResp.ok) {
+                throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
+              }
 
-            return { name: a.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
-          }),
-        )
+              return { name: a.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
+            }),
+          )
+        }
 
         let streamedContent = ""
         let streamedThinking = ""
@@ -779,6 +838,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             ? (state.inputFeatures.lengthPreset.charAt(0).toUpperCase() + state.inputFeatures.lengthPreset.slice(1)) as "Short" | "Medium" | "Long"
             : undefined,
           files: filesForApi?.length ? filesForApi : undefined,
+          preparedUploadIds: preparedUploadIds.length ? preparedUploadIds : undefined,
+          preparedBundleId,
           stream: {
             onAnswerDelta: (delta) => {
               if (!delta) return
@@ -826,17 +887,43 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           thinking: reply.thinking,
           streamStatus: "complete",
         })
+        // Background: fetch the backend-generated title for new sessions (ChatGPT-style)
+        if (reply.sessionId && !existingConversation?.backendSessionId) {
+          void fetchSessionTitle(reply.sessionId)
+            .then((generatedTitle) => {
+              if (generatedTitle) {
+                dispatch({
+                  type: "RENAME_CONVERSATION",
+                  id: conversationId,
+                  title: generatedTitle,
+                  updatedAt: new Date().toISOString(),
+                })
+              }
+            })
+            .catch(() => {
+              // Silent — user can always manually rename
+            })
+        }
+
         return { started: true, sessionId: reply.sessionId }
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error"
         if (error instanceof ApiError && error.status === 401) {
           openLoginModal("Your session expired. Please sign in again.")
         }
+        const mapped = toUserFacingError(error, {
+          context: "chat_send",
+          fallback: "I ran into a temporary backend issue. Please try again.",
+        })
+        logHiddenError("chat.send", error, {
+          template_id: mapped.templateId,
+          raw_message: mapped.rawMessage,
+          conversation_id: conversationId,
+        })
         dispatch({
           type: "UPDATE_MESSAGE",
           conversationId,
           messageId: assistantMessageId,
-          content: `Backend error: ${message}`,
+          content: mapped.message,
           streamStatus: "error",
         })
         return { started: true }
@@ -879,8 +966,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "SET_SESSIONS_NEXT_CURSOR", cursor: nextCursor })
       writeSidebarSessionsCache(merged, nextCursor)
     } catch (err: unknown) {
-      const message = getSessionsErrorMessage(err, "Failed to load more sessions")
-      dispatch({ type: "SET_SESSIONS_ERROR", error: message })
+      const mapped = getSessionsError(err, "We could not load more sessions right now. Please try again.")
+      logHiddenError("sessions.load_more", err, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+      })
+      dispatch({ type: "SET_SESSIONS_ERROR", error: mapped.message })
     } finally {
       dispatch({ type: "SET_SESSIONS_LOADING_MORE", loading: false })
     }
@@ -894,31 +985,55 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     runWithBetaAccessRetry,
   ])
 
+  const contextValue = useMemo(
+    () => ({
+      state,
+      dispatch,
+      setActiveView,
+      toggleSidebar,
+      setSidebarWidth,
+      openGuide,
+      closeGuide,
+      openSearch,
+      closeSearch,
+      addConversation,
+      upsertConversation,
+      deleteConversation,
+      deleteConfirmTarget,
+      openDeleteConfirm,
+      closeDeleteConfirm,
+      renameConversation,
+      sendMessage,
+      setInputValue,
+      setInputFeatures,
+      loadMoreSessions,
+    }),
+    [
+      state,
+      dispatch,
+      setActiveView,
+      toggleSidebar,
+      setSidebarWidth,
+      openGuide,
+      closeGuide,
+      openSearch,
+      closeSearch,
+      addConversation,
+      upsertConversation,
+      deleteConversation,
+      deleteConfirmTarget,
+      openDeleteConfirm,
+      closeDeleteConfirm,
+      renameConversation,
+      sendMessage,
+      setInputValue,
+      setInputFeatures,
+      loadMoreSessions,
+    ],
+  )
+
   return (
-    <ChatContext.Provider
-      value={{
-        state,
-        dispatch,
-        setActiveView,
-        toggleSidebar,
-        setSidebarWidth,
-        openGuide,
-        closeGuide,
-        openSearch,
-        closeSearch,
-        addConversation,
-        upsertConversation,
-        deleteConversation,
-        deleteConfirmTarget,
-        openDeleteConfirm,
-        closeDeleteConfirm,
-        renameConversation,
-        sendMessage,
-        setInputValue,
-        setInputFeatures,
-        loadMoreSessions,
-      }}
-    >
+    <ChatContext.Provider value={contextValue}>
       {children}
     </ChatContext.Provider>
   )

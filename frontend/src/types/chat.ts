@@ -90,6 +90,8 @@ export type ChatAction =
   | { type: "SET_SESSIONS_LOADING_MORE"; loading: boolean }
   | { type: "SET_SESSIONS_ERROR"; error: string | null }
   | { type: "SET_SESSIONS_NEXT_CURSOR"; cursor: string | null }
+  /** Merge API session list into state (update existing, add new). Used for background refresh to avoid sidebar glitch. */
+  | { type: "MERGE_SESSIONS_FROM_API"; conversations: Conversation[]; nextCursor: string | null }
 
 /** Global chat state */
 export interface ChatState {

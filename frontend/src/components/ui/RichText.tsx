@@ -8,6 +8,7 @@ import {
   CodeBlock,
   ParagraphBlock,
   TableBlock,
+  ChartBlock,
   HeadingBlock,
   BulletListBlock,
   QuoteBlock,
@@ -23,11 +24,19 @@ import {
   YouTubeEmbedBlock,
   getVariantStyles,
 } from "@/components/block-types"
+import { parseChartFromTable, type ChartType } from "@/lib/chartFromTable"
 import { AsyncVideo } from "@/components/block-types/Video"
 import type { QuizQuestion } from "@/types/block"
 import type { BlockVariant, VariantStyle } from "@/types/block-types"
 
 type Variant = BlockVariant
+const CHART_TAG_RE = /^<<\s*(bar|pie|line|scatter|area)\s*>>$/i
+
+function parseChartTag(line: string): ChartType | null {
+  const match = line.trim().match(CHART_TAG_RE)
+  if (!match?.[1]) return null
+  return match[1].toLowerCase() as ChartType
+}
 
 function findNextIndex(haystack: string, from: number, needle: string): number {
   const idx = haystack.indexOf(needle, from)
@@ -59,6 +68,97 @@ function findNextItalic(text: string, from: number): number {
     i++
   }
   return Number.POSITIVE_INFINITY
+}
+
+function safeHostname(url: string): string | null {
+  try {
+    const parsed = new URL(url)
+    return parsed.hostname.replace(/^www\./i, "").toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+function cleanCitationText(value: string): string {
+  return value.trim().replace(/^[([{]\s*/, "").replace(/\s*[)\]}]$/, "")
+}
+
+function looksLikeCitationLabel(value: string): boolean {
+  return /^[a-z0-9.-]+\.[a-z]{2,}(\/[^\s]*)?$/i.test(value)
+}
+
+function isCitationLikeLink(label: string, url: string): boolean {
+  const host = safeHostname(url)
+  const clean = cleanCitationText(label)
+  if (!host) return false
+  if (!clean || clean.length > 64 || clean.includes(" ")) return false
+  if (!looksLikeCitationLabel(clean)) return false
+  return clean === host || clean.startsWith(`${host}/`) || host.startsWith(`${clean}.`)
+}
+
+function renderInlineLink({
+  keyId,
+  url,
+  label,
+  COLORS,
+}: {
+  keyId: string
+  url: string
+  label: string
+  COLORS: ThemeColors
+}) {
+  const citationLike = isCitationLikeLink(label, url)
+  const host = safeHostname(url)
+  const chipLabel = cleanCitationText(label) || host || label
+
+  if (citationLike) {
+    return (
+      <a
+        key={keyId}
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={url}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "6px",
+          margin: "0 2px",
+          padding: "2px 8px",
+          borderRadius: "999px",
+          border: `1px solid ${COLORS.borderLight}`,
+          background: "rgba(196,117,0,0.14)",
+          color: COLORS.accent,
+          textDecoration: "none",
+          whiteSpace: "nowrap",
+          fontSize: "0.82em",
+          lineHeight: 1.25,
+          verticalAlign: "baseline",
+          maxWidth: "100%",
+        }}
+      >
+        <span style={{ width: "6px", height: "6px", borderRadius: "999px", background: COLORS.accent, flexShrink: 0 }} />
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{chipLabel}</span>
+      </a>
+    )
+  }
+
+  return (
+    <a
+      key={keyId}
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      style={{
+        color: COLORS.accent,
+        textDecoration: "underline",
+        wordBreak: "break-word",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {label}
+    </a>
+  )
 }
 
 function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: Record<Variant, VariantStyle>, allowBold = true): React.ReactNode[] {
@@ -121,11 +221,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
             )
           } else {
             // Unsupported format — render as link, word-break to avoid overflow
-            nodes.push(
-              <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", wordBreak: "break-all", overflowWrap: "break-word" }}>
-                {alt || url}
-              </a>,
-            )
+            nodes.push(renderInlineLink({ keyId: `a-${key++}`, url, label: alt || url, COLORS }))
           }
           cursor = urlEnd + 1
           continue
@@ -154,16 +250,17 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
               onClick={() => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" })}
               style={{
                 font: "inherit",
-                fontSize: "0.75em",
+                fontSize: "0.7em",
                 color: COLORS.accent,
-                marginLeft: "1px",
-                padding: 0,
-                border: "none",
-                background: "none",
+                marginLeft: "3px",
+                padding: "1px 6px",
+                border: `1px solid ${COLORS.borderLight}`,
+                borderRadius: "999px",
+                background: "rgba(196,117,0,0.14)",
                 cursor: "pointer",
                 verticalAlign: "super",
-                textDecoration: "underline",
-                textUnderlineOffset: "2px",
+                textDecoration: "none",
+                lineHeight: 1.2,
               }}
               title="Jump to references"
             >
@@ -184,11 +281,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         if (urlEnd !== -1) {
           const label = text.slice(cursor + 1, labelEnd)
           const url = text.slice(labelEnd + 2, urlEnd)
-          nodes.push(
-            <a key={`a-${key++}`} href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", wordBreak: "break-all", overflowWrap: "break-word" }}>
-              {label}
-            </a>,
-          )
+          nodes.push(renderInlineLink({ keyId: `a-${key++}`, url, label, COLORS }))
           cursor = urlEnd + 1
           continue
         }
@@ -386,6 +479,30 @@ function isTableLine(line: string): boolean {
   return line.includes("|") && line.trim().startsWith("|")
 }
 
+type ParsedTableLine = {
+  format: "markdown" | "tsv"
+  cells: string[]
+}
+
+function parseTableLine(line: string): ParsedTableLine | null {
+  if (isTableLine(line)) {
+    const cells = line.split("|").filter((c) => c.trim() !== "")
+    if (cells.length >= 2) return { format: "markdown", cells }
+  }
+
+  if (line.includes("\t")) {
+    const cells = line.split(/\t+/).map((c) => c.trim()).filter((c) => c.length > 0)
+    if (cells.length >= 2) return { format: "tsv", cells }
+  }
+
+  return null
+}
+
+function isMarkdownSeparatorRow(cells: string[]): boolean {
+  if (cells.length === 0) return false
+  return cells.every((cell) => /^:?-{2,}:?$/.test(cell.trim()))
+}
+
 function slugify(text: string): string {
   return text
     .toLowerCase()
@@ -458,32 +575,59 @@ function renderLineWithHighlights(
       {segments.map((seg, idx) => {
         const text = line.slice(seg.start, seg.end)
         if (!seg.blockId) return <InlineRich key={idx} text={text} variant={variant} />
-        /* Temporary highlight only when returning from child — id for scroll, then fade out. */
         const insideBlockquote = highlightInsideBlockquote === true
+        const isClickable = !!onNavigateToChild && !highlightFading
+        const highlightStyle: React.CSSProperties = {
+          padding: 0,
+          margin: 0,
+          display: "inline",
+          font: "inherit",
+          color: "inherit",
+          lineHeight: "inherit",
+          ...(isClickable ? { cursor: "pointer" } : {}),
+          ...(insideBlockquote
+            ? {
+                background: "none",
+                borderBottom: `2px solid ${COLORS.accent}`,
+                transition: "opacity 0.8s ease-out",
+                opacity: highlightFading ? 0 : 1,
+              }
+            : {
+                background: "rgba(196,117,0,0.18)",
+                transition: "opacity 0.8s ease-out",
+                opacity: highlightFading ? 0 : 1,
+              }),
+        }
+        if (isClickable) {
+          return (
+            <button
+              key={idx}
+              type="button"
+              id={`highlight-${seg.blockId}`}
+              onClick={() => onNavigateToChild(seg.blockId!)}
+              title="Jump to sub-block"
+              style={{
+                ...highlightStyle,
+                border: insideBlockquote ? "none" : "none",
+                borderBottom: insideBlockquote ? `2px solid ${COLORS.accent}` : undefined,
+                appearance: "none",
+                WebkitAppearance: "none",
+                textAlign: "left",
+                textDecoration: "none",
+                boxSizing: "border-box",
+                minHeight: "unset",
+                verticalAlign: "baseline",
+              }}
+            >
+              <InlineRich text={text} variant={variant} />
+            </button>
+          )
+        }
         return (
           <span
             key={idx}
             id={`highlight-${seg.blockId}`}
-            style={{
-              padding: 0,
-              margin: 0,
-              display: "inline",
-              font: "inherit",
-              color: "inherit",
-              lineHeight: "inherit",
-              ...(insideBlockquote
-                ? {
-                    background: "none",
-                    borderBottom: `2px solid ${COLORS.accent}`,
-                    transition: "opacity 0.8s ease-out",
-                    opacity: highlightFading ? 0 : 1,
-                  }
-                : {
-                    background: "rgba(196,117,0,0.28)",
-                    transition: "opacity 0.8s ease-out",
-                    opacity: highlightFading ? 0 : 1,
-                  }),
-            }}
+            style={highlightStyle}
           >
             <InlineRich text={text} variant={variant} />
           </span>
@@ -526,14 +670,97 @@ export function Markdownish({
   }, [lines])
 
   let tableRows: string[][] = []
+  let tableRowLineIndices: number[] = []
+  let tableFormat: ParsedTableLine["format"] | null = null
   let inTable = false
+  const consumedControlLines = new Set<number>()
 
-  const renderCell = (text: string) => <InlineRich text={text} variant={variant} />
+  const findChartTagAfter = (startLine: number): { chartType: ChartType | null; tagLineIndex: number | null } => {
+    for (let idx = startLine; idx < lines.length; idx++) {
+      const trimmed = lines[idx].trim()
+      if (!trimmed) continue
+      const chartType = parseChartTag(trimmed)
+      if (!chartType) return { chartType: null, tagLineIndex: null }
+      return { chartType, tagLineIndex: idx }
+    }
+    return { chartType: null, tagLineIndex: null }
+  }
 
-  const flushTable = () => {
-    if (tableRows.length < 2) return
+  const flushTable = (lookaheadFromLine: number) => {
+    if (tableRows.length < 2) {
+      tableRows = []
+      tableRowLineIndices = []
+      tableFormat = null
+      inTable = false
+      return
+    }
+
+    const hasSeparatorRow = tableFormat === "markdown" && tableRows.length >= 2 && isMarkdownSeparatorRow(tableRows[1])
     const headers = tableRows[0]
-    const body = tableRows.slice(2)
+    const body = hasSeparatorRow ? tableRows.slice(2) : tableRows.slice(1)
+    if (body.length === 0) {
+      tableRows = []
+      tableRowLineIndices = []
+      tableFormat = null
+      inTable = false
+      return
+    }
+
+    /* Pre-compute offsets for every cell (headers + body, skip separator row 1) */
+    const cellOffsets: { start: number; len: number }[] = []
+    for (let rowIdx = 0; rowIdx < tableRows.length; rowIdx++) {
+      if (hasSeparatorRow && rowIdx === 1) continue // markdown separator row
+      const lineIdx = tableRowLineIndices[rowIdx]
+      const originalLine = lines[lineIdx]
+      let searchPos = 0
+      for (const cell of tableRows[rowIdx]) {
+        const cellTrimmed = cell.trim()
+        if (!cellTrimmed) {
+          cellOffsets.push({ start: 0, len: 0 })
+          continue
+        }
+        const cellIdx = originalLine.indexOf(cellTrimmed, searchPos)
+        if (cellIdx >= 0) {
+          cellOffsets.push({ start: lineStarts[lineIdx] + cellIdx, len: cellTrimmed.length })
+          searchPos = cellIdx + cellTrimmed.length
+        } else {
+          cellOffsets.push({ start: lineStarts[lineIdx], len: cellTrimmed.length })
+        }
+      }
+    }
+
+    let cellCounter = 0
+    const renderCellHighlight = (text: string) => {
+      const offset = cellOffsets[cellCounter] || { start: 0, len: text.length }
+      cellCounter++
+      return renderLineWithHighlights(
+        text, offset.start, offset.start + offset.len,
+        highlightRanges, onNavigateToChild, variant, COLORS, highlightFading,
+      )
+    }
+
+    const chartDirective = findChartTagAfter(lookaheadFromLine)
+    if (chartDirective.chartType && chartDirective.tagLineIndex != null) {
+      consumedControlLines.add(chartDirective.tagLineIndex)
+      const parsedChart = parseChartFromTable(chartDirective.chartType, headers, body)
+      if (parsedChart) {
+        elements.push(
+          <ChartBlock
+            key={`chart-${elements.length}`}
+            chart={parsedChart}
+            variant={variant}
+            COLORS={COLORS}
+            onAnalyze={onAnalyzeTable}
+          />,
+        )
+        tableRows = []
+        tableRowLineIndices = []
+        tableFormat = null
+        inTable = false
+        return
+      }
+    }
+
     elements.push(
       <TableBlock
         key={`tbl-${elements.length}`}
@@ -541,20 +768,36 @@ export function Markdownish({
         body={body}
         variant={variant}
         COLORS={COLORS}
-        renderCell={renderCell}
+        renderCell={renderCellHighlight}
         onAnalyze={onAnalyzeTable}
       />,
     )
     tableRows = []
+    tableRowLineIndices = []
+    tableFormat = null
     inTable = false
   }
 
   for (let i = 0; i < lines.length; i++) {
+    if (consumedControlLines.has(i)) continue
     const line = lines[i]
     const trimmed = line.trim()
+    let parsedTableLine = parseTableLine(line)
 
     // End table if needed
-    if (inTable && !isTableLine(line)) flushTable()
+    if (
+      inTable &&
+      (
+        !parsedTableLine ||
+        parsedTableLine.format !== tableFormat ||
+        (tableRows[0] && parsedTableLine.cells.length !== tableRows[0].length)
+      )
+    ) {
+      flushTable(i)
+      parsedTableLine = parseTableLine(line)
+    }
+
+    if (parseChartTag(trimmed)) continue
 
     // Markdown image on its own line: ![alt](url)
     const imgLineMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/)
@@ -662,9 +905,13 @@ export function Markdownish({
     }
 
     // Tables
-    if (isTableLine(line)) {
-      tableRows.push(line.split("|").filter((c) => c.trim() !== ""))
-      if (!inTable) inTable = true
+    if (parsedTableLine) {
+      if (!inTable) {
+        inTable = true
+        tableFormat = parsedTableLine.format
+      }
+      tableRows.push(parsedTableLine.cells)
+      tableRowLineIndices.push(i)
       continue
     }
 
@@ -675,8 +922,11 @@ export function Markdownish({
     if (trimmed.startsWith("> ")) {
       const quoteText = trimmed.replace(/^>\s*/, "")
       const isDefinition = quoteText.startsWith("**Definition") || quoteText.startsWith("**definition")
-      const lineStart = lineStarts[i]
-      const lineEnd = lineStart + line.length
+      const fullLineStart = lineStarts[i]
+      /* Adjust offset to account for stripped prefix (leading whitespace + "> ") */
+      const strippedPrefixLen = line.length - quoteText.length
+      const lineStart = fullLineStart + strippedPrefixLen
+      const lineEnd = lineStart + quoteText.length
       const content = renderLineWithHighlights(
         quoteText,
         lineStart,
@@ -912,9 +1162,12 @@ export function Markdownish({
 
     /* ── Headings: # / ## / ### ── */
     if (trimmed.startsWith("# ") && !trimmed.startsWith("## ")) {
+      const hText = trimmed.replace(/^#\s+/, "")
+      const hPrefixLen = line.length - hText.length
+      const hStart = lineStarts[i] + hPrefixLen
       elements.push(
         <HeadingBlock key={i} level={1} variant={variant} COLORS={COLORS}>
-          <InlineRich text={trimmed.replace(/^#\s+/, "")} variant={variant} />
+          {renderLineWithHighlights(hText, hStart, hStart + hText.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         </HeadingBlock>,
       )
       continue
@@ -922,9 +1175,11 @@ export function Markdownish({
 
     if (trimmed.startsWith("### ")) {
       const headingText = trimmed.replace(/^###\s+/, "")
+      const hPrefixLen = line.length - headingText.length
+      const hStart = lineStarts[i] + hPrefixLen
       elements.push(
         <HeadingBlock key={i} level={4} variant={variant} COLORS={COLORS} id={slugify(headingText)}>
-          <InlineRich text={headingText} variant={variant} />
+          {renderLineWithHighlights(headingText, hStart, hStart + headingText.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         </HeadingBlock>,
       )
       continue
@@ -932,9 +1187,11 @@ export function Markdownish({
 
     if (trimmed.startsWith("## ")) {
       const headingText = trimmed.replace(/^##\s+/, "")
+      const hPrefixLen = line.length - headingText.length
+      const hStart = lineStarts[i] + hPrefixLen
       elements.push(
         <HeadingBlock key={i} level={2} variant={variant} COLORS={COLORS} id={slugify(headingText)}>
-          <InlineRich text={headingText} variant={variant} />
+          {renderLineWithHighlights(headingText, hStart, hStart + headingText.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         </HeadingBlock>,
       )
       continue
@@ -944,6 +1201,8 @@ export function Markdownish({
     if (ordered) {
       const label = `${ordered[1]}${ordered[2]}`
       const text = ordered[3]
+      const bulletPrefixLen = line.length - text.length
+      const bStart = lineStarts[i] + bulletPrefixLen
       elements.push(
         <BulletListBlock
           key={i}
@@ -951,7 +1210,7 @@ export function Markdownish({
           ordered
           variant={variant}
           COLORS={COLORS}
-          renderItem={(t) => <InlineRich text={t} variant={variant} />}
+          renderItem={(t) => renderLineWithHighlights(t, bStart, bStart + t.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         />,
       )
       continue
@@ -964,26 +1223,32 @@ export function Markdownish({
     }
 
     if (trimmed.startsWith("- ")) {
+      const bulletText = trimmed.replace(/^-\s+/, "")
+      const bulletPrefixLen = line.length - bulletText.length
+      const bStart = lineStarts[i] + bulletPrefixLen
       elements.push(
         <BulletListBlock
           key={i}
-          items={[{ text: trimmed.replace(/^-\s+/, "") }]}
+          items={[{ text: bulletText }]}
           variant={variant}
           COLORS={COLORS}
-          renderItem={(t) => <InlineRich text={t} variant={variant} />}
+          renderItem={(t) => renderLineWithHighlights(t, bStart, bStart + t.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         />,
       )
       continue
     }
 
     if (trimmed.startsWith("• ")) {
+      const bulletText = trimmed.replace(/^•\s+/, "")
+      const bulletPrefixLen = line.length - bulletText.length
+      const bStart = lineStarts[i] + bulletPrefixLen
       elements.push(
         <BulletListBlock
           key={i}
-          items={[{ text: trimmed.replace(/^•\s+/, "") }]}
+          items={[{ text: bulletText }]}
           variant={variant}
           COLORS={COLORS}
-          renderItem={(t) => <InlineRich text={t} variant={variant} />}
+          renderItem={(t) => renderLineWithHighlights(t, bStart, bStart + t.length, highlightRanges, onNavigateToChild, variant, COLORS, highlightFading)}
         />,
       )
       continue
@@ -1008,6 +1273,6 @@ export function Markdownish({
     )
   }
 
-  if (inTable) flushTable()
+  if (inTable) flushTable(lines.length)
   return <>{elements}</>
 }

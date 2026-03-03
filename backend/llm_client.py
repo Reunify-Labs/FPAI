@@ -911,6 +911,10 @@ def openai_create_vector_store(name: str, file_ids: List[str] | None = None, api
     if not api_key:
         raise LLMError("Missing OPENAI_API_KEY")
 
+    normalized_file_ids = [str(fid).strip() for fid in (file_ids or []) if str(fid).strip()]
+    if not normalized_file_ids:
+        raise LLMError("OpenAI vector store creation failed: no valid file_ids were provided")
+
     try:
         from openai import OpenAI
     except Exception as exc:
@@ -918,14 +922,19 @@ def openai_create_vector_store(name: str, file_ids: List[str] | None = None, api
 
     client = OpenAI(api_key=api_key)
     try:
-        payload = {"name": name}
-        normalized_file_ids = [str(fid).strip() for fid in (file_ids or []) if str(fid).strip()]
-        if normalized_file_ids:
-            payload["file_ids"] = normalized_file_ids
-        vs = client.vector_stores.create(**payload)
+        vs = client.vector_stores.create(name=name, file_ids=normalized_file_ids)
         return vs.id
     except Exception as exc:
-        raise LLMError(f"OpenAI vector store creation failed: {exc}") from exc
+        # Some SDK/API combinations may reject file_ids on create; retry with files payload.
+        try:
+            files_payload = [
+                {"file_id": fid, "attributes": {"source_file_id": fid}}
+                for fid in normalized_file_ids
+            ]
+            vs = client.vector_stores.create(name=name, files=files_payload)
+            return vs.id
+        except Exception:
+            raise LLMError(f"OpenAI vector store creation failed: {exc}") from exc
 
 
 def openai_wait_for_vector_store_files(
@@ -967,6 +976,7 @@ def openai_wait_for_vector_store_files(
                 attrs = getattr(vs_file, "attributes", None) or {}
                 source_file_id = (
                     getattr(vs_file, "file_id", None)
+                    or getattr(vs_file, "id", None)
                     or (attrs.get("source_file_id") if isinstance(attrs, dict) else None)
                 )
                 fid = str(source_file_id or "").strip()
@@ -1010,7 +1020,8 @@ def openai_add_files_to_vector_store(vector_store_id: str, file_ids: List[str], 
     Returns per-file indexing status keyed by original OpenAI file_id.
     """
     results: Dict[str, Dict[str, str]] = {}
-    if not file_ids:
+    normalized_ids = [str(fid).strip() for fid in (file_ids or []) if str(fid).strip()]
+    if not normalized_ids:
         return results
     api_key = api_key or os.getenv("OPENAI_API_KEY")
     if not api_key:
@@ -1025,48 +1036,16 @@ def openai_add_files_to_vector_store(vector_store_id: str, file_ids: List[str], 
     try:
         batch_files = [
             {"file_id": fid, "attributes": {"source_file_id": fid}}
-            for fid in file_ids
+            for fid in normalized_ids
         ]
-        batch = client.vector_stores.file_batches.create_and_poll(
+        client.vector_stores.file_batches.create_and_poll(
             vector_store_id=vector_store_id,
             files=batch_files,
         )
-        batch_id = getattr(batch, "id", None)
-        if not batch_id:
-            for fid in file_ids:
-                results[fid] = {"status": "indexed"}
-            return results
-
-        cursor = client.vector_stores.file_batches.list_files(
-            batch_id=batch_id,
+        return openai_wait_for_vector_store_files(
             vector_store_id=vector_store_id,
-            limit=100,
+            file_ids=normalized_ids,
+            api_key=api_key,
         )
-        for vs_file in cursor:
-            attrs = getattr(vs_file, "attributes", None) or {}
-            source_file_id = attrs.get("source_file_id") if isinstance(attrs, dict) else None
-            if not source_file_id:
-                continue
-
-            status = str(getattr(vs_file, "status", "") or "").lower()
-            last_error = getattr(vs_file, "last_error", None)
-            error_message = ""
-            if last_error is not None:
-                maybe_msg = getattr(last_error, "message", None)
-                if isinstance(maybe_msg, str):
-                    error_message = maybe_msg
-            if status == "completed":
-                results[source_file_id] = {"status": "indexed"}
-            elif status in {"failed", "cancelled"}:
-                payload = {"status": "failed"}
-                if error_message:
-                    payload["error"] = error_message
-                results[source_file_id] = payload
-            else:
-                results[source_file_id] = {"status": "pending"}
-
-        for fid in file_ids:
-            results.setdefault(fid, {"status": "indexed"})
-        return results
     except Exception as exc:
         raise LLMError(f"OpenAI vector store update failed: {exc}") from exc

@@ -4,6 +4,7 @@ import React, { useMemo, useCallback, useState, useRef, useEffect } from "react"
 import type { Block, MediaItem } from "@/types/block"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish } from "@/components/ui/RichText"
+import { MarkdownWithChildLinks } from "./BlockContentRenderer"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { FONTS } from "@/lib/constants"
@@ -38,6 +39,12 @@ interface TextbookRendererProps {
     block: Block
     childBlocks?: Block[]
     onNavigateToChild?: (blockId: string) => void
+    /** When true, permanently highlight all child-linked text spans with clickable navigation */
+    showChildHighlights?: boolean
+    /** When set, show temporary highlight for this child only (e.g. when returning from child via Parent button) */
+    temporaryHighlightChildId?: string
+    /** When true, highlight is fading out before removal */
+    temporaryHighlightFading?: boolean
     /** When true, show raw content (table syntax, latex) during stream; render fully when false (ChatGPT-style). */
     isStreaming?: boolean
 }
@@ -217,13 +224,13 @@ export function buildTocEntries(sections: ParsedSection[], blockId: string): Toc
     return entries
 }
 
-const TOC_VIEWPORT_HEIGHT = 260
-const TOC_CENTER_SLOT_HEIGHT = 44
-const TOC_ROW_HEIGHT = 36
-/** Padding so first/last entry can scroll to the center (iOS picker style) */
-const TOC_PADDING_Y = (TOC_VIEWPORT_HEIGHT - TOC_CENTER_SLOT_HEIGHT) / 2
-const TOC_MIN_WIDTH = 120
-const TOC_MAX_TEXT_WIDTH = 200
+const TOC_BAR_HEIGHT = 3.5
+const TOC_SECTION_WIDTH = 38
+const TOC_SUBSECTION_WIDTH = 22
+const TOC_BAR_GAP = 12
+const TOC_PERSPECTIVE = 200
+const TOC_MAX_ROTATE_DEG = 60
+const TOC_STRIP_WIDTH = 56
 
 /** Scroll main content to a TOC entry (section or subsection). */
 function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObject<HTMLDivElement | null>) {
@@ -249,206 +256,306 @@ function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObjec
     }
 }
 
-/** Session-level floating TOC: iOS time-picker style — fixed center band, scroll/click, text visible */
-export function SessionFloatingTOC({
-    blockId,
-    entries,
-    activeEntryId,
-    contentScrollRef,
-}: {
+/** Session-level floating TOC: edge-mounted iOS picker bar indicator — Jony Ive neumorphic design */
+export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: {
     blockId: string
     entries: TocEntry[]
     activeEntryId?: string | null
-    /** Ref to the main content scroll container — used for scroll-to-section and when user scrolls TOC */
     contentScrollRef?: React.RefObject<HTMLDivElement | null>
 }) {
-    const COLORS = useThemeColors()
+    const { entries, activeEntryId, contentScrollRef } = props
     const isDark = useIsDark()
-    const scrollRef = React.useRef<HTMLDivElement>(null)
-    const entryRefs = React.useRef<Map<number, HTMLDivElement>>(new Map())
-    const scrollEndTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
-    const isProgrammaticScrollRef = React.useRef(false)
+    const [fractionalIndex, setFractionalIndex] = useState(0)
+    const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
+    const [isHoveringStrip, setIsHoveringStrip] = useState(false)
+    const rafRef = useRef<number>(0)
+    const wheelAccRef = useRef(0)
 
-    /* Keep selected entry at center (iOS picker): when activeEntryId changes, scroll TOC so that entry is in the center */
-    React.useEffect(() => {
-        if (!activeEntryId || !scrollRef.current) return
-        const idx = entries.findIndex((e) => e.id === activeEntryId)
-        if (idx < 0) return
-        const scrollToCenter = () => {
-            const el = entryRefs.current.get(idx)
-            const container = scrollRef.current
-            if (!el || !container) return
-            const entryTopInContent = el.offsetTop
-            const entryCenter = entryTopInContent + el.offsetHeight / 2
-            const containerCenter = container.clientHeight / 2
-            const targetScroll = entryCenter - containerCenter
-            isProgrammaticScrollRef.current = true
-            container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
-            setTimeout(() => { isProgrammaticScrollRef.current = false }, 400)
-        }
-        requestAnimationFrame(() => requestAnimationFrame(scrollToCenter))
-    }, [activeEntryId, entries])
+    /* Compute fractional index from main content scroll position */
+    useEffect(() => {
+        const container = contentScrollRef?.current
+        if (!container || entries.length < 2) return
 
-    /* When user scrolls the TOC, after scroll ends determine centered entry and scroll main content to it */
-    const handleTocScroll = React.useCallback(() => {
-        if (isProgrammaticScrollRef.current) return
-        if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current)
-        scrollEndTimerRef.current = setTimeout(() => {
-            scrollEndTimerRef.current = null
-            const container = scrollRef.current
-            if (!container || !contentScrollRef?.current) return
-            const containerCenter = container.scrollTop + container.clientHeight / 2
-            let bestIdx = 0
-            let bestDist = Infinity
-            entries.forEach((_, idx) => {
-                const el = entryRefs.current.get(idx)
-                if (!el) return
-                const entryCenter = el.offsetTop + el.offsetHeight / 2
-                const dist = Math.abs(entryCenter - containerCenter)
-                if (dist < bestDist) {
-                    bestDist = dist
-                    bestIdx = idx
+        const computeFractional = () => {
+            const positions: number[] = []
+            const contRect = container.getBoundingClientRect()
+            for (const entry of entries) {
+                const el = document.getElementById(entry.id)
+                    ?? (entry.parentId ? document.getElementById(entry.parentId) : null)
+                if (el) {
+                    const elRect = el.getBoundingClientRect()
+                    positions.push(elRect.top - contRect.top + container.scrollTop)
+                } else {
+                    positions.push(positions.length > 0 ? positions[positions.length - 1] : 0)
                 }
-            })
-            const entry = entries[bestIdx]
-            if (entry) scrollContentToEntry(entry, contentScrollRef)
-        }, 150)
+            }
+
+            const scrollY = container.scrollTop
+            const viewportMid = scrollY + container.clientHeight * 0.3
+
+            let frac = 0
+            for (let i = 0; i < positions.length - 1; i++) {
+                if (viewportMid >= positions[i] && viewportMid < positions[i + 1]) {
+                    const range = positions[i + 1] - positions[i]
+                    frac = range > 0 ? i + (viewportMid - positions[i]) / range : i
+                    break
+                }
+                if (i === positions.length - 2 && viewportMid >= positions[i + 1]) {
+                    frac = positions.length - 1
+                }
+            }
+            setFractionalIndex(frac)
+        }
+
+        const onScroll = () => {
+            cancelAnimationFrame(rafRef.current)
+            rafRef.current = requestAnimationFrame(computeFractional)
+        }
+
+        computeFractional()
+        container.addEventListener("scroll", onScroll, { passive: true })
+        return () => {
+            container.removeEventListener("scroll", onScroll)
+            cancelAnimationFrame(rafRef.current)
+        }
     }, [entries, contentScrollRef])
 
-    React.useEffect(() => {
-        const el = scrollRef.current
-        if (!el) return
-        el.addEventListener("scroll", handleTocScroll, { passive: true })
-        return () => {
-            el.removeEventListener("scroll", handleTocScroll)
-            if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current)
+    /* Sync fractional index when activeEntryId changes */
+    useEffect(() => {
+        if (!activeEntryId) return
+        const idx = entries.findIndex((e) => e.id === activeEntryId)
+        if (idx >= 0) setFractionalIndex(idx)
+    }, [activeEntryId, entries])
+
+    const handleBarClick = useCallback((entry: TocEntry) => {
+        scrollContentToEntry(entry, contentScrollRef)
+    }, [contentScrollRef])
+
+    /* iOS picker wheel scroll: scroll on the strip itself spins through sections */
+    const handleWheel = useCallback((e: React.WheelEvent) => {
+        e.stopPropagation()
+        wheelAccRef.current += e.deltaY
+        const threshold = 50
+        if (Math.abs(wheelAccRef.current) >= threshold) {
+            const direction = wheelAccRef.current > 0 ? 1 : -1
+            wheelAccRef.current = 0
+            const currentIdx = Math.round(fractionalIndex)
+            const nextIdx = Math.max(0, Math.min(entries.length - 1, currentIdx + direction))
+            if (entries[nextIdx]) {
+                scrollContentToEntry(entries[nextIdx], contentScrollRef)
+            }
         }
-    }, [handleTocScroll])
+    }, [fractionalIndex, entries, contentScrollRef])
 
     if (entries.length < 2) return null
 
-    const handleNavigate = (entry: TocEntry, idx: number) => {
-        const entryEl = entryRefs.current.get(idx)
-        const container = scrollRef.current
-        if (entryEl && container) {
-            const entryCenter = entryEl.offsetTop + entryEl.offsetHeight / 2
-            const containerCenter = container.clientHeight / 2
-            const targetScroll = entryCenter - containerCenter
-            isProgrammaticScrollRef.current = true
-            container.scrollTo({ top: Math.max(0, targetScroll), behavior: "smooth" })
-            setTimeout(() => { isProgrammaticScrollRef.current = false }, 400)
-        }
-        scrollContentToEntry(entry, contentScrollRef)
-    }
+    const rowStep = TOC_BAR_HEIGHT + TOC_BAR_GAP
+    const totalBarSpace = entries.length * rowStep - TOC_BAR_GAP
+    const containerHeight = Math.max(totalBarSpace + 48, 80)
+
+    /* Neumorphic background — frosted glass pill hugging right screen edge */
+    const stripBg = isDark
+        ? "rgba(255,255,255,0.04)"
+        : "rgba(0,0,0,0.025)"
+    const stripBorder = isDark
+        ? "rgba(255,255,255,0.08)"
+        : "rgba(0,0,0,0.06)"
+    const stripShadow = isDark
+        ? "0 0 0 0.5px rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.04)"
+        : "0 0 0 0.5px rgba(0,0,0,0.04), 0 2px 12px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,0.7)"
+
+    /* Compute hovered entry's pixel Y offset for tooltip positioning (outside 3D context) */
+    const hoveredYOffset = hoveredIdx !== null
+        ? (hoveredIdx - fractionalIndex) * rowStep
+        : 0
 
     return (
         <div
+            onMouseEnter={() => setIsHoveringStrip(true)}
+            onMouseLeave={() => { setIsHoveringStrip(false); setHoveredIdx(null) }}
+            onWheel={handleWheel}
             style={{
                 position: "fixed",
-                right: "24px",
+                right: 0,
                 top: "50%",
                 transform: "translateY(-50%)",
                 zIndex: 100,
+                width: TOC_STRIP_WIDTH,
+                height: containerHeight,
                 display: "flex",
-                flexDirection: "column",
-                alignItems: "stretch",
-                width: TOC_MIN_WIDTH + TOC_MAX_TEXT_WIDTH,
-                maxWidth: "min(280px, 28vw)",
-                height: TOC_VIEWPORT_HEIGHT,
-                overflow: "hidden",
-                background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)",
-                border: `1px solid ${COLORS.border}`,
-                borderRadius: "10px",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
             }}
         >
-            {/* Fixed center band (iOS-style selection strip) */}
+            {/* Neumorphic frosted pill background — fades in on hover */}
             <div
                 aria-hidden
                 style={{
                     position: "absolute",
-                    left: 0,
+                    inset: "0 0 0 4px",
+                    borderRadius: "12px 0 0 12px",
+                    background: stripBg,
+                    border: `1px solid ${stripBorder}`,
+                    borderRight: "none",
+                    boxShadow: stripShadow,
+                    backdropFilter: "blur(16px)",
+                    WebkitBackdropFilter: "blur(16px)",
+                    opacity: isHoveringStrip ? 1 : 0,
+                    transition: "opacity 0.3s ease",
+                    pointerEvents: "none",
+                }}
+            />
+
+            {/* Active entry highlight band */}
+            <div
+                aria-hidden
+                style={{
+                    position: "absolute",
+                    left: 4,
                     right: 0,
                     top: "50%",
                     transform: "translateY(-50%)",
-                    height: TOC_CENTER_SLOT_HEIGHT,
+                    height: rowStep + 8,
+                    borderRadius: "6px 0 0 6px",
+                    background: isDark ? "rgba(196,117,0,0.10)" : "rgba(196,117,0,0.07)",
                     pointerEvents: "none",
-                    background: isDark ? "rgba(196,117,0,0.12)" : "rgba(196,117,0,0.08)",
-                    borderTop: `1px solid ${COLORS.border}`,
-                    borderBottom: `1px solid ${COLORS.border}`,
-                    zIndex: 1,
+                    opacity: isHoveringStrip ? 1 : 0.5,
+                    transition: "opacity 0.3s ease",
                 }}
             />
+
+            {/* Flat hit-target layer (no 3D transforms) — sits on top for reliable hover/click */}
             <div
-                ref={scrollRef}
                 style={{
-                    flex: 1,
-                    overflowY: "auto",
-                    overflowX: "hidden",
-                    scrollBehavior: "smooth",
-                    paddingTop: TOC_PADDING_Y,
-                    paddingBottom: TOC_PADDING_Y,
-                    paddingLeft: "12px",
-                    paddingRight: "12px",
-                    scrollbarWidth: "thin",
+                    position: "absolute",
+                    inset: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "center",
+                    alignItems: "stretch",
+                    zIndex: 2,
+                }}
+            >
+                {entries.map((entry, idx) => (
+                    <div
+                        key={`hit-${entry.id}`}
+                        style={{
+                            flex: 1,
+                            cursor: "pointer",
+                        }}
+                        onClick={() => handleBarClick(entry)}
+                        onMouseEnter={() => setHoveredIdx(idx)}
+                        onMouseLeave={() => setHoveredIdx(null)}
+                        onMouseDown={(e) => e.preventDefault()}
+                    />
+                ))}
+            </div>
+
+            {/* Visual bar layer with 3D perspective (pointer-events: none, purely decorative) */}
+            <div
+                style={{
+                    position: "relative",
+                    width: TOC_STRIP_WIDTH - 8,
+                    height: totalBarSpace,
+                    transformStyle: "preserve-3d",
+                    perspective: TOC_PERSPECTIVE,
+                    pointerEvents: "none",
                 }}
             >
                 {entries.map((entry, idx) => {
+                    const offset = idx - fractionalIndex
+                    const absOffset = Math.abs(offset)
                     const isSection = entry.isSection
-                    const isActive = activeEntryId === entry.id
+                    const barWidth = isSection ? TOC_SECTION_WIDTH : TOC_SUBSECTION_WIDTH
+
+                    /* 3D cylinder rotation */
+                    const rotateDeg = Math.min(absOffset * 16, TOC_MAX_ROTATE_DEG) * Math.sign(offset)
+                    const yShift = offset * rowStep
+
+                    /* Opacity: active = full, fades with distance */
+                    const isActive = absOffset < 0.5
+                    const opacity = isActive ? 1 : Math.max(0.2, 1 - absOffset * 0.16)
+
+                    const isHovered = hoveredIdx === idx
+
+                    /* Color: gold active, bright on hover, muted otherwise */
+                    const barColor = isActive
+                        ? "#C47500"
+                        : isHovered
+                            ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.55)")
+                            : isDark
+                                ? `rgba(255,255,255,${opacity * 0.35})`
+                                : `rgba(0,0,0,${opacity * 0.3})`
+
+                    /* Hover: bar grows wider + thicker */
+                    const hoverWidthBoost = isHovered ? 10 : 0
+                    const hoverHeightBoost = isHovered ? 1.5 : 0
+
+                    /* Active glow */
+                    const barShadow = isActive
+                        ? "0 0 8px rgba(196,117,0,0.5)"
+                        : isHovered
+                            ? (isDark ? "0 0 6px rgba(255,255,255,0.2)" : "0 0 6px rgba(0,0,0,0.12)")
+                            : "none"
+
                     return (
                         <div
                             key={entry.id}
-                            ref={(el) => { if (el) entryRefs.current.set(idx, el) }}
                             style={{
-                                minHeight: TOC_ROW_HEIGHT,
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "flex-start",
-                                gap: "8px",
-                                paddingTop: "4px",
-                                paddingBottom: "4px",
-                                cursor: "pointer",
-                                paddingLeft: isSection ? 0 : "12px",
+                                position: "absolute",
+                                top: "50%",
+                                right: 6,
+                                height: TOC_BAR_HEIGHT + hoverHeightBoost,
+                                width: barWidth + hoverWidthBoost,
+                                borderRadius: 2,
+                                background: barColor,
+                                boxShadow: barShadow,
+                                transform: `translateY(${yShift - TOC_BAR_HEIGHT / 2}px) rotateX(${rotateDeg}deg)`,
+                                transition: "transform 0.4s cubic-bezier(0.23,1,0.32,1), opacity 0.35s, width 0.2s ease, height 0.2s ease, background 0.25s, box-shadow 0.25s",
+                                opacity,
+                                transformOrigin: "center center",
+                                willChange: "transform, opacity",
                             }}
-                            onClick={() => handleNavigate(entry, idx)}
-                            onMouseDown={(e) => e.preventDefault()}
-                        >
-                            {/* Bar indicator (section = longer, subsection = shorter) */}
-                            <div
-                                style={{
-                                    flexShrink: 0,
-                                    width: isSection ? 6 : 4,
-                                    height: isSection ? 14 : 10,
-                                    borderRadius: 2,
-                                    background: isActive ? COLORS.accent : COLORS.textSecondary,
-                                    opacity: isActive ? 1 : 0.5,
-                                }}
-                            />
-                            {/* Section/subsection text — always visible, truncate long */}
-                            <span
-                                title={entry.title}
-                                style={{
-                                    flex: 1,
-                                    minWidth: 0,
-                                    fontFamily: FONTS.sans,
-                                    fontSize: isSection ? 13 : 12,
-                                    fontWeight: isSection ? 600 : 400,
-                                    color: isActive ? COLORS.textPrimary : COLORS.textSecondary,
-                                    overflow: "hidden",
-                                    textOverflow: "ellipsis",
-                                    whiteSpace: "nowrap",
-                                    maxWidth: TOC_MAX_TEXT_WIDTH,
-                                }}
-                            >
-                                {entry.title}
-                            </span>
-                        </div>
+                        />
                     )
                 })}
             </div>
+
+            {/* Tooltip — rendered OUTSIDE 3D context so it's never tilted */}
+            {hoveredIdx !== null && entries[hoveredIdx] && (
+                <div
+                    style={{
+                        position: "absolute",
+                        right: TOC_STRIP_WIDTH + 6,
+                        top: "50%",
+                        transform: `translateY(calc(-50% + ${hoveredYOffset}px))`,
+                        whiteSpace: "nowrap",
+                        fontFamily: FONTS.sans,
+                        fontSize: 14,
+                        lineHeight: 1.4,
+                        fontWeight: entries[hoveredIdx].isSection ? 600 : 500,
+                        letterSpacing: "-0.01em",
+                        color: isDark ? "#fff" : "rgba(0,0,0,0.9)",
+                        background: isDark ? "rgba(36,36,38,0.94)" : "rgba(255,255,255,0.96)",
+                        backdropFilter: "blur(24px) saturate(1.4)",
+                        WebkitBackdropFilter: "blur(24px) saturate(1.4)",
+                        padding: "8px 16px",
+                        borderRadius: 10,
+                        boxShadow: isDark
+                            ? "0 6px 24px rgba(0,0,0,0.5), 0 0 0 0.5px rgba(255,255,255,0.1)"
+                            : "0 6px 24px rgba(0,0,0,0.12), 0 0 0 0.5px rgba(0,0,0,0.06)",
+                        pointerEvents: "none",
+                        zIndex: 101,
+                        transition: "transform 0.25s cubic-bezier(0.23,1,0.32,1)",
+                    }}
+                >
+                    {entries[hoveredIdx].title}
+                </div>
+            )}
         </div>
     )
-}
+})
 
 /** Table of Contents (inline, with subsections) */
 function TableOfContents({
@@ -658,12 +765,22 @@ function SectionBlock({
     sectionIndex,
     totalSections,
     blockId,
+    childBlocks = [],
+    onNavigateToChild,
+    showChildHighlights = false,
+    temporaryHighlightChildId,
+    temporaryHighlightFading = false,
 }: {
     section: ParsedSection
     media: MediaItem[]
     sectionIndex: number
     totalSections: number
     blockId?: string
+    childBlocks?: Block[]
+    onNavigateToChild?: (blockId: string) => void
+    showChildHighlights?: boolean
+    temporaryHighlightChildId?: string
+    temporaryHighlightFading?: boolean
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
@@ -716,18 +833,27 @@ function SectionBlock({
             {/* Section content — split by ### to add subsection ids for TOC scroll; child highlights as clickable spans */}
             <div style={{ maxWidth: "100%" }}>
                 {(() => {
+                    const needsHighlight = (showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
+                    const hlProps = needsHighlight ? {
+                        childBlocks,
+                        onNavigateToChild,
+                        temporaryHighlightChildId: showChildHighlights ? undefined : temporaryHighlightChildId,
+                        temporaryHighlightFading: showChildHighlights ? false : temporaryHighlightFading,
+                    } : null
                     const subs = section.subsections ?? []
                     if (subs.length === 0) {
-                        return (
-                            <Markdownish content={section.content} variant="textbook" />
-                        )
+                        return hlProps
+                            ? <MarkdownWithChildLinks content={section.content} variant="textbook" {...hlProps} />
+                            : <Markdownish content={section.content} variant="textbook" />
                     }
                     const parts = section.content.split(/(?=^###\s)/m)
                     const intro = parts[0]?.trim()
                     const elements: React.ReactNode[] = []
                     if (intro) {
                         elements.push(
-                            <Markdownish key="intro" content={intro} variant="textbook" />,
+                            hlProps
+                                ? <MarkdownWithChildLinks key="intro" content={intro} variant="textbook" {...hlProps} />
+                                : <Markdownish key="intro" content={intro} variant="textbook" />,
                         )
                     }
                     for (let i = 0; i < subs.length; i++) {
@@ -736,7 +862,9 @@ function SectionBlock({
                         const subContent = parts[i + 1]?.trim() ?? ""
                         elements.push(
                             <div key={sub.id} id={subScopeId} style={{ scrollMarginTop: "24px" }}>
-                                <Markdownish content={subContent} variant="textbook" />
+                                {hlProps
+                                    ? <MarkdownWithChildLinks content={subContent} variant="textbook" {...hlProps} />
+                                    : <Markdownish content={subContent} variant="textbook" />}
                             </div>,
                         )
                     }
@@ -786,10 +914,20 @@ function ConclusionBlock({
     section,
     media = [],
     blockId,
+    childBlocks = [],
+    onNavigateToChild,
+    showChildHighlights = false,
+    temporaryHighlightChildId,
+    temporaryHighlightFading = false,
 }: {
     section: ParsedSection
     media?: MediaItem[]
     blockId?: string
+    childBlocks?: Block[]
+    onNavigateToChild?: (blockId: string) => void
+    showChildHighlights?: boolean
+    temporaryHighlightChildId?: string
+    temporaryHighlightFading?: boolean
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
@@ -836,7 +974,13 @@ function ConclusionBlock({
             </h3>
 
             <div>
-                <Markdownish content={section.content} variant="textbook" />
+                {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
+                    ? <MarkdownWithChildLinks
+                        content={section.content} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"
+                        temporaryHighlightChildId={showChildHighlights ? undefined : temporaryHighlightChildId}
+                        temporaryHighlightFading={showChildHighlights ? false : temporaryHighlightFading}
+                      />
+                    : <Markdownish content={section.content} variant="textbook" />}
                 {media.length > 0 && (
                     <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                         {media.map((item) => (
@@ -853,7 +997,7 @@ function ConclusionBlock({
  *  Main TextbookRenderer
  * ═══════════════════════════════════════════════════════════ */
 
-export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, isStreaming = false }: TextbookRendererProps) {
+export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, showChildHighlights = false, temporaryHighlightChildId, temporaryHighlightFading = false, isStreaming = false }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
     /* While streaming, show raw content (table/latex syntax) so it appears char-by-char; render when complete */
@@ -967,7 +1111,13 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, i
             {/* ── Abstract / Preamble ── */}
             {hasSections && parsed.abstract && (
                 <div style={{ marginBottom: "8px" }}>
-                    <Markdownish content={parsed.abstract} variant="textbook" />
+                    {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
+                        ? <MarkdownWithChildLinks
+                            content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"
+                            temporaryHighlightChildId={showChildHighlights ? undefined : temporaryHighlightChildId}
+                            temporaryHighlightFading={showChildHighlights ? false : temporaryHighlightFading}
+                          />
+                        : <Markdownish content={parsed.abstract} variant="textbook" />}
                     {abstractMedia.length > 0 && (
                         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                             {abstractMedia.map((item) => (
@@ -993,12 +1143,23 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, i
                         sectionIndex={i}
                         totalSections={contentSections.length}
                         blockId={block.id}
+                        childBlocks={childBlocks}
+                        onNavigateToChild={onNavigateToChild}
+                        showChildHighlights={showChildHighlights}
+                        temporaryHighlightChildId={temporaryHighlightChildId}
+                        temporaryHighlightFading={temporaryHighlightFading}
                     />
                 ))
             ) : (
                 /* Fallback: render entire content as textbook-styled markdown */
                 <div style={{ marginBottom: "32px" }}>
-                    <Markdownish content={parsed.abstract} variant="textbook" />
+                    {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
+                        ? <MarkdownWithChildLinks
+                            content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"
+                            temporaryHighlightChildId={showChildHighlights ? undefined : temporaryHighlightChildId}
+                            temporaryHighlightFading={showChildHighlights ? false : temporaryHighlightFading}
+                          />
+                        : <Markdownish content={parsed.abstract} variant="textbook" />}
                     {abstractMedia.length > 0 && (
                         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                             {abstractMedia.map((item) => (
@@ -1015,6 +1176,11 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, i
                     section={conclusionSection}
                     media={conclusionMedia}
                     blockId={block.id}
+                    childBlocks={childBlocks}
+                    onNavigateToChild={onNavigateToChild}
+                    showChildHighlights={showChildHighlights}
+                    temporaryHighlightChildId={temporaryHighlightChildId}
+                    temporaryHighlightFading={temporaryHighlightFading}
                 />
             )}
 

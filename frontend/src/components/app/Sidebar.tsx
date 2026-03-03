@@ -26,8 +26,32 @@ import {
   MoreVerticalIcon,
 } from "./Icons"
 import { FONTS, EASE_OUT, DISCORD_URL } from "@/lib/constants"
+import { readProfileCache } from "@/lib/profileCache"
 import type { Conversation } from "@/types/chat"
 
+const SIDEBAR_CACHE_KEY = "fpai:sidebar-sessions:v1"
+const SIDEBAR_CACHE_MAX = 100
+
+function readSidebarListFromStorage(): Conversation[] {
+  if (typeof window === "undefined") return []
+  try {
+    const raw = sessionStorage.getItem(SIDEBAR_CACHE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as { conversations?: Array<{ id?: string; title?: string; createdAt?: string; updatedAt?: string; kind?: string; backendSessionId?: string }> }
+    if (!Array.isArray(parsed.conversations)) return []
+    return parsed.conversations.slice(0, SIDEBAR_CACHE_MAX).map((c) => ({
+      id: String(c.id ?? ""),
+      kind: (c.kind as "chat" | "block") ?? "block",
+      backendSessionId: c.backendSessionId,
+      title: String(c.title ?? ""),
+      createdAt: String(c.createdAt ?? ""),
+      updatedAt: String(c.updatedAt ?? ""),
+      messages: [],
+    }))
+  } catch {
+    return []
+  }
+}
 
 type RecentBucketKey = "today" | "yesterday" | "last7Days" | "lastMonth" | "older"
 
@@ -348,7 +372,7 @@ export const Sidebar = memo(function Sidebar() {
   const router = useRouter()
   const pathname = usePathname()
   const isOnSession = pathname?.startsWith("/session") ?? false
-  const { user, signOutUser, openLoginModal } = useAuth()
+  const { user, loading: authLoading, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const {
@@ -419,6 +443,15 @@ export const Sidebar = memo(function Sidebar() {
     }
   }, [resizing, setSidebarWidth])
 
+  /* Keep last non-empty list so sidebar never black-outs when switching to a chat (ChatGPT-style). Seed ref from cache on mount. */
+  const prevConversationsRef = useRef<Conversation[]>([])
+  useLayoutEffect(() => {
+    const cached = readSidebarListFromStorage()
+    if (cached.length > 0 && prevConversationsRef.current.length === 0) prevConversationsRef.current = cached
+  }, [])
+  const stableConversations = conversations.length > 0 ? conversations : prevConversationsRef.current
+  if (conversations.length > 0) prevConversationsRef.current = conversations
+
   const { groupedConversations, pinnedConversations } = useMemo(() => {
     const grouped: Record<RecentBucketKey, Conversation[]> = {
       today: [],
@@ -428,7 +461,7 @@ export const Sidebar = memo(function Sidebar() {
       older: [],
     }
 
-    const regular = conversations
+    const regular = stableConversations
       .slice()
       .sort((a, b) => parseConversationTime(b) - parseConversationTime(a))
 
@@ -438,7 +471,7 @@ export const Sidebar = memo(function Sidebar() {
     }
 
     return { groupedConversations: grouped, pinnedConversations: [] as Conversation[] }
-  }, [conversations])
+  }, [stableConversations])
   const normPath = pathname?.replace(/\/+$/, "") || ""
   const isOnSessionPage = (pathname ?? "").startsWith("/session")
   const isOnStaticRoute =
@@ -523,7 +556,21 @@ export const Sidebar = memo(function Sidebar() {
     return () => document.removeEventListener("mousedown", onMouseDown)
   }, [profileMenuOpen])
 
-  const displayName = user?.displayName?.trim() || user?.email?.split("@")[0] || "Profile"
+  /* Cache profile so when switching pages (e.g. to chat) we never flash "P Profile"; ref = last known from storage or user. */
+  const profileDisplayRef = useRef<{ displayName: string; email: string; photoURL: string } | null>(null)
+  if (!profileDisplayRef.current) profileDisplayRef.current = readProfileCache()
+  useLayoutEffect(() => {
+    if (user) profileDisplayRef.current = { displayName: user.displayName?.trim() ?? "", email: user.email ?? "", photoURL: user.photoURL ?? "" }
+    else if (!authLoading) profileDisplayRef.current = null
+  }, [user, authLoading])
+  const cached = profileDisplayRef.current
+  const displayName =
+    user?.displayName?.trim() ||
+    user?.email?.split("@")[0] ||
+    cached?.displayName ||
+    (cached?.email ? cached.email.split("@")[0] : null) ||
+    "Profile"
+  const photoURL = user?.photoURL ?? cached?.photoURL ?? ""
   const initials = displayName
     .split(/\s+/)
     .filter(Boolean)
@@ -622,6 +669,7 @@ export const Sidebar = memo(function Sidebar() {
           transition: resizing ? "none" : `width 0.25s ${EASE_OUT}`,
           overflow: "hidden",
           flexShrink: 0,
+          contain: "layout style",
           position: isMobile && expanded ? "fixed" : "relative",
           top: isMobile && expanded ? 0 : undefined,
           left: isMobile && expanded ? 0 : undefined,
@@ -682,8 +730,7 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          {/* New Block icon: 36×36 for prominence. To change size, edit the width/height in the span and in the Image below. */}
-          <MenuItem icon={<span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 36, height: 36, flexShrink: 0 }}><Image src="/assets/New%20Block%20Icon.svg" alt="" width={36} height={36} style={{ display: "block", width: 36, height: 36, objectFit: "contain", ...(isDark ? {} : { filter: "invert(1)" }) }} /></span>} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 20, height: 20, flexShrink: 0 }}><Image src="/assets/New%20Block%20Icon.svg" alt="" width={20} height={20} style={{ display: "block", width: 20, height: 20, objectFit: "contain", ...(isDark ? {} : { filter: "invert(1)" }) }} /></span>} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks" || activeView === "blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents" || activeView === "documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
@@ -692,14 +739,14 @@ export const Sidebar = memo(function Sidebar() {
           <MenuItem icon={<FeedbackIcon />} label="Feedback" expanded={expanded} active={normPath === "/feedback" || activeView === "feedback"} onClick={() => handleNavigateToView("feedback")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
         </div>
 
-        {/* Recents */}
+        {/* Recents — explicit background so no blackout when navigating (e.g. to Profile) */}
         {expanded && (
-          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden" }}>
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "20px 8px 0", overflow: "hidden", background: COLORS.sidebarBg }}>
             <p style={{ fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 400, color: isDark ? "#FFFFFF" : "#1a1a1a", padding: "0 8px 10px", margin: 0, borderBottom: `1px solid ${COLORS.border}` }}>
               Recents
             </p>
             {/* Recents list: adjust spacing via gap (between items) and each bucket's gap below */}
-            <div ref={recentsScrollRef} data-recents-scroll data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "5px", paddingTop: "6px", paddingBottom: "12px" }}>
+            <div ref={recentsScrollRef} data-recents-scroll data-fp-scrollbar style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "5px", paddingTop: "6px", paddingBottom: "12px", background: COLORS.sidebarBg }}>
               {RECENT_BUCKET_ORDER.map((bucket) => {
                 const items = groupedConversations[bucket]
                 if (items.length === 0) return null
@@ -908,8 +955,8 @@ export const Sidebar = memo(function Sidebar() {
                   flexShrink: 0,
                 }}
               >
-                {user?.photoURL ? (
-                  <img src={user.photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                {photoURL ? (
+                  <img src={photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 ) : (
                   initials
                 )}

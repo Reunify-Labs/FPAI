@@ -239,6 +239,8 @@ interface RequestAssistantReplyInput {
   explanationDepth?: "Short" | "Medium" | "Long"
   /** File references sent to backend for retrieval/indexing. */
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
+  preparedUploadIds?: string[]
+  preparedBundleId?: string
   topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
@@ -249,6 +251,34 @@ interface PresignedUrlResponse {
   upload_url: string
   s3_key: string
   s3_bucket: string
+  error?: string
+}
+
+export interface PrepareUploadRef {
+  name: string
+  type: string
+  s3_key: string
+  s3_bucket: string
+  size_bytes: number
+}
+
+export interface PreparedUploadStatusRow {
+  upload_id: string
+  name: string
+  type: string
+  s3_key: string
+  s3_bucket: string
+  size_bytes: number
+  status: "ready" | "failed"
+  file_search_file_id?: string
+  index_error?: string
+}
+
+interface PrepareUploadsResponse {
+  success?: boolean
+  bundle_id?: string
+  vector_store_id?: string
+  prepared_uploads?: PreparedUploadStatusRow[]
   error?: string
 }
 
@@ -272,6 +302,32 @@ export async function getPresignedUrl(
   return data
 }
 
+export async function prepareUploads(
+  uploads: PrepareUploadRef[],
+  opts?: { sessionId?: string; bundleId?: string; signal?: AbortSignal },
+): Promise<{ bundleId: string | null; vectorStoreId: string | null; preparedUploads: PreparedUploadStatusRow[] }> {
+  const payload: Record<string, unknown> = { uploads }
+  if (opts?.sessionId) payload.session_id = opts.sessionId
+  if (opts?.bundleId) payload.bundle_id = opts.bundleId
+
+  const data = await fetchJson<PrepareUploadsResponse>("/uploads/prepare", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: opts?.signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to prepare uploads")
+  }
+
+  return {
+    bundleId: typeof data.bundle_id === "string" && data.bundle_id.trim() ? data.bundle_id : null,
+    vectorStoreId: typeof data.vector_store_id === "string" && data.vector_store_id.trim() ? data.vector_store_id : null,
+    preparedUploads: Array.isArray(data.prepared_uploads) ? data.prepared_uploads : [],
+  }
+}
+
 interface StartBackendSessionInput {
   question: string
   learnerContext?: string
@@ -279,6 +335,8 @@ interface StartBackendSessionInput {
   explanationDepth?: "Short" | "Medium" | "Long"
   /** File references sent to backend for retrieval/indexing. */
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
+  preparedUploadIds?: string[]
+  preparedBundleId?: string
   topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
@@ -295,6 +353,7 @@ interface ContinueBackendSessionInput {
   explanationDepth?: "Short" | "Medium" | "Long"
   /** File references sent to backend for retrieval/indexing. */
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
+  preparedUploadIds?: string[]
   topicName?: string
   stream?: JobStreamHandlers
   signal?: AbortSignal
@@ -672,6 +731,8 @@ export async function requestAssistantReply({
   webSearch,
   explanationDepth,
   files,
+  preparedUploadIds,
+  preparedBundleId,
   topicName,
   stream,
   signal,
@@ -686,6 +747,8 @@ export async function requestAssistantReply({
     }
   }
   if (files?.length) body.files = files
+  if (preparedUploadIds?.length) body.prepared_upload_ids = preparedUploadIds
+  if (!sessionId && preparedBundleId) body.prepared_bundle_id = preparedBundleId
   if (topicName) body.topic_name = topicName
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
@@ -702,6 +765,8 @@ export async function startBackendSession({
   webSearch,
   explanationDepth,
   files,
+  preparedUploadIds,
+  preparedBundleId,
   topicName,
   stream,
   signal,
@@ -722,6 +787,8 @@ export async function startBackendSession({
   }
 
   if (files?.length) payload.files = files
+  if (preparedUploadIds?.length) payload.prepared_upload_ids = preparedUploadIds
+  if (preparedBundleId) payload.prepared_bundle_id = preparedBundleId
 
   const result = await requestJobResult("/chat", payload, stream, signal)
   if (!result.session_id) {
@@ -750,6 +817,7 @@ export async function continueBackendSession({
   webSearch,
   explanationDepth,
   files,
+  preparedUploadIds,
   topicName,
   stream,
   signal,
@@ -767,6 +835,7 @@ export async function continueBackendSession({
   if (explanationDepth) payload.update_profile = { explanation_depth: explanationDepth }
 
   if (files?.length) payload.files = files
+  if (preparedUploadIds?.length) payload.prepared_upload_ids = preparedUploadIds
 
   const result = await requestJobResult("/continue", payload, stream, signal)
   if (!result.session_id) {
@@ -852,6 +921,12 @@ interface ListDocumentsResponse {
   error?: string
 }
 
+interface DocumentDownloadResponse {
+  success?: boolean
+  download_url?: string
+  error?: string
+}
+
 export interface FetchUserDocumentsOptions {
   limit?: number
   includePreview?: boolean
@@ -877,6 +952,33 @@ export async function fetchUserDocuments(opts: FetchUserDocumentsOptions = {}): 
   return Array.isArray(data.documents) ? data.documents : []
 }
 
+export async function fetchDocumentDownloadUrl(params: {
+  s3_key: string
+  s3_bucket?: string
+  session_id?: string
+  name?: string
+  type?: string
+  disposition?: "attachment" | "inline"
+}): Promise<string> {
+  const query = new URLSearchParams({
+    s3_key: params.s3_key,
+    disposition: params.disposition ?? "attachment",
+  })
+  if (params.s3_bucket) query.set("s3_bucket", params.s3_bucket)
+  if (params.session_id) query.set("session_id", params.session_id)
+  if (params.name) query.set("name", params.name)
+  if (params.type) query.set("type", params.type)
+
+  const data = await fetchJson<DocumentDownloadResponse>(`/documents/download?${query.toString()}`, {
+    method: "GET",
+  })
+
+  if (data.success === false || !data.download_url) {
+    throw new Error(data.error || "Failed to generate document download link")
+  }
+  return data.download_url
+}
+
 export async function fetchBackendSession(sessionId: string, signal?: AbortSignal): Promise<BackendSession> {
   const data = await fetchJson<SessionResponse>(`/session?id=${encodeURIComponent(sessionId)}`, {
     method: "GET",
@@ -892,6 +994,12 @@ export async function fetchBackendSession(sessionId: string, signal?: AbortSigna
   }
 
   return data.session
+}
+
+/** Fetch only the session title (lightweight — reuses fetchBackendSession). */
+export async function fetchSessionTitle(sessionId: string, signal?: AbortSignal): Promise<string> {
+  const session = await fetchBackendSession(sessionId, signal)
+  return (session.title ?? "").trim()
 }
 
 export async function updateBackendSessionTitle(

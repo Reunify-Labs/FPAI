@@ -385,7 +385,7 @@ _ANIMATION_POLICY_INSTRUCTION = (
 _CLARIFICATION_HARD_RULE_INSTRUCTION = (
     "Clarification mode hard rule: when context is missing, output only a brief clarification prompt. "
     "Do not output chapter-style content, headings, long explanations, tables, code, or formulas. "
-    "Ask at most 1-2 targeted questions."
+    "Ask at most 1-2 targeted questions in a warm, conversational tone."
 )
 
 # ---------------------------------------------------------------------------
@@ -659,22 +659,12 @@ def _tools_for_request(web_search=False):
     """
     Build tool list for this run.
 
-    When web search is enabled, prefer OpenAI web search and avoid forcing the
-    legacy wiki image function tool.
+    Always returns the full tool set. Image-search function tools
+    (search_brave_images, search_wiki_images) must remain available even
+    when web_search is enabled because OpenAI's built-in web_search does
+    not return images.
     """
-    if not web_search:
-        return TOOLS
-
-    # When web search is enabled, drop both image-search function tools so the
-    # model uses its native web_search capability for images instead.
-    image_tool_names = {"search_brave_images", "search_wiki_images"}
-    filtered_tools = []
-    for tool in TOOLS:
-        fn = tool.get("function", {}) if isinstance(tool, dict) else {}
-        if fn.get("name") in image_tool_names:
-            continue
-        filtered_tools.append(tool)
-    return filtered_tools
+    return TOOLS
 
 
 def _append_reasoning_summary(block, reasoning):
@@ -777,14 +767,40 @@ def assess_context_or_answer_simple(
     
     clean_msg = user_message.lower().strip().strip("?!.")
     if clean_msg in greetings:
+        import random
         vibe = (session.user_profile or {}).get("chosen_vibe", "Friendly")
         user_name = (session.user_profile or {}).get("name") or "there"
         if "sarcastic" in vibe.lower():
-            return False, "Oh look, a human. Greetings. What do you want to break today?"
-        return False, f"Hi {user_name} — what would you like to work on right now?"
+            sarcastic_greetings = [
+                "Oh look, a human. Greetings. What do you want to break today?",
+                f"Well well well, {user_name}. Back for more? What are we learning today?",
+                "Ah, you again. Let me guess — you have questions. Hit me.",
+                f"Hey {user_name}. I was just sitting here with nothing to do. Totally. What's up?",
+                "Another brave soul enters the arena. What topic shall we conquer?",
+            ]
+            return False, random.choice(sarcastic_greetings)
+        friendly_greetings = [
+            f"Hey {user_name}! What are we diving into today?",
+            f"Hi {user_name} What's on your mind? I'm ready when you are.",
+            f"Hey there, {user_name}! Got a topic you'd like to explore?",
+            f"Welcome back, {user_name}! What would you like to learn about today?",
+            f"Hi {user_name}! Fire away! What are we working on?",
+            f"Hey {user_name}! Curious about something? Let's get into it.",
+            f"Good to see you, {user_name}! What should we tackle today?",
+        ]
+        return False, random.choice(friendly_greetings)
     
     if clean_msg in gratitude:
-        return False, "You're welcome! What else should we dive into?"
+        import random
+        gratitude_replies = [
+            "You're welcome! What else should we dive into?",
+            "Anytime! Got another topic in mind?",
+            "Glad that helped! What's next on your list?",
+            "Happy to help! Want to explore something else?",
+            "No problem at all! What else are you curious about?",
+            "Of course! Ready for the next one whenever you are.",
+        ]
+        return False, random.choice(gratitude_replies)
 
     from tutor_prompts import get_pre_flight_prompt
     system_prompt = get_pre_flight_prompt()
@@ -1093,7 +1109,8 @@ def _build_content_nodes(created_main_block, tool_results=None):
     if not sections:
         sections = [content]
 
-    # --- 2. Collect media from tool_results -----------------------------------
+    # --- 2. Collect media from tool_results (deduplicated by URL) ---------------
+    seen_urls = set()
     media_items = []
     if isinstance(tool_results, list):
         for tr in tool_results:
@@ -1104,39 +1121,82 @@ def _build_content_nodes(created_main_block, tool_results=None):
             if isinstance(images, list):
                 for img in images:
                     if isinstance(img, dict) and img.get("url"):
+                        url = str(img["url"])
+                        if url in seen_urls:
+                            continue
+                        seen_urls.add(url)
                         media_items.append({
                             "type": "media",
                             "item": {
                                 "id": f"img-{len(media_items)}",
                                 "type": "image",
-                                "source": str(img["url"]),
+                                "source": url,
                                 "label": str(img.get("title") or img.get("description") or ""),
                             },
                         })
             # Videos from animation tools
             video_url = tr.get("video_url")
             if video_url:
-                media_items.append({
-                    "type": "media",
-                    "item": {
-                        "id": f"vid-{len(media_items)}",
-                        "type": "video",
-                        "source": str(video_url),
-                        "label": str(tr.get("arguments", {}).get("prompt", "") if isinstance(tr.get("arguments"), dict) else ""),
-                    },
-                })
+                url = str(video_url)
+                if url not in seen_urls:
+                    seen_urls.add(url)
+                    media_items.append({
+                        "type": "media",
+                        "item": {
+                            "id": f"vid-{len(media_items)}",
+                            "type": "video",
+                            "source": url,
+                            "label": str(tr.get("arguments", {}).get("prompt", "") if isinstance(tr.get("arguments"), dict) else ""),
+                        },
+                    })
 
-    # --- 3. Interleave markdown sections + media ------------------------------
-    media_idx = 0
-    for section in sections:
+    # Cap images to at most 1 per eligible section so they never stack consecutively.
+    # Filter out image-only sections (e.g. "Visual References", "Images") that the model
+    # sometimes generates despite prompt instructions.
+    _IMAGE_ONLY_HEADING = re.compile(
+        r"^##\s*(Visual\s+References|Images|Illustrations|Image\s+Gallery|"
+        r"Visuals?\s+for|Photos|Media)\b",
+        re.IGNORECASE,
+    )
+    _CONCLUSION_HEADING = re.compile(
+        r"^##\s*(|Wrapping\s+Up|Recap)\b",
+        re.IGNORECASE,
+    )
+
+    # Split sections into those eligible for images and those that aren't.
+    eligible_indices = []
+    for idx, section in enumerate(sections):
+        first_line = section.split("\n", 1)[0].strip()
+        if _IMAGE_ONLY_HEADING.match(first_line):
+            continue  # drop image-only sections entirely
+        if _CONCLUSION_HEADING.match(first_line):
+            sections[idx] = section  # keep but don't attach images
+        else:
+            eligible_indices.append(idx)
+
+    # Remove image-only sections from the list.
+    sections = [s for s in sections if not _IMAGE_ONLY_HEADING.match(s.split("\n", 1)[0].strip())]
+    # Recompute eligible indices after removal.
+    eligible_indices = []
+    for idx, section in enumerate(sections):
+        first_line = section.split("\n", 1)[0].strip()
+        if not _CONCLUSION_HEADING.match(first_line):
+            eligible_indices.append(idx)
+
+    max_media = max(len(eligible_indices), 1)
+    media_items = media_items[:max_media]
+
+    # --- 3. Interleave markdown sections + media (1 per eligible section, no stacking)
+    # Distribute media across eligible sections, skipping conclusion/preamble.
+    media_assignment = {}  # section_index -> media_item
+    for i, media in enumerate(media_items):
+        if i < len(eligible_indices):
+            media_assignment[eligible_indices[i]] = media
+
+    for idx, section in enumerate(sections):
         nodes.append({"type": "markdown", "content": section})
-        if media_idx < len(media_items):
-            nodes.append(media_items[media_idx])
-            media_idx += 1
-    # Append remaining media at the end
-    while media_idx < len(media_items):
-        nodes.append(media_items[media_idx])
-        media_idx += 1
+        if idx in media_assignment:
+            nodes.append(media_assignment[idx])
 
     # --- 4. Append structured nodes -------------------------------------------
     lo = created_main_block.get("learning_objectives")
@@ -1352,7 +1412,7 @@ def run_orchestrator(messages, model, max_tokens, timeout=120, enable_web_search
     orch_messages = copy.deepcopy(messages)
     orch_messages.append({
         "role": "system",
-        "content": "You are the Orchestrator. Your ONLY job is to call the create_skeleton tool to break the user's request into 1-4 logical sections. Assign clear instructions to each section. Do NOT answer the user directly."
+        "content": "You are the Orchestrator. Your ONLY job is to call the create_skeleton tool to break the user's request into 3-4 logical, comprehensive sections. Assign clear, detailed instructions to each section. Prioritize depth over quantity—do NOT add more sections just because you have more space; instead, instruct sub-agents to explore every nuance of the topic within these few core sections."
     })
     
     response = openai_chat(
@@ -1388,8 +1448,9 @@ def run_subagent(
             f"You are a sub-agent responsible for exactly one section of the final response.\n"
             f"Your section title is '{section.get('title')}'.\n"
             f"Instructions for your section: {section.get('instructions')}\n"
-            "Use your visual tools if instructed or appropriate. \n"
+            "Use your visual tools if instructed or appropriate.\n"
             "Return the content for your section as raw markdown (starting with the section title as a ## heading prefixing your content).\n"
+            "Write with clarity and depth on the key concepts, but do NOT pad with filler or repeat ideas. Use well-structured paragraphs with natural breathing room between ideas. Prioritize insight and explanation quality over sheer text volume. Avoid both thin summaries and dense walls of text — aim for the feel of a well-written blog post or textbook section.\n"
             "Do NOT output other sections or wrap your output in JSON unless calling a tool. If your section involves teaching components like vocabulary or a quiz, consider calling create_main_block."
         )
     })
@@ -1578,11 +1639,11 @@ def run_agent_with_session(
     # Determine max tokens based on explanation depth
     depth = (session.user_profile or {}).get("explanation_depth", "Medium")
     if depth == "Long":
-        max_tokens_limit = 50000
+        max_tokens_limit = 80000
     elif depth == "Medium":
-        max_tokens_limit = 30000
+        max_tokens_limit = 50000
     else:
-        max_tokens_limit = 10000
+        max_tokens_limit = 20000
 
     # Create a block for this response
     block_kwargs = {
@@ -1661,21 +1722,35 @@ def run_agent_with_session(
                         for record in upload_records
                         if str(record.get("file_id") or "").strip()
                     ]
-                    vector_store_id = openai_create_vector_store(
-                        f"Session {session.id[:8]}",
-                        file_ids=initial_file_ids,
-                    )
-                    session.openai_vector_store_id = vector_store_id
-                    created_with_file_ids = set(initial_file_ids)
+                    if not initial_file_ids:
+                        print(
+                            "Skipping vector store creation for session "
+                            f"{session.id}: no valid file ids after upload_records={len(upload_records)}"
+                        )
+                        for record in upload_records:
+                            _mark_attachment(
+                                record.get("attachment_index"),
+                                index_status="failed",
+                                index_error="File upload did not return a valid file id for indexing.",
+                            )
+                        upload_records = []
+                    else:
+                        vector_store_id = openai_create_vector_store(
+                            f"Session {session.id[:8]}",
+                            file_ids=initial_file_ids,
+                        )
+                        session.openai_vector_store_id = vector_store_id
+                        created_with_file_ids = set(initial_file_ids)
             except Exception as e:
-                print(f"Error creating vector store for session {session.id}: {e}")
-                for record in upload_records:
-                    _mark_attachment(
-                        record.get("attachment_index"),
-                        index_status="failed",
-                        index_error=f"Vector store creation failed: {e}",
-                    )
-                upload_records = []
+                if upload_records:
+                    print(f"Error creating vector store for session {session.id}: {e}")
+                    for record in upload_records:
+                        _mark_attachment(
+                            record.get("attachment_index"),
+                            index_status="failed",
+                            index_error=f"Vector store creation failed: {e}",
+                        )
+                    upload_records = []
 
         if upload_records and vector_store_id:
             try:

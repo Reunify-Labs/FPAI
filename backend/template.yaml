@@ -84,6 +84,7 @@ Resources:
           ENABLE_JOB_EVENT_STREAMING: !Ref EnableJobEventStreaming
           USERS_TABLE: !Ref UsersTable
           SESSION_SHARES_TABLE: !Ref SessionSharesTable
+          UPLOAD_PREP_TABLE: !Ref UploadPrepTable
           INVITES_TABLE: !Ref InvitesTable
           FEEDBACK_TABLE: !Ref FeedbackTable
           WAITLIST_TABLE: !Ref WaitlistTable
@@ -102,6 +103,8 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref SessionSharesTable
         - DynamoDBCrudPolicy:
+            TableName: !Ref UploadPrepTable
+        - DynamoDBCrudPolicy:
             TableName: !Ref InvitesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref FeedbackTable
@@ -109,6 +112,11 @@ Resources:
             TableName: !Ref WaitlistTable
         - S3CrudPolicy:
             BucketName: !Ref AssetsBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:PutObjectTagging
+              Resource: !Sub "arn:aws:s3:::${AssetsBucket}/*"
         - Statement:
             - Effect: Allow
               Action:
@@ -149,6 +157,12 @@ Resources:
           Type: Api
           Properties:
             Path: /documents
+            Method: GET
+            RestApiId: !Ref FPAIApi
+        DocumentDownload:
+          Type: Api
+          Properties:
+            Path: /documents/download
             Method: GET
             RestApiId: !Ref FPAIApi
         Session:
@@ -265,6 +279,17 @@ Resources:
             Path: /uploads/presigned
             Method: POST
             RestApiId: !Ref FPAIApi
+        PrepareUploads:
+          Type: Api
+          Properties:
+            Path: /uploads/prepare
+            Method: POST
+            RestApiId: !Ref FPAIApi
+        UploadPrepCleanup:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 hour)
+            Enabled: true
         CorsOptions:
           Type: Api
           Properties:
@@ -367,6 +392,45 @@ Resources:
         - IndexName: owner_user_id-created_at-index
           KeySchema:
             - AttributeName: owner_user_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # DynamoDB Table for pre-send upload preparation (indexing metadata + TTL)
+  UploadPrepTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-upload-prep-${Environment}
+      AttributeDefinitions:
+        - AttributeName: upload_id
+          AttributeType: S
+        - AttributeName: owner_user_id
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+      KeySchema:
+        - AttributeName: upload_id
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      GlobalSecondaryIndexes:
+        - IndexName: owner_user_id-created_at-index
+          KeySchema:
+            - AttributeName: owner_user_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: status-created_at-index
+          KeySchema:
+            - AttributeName: status
               KeyType: HASH
             - AttributeName: created_at
               KeyType: RANGE
@@ -506,6 +570,14 @@ Resources:
           - AllowedHeaders: ["*"]
             AllowedMethods: ["GET", "PUT", "POST"]
             AllowedOrigins: ["*"]
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOrphanUploads
+            Status: Enabled
+            ExpirationInDays: 1
+            TagFilters:
+              - Key: orphan
+                Value: "true"
 
   # CloudWatch Log Group
   FPAIBackendLogGroup:

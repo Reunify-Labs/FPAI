@@ -11,8 +11,8 @@ import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { LengthBadge } from "@/components/blocks/SessionView"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
-import { filesToAttached, attachedToMessageFormat } from "@/lib/attachFiles"
-import type { AttachedFile } from "@/types/file"
+import { attachedToMessageFormat } from "@/lib/attachFiles"
+import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useAuth } from "@/context/AuthContext"
 
 /* ═══════════════════════════════════════════════════════════
@@ -39,9 +39,21 @@ const ChatInput = memo(function ChatInput() {
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
   const [sendHover, setSendHover] = useState(false)
-  const [attachments, setAttachments] = useState<AttachedFile[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const localSendInFlightRef = useRef(false)
+  const {
+    attachments,
+    setAttachments,
+    addFiles,
+    removeAttachment,
+    retryAttachment,
+    clearAttachments,
+    isPreparing,
+    hasFailed,
+    canSend,
+    preparedUploadIds,
+    preparedBundleId,
+  } = usePreparedAttachments()
 
   /* Typewriter — paused when focused or has input */
   const typedText = useTypewriter(!!inputValue || inputFocused)
@@ -64,12 +76,9 @@ const ChatInput = memo(function ChatInput() {
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (!files?.length) return
-    const supported = Array.from(files).filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
-    if (supported.length === 0) return
-    const attached = await filesToAttached(supported)
-    setAttachments((prev) => [...prev, ...attached])
+    await addFiles(Array.from(files))
     e.target.value = ""
-  }, [])
+  }, [addFiles])
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
     const items = e.clipboardData?.items
@@ -85,13 +94,9 @@ const ChatInput = memo(function ChatInput() {
     e.preventDefault()
     const supported = files.filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
     if (supported.length === 0) return
-    const attached = await filesToAttached(supported)
-    setAttachments((prev) => [...prev, ...attached])
-  }, [])
+    await addFiles(supported)
+  }, [addFiles])
 
-  const removeAttachment = useCallback((id: string) => {
-    setAttachments((prev) => prev.filter((a) => a.id !== id))
-  }, [])
   const getConversationTitle = useCallback(
     (text: string) => (text.length > 44 ? `${text.slice(0, 44).trimEnd()}...` : text),
     [],
@@ -107,6 +112,7 @@ const ChatInput = memo(function ChatInput() {
 
     const content = inputValue.trim()
     if (!content && attachments.length === 0) return
+    if (!canSend) return
 
     const messageText = content || "See attached files."
     const msgAttachments = attachments.length > 0 ? attachedToMessageFormat(attachments) : undefined
@@ -128,9 +134,12 @@ const ChatInput = memo(function ChatInput() {
 
       // Optimistically clear input; restore if send was rejected as a no-op.
       setInputValue("")
-      setAttachments([])
+      clearAttachments()
 
-      const result = await sendMessage(conversationId, messageText, msgAttachments)
+      const result = await sendMessage(conversationId, messageText, msgAttachments, {
+        preparedUploadIds: preparedUploadIds.length ? preparedUploadIds : undefined,
+        preparedBundleId,
+      })
       if (!result.started) {
         setInputValue(previousInputValue)
         setAttachments(previousAttachments)
@@ -158,7 +167,12 @@ const ChatInput = memo(function ChatInput() {
     deleteConversation,
     getConversationTitle,
     setInputValue,
+    setAttachments,
     sendMessage,
+    preparedUploadIds,
+    preparedBundleId,
+    clearAttachments,
+    canSend,
     router,
     loading,
     user,
@@ -210,9 +224,20 @@ const ChatInput = memo(function ChatInput() {
         <div style={{ display: "flex", flexDirection: "row", gap: "8px", overflowX: "auto", overflowY: "hidden", maxWidth: "100%", paddingBottom: "4px" }}>
           {attachments.map((f) => (
             <div key={f.id} style={{ flexShrink: 0 }}>
-              <FileAttachmentCard file={f} COLORS={COLORS} onRemove={() => removeAttachment(f.id)} removable />
+              <FileAttachmentCard
+                file={f}
+                COLORS={COLORS}
+                onRemove={() => removeAttachment(f.id)}
+                onRetry={() => void retryAttachment(f.id)}
+                removable
+              />
             </div>
           ))}
+        </div>
+      )}
+      {hasFailed && (
+        <div style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+          One or more attachments failed. Remove or retry before sending.
         </div>
       )}
 
@@ -383,7 +408,7 @@ const ChatInput = memo(function ChatInput() {
             onClick={() => void handleSend()}
             onMouseEnter={() => setSendHover(true)}
             onMouseLeave={() => setSendHover(false)}
-            disabled={!hasInput || isSending}
+            disabled={!hasInput || isSending || !canSend}
             style={{
               width: "32px",
               height: "32px",
@@ -395,8 +420,8 @@ const ChatInput = memo(function ChatInput() {
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              cursor: hasInput && !isSending ? "pointer" : "default",
-              opacity: hasInput && !isSending ? 1 : 0.25,
+              cursor: hasInput && !isSending && canSend ? "pointer" : "default",
+              opacity: hasInput && !isSending && canSend ? 1 : 0.25,
               boxShadow: lit
                 ? isDark
                   ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"

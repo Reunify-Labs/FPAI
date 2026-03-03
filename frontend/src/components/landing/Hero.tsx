@@ -181,7 +181,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
   // micActive replaced by mic.active
   // recognitionRef replaced by mic hook internals
   const [inputFocused, setInputFocused] = useState(false)
-  const [webSearchOn, setWebSearchOn] = useState(false)
+  const [webSearchOn, setWebSearchOn] = useState(true)
   const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
   const [sendHover, setSendHover] = useState(false)
   const [attachments, setAttachments] = useState<AttachedFile[]>([])

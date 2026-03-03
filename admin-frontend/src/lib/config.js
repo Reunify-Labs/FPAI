@@ -1,4 +1,13 @@
-export const ADMIN_API_URL = (process.env.NEXT_PUBLIC_ADMIN_API_URL || "").replace(/\/+$/, "")
+function normalizeApiUrl(value) {
+  return String(value || "").trim().replace(/\/+$/, "")
+}
+
+export const ADMIN_API_URL = normalizeApiUrl(process.env.NEXT_PUBLIC_ADMIN_API_URL || "")
+export const ADMIN_API_URL_PROD = normalizeApiUrl(process.env.NEXT_PUBLIC_ADMIN_API_URL_PROD || "")
+export const ADMIN_API_URL_DEV = normalizeApiUrl(process.env.NEXT_PUBLIC_ADMIN_API_URL_DEV || "")
+export const ADMIN_DEFAULT_ENV = String(process.env.NEXT_PUBLIC_ADMIN_DEFAULT_ENV || "prod")
+  .trim()
+  .toLowerCase()
 
 export const COGNITO_DOMAIN = (process.env.NEXT_PUBLIC_COGNITO_DOMAIN || "").replace(/\/+$/, "")
 export const COGNITO_CLIENT_ID = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID || ""
