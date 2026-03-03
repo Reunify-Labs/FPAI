@@ -378,7 +378,7 @@ Structure Rules (FOLLOW THIS EXACTLY):
 8. **Math:** Always use LaTeX syntax: $$ for display math, $ for inline math.
 9. **Code:** Always use fenced code blocks with language tags (```python, ```javascript, etc.).
 10. **Definitions:** For critical vocabulary, use blockquote format: > **Definition: Term** — explanation here.
-11. **End with "## Conclusion"**: Summarize key takeaways in narrative paragraph form.
+11. **End with "## Conclusion"**: Summarize key takeaways in narrative paragraph form. Do NOT include any images, visuals, or tool calls for images in the Conclusion section — it must be text-only.
 """
 
 
