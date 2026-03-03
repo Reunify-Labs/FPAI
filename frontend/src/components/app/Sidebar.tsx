@@ -26,6 +26,7 @@ import {
   MoreVerticalIcon,
 } from "./Icons"
 import { FONTS, EASE_OUT, DISCORD_URL } from "@/lib/constants"
+import { readProfileCache } from "@/lib/profileCache"
 import type { Conversation } from "@/types/chat"
 
 const SIDEBAR_CACHE_KEY = "fpai:sidebar-sessions:v1"
@@ -371,7 +372,7 @@ export const Sidebar = memo(function Sidebar() {
   const router = useRouter()
   const pathname = usePathname()
   const isOnSession = pathname?.startsWith("/session") ?? false
-  const { user, signOutUser, openLoginModal } = useAuth()
+  const { user, loading: authLoading, signOutUser, openLoginModal } = useAuth()
   const profileMenuRef = useRef<HTMLDivElement>(null)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const {
@@ -555,7 +556,21 @@ export const Sidebar = memo(function Sidebar() {
     return () => document.removeEventListener("mousedown", onMouseDown)
   }, [profileMenuOpen])
 
-  const displayName = user?.displayName?.trim() || user?.email?.split("@")[0] || "Profile"
+  /* Cache profile so when switching pages (e.g. to chat) we never flash "P Profile"; ref = last known from storage or user. */
+  const profileDisplayRef = useRef<{ displayName: string; email: string; photoURL: string } | null>(null)
+  if (!profileDisplayRef.current) profileDisplayRef.current = readProfileCache()
+  useLayoutEffect(() => {
+    if (user) profileDisplayRef.current = { displayName: user.displayName?.trim() ?? "", email: user.email ?? "", photoURL: user.photoURL ?? "" }
+    else if (!authLoading) profileDisplayRef.current = null
+  }, [user, authLoading])
+  const cached = profileDisplayRef.current
+  const displayName =
+    user?.displayName?.trim() ||
+    user?.email?.split("@")[0] ||
+    cached?.displayName ||
+    (cached?.email ? cached.email.split("@")[0] : null) ||
+    "Profile"
+  const photoURL = user?.photoURL ?? cached?.photoURL ?? ""
   const initials = displayName
     .split(/\s+/)
     .filter(Boolean)
@@ -940,8 +955,8 @@ export const Sidebar = memo(function Sidebar() {
                   flexShrink: 0,
                 }}
               >
-                {user?.photoURL ? (
-                  <img src={user.photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                {photoURL ? (
+                  <img src={photoURL} alt="Profile" width={30} height={30} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 ) : (
                   initials
                 )}
