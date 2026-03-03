@@ -5,6 +5,7 @@ import type { Session, Block } from "@/types/block"
 import { getSiblings } from "@/lib/blockNavigation"
 import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { parseTextbookContent } from "./TextbookRenderer"
 
 const STORAGE_KEY_PREFIX = "block-map-positions-"
 
@@ -361,7 +362,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
     return () => cancelAnimationFrame(frame)
   }, [computeLines, mergedPositions])
 
-  /* Pinch-to-zoom: wheel with ctrl/meta (trackpad) */
+  /* Pinch-to-zoom: wheel with ctrl/meta (trackpad) — preserves viewport center */
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
@@ -369,17 +370,34 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
         const delta = e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP
-        setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + delta)))
+        setZoom((prev) => {
+          const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, prev + delta))
+          if (next === prev) return prev
+          /* Preserve the point under the cursor by adjusting scroll */
+          const rect = container.getBoundingClientRect()
+          const cursorX = e.clientX - rect.left
+          const cursorY = e.clientY - rect.top
+          const pointX = (container.scrollLeft + cursorX) / prev
+          const pointY = (container.scrollTop + cursorY) / prev
+          requestAnimationFrame(() => {
+            container.scrollLeft = pointX * next - cursorX
+            container.scrollTop = pointY * next - cursorY
+          })
+          return next
+        })
       }
     }
     container.addEventListener("wheel", onWheel, { passive: false })
     return () => container.removeEventListener("wheel", onWheel)
   }, [])
 
-  /* Center canvas on open: scroll to show content */
+  /* Center canvas on initial open only (not on zoom changes) */
+  const hasCenteredRef = useRef(false)
   useEffect(() => {
+    if (hasCenteredRef.current) return
     const container = containerRef.current
     if (!container || mapBlocks.length === 0) return
+    hasCenteredRef.current = true
     const w = CANVAS_SIZE * zoom
     container.scrollLeft = Math.max(0, w / 2 - container.clientWidth / 2)
     container.scrollTop = Math.max(0, w / 2 - container.clientHeight / 2)
@@ -600,7 +618,15 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
             const pos = mergedPositions[block.id]
             if (!pos) return null
 
-            const isMainBlock = block.depth === 0 && !!(block.content && /^##\s+Section\s+[A-Z]:/im.test(block.content))
+            const isMainBlock = block.depth === 0 && (() => {
+              if (block.contentNodes?.some((n) => n.type === "tableOfContents")) return true
+              if (block.content) {
+                const parsed = parseTextbookContent(block.content.trim())
+                const secs = parsed.sections.filter((s) => s.type === "section")
+                if (secs.length > 0 || parsed.sections.some((s) => s.type === "conclusion")) return true
+              }
+              return false
+            })()
             const isResponse = block.depth === 0 && !isMainBlock
             const typeLabel =
               block.depth === 0

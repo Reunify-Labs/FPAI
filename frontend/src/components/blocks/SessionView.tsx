@@ -250,12 +250,20 @@ function BreadcrumbHoverReveal({
   )
 }
 
-/** Detect main blocks by content: main blocks always have structured sections (## Section A:) producing a TOC.
- *  Falls back to responseKind === "answer" only when depth === 0 and content has sections. */
-const MAIN_BLOCK_SECTION_RE = /^##\s+Section\s+[A-Z]:/im
+/** Detect main blocks: any depth-0 block with a Table of Contents is a main block.
+ *  1. Check structured contentNodes for explicit tableOfContents node.
+ *  2. Parse content with the same logic TextbookRenderer uses — if it has sections, a TOC is rendered. */
 function isMainBlockContent(block: Block): boolean {
   if (block.depth !== 0) return false
-  if (block.content && MAIN_BLOCK_SECTION_RE.test(block.content)) return true
+  // Structured contentNodes with explicit TOC
+  if (block.contentNodes?.some((n) => n.type === "tableOfContents")) return true
+  // Parse content — same logic as TextbookRenderer (sections → TOC is shown)
+  if (block.content) {
+    const parsed = parseTextbookContent(block.content.trim())
+    const contentSections = parsed.sections.filter((s) => s.type === "section")
+    const hasConclusion = parsed.sections.some((s) => s.type === "conclusion")
+    if (contentSections.length > 0 || hasConclusion) return true
+  }
   return false
 }
 
@@ -1788,8 +1796,8 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }} />
       </div>
 
-      {/* ── Right-side floating TOC: one per session, magnifier for active section ── */}
-      {tocBlock && tocEntries.length >= 1 && (
+      {/* ── Right-side floating TOC: one per session, magnifier for active section. Hidden when map overlay is open. ── */}
+      {tocBlock && tocEntries.length >= 1 && !mapOpen && (
         <SessionFloatingTOC
           blockId={tocBlock.id}
           entries={tocEntries}
@@ -2251,31 +2259,62 @@ function HighlightsToggleButton({ active, onClick, COLORS, isDark }: {
   active: boolean; onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors; isDark: boolean
 }) {
   const [h, setH] = useState(false)
-  const [pressed, setPressed] = useState(false)
-  const accentBg = active
-    ? (isDark ? "rgba(196,117,0,0.14)" : "rgba(196,117,0,0.08)")
-    : (isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)")
-  const accentBgHover = active
-    ? (isDark ? "rgba(196,117,0,0.22)" : "rgba(196,117,0,0.14)")
-    : (isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.06)")
+  const trackW = 32
+  const trackH = 16
+  const knobSize = 12
+  const knobOffset = active ? trackW - knobSize - 2 : 2
   return (
     <button
       onClick={onClick}
       onMouseEnter={() => setH(true)}
-      onMouseLeave={() => { setH(false); setPressed(false) }}
-      onMouseDown={() => setPressed(true)}
-      onMouseUp={() => setPressed(false)}
+      onMouseLeave={() => setH(false)}
       title={active ? "Hide highlight markers" : "Show highlight markers"}
       style={{
-        ...neuBtnStyle(isDark, h, pressed),
+        display: "flex",
+        alignItems: "center",
+        gap: "7px",
+        fontFamily: FONTS.sans,
+        fontSize: "12px",
+        fontWeight: 500,
         color: active ? COLORS.accent : (h ? COLORS.textPrimary : COLORS.textSecondary),
-        background: h ? accentBgHover : accentBg,
+        background: "none",
+        border: "none",
+        borderRadius: "8px",
+        padding: "5px 10px",
+        cursor: "pointer",
+        transition: "color 0.15s ease",
+        outline: "none",
+        flexShrink: 0,
+        letterSpacing: "0.02em",
       }}
     >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill={active ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: active ? 1 : 0.5 }}>
-        <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2z" />
-      </svg>
       Highlights
+      {/* Toggle track */}
+      <span style={{
+        position: "relative",
+        display: "inline-block",
+        width: trackW,
+        height: trackH,
+        borderRadius: trackH / 2,
+        background: active
+          ? (isDark ? "rgba(196,117,0,0.5)" : "rgba(196,117,0,0.4)")
+          : (isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
+        transition: "background 0.2s ease",
+        flexShrink: 0,
+      }}>
+        {/* Toggle knob */}
+        <span style={{
+          position: "absolute",
+          top: 2,
+          left: knobOffset,
+          width: knobSize,
+          height: knobSize,
+          borderRadius: "50%",
+          background: active ? COLORS.accent : (isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.35)"),
+          transition: "left 0.2s ease, background 0.2s ease",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.3)",
+        }} />
+      </span>
     </button>
   )
 }
