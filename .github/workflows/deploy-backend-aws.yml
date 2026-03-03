@@ -255,6 +255,7 @@ jobs:
               "/sessions",
               "/status",
               "/tools",
+              "/uploads/prepare",
               "/uploads/presigned",
               "/waitlist",
           ]
@@ -274,6 +275,7 @@ jobs:
               "handle_get_job_events",
               "handle_get_memory",
               "handle_get_presigned_url",
+              "handle_prepare_uploads",
               "handle_get_status",
               "handle_health",
               "handle_list_documents",

@@ -15,14 +15,14 @@ import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNaviga
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
-import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
-import { filesToAttached } from "@/lib/attachFiles"
+import { FILE_INPUT_ACCEPT } from "@/lib/fileUtils"
 import type { AttachedFile } from "@/types/file"
 import { BlockContentRenderer } from "./BlockContentRenderer"
 import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatingTOC } from "./TextbookRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
+import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
@@ -798,6 +798,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     userInput: string,
     uploadedFiles?: { name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }[],
     webSearchEnabled?: boolean,
+    prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
   ): Promise<boolean> => {
     if (readOnly) return false
 
@@ -878,6 +879,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         highlightContext: highlightedText,
         explanationDepth: effectiveExplanationDepth,
         files: uploadedFiles,
+        preparedUploadIds: prepared?.preparedUploadIds,
         webSearch: webSearchEnabled,
         stream: {
           onAnswerDelta: (delta) => setSession(prev => ({
@@ -907,6 +909,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     } finally {
       setIsMutating(false)
     }
+    return false
   }, [readOnly, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError])
 
   const handleAnalyzeTable = useCallback(
@@ -1062,7 +1065,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     )
   }, [])
 
-  const handleSendMessage = useCallback(async (text: string, files: AttachedFile[] = [], webSearchEnabled = false): Promise<boolean> => {
+  const handleSendMessage = useCallback(async (
+    text: string,
+    files: AttachedFile[] = [],
+    webSearchEnabled = false,
+    prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+  ): Promise<boolean> => {
     if (readOnly) return false
     const trimmed = text.trim()
 
@@ -1133,7 +1141,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           return { ...prev, blocks: newBlocks, activeBlockId: tempBlockId }
         })
         shouldScrollToBlockRef.current = true
-        const uploadedFiles = files.length > 0 ? await uploadAttachedFiles(files) : undefined
+        const preparedUploadIds = prepared?.preparedUploadIds && prepared.preparedUploadIds.length > 0
+          ? prepared.preparedUploadIds
+          : undefined
+        const uploadedFiles = preparedUploadIds ? undefined : (files.length > 0 ? await uploadAttachedFiles(files) : undefined)
         const run = await continueBackendSession({
           sessionId: backendId,
           question: messageText,
@@ -1142,6 +1153,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           webSearch: webSearchEnabled,
           explanationDepth: effectiveExplanationDepth,
           files: uploadedFiles,
+          preparedUploadIds,
           stream: {
             onAnswerDelta: (delta) => setSession((prev) => ({
               ...prev,
@@ -1245,17 +1257,21 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
   /* When a highlightQuote is active, route sends through sub-block creation instead of normal thread send */
   const handleInputSend = useCallback(async (
-    text: string, files: AttachedFile[], webSearchEnabled?: boolean,
+    text: string,
+    files: AttachedFile[],
+    webSearchEnabled?: boolean,
+    prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
   ): Promise<boolean> => {
     if (highlightQuote) {
-      const uploaded = files.length > 0 ? await uploadAttachedFiles(files) : undefined
+      const usePrepared = !!prepared?.preparedUploadIds?.length
+      const uploaded = usePrepared ? undefined : (files.length > 0 ? await uploadAttachedFiles(files) : undefined)
       const result = await createSubBlockFromHighlight(
         highlightQuote.text, highlightQuote.sourceBlockId,
-        text.trim(), uploaded, webSearchEnabled,
+        text.trim(), uploaded, webSearchEnabled, prepared,
       )
       return result !== false
     }
-    return handleSendMessage(text, files, webSearchEnabled)
+    return handleSendMessage(text, files, webSearchEnabled, prepared)
   }, [highlightQuote, createSubBlockFromHighlight, handleSendMessage, uploadAttachedFiles])
 
   const isStreamingBlock = isSendingMessage || isMutating
@@ -1728,6 +1744,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             value={chatInput}
             onChange={setChatInput}
             onSend={handleInputSend}
+            prepareSessionId={backendId}
             disabled={isSendingMessage || isMutating}
             placeholder={highlightQuote ? "Ask about this\u2026" : "Add to thread\u2026 (type + Enter)"}
             model={inputModel}
@@ -2266,7 +2283,13 @@ interface BlockChatInputBarProps {
   value: string
   onChange: (v: string) => void
   /** Called with text and attachments when user sends */
-  onSend: (text: string, files: AttachedFile[], webSearch?: boolean) => boolean | Promise<boolean>
+  onSend: (
+    text: string,
+    files: AttachedFile[],
+    webSearch?: boolean,
+    prepared?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+  ) => boolean | Promise<boolean>
+  prepareSessionId?: string | null
   disabled?: boolean
   placeholder?: string
   model?: ModelOptionId
@@ -2281,7 +2304,22 @@ interface BlockChatInputBarProps {
   onDismissHighlightQuote?: () => void
 }
 
-export function BlockChatInputBar({ value, onChange, onSend, disabled, placeholder, model, onModelChange, lengthPreset, onLengthChange, showConfirmButton, onConfirm, highlightQuote, onDismissHighlightQuote }: BlockChatInputBarProps) {
+export function BlockChatInputBar({
+  value,
+  onChange,
+  onSend,
+  prepareSessionId,
+  disabled,
+  placeholder,
+  model,
+  onModelChange,
+  lengthPreset,
+  onLengthChange,
+  showConfirmButton,
+  onConfirm,
+  highlightQuote,
+  onDismissHighlightQuote,
+}: BlockChatInputBarProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [focused, setFocused] = useState(false)
@@ -2290,7 +2328,18 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
   const [webSearch, setWebSearch] = useState(false)
-  const [attachments, setAttachments] = useState<AttachedFile[]>([])
+  const {
+    attachments,
+    addFiles,
+    removeAttachment,
+    retryAttachment,
+    clearAttachments,
+    isPreparing,
+    hasFailed,
+    canSend,
+    preparedUploadIds,
+    preparedBundleId,
+  } = usePreparedAttachments({ sessionId: prepareSessionId })
   const fileRef = useRef<HTMLInputElement>(null)
   const { textareaRef, handleChange: handleInputChange, inputHeight } = useAutoResize(onChange, value)
 
@@ -2310,12 +2359,9 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (!files?.length) return
-    const supported = Array.from(files).filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
-    if (supported.length === 0) return
-    const attached = await filesToAttached(supported)
-    setAttachments((prev) => [...prev, ...attached])
+    await addFiles(Array.from(files))
     e.target.value = ""
-  }, [])
+  }, [addFiles])
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
     const items = e.clipboardData?.items
@@ -2329,24 +2375,21 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
     }
     if (files.length === 0) return
     e.preventDefault()
-    const supported = files.filter((f) => isSupportedFile(f) && isWithinSizeLimit(f))
-    if (supported.length === 0) return
-    const attached = await filesToAttached(supported)
-    setAttachments((prev) => [...prev, ...attached])
-  }, [])
-
-  const removeAttachment = useCallback((id: string) => {
-    setAttachments((prev) => prev.filter((a) => a.id !== id))
-  }, [])
+    await addFiles(files)
+  }, [addFiles])
 
   const doSend = useCallback(async () => {
     const text = value.trim()
     if (!text && attachments.length === 0 && !highlightQuote) return
-    const didSend = await onSend(text || " ", attachments, webSearch)
+    if (!canSend) return
+    const didSend = await onSend(text || " ", attachments, webSearch, {
+      preparedUploadIds: preparedUploadIds.length ? preparedUploadIds : undefined,
+      preparedBundleId,
+    })
     if (!didSend) return
     onChange("")
-    setAttachments([])
-  }, [value, attachments, onSend, onChange, webSearch, highlightQuote])
+    clearAttachments()
+  }, [value, attachments, onSend, onChange, webSearch, highlightQuote, canSend, preparedUploadIds, preparedBundleId, clearAttachments])
 
   const bg = isDark ? "#0A0A0A" : "#F8F8F8"
   const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
@@ -2440,9 +2483,25 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
         >
           {attachments.map((f) => (
             <div key={f.id} style={{ flexShrink: 0 }}>
-              <FileAttachmentCard file={f} COLORS={COLORS} onRemove={() => removeAttachment(f.id)} removable />
+              <FileAttachmentCard
+                file={f}
+                COLORS={COLORS}
+                onRemove={() => removeAttachment(f.id)}
+                onRetry={() => void retryAttachment(f.id)}
+                removable
+              />
             </div>
           ))}
+        </div>
+      )}
+      {isPreparing && (
+        <div style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+          Preparing attachments before send...
+        </div>
+      )}
+      {hasFailed && (
+        <div style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+          One or more attachments failed. Remove or retry before sending.
         </div>
       )}
 
@@ -2610,14 +2669,14 @@ export function BlockChatInputBar({ value, onChange, onSend, disabled, placehold
             onClick={doSend}
             onMouseEnter={() => setSendHover(true)}
             onMouseLeave={() => setSendHover(false)}
-            disabled={!hasInput || disabled}
+            disabled={!hasInput || disabled || !canSend}
             style={{
               width: "32px", height: "32px", borderRadius: "50%",
               background: isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)",
               border: "none", outline: "none", padding: 0,
               display: "flex", alignItems: "center", justifyContent: "center",
-              cursor: hasInput && !disabled ? "pointer" : "default",
-              opacity: hasInput && !disabled ? 1 : 0.25,
+              cursor: hasInput && !disabled && canSend ? "pointer" : "default",
+              opacity: hasInput && !disabled && canSend ? 1 : 0.25,
               boxShadow: lit
                 ? isDark
                   ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"

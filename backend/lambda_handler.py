@@ -45,7 +45,14 @@ except ImportError:
     Key = None
 
 from agent import run_agent_with_session, execute_tool, TOOLS
-from llm_client import openai_chat
+from llm_client import (
+    LLMError,
+    openai_add_files_to_vector_store,
+    openai_chat,
+    openai_create_vector_store,
+    openai_upload_file,
+    openai_wait_for_vector_store_files,
+)
 from models import session_store, user_store
 from math_anim import wait_for_background_animations
 
@@ -74,6 +81,7 @@ _firebase_app = None
 _invites_table = None
 _waitlist_table = None
 _session_shares_table = None
+_upload_prep_table = None
 
 logger = logging.getLogger(__name__)
 if not logger.handlers:
@@ -201,6 +209,9 @@ _SUBBLOCK_CONTEXT_SUMMARY_OUTPUT_MAX_CHARS = 1200
 _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS = 800
 _SUBBLOCK_CONTEXT_TABLE_ANALYSIS_MAX_CHARS = 6000  # Raw content for "Analyze table" (preserves structure)
 _SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
+_UPLOAD_PREP_TTL_SECONDS = 24 * 60 * 60
+_UPLOAD_PREP_MAX_FILES = 12
+_UPLOAD_PREP_CLEANUP_BATCH_LIMIT = 100
 
 def get_lambda_client():
     global _lambda_client
@@ -299,6 +310,19 @@ def get_session_shares_table():
             except Exception as e:
                 print(f"Warning: Failed to initialize session shares table: {e}")
     return _session_shares_table
+
+
+def get_upload_prep_table():
+    global _upload_prep_table
+    if _upload_prep_table is None:
+        table_name = os.getenv("UPLOAD_PREP_TABLE")
+        if table_name:
+            try:
+                _dynamodb = boto3.resource("dynamodb")
+                _upload_prep_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize upload prep table: {e}")
+    return _upload_prep_table
 
 
 @dataclass
@@ -999,6 +1023,296 @@ def _sanitize_filename_for_key(filename: str) -> str:
     return value[:180]
 
 
+def _prepare_upload_id(
+    owner_user_id: str,
+    *,
+    s3_bucket: str,
+    s3_key: str,
+    session_id: str = "",
+    bundle_id: str = "",
+) -> str:
+    raw = "|".join(
+        [
+            str(owner_user_id or "").strip(),
+            str(s3_bucket or "").strip(),
+            str(s3_key or "").strip(),
+            str(session_id or "").strip(),
+            str(bundle_id or "").strip(),
+        ]
+    )
+    return "up_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _normalize_bundle_id(raw_bundle_id: Any) -> str:
+    value = str(raw_bundle_id or "").strip()
+    if not value:
+        return str(uuid.uuid4())
+    value = re.sub(r"[^A-Za-z0-9_-]+", "-", value).strip("-")
+    return value[:80] if value else str(uuid.uuid4())
+
+
+def _upload_key_belongs_to_user(user_id: str, s3_key: str) -> bool:
+    normalized_user = str(user_id or "").strip()
+    normalized_key = str(s3_key or "").strip()
+    if not normalized_user or not normalized_key:
+        return False
+    return normalized_key.startswith(f"uploads/{normalized_user}/")
+
+
+def _coerce_prepare_upload(payload: Any) -> Dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("Each upload entry must be an object")
+
+    name = str(payload.get("name") or "").strip()
+    file_type = str(payload.get("type") or "").strip().lower()
+    s3_key = str(payload.get("s3_key") or "").strip()
+    s3_bucket = str(payload.get("s3_bucket") or "").strip()
+    raw_size = payload.get("size_bytes")
+
+    if not name or not file_type or not s3_key or not s3_bucket:
+        raise ValueError("upload entries require name, type, s3_key, and s3_bucket")
+
+    try:
+        size_bytes = int(raw_size)
+    except (TypeError, ValueError):
+        raise ValueError("size_bytes must be an integer") from None
+    if size_bytes <= 0:
+        raise ValueError("size_bytes must be greater than 0")
+
+    return {
+        "name": name[:240],
+        "type": file_type[:120],
+        "s3_key": s3_key[:512],
+        "s3_bucket": s3_bucket[:128],
+        "size_bytes": size_bytes,
+    }
+
+
+def _to_prepared_upload_response(item: Dict[str, Any]) -> Dict[str, Any]:
+    payload = {
+        "upload_id": str(item.get("upload_id") or "").strip(),
+        "name": str(item.get("name") or "").strip(),
+        "type": str(item.get("type") or "").strip(),
+        "s3_key": str(item.get("s3_key") or "").strip(),
+        "s3_bucket": str(item.get("s3_bucket") or "").strip(),
+        "size_bytes": int(item.get("size_bytes") or 0),
+        "status": "ready" if str(item.get("status") or "").lower() in {"ready", "consumed"} else "failed",
+    }
+    file_id = str(item.get("file_search_file_id") or item.get("openai_file_id") or "").strip()
+    if file_id:
+        payload["file_search_file_id"] = file_id
+    index_error = str(item.get("index_error") or "").strip()
+    if index_error:
+        payload["index_error"] = index_error
+    return payload
+
+
+def _find_bundle_vector_store_id(table, owner_user_id: str, bundle_id: str) -> str:
+    if not table or not owner_user_id or not bundle_id:
+        return ""
+
+    if Key is not None:
+        try:
+            response = table.query(
+                IndexName="owner_user_id-created_at-index",
+                KeyConditionExpression=Key("owner_user_id").eq(owner_user_id),
+                ScanIndexForward=False,
+                Limit=100,
+            )
+            items = response.get("Items") or []
+            for item in items:
+                if str(item.get("bundle_id") or "").strip() != bundle_id:
+                    continue
+                if str(item.get("status") or "").strip().lower() not in {"ready", "consumed", "preparing"}:
+                    continue
+                vector_store_id = str(item.get("vector_store_id") or "").strip()
+                if vector_store_id:
+                    return vector_store_id
+        except Exception:
+            pass
+
+    # Fallback for local/test environments where GSIs may not exist.
+    try:
+        response = table.scan(
+            FilterExpression="#owner = :owner AND #bundle = :bundle",
+            ExpressionAttributeNames={
+                "#owner": "owner_user_id",
+                "#bundle": "bundle_id",
+            },
+            ExpressionAttributeValues={
+                ":owner": owner_user_id,
+                ":bundle": bundle_id,
+            },
+            Limit=100,
+        )
+        for item in response.get("Items") or []:
+            vector_store_id = str(item.get("vector_store_id") or "").strip()
+            if vector_store_id:
+                return vector_store_id
+    except Exception:
+        pass
+    return ""
+
+
+def _download_upload_from_s3(s3_client, *, s3_bucket: str, s3_key: str) -> bytes:
+    response = s3_client.get_object(Bucket=s3_bucket, Key=s3_key)
+    body = response.get("Body")
+    if body is None:
+        raise RuntimeError("Missing S3 object body")
+    return body.read()
+
+
+def _set_s3_orphan_tag(s3_client, *, s3_bucket: str, s3_key: str, is_orphan: bool) -> None:
+    if not s3_bucket or not s3_key:
+        return
+    try:
+        s3_client.put_object_tagging(
+            Bucket=s3_bucket,
+            Key=s3_key,
+            Tagging={"TagSet": [{"Key": "orphan", "Value": "true" if is_orphan else "false"}]},
+        )
+    except Exception:
+        # Best effort only.
+        pass
+
+
+def _delete_openai_file(file_id: str) -> None:
+    normalized = str(file_id or "").strip()
+    if not normalized:
+        return
+    try:
+        from openai import OpenAI
+    except Exception as exc:
+        raise RuntimeError(f"OpenAI SDK import failed: {exc}") from exc
+
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("Missing OPENAI_API_KEY")
+    client = OpenAI(api_key=api_key)
+    client.files.delete(normalized)
+
+
+def _delete_openai_vector_store(vector_store_id: str) -> None:
+    normalized = str(vector_store_id or "").strip()
+    if not normalized:
+        return
+    try:
+        from openai import OpenAI
+    except Exception as exc:
+        raise RuntimeError(f"OpenAI SDK import failed: {exc}") from exc
+
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("Missing OPENAI_API_KEY")
+    client = OpenAI(api_key=api_key)
+    client.vector_stores.delete(normalized)
+
+
+def _vector_store_is_safe_to_delete(table, vector_store_id: str, skip_upload_id: str) -> bool:
+    if not table or not vector_store_id:
+        return False
+    try:
+        response = table.scan(
+            FilterExpression="#vs = :vs",
+            ExpressionAttributeNames={"#vs": "vector_store_id"},
+            ExpressionAttributeValues={":vs": vector_store_id},
+            ProjectionExpression="upload_id,#status,expires_at",
+        )
+    except Exception:
+        return False
+
+    now_epoch = int(time.time())
+    for row in response.get("Items") or []:
+        if str(row.get("upload_id") or "") == str(skip_upload_id or ""):
+            continue
+        status = str(row.get("status") or "").strip().lower()
+        if status == "consumed":
+            return False
+        expires_at = int(row.get("expires_at") or 0)
+        if status in {"ready", "preparing"} and (not expires_at or expires_at > now_epoch):
+            return False
+    return True
+
+
+def _cleanup_stale_upload_preps(event: Dict[str, Any]) -> Dict[str, Any]:
+    table = get_upload_prep_table()
+    if not table:
+        return {"success": True, "scanned": 0, "deleted": 0, "message": "UPLOAD_PREP_TABLE not configured"}
+
+    now_epoch = int(time.time())
+    cutoff_iso = datetime.utcfromtimestamp(now_epoch - _UPLOAD_PREP_TTL_SECONDS).isoformat()
+    stale_items: List[Dict[str, Any]] = []
+
+    if Key is not None:
+        for status in ("preparing", "ready", "failed"):
+            try:
+                response = table.query(
+                    IndexName="status-created_at-index",
+                    KeyConditionExpression=Key("status").eq(status) & Key("created_at").lt(cutoff_iso),
+                    Limit=_UPLOAD_PREP_CLEANUP_BATCH_LIMIT,
+                )
+                stale_items.extend(response.get("Items") or [])
+            except Exception:
+                continue
+
+    if not stale_items:
+        try:
+            response = table.scan(
+                FilterExpression="#status <> :consumed AND #created_at < :cutoff",
+                ExpressionAttributeNames={"#status": "status", "#created_at": "created_at"},
+                ExpressionAttributeValues={":consumed": "consumed", ":cutoff": cutoff_iso},
+                Limit=_UPLOAD_PREP_CLEANUP_BATCH_LIMIT,
+            )
+            stale_items = response.get("Items") or []
+        except Exception:
+            stale_items = []
+
+    s3_client = boto3.client("s3")
+    scanned = len(stale_items)
+    deleted = 0
+    for item in stale_items:
+        status = str(item.get("status") or "").strip().lower()
+        if status == "consumed":
+            continue
+        upload_id = str(item.get("upload_id") or "").strip()
+        s3_bucket = str(item.get("s3_bucket") or "").strip()
+        s3_key = str(item.get("s3_key") or "").strip()
+        openai_file_id = str(item.get("openai_file_id") or "").strip()
+        vector_store_id = str(item.get("vector_store_id") or "").strip()
+
+        if openai_file_id:
+            try:
+                _delete_openai_file(openai_file_id)
+            except Exception:
+                pass
+
+        if vector_store_id and _vector_store_is_safe_to_delete(table, vector_store_id, upload_id):
+            try:
+                _delete_openai_vector_store(vector_store_id)
+            except Exception:
+                pass
+
+        if s3_bucket and s3_key:
+            try:
+                s3_client.delete_object(Bucket=s3_bucket, Key=s3_key)
+            except Exception:
+                pass
+
+        if upload_id:
+            try:
+                table.delete_item(Key={"upload_id": upload_id})
+                deleted += 1
+            except Exception:
+                pass
+
+    return {
+        "success": True,
+        "scanned": scanned,
+        "deleted": deleted,
+        "trigger": str(event.get("source") or "manual"),
+    }
+
+
 def _normalize_text_attachments(raw_attachments):
     if not isinstance(raw_attachments, list):
         return []
@@ -1286,6 +1600,7 @@ def handle_get_presigned_url(event):
                 "Bucket": bucket_name,
                 "Key": s3_key,
                 "ContentType": file_type,
+                "Tagging": "orphan=true",
             },
             ExpiresIn=3600,  # 1 hour
         )
@@ -1298,6 +1613,266 @@ def handle_get_presigned_url(event):
     except Exception as e:
         logger.error(f"Error generating presigned URL: {e}")
         return create_response(500, {"error": str(e)})
+
+
+def _prepared_attachment_from_row(item: Dict[str, Any]) -> Dict[str, Any]:
+    attachment = {
+        "name": str(item.get("name") or "").strip(),
+        "type": str(item.get("type") or "").strip() or "application/octet-stream",
+        "s3_key": str(item.get("s3_key") or "").strip(),
+        "s3_bucket": str(item.get("s3_bucket") or "").strip(),
+        "size_bytes": int(item.get("size_bytes") or 0),
+        "prepared": True,
+    }
+    file_id = str(item.get("file_search_file_id") or item.get("openai_file_id") or "").strip()
+    if file_id:
+        attachment["file_search_file_id"] = file_id
+        attachment["index_status"] = "indexed"
+    elif _is_image_attachment(attachment["name"], attachment["type"]):
+        attachment["index_status"] = "ready"
+    else:
+        attachment["index_status"] = "failed"
+        attachment["index_error"] = "Prepared upload metadata missing file id."
+    return attachment
+
+
+def _load_prepared_upload_rows_for_send(
+    auth_user: AuthenticatedUser,
+    prepared_upload_ids: List[Any],
+    *,
+    session_id: str = "",
+    bundle_id: str = "",
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    if not prepared_upload_ids:
+        return [], None
+    table = get_upload_prep_table()
+    if not table:
+        return [], create_response(500, {"error": "UPLOAD_PREP_TABLE not configured"})
+
+    seen: set[str] = set()
+    rows: List[Dict[str, Any]] = []
+    for raw_id in prepared_upload_ids[:_UPLOAD_PREP_MAX_FILES]:
+        upload_id = str(raw_id or "").strip()
+        if not upload_id or upload_id in seen:
+            continue
+        seen.add(upload_id)
+
+        item = table.get_item(Key={"upload_id": upload_id}).get("Item") or {}
+        if not item:
+            return [], create_response(404, {"error": f"Prepared upload not found: {upload_id}"})
+
+        owner_user_id = str(item.get("owner_user_id") or "").strip()
+        if owner_user_id != auth_user.user_id:
+            return [], create_response(403, {"error": "Forbidden: prepared upload does not belong to user"})
+
+        status = str(item.get("status") or "").strip().lower()
+        if status not in {"ready", "consumed"}:
+            return [], create_response(400, {"error": f"Prepared upload is not ready: {upload_id}"})
+
+        row_session_id = str(item.get("session_id") or "").strip()
+        if session_id and row_session_id and row_session_id != session_id:
+            return [], create_response(400, {"error": f"Prepared upload does not belong to session: {upload_id}"})
+
+        row_bundle_id = str(item.get("bundle_id") or "").strip()
+        if bundle_id and row_bundle_id and row_bundle_id != bundle_id:
+            return [], create_response(400, {"error": f"Prepared upload does not belong to bundle: {upload_id}"})
+
+        rows.append(item)
+
+    if not rows:
+        return [], create_response(400, {"error": "No valid prepared upload ids were provided"})
+    return rows, None
+
+
+def _consume_prepared_upload_rows(rows: List[Dict[str, Any]]) -> None:
+    if not rows:
+        return
+    table = get_upload_prep_table()
+    if not table:
+        return
+
+    now_iso = datetime.utcnow().isoformat()
+    s3_client = boto3.client("s3")
+    for row in rows:
+        upload_id = str(row.get("upload_id") or "").strip()
+        if not upload_id:
+            continue
+        try:
+            table.update_item(
+                Key={"upload_id": upload_id},
+                UpdateExpression="SET #status = :status, consumed_at = :consumed_at",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":status": "consumed",
+                    ":consumed_at": now_iso,
+                },
+            )
+        except Exception:
+            pass
+
+        s3_bucket = str(row.get("s3_bucket") or "").strip()
+        s3_key = str(row.get("s3_key") or "").strip()
+        if s3_bucket and s3_key:
+            _set_s3_orphan_tag(s3_client, s3_bucket=s3_bucket, s3_key=s3_key, is_orphan=False)
+
+
+def handle_prepare_uploads(event):
+    """
+    Prepare uploaded files before send by indexing them into a vector store.
+    POST /uploads/prepare
+    """
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except json.JSONDecodeError:
+        return create_response(400, {"error": "Invalid JSON body"})
+
+    auth_user = _get_authenticated_user(event)
+    table = get_upload_prep_table()
+    if not table:
+        return create_response(500, {"error": "UPLOAD_PREP_TABLE not configured"})
+
+    uploads_payload = body.get("uploads")
+    if not isinstance(uploads_payload, list) or not uploads_payload:
+        return create_response(400, {"error": "uploads must be a non-empty array"})
+    if len(uploads_payload) > _UPLOAD_PREP_MAX_FILES:
+        return create_response(400, {"error": f"Maximum {_UPLOAD_PREP_MAX_FILES} uploads per request"})
+
+    session_id = str(body.get("session_id") or "").strip()
+    bundle_id = str(body.get("bundle_id") or "").strip()
+    if session_id and bundle_id:
+        return create_response(400, {"error": "Provide either session_id or bundle_id, not both"})
+    if not session_id:
+        bundle_id = _normalize_bundle_id(bundle_id)
+
+    session = None
+    vector_store_id = ""
+    if session_id:
+        session = session_store.get(session_id)
+        if not session or getattr(session, "is_hidden", False):
+            return create_response(404, {"error": f"Session not found: {session_id}"})
+        ownership_error = _enforce_session_owner(session, auth_user)
+        if ownership_error:
+            return ownership_error
+        vector_store_id = str(getattr(session, "openai_vector_store_id", "") or "").strip()
+    else:
+        vector_store_id = _find_bundle_vector_store_id(table, auth_user.user_id, bundle_id)
+
+    now_iso = datetime.utcnow().isoformat()
+    expires_at = int(time.time()) + _UPLOAD_PREP_TTL_SECONDS
+    s3_client = boto3.client("s3")
+    prepared_rows: List[Dict[str, Any]] = []
+
+    for raw_upload in uploads_payload:
+        try:
+            upload = _coerce_prepare_upload(raw_upload)
+        except ValueError as exc:
+            return create_response(400, {"error": str(exc)})
+
+        if not _upload_key_belongs_to_user(auth_user.user_id, upload["s3_key"]):
+            return create_response(403, {"error": f"Forbidden: s3_key does not belong to user ({upload['name']})"})
+
+        upload_id = _prepare_upload_id(
+            auth_user.user_id,
+            s3_bucket=upload["s3_bucket"],
+            s3_key=upload["s3_key"],
+            session_id=session_id,
+            bundle_id=bundle_id,
+        )
+
+        existing = table.get_item(Key={"upload_id": upload_id}).get("Item") or {}
+        existing_status = str(existing.get("status") or "").strip().lower()
+        if existing and existing_status in {"ready", "consumed"}:
+            if not vector_store_id:
+                vector_store_id = str(existing.get("vector_store_id") or "").strip() or vector_store_id
+            prepared_rows.append(existing)
+            continue
+
+        file_type = upload["type"]
+        name = upload["name"]
+        s3_key = upload["s3_key"]
+        s3_bucket = upload["s3_bucket"]
+        size_bytes = upload["size_bytes"]
+        is_image = _is_image_attachment(name, file_type)
+
+        openai_file_id = ""
+        file_search_file_id = ""
+        status = "ready"
+        index_error = ""
+
+        preparing_item = {
+            "upload_id": upload_id,
+            "owner_user_id": auth_user.user_id,
+            "bundle_id": bundle_id,
+            "session_id": session_id,
+            "name": name,
+            "type": file_type,
+            "s3_key": s3_key,
+            "s3_bucket": s3_bucket,
+            "size_bytes": size_bytes,
+            "status": "preparing",
+            "created_at": now_iso,
+            "expires_at": expires_at,
+            "vector_store_id": vector_store_id,
+            "index_error": "",
+        }
+        table.put_item(Item=preparing_item)
+
+        try:
+            if is_image:
+                # Validate object exists and keep image as ready for multimodal use at send time.
+                _download_upload_from_s3(s3_client, s3_bucket=s3_bucket, s3_key=s3_key)
+            else:
+                content_bytes = _download_upload_from_s3(s3_client, s3_bucket=s3_bucket, s3_key=s3_key)
+                openai_file_id = openai_upload_file(content_bytes, filename=name)
+                if not openai_file_id:
+                    raise LLMError("Missing OpenAI file id after upload")
+                file_search_file_id = openai_file_id
+
+                if not vector_store_id:
+                    vector_store_id = openai_create_vector_store(
+                        f"SessionPrep {auth_user.user_id[:8]}",
+                        file_ids=[openai_file_id],
+                    )
+                    results = openai_wait_for_vector_store_files(vector_store_id, [openai_file_id])
+                else:
+                    results = openai_add_files_to_vector_store(vector_store_id, [openai_file_id])
+
+                result_payload = results.get(openai_file_id) if isinstance(results, dict) else None
+                indexing_status = str((result_payload or {}).get("status") or "").strip().lower()
+                if indexing_status != "indexed":
+                    status = "failed"
+                    index_error = str((result_payload or {}).get("error") or "").strip() or "File indexing failed."
+        except Exception as exc:
+            status = "failed"
+            index_error = str(exc)
+
+        final_item = {
+            **preparing_item,
+            "status": status,
+            "vector_store_id": vector_store_id,
+            "openai_file_id": openai_file_id,
+            "file_search_file_id": file_search_file_id,
+            "index_error": index_error,
+            "created_at": existing.get("created_at") or now_iso,
+            "expires_at": expires_at,
+        }
+        table.put_item(Item=final_item)
+        prepared_rows.append(final_item)
+
+    if session and vector_store_id and getattr(session, "openai_vector_store_id", None) != vector_store_id:
+        session.openai_vector_store_id = vector_store_id
+        session.updated_at = datetime.utcnow().isoformat()
+        session_store.save(session)
+
+    return create_response(
+        200,
+        {
+            "success": True,
+            "bundle_id": bundle_id if not session_id else "",
+            "vector_store_id": vector_store_id,
+            "prepared_uploads": [_to_prepared_upload_response(row) for row in prepared_rows],
+        },
+    )
 
 
 def handle_waitlist_signup(event):
@@ -1410,6 +1985,33 @@ def handle_chat(event):
         _persist_user_profile(auth_user.user_id, validated_profile, email=auth_user.email)
     
     files = body.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}] (legacy content still accepted)
+    prepared_upload_ids = body.get("prepared_upload_ids") or []
+    prepared_bundle_id = str(body.get("prepared_bundle_id") or "").strip()
+
+    prepared_rows: List[Dict[str, Any]] = []
+    prepared_attachments: List[Dict[str, Any]] = []
+    if prepared_upload_ids:
+        if not isinstance(prepared_upload_ids, list):
+            return create_response(400, {"error": "prepared_upload_ids must be an array"})
+        prepared_rows, prepared_error = _load_prepared_upload_rows_for_send(
+            auth_user,
+            prepared_upload_ids,
+            bundle_id=prepared_bundle_id,
+        )
+        if prepared_error:
+            return prepared_error
+        prepared_attachments = [_prepared_attachment_from_row(row) for row in prepared_rows]
+        adopted_vector_store_id = ""
+        for row in prepared_rows:
+            candidate_vs = str(row.get("vector_store_id") or "").strip()
+            if candidate_vs:
+                adopted_vector_store_id = candidate_vs
+                break
+        if adopted_vector_store_id:
+            session.openai_vector_store_id = adopted_vector_store_id
+            session.updated_at = datetime.utcnow().isoformat()
+            session_store.save(session)
+        _consume_prepared_upload_rows(prepared_rows)
     
     web_search = bool(body.get("web_search"))
 
@@ -1420,6 +2022,8 @@ def handle_chat(event):
         model=model,
         action="chat",
         files=files,
+        prepared_uploads=prepared_attachments,
+        prepared_bundle_id=prepared_bundle_id,
         web_search=web_search,
         owner_user_id=auth_user.user_id,
         topic_name=topic_name,
@@ -1437,7 +2041,7 @@ def handle_chat(event):
         job_id=job_id,
         model=model,
         web_search=web_search,
-        has_attachments=bool(attachments or files),
+        has_attachments=bool(attachments or files or prepared_attachments),
         status="PENDING",
     )
 
@@ -1559,10 +2163,38 @@ def handle_continue(event):
     question_with_attachments = _merge_question_with_attachments(question, attachments)
     
     files = body.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}] (legacy content still accepted)
+    prepared_upload_ids = body.get("prepared_upload_ids") or []
     highlight_context = body.get("highlight_context")  # Text user highlighted for subblock
     context_block_id = body.get("context_block_id")  # For threaded: block whose context to use (parent_block_id = tree attach)
 
     web_search = bool(body.get("web_search"))
+
+    prepared_rows: List[Dict[str, Any]] = []
+    prepared_attachments: List[Dict[str, Any]] = []
+    if prepared_upload_ids:
+        if not isinstance(prepared_upload_ids, list):
+            return create_response(400, {"error": "prepared_upload_ids must be an array"})
+        prepared_rows, prepared_error = _load_prepared_upload_rows_for_send(
+            auth_user,
+            prepared_upload_ids,
+            session_id=session.id,
+        )
+        if prepared_error:
+            return prepared_error
+        prepared_attachments = [_prepared_attachment_from_row(row) for row in prepared_rows]
+        session_vector_store_id = str(getattr(session, "openai_vector_store_id", "") or "").strip()
+        for row in prepared_rows:
+            row_vector_store_id = str(row.get("vector_store_id") or "").strip()
+            if not row_vector_store_id:
+                continue
+            if session_vector_store_id and row_vector_store_id != session_vector_store_id:
+                return create_response(400, {"error": "Prepared uploads are not indexed in this session's vector store"})
+            if not session_vector_store_id:
+                session.openai_vector_store_id = row_vector_store_id
+                session.updated_at = datetime.utcnow().isoformat()
+                session_store.save(session)
+                session_vector_store_id = row_vector_store_id
+        _consume_prepared_upload_rows(prepared_rows)
 
     # Start async job
     job_id = create_async_job(
@@ -1573,6 +2205,7 @@ def handle_continue(event):
         parent_block_id=parent_block_id,
         context_block_id=context_block_id,
         files=files,
+        prepared_uploads=prepared_attachments,
         highlight_context=highlight_context,
         web_search=web_search,
         owner_user_id=auth_user.user_id,
@@ -2856,6 +3489,8 @@ def create_async_job(
     parent_block_id=None,
     context_block_id=None,
     files=None,
+    prepared_uploads=None,
+    prepared_bundle_id=None,
     highlight_context=None,
     web_search=False,
     owner_user_id="",
@@ -2884,7 +3519,7 @@ def create_async_job(
         owner_user_id=owner_user_id or "",
         action=action,
         model=model,
-        has_files=bool(files),
+        has_files=bool(files or prepared_uploads),
         web_search=bool(web_search),
         status="PENDING",
     )
@@ -2903,6 +3538,10 @@ def create_async_job(
     }
     if files:
         payload["files"] = files
+    if prepared_uploads:
+        payload["prepared_uploads"] = prepared_uploads
+    if prepared_bundle_id:
+        payload["prepared_bundle_id"] = prepared_bundle_id
     if highlight_context:
         payload["highlight_context"] = highlight_context
     payload["web_search"] = bool(web_search)
@@ -2945,7 +3584,8 @@ def process_async_job(event):
     parent_block_id = event.get("parent_block_id")
     context_block_id = event.get("context_block_id")  # For threaded: block for context (parent_block_id = tree attach)
     action = event.get("action")
-    files = event.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}]
+    files = event.get("files")  # Optional legacy files: [{name, type, s3_key, s3_bucket, size_bytes}]
+    prepared_uploads = event.get("prepared_uploads")  # Optional pre-indexed files from /uploads/prepare
     highlight_context = event.get("highlight_context")  # Text user highlighted
     web_search = bool(event.get("web_search"))
     topic_name = event.get("topic_name")
@@ -2969,16 +3609,30 @@ def process_async_job(event):
     # Documents staged for OpenAI File Search.
     searchable_files = []  # [{filename: str, content: bytes, type: str, attachment_index: int}]
 
-    if files and isinstance(files, list):
-        parts = [user_message]
-        s3 = boto3.client("s3") if any(f.get("s3_key") for f in files if isinstance(f, dict)) else None
+    merged_files: List[Dict[str, Any]] = []
+    if isinstance(prepared_uploads, list):
+        for file_entry in prepared_uploads[:_MAX_ATTACHMENTS_PER_REQUEST]:
+            if not isinstance(file_entry, dict):
+                continue
+            merged_files.append({**file_entry, "prepared": True})
+    if isinstance(files, list):
+        remaining_slots = max(0, _MAX_ATTACHMENTS_PER_REQUEST - len(merged_files))
+        for file_entry in files[:remaining_slots]:
+            if isinstance(file_entry, dict):
+                merged_files.append(file_entry)
 
-        for f in files[:_MAX_ATTACHMENTS_PER_REQUEST]:
+    if merged_files:
+        parts = [user_message]
+        s3 = boto3.client("s3") if any(f.get("s3_key") for f in merged_files if isinstance(f, dict)) else None
+
+        for f in merged_files:
             if not isinstance(f, dict):
                 continue
             name = str(f.get("name") or "file")
             ftype = str(f.get("type") or "").lower()
             content_b64 = f.get("content")
+            is_prepared = bool(f.get("prepared"))
+            prepared_file_id = str(f.get("file_search_file_id") or "").strip()
             s3_key = str(f.get("s3_key") or "").strip() or None
             s3_bucket = str(f.get("s3_bucket") or "").strip() or None
             declared_size = f.get("size_bytes")
@@ -3000,6 +3654,19 @@ def process_async_job(event):
             attachment_index = len(attachment_metadata)
             attachment_metadata.append(attachment_entry)
 
+            is_text = _is_text_attachment(name, ftype)
+            is_image = _is_image_attachment(name, ftype)
+
+            if is_prepared and not is_image:
+                parts.append(f"\n\n[Attached file: {name}]")
+                if prepared_file_id:
+                    attachment_entry["index_status"] = "indexed"
+                    attachment_entry["file_search_file_id"] = prepared_file_id
+                else:
+                    attachment_entry["index_status"] = "failed"
+                    attachment_entry["index_error"] = "Prepared upload is missing file_search_file_id."
+                continue
+
             content_bytes = None
             if s3_key and s3_bucket:
                 try:
@@ -3020,10 +3687,6 @@ def process_async_job(event):
 
             actual_size = len(content_bytes)
             attachment_entry["size_bytes"] = actual_size
-
-            # Identify if it's a document for File Search vs an Image for Vision
-            is_text = _is_text_attachment(name, ftype)
-            is_image = _is_image_attachment(name, ftype)
 
             max_allowed = _MAX_IMAGE_BYTES if is_image else _MAX_FILE_BYTES
             if actual_size > max_allowed:
@@ -3070,6 +3733,8 @@ def process_async_job(event):
                     }
                 )
                 parts.append(f"\n\n[Attached image: {name}]")
+                if is_prepared:
+                    attachment_entry["index_status"] = "ready"
             else:
                 # Other files (PDF, etc.) for File Search
                 searchable_files.append(
@@ -3642,6 +4307,9 @@ def handler(event, context):
     """
     Main Lambda handler - routes requests to appropriate handlers.
     """
+    if str(event.get("source") or "").strip() == "aws.events":
+        return _cleanup_stale_upload_preps(event)
+
     # Check for Async Job Payload (Self-Invocation)
     if event.get("async_job"):
         print("Received async job event")
@@ -3714,6 +4382,8 @@ def handler(event, context):
         return handle_delete_session_share(event)
     elif path == "/uploads/presigned" and method == "POST":
         return handle_get_presigned_url(event)
+    elif path == "/uploads/prepare" and method == "POST":
+        return handle_prepare_uploads(event)
     elif path == "/memory" and method == "GET":
         return handle_get_memory(event)
     elif path == "/memory" and method == "PUT":

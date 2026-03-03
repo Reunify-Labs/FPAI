@@ -15,4 +15,14 @@ export interface AttachedFile {
   url?: string
   /** Base64 for API (when sending) */
   base64?: string
+  /** Pre-send preparation status (when enabled) */
+  prepareStatus?: "local_selected" | "uploading_s3" | "preparing_index" | "ready" | "failed"
+  /** Friendly preparation failure message */
+  prepareError?: string
+  /** Backend prep metadata */
+  s3_key?: string
+  s3_bucket?: string
+  upload_id?: string
+  bundle_id?: string
+  file_search_file_id?: string
 }

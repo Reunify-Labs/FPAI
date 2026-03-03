@@ -17,15 +17,27 @@ interface FileAttachmentCardProps {
   file: AttachedFile
   COLORS: ThemeColors
   onRemove?: () => void
+  onRetry?: () => void
   /** When false, no remove button (e.g. in sent messages) */
   removable?: boolean
 }
 
-export function FileAttachmentCard({ file, COLORS, onRemove, removable = true }: FileAttachmentCardProps) {
+export function FileAttachmentCard({ file, COLORS, onRemove, onRetry, removable = true }: FileAttachmentCardProps) {
   const [viewerOpen, setViewerOpen] = useState(false)
 
   const typeLabel = getFileTypeLabel(file.name)
   const isImage = file.dataUrl && (file.type.startsWith("image/") || isImageFile({ name: file.name } as File))
+  const prepStatus = file.prepareStatus
+  const prepLabel =
+    prepStatus === "uploading_s3"
+      ? "Uploading..."
+      : prepStatus === "preparing_index"
+        ? "Preparing..."
+        : prepStatus === "ready"
+          ? "Ready"
+          : prepStatus === "failed"
+            ? "Failed"
+            : undefined
 
   return (
     <>
@@ -113,6 +125,19 @@ export function FileAttachmentCard({ file, COLORS, onRemove, removable = true }:
           >
             {typeLabel}
           </p>
+          {prepLabel && (
+            <p
+              style={{
+                fontFamily: FONTS.sans,
+                fontSize: "11px",
+                fontWeight: 600,
+                color: prepStatus === "failed" ? COLORS.danger : prepStatus === "ready" ? COLORS.accent : COLORS.textTertiary,
+                margin: "2px 0 0",
+              }}
+            >
+              {prepLabel}
+            </p>
+          )}
         </div>
 
         {/* Open / Remove */}
@@ -127,6 +152,24 @@ export function FileAttachmentCard({ file, COLORS, onRemove, removable = true }:
           >
             Open
           </span>
+          {prepStatus === "failed" && onRetry && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onRetry() }}
+              aria-label="Retry file preparation"
+              style={{
+                background: "none",
+                border: "none",
+                padding: "2px 4px",
+                cursor: "pointer",
+                color: COLORS.accent,
+                fontFamily: FONTS.sans,
+                fontSize: "11px",
+                fontWeight: 600,
+              }}
+            >
+              Retry
+            </button>
+          )}
           {removable && onRemove && (
             <button
               onClick={(e) => { e.stopPropagation(); onRemove() }}

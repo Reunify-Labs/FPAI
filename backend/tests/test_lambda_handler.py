@@ -764,6 +764,185 @@ def test_chat_web_search_flag_forwarded_to_async_job():
     assert mock_create_async_job.call_args.kwargs["web_search"] is True
 
 
+def test_prepare_uploads_requires_uploads_array(monkeypatch):
+    monkeypatch.setenv("UPLOAD_PREP_TABLE", "fpai-upload-prep-test")
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/prepare",
+        "body": json.dumps({}),
+    }
+
+    with patch("lambda_handler.get_upload_prep_table") as mock_get_table:
+        mock_get_table.return_value = MagicMock()
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "uploads" in body.get("error", "")
+
+
+def test_prepare_uploads_success_for_session_document(monkeypatch):
+    monkeypatch.setenv("UPLOAD_PREP_TABLE", "fpai-upload-prep-test")
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/prepare",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "uploads": [
+                    {
+                        "name": "notes.pdf",
+                        "type": "application/pdf",
+                        "s3_key": "uploads/auth-bypass-user/u1/notes.pdf",
+                        "s3_bucket": "bucket-1",
+                        "size_bytes": 128,
+                    }
+                ],
+            }
+        ),
+    }
+
+    with patch("lambda_handler.get_upload_prep_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_session_store, patch("lambda_handler.boto3.client") as mock_boto_client, patch(
+        "lambda_handler.openai_upload_file"
+    ) as mock_openai_upload, patch("lambda_handler.openai_create_vector_store") as mock_create_store, patch(
+        "lambda_handler.openai_wait_for_vector_store_files"
+    ) as mock_wait_files:
+        prep_table = MagicMock()
+        prep_table.get_item.return_value = {}
+        mock_get_table.return_value = prep_table
+
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.openai_vector_store_id = ""
+        mock_session_store.get.return_value = mock_session
+
+        mock_s3 = MagicMock()
+        mock_s3.get_object.return_value = {"Body": MagicMock(read=MagicMock(return_value=b"pdf-bytes"))}
+        mock_boto_client.return_value = mock_s3
+
+        mock_openai_upload.return_value = "file_123"
+        mock_create_store.return_value = "vs_123"
+        mock_wait_files.return_value = {"file_123": {"status": "indexed"}}
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["vector_store_id"] == "vs_123"
+    assert body["prepared_uploads"][0]["status"] == "ready"
+    assert body["prepared_uploads"][0]["file_search_file_id"] == "file_123"
+
+
+def test_chat_prepared_uploads_forwarded_to_async_job():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps(
+            {
+                "question": "Use these prepared docs",
+                "prepared_upload_ids": ["up_1"],
+                "prepared_bundle_id": "bundle-1",
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler._load_prepared_upload_rows_for_send"
+    ) as mock_load_prepared, patch("lambda_handler._consume_prepared_upload_rows") as mock_consume, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.openai_vector_store_id = ""
+        mock_session_store.create.return_value = mock_session
+        mock_load_prepared.return_value = (
+            [
+                {
+                    "upload_id": "up_1",
+                    "name": "doc.pdf",
+                    "type": "application/pdf",
+                    "s3_key": "uploads/auth-bypass-user/u1/doc.pdf",
+                    "s3_bucket": "bucket-1",
+                    "size_bytes": 100,
+                    "vector_store_id": "vs_123",
+                    "file_search_file_id": "file_123",
+                    "status": "ready",
+                }
+            ],
+            None,
+        )
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["prepared_bundle_id"] == "bundle-1"
+    assert kwargs["prepared_uploads"][0]["prepared"] is True
+    assert kwargs["prepared_uploads"][0]["file_search_file_id"] == "file_123"
+    mock_consume.assert_called_once()
+    mock_session_store.save.assert_called_once_with(mock_session)
+
+
+def test_continue_prepared_uploads_forwarded_to_async_job():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "question": "Continue with prepared docs",
+                "prepared_upload_ids": ["up_1"],
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler._load_prepared_upload_rows_for_send"
+    ) as mock_load_prepared, patch("lambda_handler._consume_prepared_upload_rows") as mock_consume, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.user_profile = {}
+        mock_session.openai_vector_store_id = "vs_123"
+        mock_session_store.get.return_value = mock_session
+        mock_load_prepared.return_value = (
+            [
+                {
+                    "upload_id": "up_1",
+                    "name": "doc.pdf",
+                    "type": "application/pdf",
+                    "s3_key": "uploads/auth-bypass-user/u1/doc.pdf",
+                    "s3_bucket": "bucket-1",
+                    "size_bytes": 100,
+                    "vector_store_id": "vs_123",
+                    "file_search_file_id": "file_123",
+                    "status": "ready",
+                }
+            ],
+            None,
+        )
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["prepared_uploads"][0]["prepared"] is True
+    assert kwargs["prepared_uploads"][0]["file_search_file_id"] == "file_123"
+    mock_consume.assert_called_once()
+
+
 def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {

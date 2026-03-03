@@ -301,6 +301,61 @@ def test_process_async_job_forwards_image_files_to_agent():
     ]
 
 
+def test_process_async_job_reuses_prepared_uploads_without_reindexing():
+    from lambda_handler import process_async_job
+
+    event = {
+        "job_id": "job-prepared-1",
+        "session_id": "sess-456",
+        "user_message": "summarize the prepared document",
+        "model": "test-model",
+        "prepared_uploads": [
+            {
+                "name": "prepared.pdf",
+                "type": "application/pdf",
+                "s3_key": "uploads/auth-bypass-user/u1/prepared.pdf",
+                "s3_bucket": "bucket-1",
+                "size_bytes": 1024,
+                "file_search_file_id": "file_prepared_1",
+                "prepared": True,
+            }
+        ],
+    }
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_session_store, patch("lambda_handler.run_agent_with_session") as mock_run_agent:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-prepared-1",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+
+        mock_session = MagicMock()
+        mock_session.id = "sess-456"
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_session_store.items_table = None
+        mock_session_store.table = None
+
+        mock_block = MagicMock()
+        mock_block.to_dict.return_value = {"content": "response"}
+        mock_run_agent.return_value = mock_block
+
+        process_async_job(event)
+
+    call_kwargs = mock_run_agent.call_args.kwargs
+    assert call_kwargs["searchable_files"] == []
+    assert "[Attached file: prepared.pdf]" in call_kwargs["user_message"]
+    attachment_metadata = call_kwargs["attachment_metadata"]
+    assert attachment_metadata[0]["index_status"] == "indexed"
+    assert attachment_metadata[0]["file_search_file_id"] == "file_prepared_1"
+
+
 def test_process_async_job_forwards_web_search_flag_to_agent():
     """When web_search is enabled in the async payload, agent call should receive it."""
     from lambda_handler import process_async_job

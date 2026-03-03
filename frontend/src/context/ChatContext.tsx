@@ -454,6 +454,7 @@ interface ChatContextValue {
     conversationId: string,
     content: string,
     attachments?: Message["attachments"],
+    options?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
   ) => Promise<{ started: boolean; sessionId?: string }>
   setInputValue: (value: string) => void
   setInputFeatures: (features: Partial<InputFeatures>) => void
@@ -755,7 +756,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   )
 
   const sendMessage = useCallback(
-    async (conversationId: string, content: string, attachments?: Message["attachments"]) => {
+    async (
+      conversationId: string,
+      content: string,
+      attachments?: Message["attachments"],
+      options?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
+    ) => {
       const trimmed = content.trim()
       if (!trimmed || sendingRef.current) return { started: false }
 
@@ -782,37 +788,45 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "ADD_MESSAGE", conversationId, message: assistantPlaceholder })
 
       try {
-        const filesForApi = await Promise.all(
-          (attachments || []).map(async (a) => {
-            const sourceBlob =
-              a.file
-              || (a.url ? await fetch(a.url).then((resp) => resp.blob()) : null)
-            if (!sourceBlob) {
-              throw new Error(`Missing file data for attachment: ${a.name}`)
-            }
-            const fileType = a.type || sourceBlob.type || "application/octet-stream"
-            const sizeBytes = Number(a.size || sourceBlob.size || 0)
-            if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
-              throw new Error(`Missing file size for attachment: ${a.name}`)
-            }
+        const preparedUploadIds = (options?.preparedUploadIds || [])
+          .map((id) => String(id || "").trim())
+          .filter(Boolean)
+        const preparedBundleId =
+          typeof options?.preparedBundleId === "string" && options.preparedBundleId.trim()
+            ? options.preparedBundleId.trim()
+            : undefined
 
-            // Get a pre-signed URL for the upload
-            const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(a.name, fileType, sizeBytes)
+        let filesForApi: { name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }[] | undefined
+        if (preparedUploadIds.length === 0) {
+          filesForApi = await Promise.all(
+            (attachments || []).map(async (a) => {
+              const sourceBlob =
+                a.file
+                || (a.url ? await fetch(a.url).then((resp) => resp.blob()) : null)
+              if (!sourceBlob) {
+                throw new Error(`Missing file data for attachment: ${a.name}`)
+              }
+              const fileType = a.type || sourceBlob.type || "application/octet-stream"
+              const sizeBytes = Number(a.size || sourceBlob.size || 0)
+              if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+                throw new Error(`Missing file size for attachment: ${a.name}`)
+              }
 
-            // Upload directly to S3
-            const uploadResp = await fetch(upload_url, {
-              method: "PUT",
-              body: sourceBlob,
-              headers: { "Content-Type": fileType },
-            })
+              const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(a.name, fileType, sizeBytes)
+              const uploadResp = await fetch(upload_url, {
+                method: "PUT",
+                body: sourceBlob,
+                headers: { "Content-Type": fileType },
+              })
 
-            if (!uploadResp.ok) {
-              throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
-            }
+              if (!uploadResp.ok) {
+                throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
+              }
 
-            return { name: a.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
-          }),
-        )
+              return { name: a.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
+            }),
+          )
+        }
 
         let streamedContent = ""
         let streamedThinking = ""
@@ -824,6 +838,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             ? (state.inputFeatures.lengthPreset.charAt(0).toUpperCase() + state.inputFeatures.lengthPreset.slice(1)) as "Short" | "Medium" | "Long"
             : undefined,
           files: filesForApi?.length ? filesForApi : undefined,
+          preparedUploadIds: preparedUploadIds.length ? preparedUploadIds : undefined,
+          preparedBundleId,
           stream: {
             onAnswerDelta: (delta) => {
               if (!delta) return
