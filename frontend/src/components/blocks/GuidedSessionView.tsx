@@ -9,7 +9,7 @@ import { FONTS } from "@/lib/constants"
 import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
-import { ApiError, continueBackendSession, getPresignedUrl, startBackendSession } from "@/lib/api"
+import { ApiError, continueBackendSession, getPresignedUrl, startBackendSession, uploadLandingStashedFiles as uploadLandingStashedFilesApi, type ApiFileRef } from "@/lib/api"
 import { consumeLandingBootstrapQuestion } from "@/lib/landingBootstrap"
 import { attachedToMessageFormat } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
@@ -31,8 +31,6 @@ type TimelineItem =
   | { id: string; type: "user"; text: string; attachments?: { name: string; type: string; url?: string; size?: number }[] }
   | { id: string; type: "thinking"; label?: string }
   | { id: string; type: "response"; subtype: "clarification"; text: string }
-
-type ApiFileRef = { name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }
 
 /* ── ID helper ── */
 let _gidCounter = 0
@@ -288,52 +286,8 @@ export function GuidedSessionView({
     )
   }, [])
 
-  const uploadLandingStashedFiles = useCallback(async (): Promise<ApiFileRef[] | undefined> => {
-    const stashed = sessionStorage.getItem("fp-landing-attachments")
-    if (!stashed) return undefined
-    sessionStorage.removeItem("fp-landing-attachments")
-
-    let parsed: { name: string; type: string; base64?: string; size?: number }[] = []
-    try {
-      parsed = JSON.parse(stashed) as { name: string; type: string; base64?: string; size?: number }[]
-    } catch {
-      throw new Error("Failed to parse stashed attachments.")
-    }
-    const candidates = parsed.filter((f) => f.base64)
-    if (!candidates.length) return undefined
-
-    return Promise.all(
-      candidates.map(async (f) => {
-        try {
-          const bin = atob(f.base64 as string)
-          const bytes = new Uint8Array(bin.length)
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-          const fileType = f.type || "application/octet-stream"
-          const blob = new Blob([bytes], { type: fileType })
-          const sizeBytes = Number(f.size || blob.size || 0)
-          if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
-            throw new Error(`Missing file size for ${f.name}`)
-          }
-          const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(f.name, fileType, sizeBytes)
-          const uploadResp = await fetch(upload_url, {
-            method: "PUT",
-            body: blob,
-            headers: { "Content-Type": fileType },
-          })
-          if (!uploadResp.ok) throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
-          return {
-            name: f.name,
-            type: fileType,
-            s3_key,
-            s3_bucket,
-            size_bytes: sizeBytes,
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : "Upload failed"
-          throw new Error(`Attachment upload failed for ${f.name}: ${message}`)
-        }
-      }),
-    )
+  const uploadLandingStashedFiles = useCallback((): Promise<ApiFileRef[] | undefined> => {
+    return uploadLandingStashedFilesApi()
   }, [])
 
   const generateMainBlock = useCallback(

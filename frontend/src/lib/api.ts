@@ -323,6 +323,60 @@ export async function getPresignedUrl(
   return data
 }
 
+/** File ref shape used when starting a session with uploaded files. */
+export type ApiFileRef = { name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }
+
+const LANDING_ATTACHMENTS_KEY = "fp-landing-attachments"
+
+/**
+ * Upload stashed landing-page attachments (from sessionStorage) to S3 and return
+ * file refs for startBackendSession. Safe to call from client only; returns undefined on server.
+ */
+export async function uploadLandingStashedFiles(signal?: AbortSignal): Promise<ApiFileRef[] | undefined> {
+  if (typeof window === "undefined") return undefined
+  const stashed = sessionStorage.getItem(LANDING_ATTACHMENTS_KEY)
+  if (!stashed) return undefined
+  sessionStorage.removeItem(LANDING_ATTACHMENTS_KEY)
+
+  let parsed: { name: string; type: string; base64?: string; size?: number }[] = []
+  try {
+    parsed = JSON.parse(stashed) as { name: string; type: string; base64?: string; size?: number }[]
+  } catch {
+    throw new Error("Failed to parse stashed attachments.")
+  }
+  const candidates = parsed.filter((f) => f.base64)
+  if (!candidates.length) return undefined
+
+  return Promise.all(
+    candidates.map(async (f) => {
+      const bin = atob(f.base64 as string)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      const fileType = f.type || "application/octet-stream"
+      const blob = new Blob([bytes], { type: fileType })
+      const sizeBytes = Number(f.size || blob.size || 0)
+      if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+        throw new Error(`Missing file size for ${f.name}`)
+      }
+      const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(f.name, fileType, sizeBytes, signal)
+      const uploadResp = await fetch(upload_url, {
+        method: "PUT",
+        body: blob,
+        headers: { "Content-Type": fileType },
+        signal,
+      })
+      if (!uploadResp.ok) throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
+      return {
+        name: f.name,
+        type: fileType,
+        s3_key,
+        s3_bucket,
+        size_bytes: sizeBytes,
+      }
+    }),
+  )
+}
+
 export async function prepareUploads(
   uploads: PrepareUploadRef[],
   opts?: { sessionId?: string; bundleId?: string; signal?: AbortSignal },

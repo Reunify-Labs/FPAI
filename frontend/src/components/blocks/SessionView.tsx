@@ -526,7 +526,11 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     if (!container) return
 
     const check = () => {
-      const refY = container.scrollTop + container.clientHeight * 0.2
+      /* ChatGPT-style: active = last heading that scrolled past the topbar bottom.
+         The scroll container top IS the topbar bottom, so offset 30px ≈ just below
+         the topbar edge. Matches scrollContentToEntry's 24px scroll margin + 6px buffer.
+         Each entry "owns" the range from its heading down to the next heading. */
+      const refY = container.scrollTop + 30
       let lastId: string | null = null
       for (const entry of tocEntries) {
         const el = document.getElementById(entry.id)
