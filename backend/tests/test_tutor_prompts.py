@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0, '.')
 
 from tutor_prompts import (
+    get_component_edit_system_prompt,
     get_subblock_system_prompt,
     get_system_prompt,
     get_system_prompt_from_profile,
@@ -94,6 +95,22 @@ def test_get_subblock_system_prompt_table_analysis():
 
     assert "Parent block content (contains the table to analyze" in prompt
     assert "| A | B |" in prompt
+
+
+def test_get_component_edit_system_prompt():
+    prompt = get_component_edit_system_prompt(
+        component_type="quiz",
+        instruction="Increase to 8 questions with mixed difficulty",
+        operation="extend",
+        target_path="content_nodes[5]",
+        existing_component_data='{"questions":[{"id":"q1","question":"What is CPU?"}]}',
+    )
+
+    assert "COMPONENT EDIT MODE" in prompt
+    assert "Component type: quiz" in prompt
+    assert "Increase to 8 questions" in prompt
+    assert "content_nodes[5]" in prompt
+    assert "Existing component data" in prompt
 
 
 def test_get_system_prompt_from_profile():

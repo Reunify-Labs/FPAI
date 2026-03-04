@@ -209,6 +209,62 @@ def get_threaded_response_system_prompt(
     ])
 
 
+def get_component_edit_system_prompt(
+    component_type: str,
+    instruction: str,
+    *,
+    operation: str = "update",
+    target_path: str = "",
+    existing_component_data: str = "",
+) -> str:
+    """
+    Prompt for focused edits to an existing structured component in a block.
+    """
+    safe_type = _trim_prompt_field(component_type or "component", 80)
+    safe_instruction = _trim_prompt_field(instruction or "", 2000)
+    safe_operation = _trim_prompt_field(operation or "update", 40)
+    safe_target_path = _trim_prompt_field(target_path or "", 160)
+    safe_existing = _trim_prompt_field(existing_component_data or "", 8000)
+
+    prompt = [
+        "COMPONENT EDIT MODE",
+        "The user is requesting a targeted edit to an existing component in the current learning block.",
+        "",
+        "Hard constraints:",
+        "- Treat this as an edit request, not onboarding or calibration.",
+        "- Keep the same topic scope and explanation level unless the user explicitly asks to change them.",
+        "- Preserve useful existing information where possible while applying the requested edit.",
+        "- If details are missing and a direct edit would be incorrect, ask one concise clarification question.",
+        "",
+        "Output contract:",
+        "- Prefer calling `create_main_block` so the edit lands in structured fields and renderable content nodes.",
+        "- Keep markdown `content` coherent with the edited component.",
+        "",
+        "Structured-field mapping guidance:",
+        "- quiz -> `quiz_questions`",
+        "- key terms -> `key_terms`",
+        "- learning objectives -> `learning_objectives`",
+        "- references -> `references`",
+        "- youtube/video resources -> `youtube_urls`",
+        "- table/chart/diagram edits should update markdown `content` with the revised table/chart-ready representation.",
+        "",
+        f"Component type: {safe_type}",
+        f"Requested operation: {safe_operation}",
+        f"User instruction: {safe_instruction or 'No additional instruction provided.'}",
+    ]
+
+    if safe_target_path:
+        prompt.append(f"Component target path: {safe_target_path}")
+    if safe_existing:
+        prompt.extend([
+            "",
+            "Existing component data (JSON or text):",
+            safe_existing,
+        ])
+
+    return "\n".join(prompt)
+
+
 # System prompt template head (all depths)
 SYSTEM_PROMPT_HEAD = """### SYSTEM INSTRUCTION: LEARNING PROFILE ACTIVATION
 
