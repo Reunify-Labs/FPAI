@@ -230,10 +230,23 @@ const TOC_SUBSECTION_WIDTH = 22
 const TOC_BAR_GAP = 12
 const TOC_STRIP_WIDTH = 56
 
+/** Resolve the DOM element whose position represents the TOC entry's heading.
+ *  For subsections the wrapper div may be offset from the heading due to margin
+ *  collapsing, so we find the first h2/h3/h4 inside the wrapper instead. */
+export function resolveEntryElement(entry: TocEntry): HTMLElement | null {
+    const el = document.getElementById(entry.id)
+    if (!el) return entry.parentId ? document.getElementById(entry.parentId) : null
+    if (!entry.isSection) {
+        const heading = el.querySelector("h2, h3, h4") as HTMLElement | null
+        if (heading) return heading
+    }
+    return el
+}
+
 /** Scroll main content to a TOC entry (section or subsection). */
 function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObject<HTMLDivElement | null>) {
     const contentContainer = contentScrollRef?.current
-    const el = document.getElementById(entry.id)
+    const el = resolveEntryElement(entry)
     if (el && contentContainer) {
         const contRect = contentContainer.getBoundingClientRect()
         const elRect = el.getBoundingClientRect()
@@ -241,16 +254,6 @@ function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObjec
         contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
     } else if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "start" })
-    } else if (entry.parentId) {
-        const parent = document.getElementById(entry.parentId)
-        if (parent && contentContainer) {
-            const contRect = contentContainer.getBoundingClientRect()
-            const elRect = parent.getBoundingClientRect()
-            const elTopInContent = elRect.top - contRect.top + contentContainer.scrollTop
-            contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
-        } else if (parent) {
-            parent.scrollIntoView({ behavior: "smooth", block: "start" })
-        }
     }
 }
 
@@ -280,8 +283,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
             const positions: number[] = []
             const contRect = container.getBoundingClientRect()
             for (const entry of entries) {
-                const el = document.getElementById(entry.id)
-                    ?? (entry.parentId ? document.getElementById(entry.parentId) : null)
+                const el = resolveEntryElement(entry)
                 if (el) {
                     const elRect = el.getBoundingClientRect()
                     positions.push(elRect.top - contRect.top + container.scrollTop)

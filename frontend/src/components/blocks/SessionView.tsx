@@ -18,7 +18,7 @@ import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { FILE_INPUT_ACCEPT } from "@/lib/fileUtils"
 import type { AttachedFile } from "@/types/file"
 import { BlockContentRenderer } from "./BlockContentRenderer"
-import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatingTOC } from "./TextbookRenderer"
+import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatingTOC, resolveEntryElement } from "./TextbookRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
@@ -529,14 +529,16 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       /* ChatGPT-style: active = last heading that scrolled past the topbar bottom.
          The scroll container top IS the topbar bottom, so offset 30px ≈ just below
          the topbar edge. Matches scrollContentToEntry's 24px scroll margin + 6px buffer.
-         Each entry "owns" the range from its heading down to the next heading. */
+         Each entry "owns" the range from its heading down to the next heading.
+         resolveEntryElement finds the actual heading element for subsections
+         (avoids margin-collapsing offset on wrapper divs). */
       const refY = container.scrollTop + 30
+      const contRect = container.getBoundingClientRect()
       let lastId: string | null = null
       for (const entry of tocEntries) {
-        const el = document.getElementById(entry.id)
+        const el = resolveEntryElement(entry)
         if (!el) continue
         const rect = el.getBoundingClientRect()
-        const contRect = container.getBoundingClientRect()
         const entryTop = rect.top - contRect.top + container.scrollTop
         if (entryTop <= refY) lastId = entry.id
       }
