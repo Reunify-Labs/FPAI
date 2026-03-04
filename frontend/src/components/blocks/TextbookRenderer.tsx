@@ -1084,9 +1084,17 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
             const end = slotOffsets[slotIndex + 1] ?? start
             return extras.slice(start, end)
         }
+        const rawAbstract = takeSlot(0)
+        // Keep images in abstract but move videos (animations) to the first content section.
+        const abstractImages = rawAbstract.filter((m) => m.type !== "video")
+        const abstractVideos = rawAbstract.filter((m) => m.type === "video")
+        const sMedia = Array.from({ length: numSections }, (_, i) => takeSlot(i + 1))
+        if (abstractVideos.length > 0 && sMedia.length > 0) {
+            sMedia[0] = [...abstractVideos, ...sMedia[0]]
+        }
         return {
-            abstractMedia: takeSlot(0),
-            sectionMedia: Array.from({ length: numSections }, (_, i) => takeSlot(i + 1)),
+            abstractMedia: abstractImages,
+            sectionMedia: sMedia,
             conclusionMedia: [] as MediaItem[],
         }
     }, [block.content, block.media, parsed])
