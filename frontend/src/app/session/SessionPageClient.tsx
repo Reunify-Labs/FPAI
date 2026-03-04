@@ -369,7 +369,6 @@ function SessionRouteContent() {
         onRename={(t) => renameConversation(sessionId, t)}
         onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
         onOpenMap={() => {}}
-        isSyncing={false}
         COLORS={COLORS}
         isDark={isDark}
       />
@@ -391,7 +390,6 @@ function SessionRouteContent() {
             onRename={(t) => renameConversation(sessionId, t)}
             onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
             onOpenMap={() => {}}
-            isSyncing={false}
             COLORS={COLORS}
             isDark={isDark}
           />
@@ -415,7 +413,6 @@ function SessionRouteContent() {
             onRename={(t) => renameConversation(sessionId, t)}
             onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
             onOpenMap={() => {}}
-            isSyncing={false}
             COLORS={COLORS}
             isDark={isDark}
           />
@@ -466,7 +463,6 @@ function SessionRouteContent() {
             onRename={(t) => renameConversation(sessionId, t)}
             onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
             onOpenMap={() => {}}
-            isSyncing={false}
             COLORS={COLORS}
             isDark={isDark}
           />

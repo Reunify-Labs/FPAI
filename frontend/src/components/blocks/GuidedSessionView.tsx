@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useCallback, useRef, useEffect } from "react"
-import { useRouter, usePathname } from "next/navigation"
+import { usePathname } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import type { Conversation } from "@/types/chat"
 import type { Session } from "@/types/block"
@@ -17,6 +17,7 @@ import { BlockChatInputBar } from "./SessionView"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { useAuth } from "@/context/AuthContext"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
+import { AgentThinkingStatus, useAgentThinkingPhase } from "@/components/app/AgentThinkingStatus"
 
 /* pre-block state machine:
    idle → (optional clarification) → generating_block → navigate to SessionView
@@ -150,7 +151,6 @@ export function GuidedSessionView({
 }: GuidedSessionViewProps) {
   const COLORS = useThemeColors()
   const logoFilter = useLogoFilter()
-  const router = useRouter()
   const pathname = usePathname()
   const { user, loading, openLoginModal } = useAuth()
   const { dispatch } = useChat()
@@ -168,7 +168,6 @@ export function GuidedSessionView({
   const [backendSessionId, setBackendSessionId] = useState<string | null>(resumeSessionId ?? null)
   const [apiError, setApiError] = useState<string | null>(null)
   const [liveAnswer, setLiveAnswer] = useState("")
-  const [liveThinking, setLiveThinking] = useState("")
   const [stashedFiles, setStashedFiles] = useState<ApiFileRef[]>([])
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -222,13 +221,7 @@ export function GuidedSessionView({
     dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, ...(makeActiveView ? { makeActiveView } : {}) })
   }, [dispatch])
 
-  /** Navigate to SessionView after block generation succeeds.
-   *  Uses refs to avoid stale closures from auto-submit effects. */
-  const routerRef = useRef(router)
-  routerRef.current = router
-  const pathnameRef = useRef(pathname)
-  pathnameRef.current = pathname
-
+  /** Navigate to SessionView after block generation succeeds. */
   const navigateToSession = useCallback((
     sessionId: string,
     title: string,
@@ -250,11 +243,11 @@ export function GuidedSessionView({
       })
     }
     const dest = `/session?id=${encodeURIComponent(sessionId)}`
-    const currentPath = pathnameRef.current?.replace(/\/+$/, "") || ""
+    const currentPath = pathname?.replace(/\/+$/, "") || ""
     if (currentPath !== "/session") {
       window.location.href = dest
     }
-  }, [upsertBackendConversation, onSessionHydrated])
+  }, [upsertBackendConversation, onSessionHydrated, pathname])
 
   const uploadAttachedFiles = useCallback(async (attachments: AttachedFile[] = []): Promise<ApiFileRef[]> => {
     return Promise.all(
@@ -311,7 +304,6 @@ export function GuidedSessionView({
       setStep("generating_block")
       setApiError(null)
       setLiveAnswer("")
-      setLiveThinking("")
 
       const learnerContext = persistLearnerContext
         ? `Background: ${background}\nWhy learning: ${context}\nObjective: ${objective}\nConstraints: ${constraints}`
@@ -340,7 +332,6 @@ export function GuidedSessionView({
               preparedUploadIds,
               stream: {
                 onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
-                onReasoningDelta: (delta) => setLiveThinking((prev) => prev + delta),
               },
             })
             : await startBackendSession({
@@ -354,7 +345,6 @@ export function GuidedSessionView({
               preparedBundleId,
               stream: {
                 onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
-                onReasoningDelta: (delta) => setLiveThinking((prev) => prev + delta),
               },
             })
 
@@ -367,13 +357,12 @@ export function GuidedSessionView({
               responseText || "Could you clarify your request a bit more?",
             )
             upsertBackendConversation(run.sessionId, blockTopic)
-            const curPath = pathnameRef.current?.replace(/\/+$/, "") || ""
+            const curPath = pathname?.replace(/\/+$/, "") || ""
             if (curPath !== "/session") {
               window.location.href = `/session?id=${encodeURIComponent(run.sessionId)}`
             }
             setStep("clarification")
             setLiveAnswer("")
-            setLiveThinking("")
             return
           }
 
@@ -387,12 +376,11 @@ export function GuidedSessionView({
           }
           setApiError(msg)
           setLiveAnswer("")
-          setLiveThinking("")
           setStep("idle")
         }
       })()
     },
-    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, uploadLandingStashedFiles, openLoginModal],
+    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, uploadLandingStashedFiles, openLoginModal, pathname],
   )
 
 
@@ -484,7 +472,9 @@ export function GuidedSessionView({
     if (resumeSessionId) return
     const bootQuestion = consumeLandingBootstrapQuestion()
     if (!bootQuestion) return
-    void handleSubmit(bootQuestion)
+    queueMicrotask(() => {
+      void handleSubmit(bootQuestion)
+    })
   }, [handleSubmit, resumeSessionId])
 
   /* Auto-submit when arriving from landing page with ?q= */
@@ -492,16 +482,22 @@ export function GuidedSessionView({
     if (resumeSessionId) return
     if (initialPrompt && !autoSubmittedRef.current) {
       autoSubmittedRef.current = true
-      setInputValue(initialPrompt)
-      handleSubmit(initialPrompt)
-      onPromptConsumed?.()
+      queueMicrotask(() => {
+        setInputValue(initialPrompt)
+        void handleSubmit(initialPrompt)
+        onPromptConsumed?.()
+      })
     }
   }, [initialPrompt, handleSubmit, onPromptConsumed, resumeSessionId])
 
   const isInputDisabled = step === "generating_block"
   const isStreaming = step === "generating_block"
   const streamingAnswer = useStreamingDisplay(liveAnswer, isStreaming)
-  const streamingThinking = useStreamingDisplay(liveThinking, isStreaming)
+  const hasStreamingAnswer = Boolean(streamingAnswer.trim())
+  const thinkingPhase = useAgentThinkingPhase({
+    active: isStreaming,
+    hasStartedGenerating: hasStreamingAnswer,
+  })
   const isDark = useIsDark()
 
   return (
@@ -526,13 +522,10 @@ export function GuidedSessionView({
             ))}
             {step === "generating_block" && (
               <div style={{ display: "flex", flexDirection: "column", gap: "10px", padding: "8px 0" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <Spinner />
-                  <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, fontStyle: "italic" }}>
-                    Building your Main Block…
-                  </span>
-                </div>
-                {(liveAnswer || liveThinking) && (
+                {!hasStreamingAnswer && (
+                  <AgentThinkingStatus phase={thinkingPhase} />
+                )}
+                {streamingAnswer && (
                   <div
                     style={{
                       border: `1px solid ${COLORS.border}`,
@@ -545,16 +538,6 @@ export function GuidedSessionView({
                       <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
                         <Markdownish content={streamingAnswer} variant="chat" />
                       </div>
-                    )}
-                    {streamingThinking && (
-                      <details style={{ marginTop: streamingAnswer ? "10px" : 0 }}>
-                        <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
-                          Show thinking (live)
-                        </summary>
-                        <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
-                          {streamingThinking}
-                        </p>
-                      </details>
                     )}
                   </div>
                 )}

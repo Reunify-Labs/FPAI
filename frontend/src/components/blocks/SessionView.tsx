@@ -27,6 +27,7 @@ import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 import { trackFrontendEvent } from "@/lib/frontendAnalytics"
+import { AgentThinkingStatus, useAgentThinkingPhase } from "@/components/app/AgentThinkingStatus"
 import {
   MODEL_OPTIONS,
   DEFAULT_MODEL_ID,
@@ -1502,6 +1503,11 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
   const isStreamingBlock = isSendingMessage || isMutating
   const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isStreamingBlock)
+  const activeBlockHasMeaningfulContent = Boolean((activeBlock?.content || "").trim())
+  const activeThinkingPhase = useAgentThinkingPhase({
+    active: isBackendMode && isStreamingBlock,
+    hasStartedGenerating: activeBlockHasMeaningfulContent,
+  })
 
   if (!activeBlock) {
     return (
@@ -1522,7 +1528,6 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             }
           }}
           onOpenMap={() => setMapOpen(true)}
-          isSyncing={isBackendMode && (isMutating || isSendingMessage)}
           COLORS={COLORS}
           isDark={isDark}
           showChildHighlights={showChildHighlights}
@@ -1593,7 +1598,6 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           }
         }}
         onOpenMap={() => setMapOpen(true)}
-        isSyncing={isBackendMode && (isMutating || isSendingMessage)}
         COLORS={COLORS}
         isDark={isDark}
         showChildHighlights={showChildHighlights}
@@ -1712,6 +1716,11 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
               const isLast = idx === displayedBlocks.length - 1
               const isSingleBlockView = displayedBlocks.length <= 1
               const showDivider = !isLast && displayedBlocks.length > 1
+              const showThinkingCard =
+                isActive &&
+                isBackendMode &&
+                isStreamingBlock &&
+                !String(block.content || "").trim()
 
               return (
                 <React.Fragment key={block.id}>
@@ -1795,7 +1804,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                     )}
 
                     {/* ── 2. Thinking/reasoning collapsible (like ChatGPT) ── */}
-                    {block.thinking && (
+                    {block.thinking && !showThinkingCard && (
                       <ThinkingDropdown thinking={block.thinking} model={block.model} />
                     )}
 
@@ -1875,7 +1884,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                       data-block-content={block.id}
                       style={{ marginBottom: "16px", minWidth: 0, overflow: "hidden" }}
                     >
-                      {block.depth === 0 ? (
+                      {showThinkingCard && (
+                        <AgentThinkingStatus phase={activeThinkingPhase} />
+                      )}
+                      {!showThinkingCard && (block.depth === 0 ? (
                         <>
                           <TextbookRenderer
                             block={block.id === activeBlock.id ? { ...block, content: streamingDisplayContent } : block}
@@ -1934,7 +1946,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                           showChildHighlights={showChildHighlights}
                           isStreaming={block.id === activeBlock.id ? isStreamingBlock : false}
                         />
-                      )}
+                      ))}
                       {block.content && (
                         <MessageActionsBar textToCopy={block.content} showThumbs align="left" sessionId={backendId} blockId={block.id} />
                       )}
@@ -2141,7 +2153,6 @@ export interface TopBarProps {
   onRename: (t: string) => void
   onDelete: () => void
   onOpenMap: () => void
-  isSyncing: boolean
   COLORS: import("@/context/ThemeContext").ThemeColors
   isDark?: boolean
   showChildHighlights?: boolean
@@ -2149,7 +2160,7 @@ export interface TopBarProps {
   hasChildHighlights?: boolean
 }
 
-export function TopBar({ title, session, backendSessionId, readOnly = false, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, isSyncing, COLORS, isDark = true, showChildHighlights = false, onToggleChildHighlights, hasChildHighlights = false }: TopBarProps) {
+export function TopBar({ title, session, backendSessionId, readOnly = false, isMainBlockActive, onPrintPdf, onRename, onDelete, onOpenMap, COLORS, isDark = true, showChildHighlights = false, onToggleChildHighlights, hasChildHighlights = false }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -2382,13 +2393,6 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
           </div>
         )}
       </div>
-
-      {/* Syncing indicator */}
-      {isSyncing && (
-        <span style={{ fontFamily: FONTS.mono, fontSize: "12px", color: COLORS.textTertiary, marginRight: "12px" }}>
-          syncing…
-        </span>
-      )}
 
       {/* Right: Highlights toggle + Map + Share */}
       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>

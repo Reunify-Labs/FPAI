@@ -11,6 +11,7 @@ import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
+import { AgentThinkingStatus, useAgentThinkingPhase } from "@/components/app/AgentThinkingStatus"
 
 /* ═══════════════════════════════════════════════════════════
  *  MessageBubble — renders a single message.
@@ -25,12 +26,18 @@ const MessageBubble = memo(
     const isDark = useIsDark()
     const isUser = message.role === "user"
     const isStreaming = message.streamStatus === "streaming"
+    const hasMeaningfulContent = Boolean((message.content || "").trim())
     const streamedDisplay = useStreamingDisplay(message.content ?? "", isStreaming)
     const shouldExtractMedia = message.role === "assistant" && !!message.content && !isStreaming
     const extracted = shouldExtractMedia ? extractMediaFromText(message.content, { idPrefix: message.id }) : null
     const displayText = message.content ? extracted?.text ?? message.content : isStreaming ? "" : "Thinking..."
     const streamingText = isStreaming ? streamedDisplay : displayText
     const media = extracted?.media ?? []
+    const showThinkingCard = !isUser && isStreaming && !hasMeaningfulContent
+    const thinkingPhase = useAgentThinkingPhase({
+      active: isStreaming,
+      hasStartedGenerating: hasMeaningfulContent,
+    })
 
     return (
       <div
@@ -90,7 +97,9 @@ const MessageBubble = memo(
             )}
 
             <div style={{ wordBreak: "break-word", textAlign: isUser ? "right" : "left" }}>
-              {message.role === "assistant" && !isStreaming ? (
+              {showThinkingCard ? (
+                <AgentThinkingStatus phase={thinkingPhase} compact />
+              ) : message.role === "assistant" && !isStreaming ? (
                 <Markdownish content={displayText} variant="chat" />
               ) : (
                 <p
