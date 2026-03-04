@@ -233,13 +233,16 @@ export function AppContentRouter() {
       }
     }
     const newParams = new URLSearchParams(searchParams.toString())
-    newParams.delete("q")
     newParams.delete("view")
+    if (!q) newParams.delete("q")
     const qs = newParams.toString()
     router.replace(qs ? `/app?${qs}` : "/app", { scroll: false })
   }, [searchParams, router, setActiveView])
 
-  const clearInitialPrompt = useCallback(() => setInitialPrompt(null), [])
+  const clearInitialPrompt = useCallback(() => {
+    setInitialPrompt(null)
+    router.replace("/app", { scroll: false })
+  }, [router])
   const [resetKey, setResetKey] = useState(0)
   const [demoSessions, setDemoSessions] = useState<Record<string, Session>>({})
 
@@ -266,10 +269,10 @@ export function AppContentRouter() {
   }, [searchParams, router, upsertConversation, setActiveView])
 
   useEffect(() => {
-    if (activeView === "new") {
+    if (activeView === "new" && !initialPrompt) {
       queueMicrotask(() => setResetKey((k) => k + 1))
     }
-  }, [activeView])
+  }, [activeView, initialPrompt])
 
   const handleSessionComplete = useCallback((session: Session) => {
     setDemoSessions((prev) => ({ ...prev, [session.id]: session }))
