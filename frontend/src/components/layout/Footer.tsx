@@ -110,7 +110,7 @@ const fontStyle: React.CSSProperties = {
   color: "#FFFFFF",
 }
 
-const APP_ROUTE_PREFIXES = ["/app", "/session", "/blocks", "/documents", "/feedback", "/profile", "/settings"]
+const APP_ROUTE_PREFIXES = ["/app", "/session", "/blocks", "/block-lab", "/documents", "/feedback", "/profile", "/settings"]
 
 function isAppRoutePath(path: string): boolean {
   return APP_ROUTE_PREFIXES.some((p) => path.startsWith(p))
