@@ -7,7 +7,6 @@ import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish, type HighlightRange } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import {
-  LearningObjectivesBlock,
   ReferencesBlock,
   KeyTermsBlock,
   QuizBlock,
@@ -318,13 +317,6 @@ function ContentNodeView({
       </div>
     )
   }
-  if (node.type === "learningObjectives") {
-    return (
-      <div style={{ marginBottom: "16px" }}>
-        <LearningObjectivesBlock objectives={node.objectives} variant={variant} COLORS={COLORS} />
-      </div>
-    )
-  }
   if (node.type === "references") {
     return (
       <div style={{ marginBottom: "16px" }}>
@@ -396,33 +388,6 @@ function ContentNodeView({
   }
 
   return null
-}
-
-function MarkdownContentWithMedia({
-  content,
-  variant,
-  blockHasMedia,
-  onAnalyzeTable,
-}: {
-  content: string
-  variant: Variant
-  blockHasMedia?: boolean
-  onAnalyzeTable?: () => void
-}) {
-  const { text: cleanText, media } = extractMediaFromText(content, { maxItems: 12 })
-  const showExtractedMedia = !blockHasMedia && media.length > 0
-  return (
-    <>
-      <Markdownish content={cleanText} variant={variant} onAnalyzeTable={onAnalyzeTable} />
-      {showExtractedMedia && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
-          {media.map((item) => (
-            <MediaPlaceholder key={item.id} item={item} />
-          ))}
-        </div>
-      )}
-    </>
-  )
 }
 
 /** Renders markdown content with child-block highlights as clickable spans. Use in TextbookRenderer sections.
