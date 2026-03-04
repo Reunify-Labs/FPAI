@@ -548,7 +548,13 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         const el = resolveEntryElement(entry)
         if (!el) continue
         const rect = el.getBoundingClientRect()
-        const entryTop = rect.top - contRect.top + container.scrollTop
+        let entryTop = rect.top - contRect.top + container.scrollTop
+        /* Subsection headings (h4) have ~36px top margin that collapses through
+           their wrapper div, so their detected position is lower than where the
+           user perceives the subsection area starting. Pull the activation
+           threshold up to compensate. Sections don't need this because their
+           wrapper div position is already above their heading content. */
+        if (!entry.isSection) entryTop -= 40
         if (entryTop <= refY) lastId = entry.id
       }
       setActiveTocEntryId(lastId ?? tocEntries[0]?.id ?? null)

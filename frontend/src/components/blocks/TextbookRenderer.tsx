@@ -286,7 +286,12 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 const el = resolveEntryElement(entry)
                 if (el) {
                     const elRect = el.getBoundingClientRect()
-                    positions.push(elRect.top - contRect.top + container.scrollTop)
+                    let pos = elRect.top - contRect.top + container.scrollTop
+                    /* Subsection headings have ~36px collapsed top margin —
+                       pull their position up so they activate earlier, matching
+                       the user's visual perception (same offset as SessionView). */
+                    if (!entry.isSection) pos -= 40
+                    positions.push(pos)
                 } else {
                     positions.push(positions.length > 0 ? positions[positions.length - 1] : 0)
                 }
