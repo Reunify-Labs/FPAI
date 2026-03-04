@@ -3,12 +3,13 @@
 import React, { useMemo } from "react"
 import { FONTS } from "@/lib/constants"
 import { useThemeColors, type ThemeColors } from "@/context/ThemeContext"
+import { sanitizeExternalUrl } from "@/lib/urlSanitizer"
 import {
   MathBlock,
   CodeBlock,
   ParagraphBlock,
   TableBlock,
-  ChartBlock,
+  GraphBlock,
   HeadingBlock,
   BulletListBlock,
   QuoteBlock,
@@ -24,18 +25,18 @@ import {
   YouTubeEmbedBlock,
   getVariantStyles,
 } from "@/components/block-types"
-import { parseChartFromTable, type ChartType } from "@/lib/chartFromTable"
+import { parseGraphFromTable, type GraphType } from "@/lib/graphFromTable"
 import { AsyncVideo } from "@/components/block-types/Video"
 import type { QuizQuestion } from "@/types/block"
 import type { BlockVariant, VariantStyle } from "@/types/block-types"
 
 type Variant = BlockVariant
-const CHART_TAG_RE = /^<<\s*(bar|pie|line|scatter|area)\s*>>$/i
+const GRAPH_TAG_RE = /^<<\s*(bar|horizontal_bar|pie|donut|line|scatter|area|histogram|box_plot|bubble|stacked_bar|stacked_area|treemap|sunburst|radar|word_cloud|density_plot|violin_plot|error_bars|bullet_graph|candlestick|ohlc|population_pyramid)\s*>>$/i
 
-function parseChartTag(line: string): ChartType | null {
-  const match = line.trim().match(CHART_TAG_RE)
+function parseGraphTag(line: string): GraphType | null {
+  const match = line.trim().match(GRAPH_TAG_RE)
   if (!match?.[1]) return null
-  return match[1].toLowerCase() as ChartType
+  return match[1].toLowerCase() as GraphType
 }
 
 function findNextIndex(haystack: string, from: number, needle: string): number {
@@ -71,8 +72,10 @@ function findNextItalic(text: string, from: number): number {
 }
 
 function safeHostname(url: string): string | null {
+  const safeUrl = sanitizeExternalUrl(url)
+  if (!safeUrl) return null
   try {
-    const parsed = new URL(url)
+    const parsed = new URL(safeUrl)
     return parsed.hostname.replace(/^www\./i, "").toLowerCase()
   } catch {
     return null
@@ -107,18 +110,34 @@ function renderInlineLink({
   label: string
   COLORS: ThemeColors
 }) {
-  const citationLike = isCitationLikeLink(label, url)
-  const host = safeHostname(url)
+  const safeUrl = sanitizeExternalUrl(url)
+  if (!safeUrl) {
+    return (
+      <span
+        key={keyId}
+        style={{
+          color: COLORS.textSecondary,
+          wordBreak: "break-word",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {label}
+      </span>
+    )
+  }
+
+  const citationLike = isCitationLikeLink(label, safeUrl)
+  const host = safeHostname(safeUrl)
   const chipLabel = cleanCitationText(label) || host || label
 
   if (citationLike) {
     return (
       <a
         key={keyId}
-        href={url}
+        href={safeUrl}
         target="_blank"
         rel="noopener noreferrer"
-        title={url}
+        title={safeUrl}
         style={{
           display: "inline-flex",
           alignItems: "center",
@@ -146,7 +165,7 @@ function renderInlineLink({
   return (
     <a
       key={keyId}
-      href={url}
+      href={safeUrl}
       target="_blank"
       rel="noopener noreferrer"
       style={{
@@ -208,20 +227,26 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         const urlEnd = text.indexOf(")", altEnd + 2)
         if (urlEnd !== -1) {
           const alt = text.slice(cursor + 2, altEnd)
-          const url = text.slice(altEnd + 2, urlEnd)
-          if (isVideoUrl(url)) {
+          const rawUrl = text.slice(altEnd + 2, urlEnd)
+          const safeUrl = sanitizeExternalUrl(rawUrl)
+          if (!safeUrl) {
+            nodes.push(<span key={`t-${key++}`}>{alt || rawUrl}</span>)
+            cursor = urlEnd + 1
+            continue
+          }
+          if (isVideoUrl(safeUrl)) {
             nodes.push(
               <div key={`vid-${key++}`} style={{ maxWidth: "100%", margin: "8px 0" }}>
-                <AsyncVideo src={url} controls style={{ borderRadius: "12px" }} />
+                <AsyncVideo src={safeUrl} controls style={{ borderRadius: "12px" }} />
               </div>
             )
-          } else if (isBrowserDisplayable(url)) {
+          } else if (isBrowserDisplayable(safeUrl)) {
             nodes.push(
-              <img key={`img-${key++}`} src={url} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
+              <img key={`img-${key++}`} src={safeUrl} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
             )
           } else {
             // Unsupported format — render as link, word-break to avoid overflow
-            nodes.push(renderInlineLink({ keyId: `a-${key++}`, url, label: alt || url, COLORS }))
+            nodes.push(renderInlineLink({ keyId: `a-${key++}`, url: safeUrl, label: alt || safeUrl, COLORS }))
           }
           cursor = urlEnd + 1
           continue
@@ -468,10 +493,12 @@ function isRawMediaUrl(line: string): { type: "image" | "video"; url: string } |
   const trimmed = line.trim()
   // Standalone URL lines (with or without "Video:" / "Image:" prefix)
   const prefixMatch = trimmed.match(/^(?:Video|Image|Animation):\s*(https?:\/\/.+)$/i)
-  const url = prefixMatch ? prefixMatch[1] : (trimmed.startsWith("http") ? trimmed : null)
-  if (!url) return null
-  if (isVideoUrl(url)) return { type: "video", url }
-  if (isImageUrl(url)) return { type: "image", url }
+  const candidateUrl = prefixMatch ? prefixMatch[1] : (trimmed.startsWith("http") ? trimmed : null)
+  if (!candidateUrl) return null
+  const safeUrl = sanitizeExternalUrl(candidateUrl)
+  if (!safeUrl) return null
+  if (isVideoUrl(safeUrl)) return { type: "video", url: safeUrl }
+  if (isImageUrl(safeUrl)) return { type: "image", url: safeUrl }
   return null
 }
 
@@ -675,15 +702,15 @@ export function Markdownish({
   let inTable = false
   const consumedControlLines = new Set<number>()
 
-  const findChartTagAfter = (startLine: number): { chartType: ChartType | null; tagLineIndex: number | null } => {
+  const findGraphTagAfter = (startLine: number): { graphType: GraphType | null; tagLineIndex: number | null } => {
     for (let idx = startLine; idx < lines.length; idx++) {
       const trimmed = lines[idx].trim()
       if (!trimmed) continue
-      const chartType = parseChartTag(trimmed)
-      if (!chartType) return { chartType: null, tagLineIndex: null }
-      return { chartType, tagLineIndex: idx }
+      const graphType = parseGraphTag(trimmed)
+      if (!graphType) return { graphType: null, tagLineIndex: null }
+      return { graphType, tagLineIndex: idx }
     }
-    return { chartType: null, tagLineIndex: null }
+    return { graphType: null, tagLineIndex: null }
   }
 
   const flushTable = (lookaheadFromLine: number) => {
@@ -739,15 +766,15 @@ export function Markdownish({
       )
     }
 
-    const chartDirective = findChartTagAfter(lookaheadFromLine)
-    if (chartDirective.chartType && chartDirective.tagLineIndex != null) {
-      consumedControlLines.add(chartDirective.tagLineIndex)
-      const parsedChart = parseChartFromTable(chartDirective.chartType, headers, body)
-      if (parsedChart) {
+    const graphDirective = findGraphTagAfter(lookaheadFromLine)
+    if (graphDirective.graphType && graphDirective.tagLineIndex != null) {
+      consumedControlLines.add(graphDirective.tagLineIndex)
+      const parsedGraph = parseGraphFromTable(graphDirective.graphType, headers, body)
+      if (parsedGraph) {
         elements.push(
-          <ChartBlock
-            key={`chart-${elements.length}`}
-            chart={parsedChart}
+          <GraphBlock
+            key={`graph-${elements.length}`}
+            chart={parsedGraph}
             variant={variant}
             COLORS={COLORS}
             onAnalyze={onAnalyzeTable}
@@ -797,23 +824,31 @@ export function Markdownish({
       parsedTableLine = parseTableLine(line)
     }
 
-    if (parseChartTag(trimmed)) continue
+    if (parseGraphTag(trimmed)) continue
 
     // Markdown image on its own line: ![alt](url)
     const imgLineMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/)
     if (imgLineMatch) {
       const alt = imgLineMatch[1]
-      const url = imgLineMatch[2]
-      if (isVideoUrl(url)) {
-        elements.push(<VideoBlock key={`media-${i}`} src={url} variant={variant} />)
-      } else if (isBrowserDisplayable(url)) {
+      const rawUrl = imgLineMatch[2]
+      const safeUrl = sanitizeExternalUrl(rawUrl)
+      if (!safeUrl) {
         elements.push(
-          <ImageBlock key={`media-${i}`} src={url} alt={alt} caption={alt} variant={variant} COLORS={COLORS} />,
+          <p key={`link-${i}`} style={{ margin: "12px 0", color: COLORS.textSecondary }}>
+            {alt || rawUrl}
+          </p>,
+        )
+      } else if (isVideoUrl(safeUrl)) {
+        elements.push(<VideoBlock key={`media-${i}`} src={safeUrl} variant={variant} />)
+      } else if (isBrowserDisplayable(safeUrl)) {
+        elements.push(
+          <ImageBlock key={`media-${i}`} src={safeUrl} alt={alt} caption={alt} variant={variant} COLORS={COLORS} />,
         )
       } else {
+        const fallbackUrl = sanitizeExternalUrl(safeUrl)
         elements.push(
           <p key={`link-${i}`} style={{ margin: "12px 0" }}>
-            <a href={url} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", fontFamily: FONTS.sans, fontSize: "15px" }}>
+            <a href={fallbackUrl || safeUrl} target="_blank" rel="noopener noreferrer" style={{ color: COLORS.accent, textDecoration: "underline", fontFamily: FONTS.sans, fontSize: "15px" }}>
               {alt || "View document"}
             </a>
           </p>,

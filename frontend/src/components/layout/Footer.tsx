@@ -110,7 +110,7 @@ const fontStyle: React.CSSProperties = {
   color: "#FFFFFF",
 }
 
-const APP_ROUTE_PREFIXES = ["/app", "/session", "/blocks", "/documents", "/feedback", "/profile", "/settings"]
+const APP_ROUTE_PREFIXES = ["/app", "/session", "/blocks", "/block-lab", "/documents", "/feedback", "/profile", "/settings"]
 
 function isAppRoutePath(path: string): boolean {
   return APP_ROUTE_PREFIXES.some((p) => path.startsWith(p))
@@ -235,7 +235,7 @@ export function Footer() {
   const isAppRoute = isAppRoutePath(pathname)
   const hasBeenOnAppRouteRef = useRef(false)
 
-  const [muted, setMuted] = useState(false)
+  const [muted, setMuted] = useState(() => getMusicState()?.muted ?? false)
   const [contactHovered, setContactHovered] = useState(false)
 
   const persistFromState = () => {
@@ -265,7 +265,6 @@ export function Footer() {
     if (!state) return
     const audio = state.audio
     audio.muted = state.muted
-    setMuted(state.muted)
 
     if (isAppRoute) {
       hasBeenOnAppRouteRef.current = true

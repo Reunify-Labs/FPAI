@@ -156,15 +156,44 @@ jobs:
           print("✅ Admin route validation complete")
           EOF
 
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
+          fetch-depth: 0
+
+      - name: Install gitleaks CLI
+        run: |
+          go version
+          go install github.com/zricethezav/gitleaks/v8@v8.24.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Run gitleaks
+        run: |
+          gitleaks detect --source . --redact --report-format sarif --report-path gitleaks-report.sarif
+
+      - name: Upload gitleaks report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: admin-backend-gitleaks-report
+          path: gitleaks-report.sarif
+          retention-days: 7
+
   quality-gate:
     name: Quality Gate
-    needs: [lint, test, validate-sam, validate-routes]
+    needs: [lint, test, validate-sam, validate-routes, secret-scan]
     runs-on: ubuntu-latest
     steps:
       - name: All checks passed
         run: |
           echo "## ✅ All Admin Backend Checks Passed" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- Secret scan: passed" >> $GITHUB_STEP_SUMMARY
           echo "Proceeding to deployment..." >> $GITHUB_STEP_SUMMARY
 
   deploy:

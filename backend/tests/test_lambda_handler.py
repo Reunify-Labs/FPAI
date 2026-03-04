@@ -89,6 +89,197 @@ def test_put_memory_persists_onboarding_fields(monkeypatch):
         "headers": {"Authorization": "Bearer test-token"},
         "body": json.dumps(
             {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "J",
+                "onboarding_goals": ["curiosity", "career_work", "curiosity"],
+                "discovery_source": "others",
+                "discovery_source_other": "Podcast",
+                "user_role": "engineer",
+                "background_level": "I work in software and want practical explanations.",
+                "complete_onboarding": True,
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.side_effect = [
+            {},  # existing memory before merge
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "J",
+                "preferred_name": "J",
+                "onboarding_goals": ["curiosity", "career_work"],
+                "discovery_source": "others",
+                "discovery_source_other": "Podcast",
+                "user_role": "engineer",
+                "background_level": "I work in software and want practical explanations.",
+                "onboarding_version": "v1",
+                "onboarding_completed_at": "2026-03-04T11:00:00",
+            },
+        ]
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["memory"]["first_name"] == "Jane"
+    assert body["memory"]["last_name"] == "Doe"
+    assert body["memory"]["preferred_name"] == "J"
+    assert body["memory"]["onboarding_goals"] == ["curiosity", "career_work"]
+    assert body["memory"]["onboarding_version"] == "v1"
+    assert "onboarding_completed_at" in body["memory"]
+
+    mock_persist.assert_called_once()
+    persisted_payload = mock_persist.call_args.args[1]
+    assert persisted_payload["first_name"] == "Jane"
+    assert persisted_payload["last_name"] == "Doe"
+    assert persisted_payload["preferred_name"] == "J"
+    assert persisted_payload["onboarding_goals"] == ["curiosity", "career_work"]
+    assert persisted_payload["user_role"] == "engineer"
+    assert persisted_payload["onboarding_version"] == "v1"
+    assert "onboarding_completed_at" in persisted_payload
+
+
+def test_put_memory_rejects_missing_required_field_when_complete_onboarding(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "first_name": "Jane",
+                "nickname": "J",
+                "onboarding_goals": ["curiosity"],
+                "discovery_source": "search",
+                "user_role": "engineer",
+                "background_level": "Beginner in AI.",
+                "complete_onboarding": True,
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.return_value = {}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert "Missing required field: last_name" in body["error"]
+    mock_persist.assert_not_called()
+
+
+def test_put_memory_rejects_invalid_discovery_source(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "discovery_source": "newsletter",
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert "Invalid discovery_source" in body["error"]
+    mock_persist.assert_not_called()
+
+
+def test_put_memory_requires_source_other_when_discovery_source_others(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "onboarding_goals": ["curiosity"],
+                "discovery_source": "others",
+                "user_role": "engineer",
+                "background_level": "Beginner in AI.",
+                "complete_onboarding": True,
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.return_value = {}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert "Missing required field: discovery_source_other" in body["error"]
+    mock_persist.assert_not_called()
+
+
+def test_put_memory_accepts_profile_only_patch(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "",
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.side_effect = [
+            {"first_name": "Old", "nickname": "OldNick"},
+            {"first_name": "Jane", "last_name": "Doe", "nickname": "", "preferred_name": "Jane"},
+        ]
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["memory"]["first_name"] == "Jane"
+    assert body["memory"]["last_name"] == "Doe"
+    assert body["memory"]["preferred_name"] == "Jane"
+    mock_persist.assert_called_once()
+
+
+def test_put_memory_legacy_payload_is_still_accepted(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
                 "name": "Jane Doe",
                 "dob": "1996-04-17",
                 "interest": "AI, robotics",
@@ -105,7 +296,6 @@ def test_put_memory_persists_onboarding_fields(monkeypatch):
             "dob": "1996-04-17",
             "interest": "AI, robotics",
         }
-
         response = handler(event, None)
 
     assert response["statusCode"] == 200
@@ -119,34 +309,6 @@ def test_put_memory_persists_onboarding_fields(monkeypatch):
         {"name": "Jane Doe", "dob": "1996-04-17", "interest": "AI, robotics"},
         email="jane@example.com",
     )
-
-
-def test_put_memory_rejects_invalid_dob(monkeypatch):
-    monkeypatch.setenv("AUTH_REQUIRED", "true")
-    event = {
-        "httpMethod": "PUT",
-        "path": "/memory",
-        "headers": {"Authorization": "Bearer test-token"},
-        "body": json.dumps(
-            {
-                "name": "Jane Doe",
-                "dob": "04/17/1996",
-                "interest": "AI, robotics",
-            }
-        ),
-    }
-
-    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
-        "lambda_handler._persist_user_profile"
-    ) as mock_persist:
-        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
-        response = handler(event, None)
-
-    assert response["statusCode"] == 400
-    body = json.loads(response["body"])
-    assert body["success"] is False
-    assert "Invalid dob format" in body["error"]
-    mock_persist.assert_not_called()
 
 
 def test_delete_memory_endpoint_clears_profile(monkeypatch):
@@ -177,13 +339,13 @@ def test_cors_preflight():
     event = {
         "httpMethod": "OPTIONS",
         "path": "/chat",
-        "headers": {"Origin": "https://fpai.io"},
+        "headers": {"Origin": "https://fpai.reunifylabs.com"},
     }
     
     response = handler(event, None)
     
     assert response["statusCode"] == 200
-    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.io"
+    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.reunifylabs.com"
 
 
 def test_not_found():
@@ -617,6 +779,46 @@ def test_session_endpoint_blocks_cross_user_access(monkeypatch):
     assert response["statusCode"] == 403
 
 
+def test_session_endpoint_filters_internal_system_messages(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "GET",
+        "path": "/session",
+        "headers": {"Authorization": "Bearer test-token"},
+        "queryStringParameters": {"id": "session-1"},
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch("lambda_handler.session_store") as mock_store:
+        mock_verify.return_value = {"uid": "user-a"}
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.user_id = "user-a"
+        mock_session.to_dict.return_value = {
+            "id": "session-1",
+            "messages": [
+                {"role": "system", "content": "internal prompt must not be returned"},
+                {"role": "user", "content": "Hello"},
+                {"role": "assistant", "content": "Hi there"},
+                {"role": "tool", "content": "internal tool output"},
+            ],
+            "blocks": [],
+            "created_at": "2026-03-03T00:00:00Z",
+            "updated_at": "2026-03-03T00:01:00Z",
+            "user_profile": {},
+            "title": "Test Session",
+        }
+        mock_store.get.return_value = mock_session
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    session = body["session"]
+    roles = [msg.get("role") for msg in session["messages"]]
+    assert roles == ["user", "assistant"]
+    assert all("system" != role for role in roles)
+
+
 def test_update_session_title_endpoint(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {
@@ -676,13 +878,13 @@ def test_delete_session_endpoint(monkeypatch):
 
 def test_create_response_cors():
     """Test response creation with CORS headers."""
-    lambda_handler._current_cors_origin = "https://fpai.io"
+    lambda_handler._current_cors_origin = "https://fpai.reunifylabs.com"
     response = create_response(200, {"test": "data"})
     lambda_handler._current_cors_origin = ""
     
     assert response["statusCode"] == 200
     assert "Access-Control-Allow-Origin" in response["headers"]
-    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.io"
+    assert response["headers"]["Access-Control-Allow-Origin"] == "https://fpai.reunifylabs.com"
 
 
 def test_create_response_no_cors():
@@ -691,6 +893,26 @@ def test_create_response_no_cors():
     
     assert response["statusCode"] == 200
     assert "Access-Control-Allow-Origin" not in response["headers"]
+
+
+def test_resolve_cors_origin_rejects_disallowed_origin():
+    event = {"headers": {"Origin": "https://malicious.example"}}
+    assert lambda_handler._resolve_cors_origin(event) == ""
+
+
+def test_share_read_rate_limiter_prunes_stale_entries():
+    now = time.time()
+    cutoff = now - lambda_handler._SHARE_READ_RATE_LIMIT_WINDOW_SECONDS
+    lambda_handler._share_read_access_log.clear()
+    lambda_handler._share_read_access_log["active-token"] = [now]
+    for idx in range(lambda_handler._SHARE_READ_RATE_LIMIT_MAX_TRACKED_KEYS + 25):
+        lambda_handler._share_read_access_log[f"stale-{idx}"] = [cutoff - 10]
+
+    lambda_handler._prune_share_read_access_log(cutoff)
+
+    assert "active-token" in lambda_handler._share_read_access_log
+    assert len(lambda_handler._share_read_access_log) <= lambda_handler._SHARE_READ_RATE_LIMIT_MAX_TRACKED_KEYS
+    lambda_handler._share_read_access_log.clear()
 
 
 def test_normalize_text_attachments_filters_non_text():
@@ -941,6 +1163,126 @@ def test_continue_prepared_uploads_forwarded_to_async_job():
     assert kwargs["prepared_uploads"][0]["prepared"] is True
     assert kwargs["prepared_uploads"][0]["file_search_file_id"] == "file_123"
     mock_consume.assert_called_once()
+
+
+def test_continue_component_edit_forwarded_to_async_job():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "question": "Make this quiz harder",
+                "parent_block_id": "block-1",
+                "component_edit": {
+                    "component_type": "quiz",
+                    "instruction": "Increase to 8 questions with harder distractors",
+                    "operation": "extend",
+                    "target_path": "content_nodes[4]",
+                    "existing_data": {"questions": [{"id": "q1", "question": "What is CPU?"}]},
+                },
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["component_edit"]["component_type"] == "quiz"
+    assert kwargs["component_edit"]["operation"] == "extend"
+    assert "harder distractors" in kwargs["component_edit"]["instruction"]
+    assert "questions" in kwargs["component_edit"]["existing_component_data"]
+
+
+def test_continue_component_edit_instruction_can_backfill_question():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "parent_block_id": "block-1",
+                "component_edit": {
+                    "component_type": "table",
+                    "instruction": "Convert this table into a pie chart with interpretation",
+                },
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["user_message"] == "Convert this table into a pie chart with interpretation"
+
+
+def test_continue_component_edit_selection_is_forwarded_to_async_job():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "parent_block_id": "block-1",
+                "component_edit": {
+                    "component_type": "quiz",
+                    "instruction": "Make this one harder",
+                    "source_block_id": "block-1",
+                    "selection": {
+                        "mode": "text_range",
+                        "start": 12,
+                        "end": 26,
+                        "selected_text": "Old question?",
+                    },
+                },
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    selection = kwargs["component_edit"]["selection"]
+    assert selection["mode"] == "text_range"
+    assert selection["start"] == 12
+    assert selection["end"] == 26
+    assert selection["selected_text"] == "Old question?"
 
 
 def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
@@ -1658,3 +2000,79 @@ def test_documents_download_prefers_session_attachment_bucket():
     assert response["statusCode"] == 200
     _, kwargs = mock_s3.generate_presigned_url.call_args
     assert kwargs["Params"]["Bucket"] == "correct-bucket"
+
+
+def test_frontend_events_ingestion_accepts_valid_batch(monkeypatch):
+    monkeypatch.setenv("FRONTEND_EVENTS_TABLE", "fpai-frontend-events-test")
+    lambda_handler._frontend_events_table = None
+    mock_table = MagicMock()
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/events/frontend",
+        "body": json.dumps(
+            {
+                "events": [
+                    {
+                        "name": "navigation.page_view",
+                        "occurred_at": "2026-03-04T10:00:00Z",
+                        "page_path": "/app",
+                        "surface": "app_shell",
+                        "props": {"source": "sidebar"},
+                    },
+                    {
+                        "name": "chat.send_succeeded",
+                        "occurred_at": "2026-03-04T10:00:01Z",
+                        "session_id": "sess-1",
+                        "duration_ms": 4200,
+                        "outcome": "success",
+                    },
+                ]
+            }
+        ),
+    }
+
+    with patch("lambda_handler.get_frontend_events_table", return_value=mock_table):
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["accepted"] == 2
+    assert body["rejected"] == 0
+    assert mock_table.put_item.call_count == 2
+
+
+def test_frontend_events_ingestion_rejects_unknown_event_name(monkeypatch):
+    monkeypatch.setenv("FRONTEND_EVENTS_TABLE", "fpai-frontend-events-test")
+    lambda_handler._frontend_events_table = None
+    mock_table = MagicMock()
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/events/frontend",
+        "body": json.dumps(
+            {
+                "events": [
+                    {
+                        "name": "navigation.page_view",
+                        "occurred_at": "2026-03-04T10:00:00Z",
+                    },
+                    {
+                        "name": "unknown.event",
+                        "occurred_at": "2026-03-04T10:00:01Z",
+                    },
+                ]
+            }
+        ),
+    }
+
+    with patch("lambda_handler.get_frontend_events_table", return_value=mock_table):
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert body["accepted"] == 1
+    assert body["rejected"] == 1
+    assert any(err.get("code") == "unknown_event_name" for err in body.get("errors", []))

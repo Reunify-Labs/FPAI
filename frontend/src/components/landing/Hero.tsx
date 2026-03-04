@@ -13,6 +13,7 @@ import type { AttachedFile } from "@/types/file"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useAuth } from "@/context/AuthContext"
 import { MODEL_OPTIONS, DEFAULT_MODEL_ID, type ModelOptionId } from "@/lib/models"
+import { startBackendSession, uploadLandingStashedFiles } from "@/lib/api"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -608,6 +609,8 @@ export function Hero() {
   const { user, loading, openLoginModal } = useAuth()
   /* ——— Chat active state (hover OR typing OR textarea focused) ——— */
   const [chatActive, setChatActive] = useState(false)
+  const [creatingSession, setCreatingSession] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
   const pendingSubmitRef = useRef<{ text: string; files?: AttachedFile[] } | null>(null)
 
   const doSubmit = useCallback((text: string, files?: AttachedFile[]) => {
@@ -616,6 +619,7 @@ export function Hero() {
 
     const messageText = question || "See attached files."
     setChatActive(false)
+    setCreateError(null)
 
     if (files?.length) {
       try {
@@ -628,7 +632,27 @@ export function Hero() {
       }
     }
 
-    router.push(`/app?q=${encodeURIComponent(messageText)}`)
+    setCreatingSession(true)
+    void (async () => {
+      try {
+        const filesForApi = await uploadLandingStashedFiles()
+        const run = await startBackendSession({
+          question: messageText,
+          webSearch: true,
+          explanationDepth: "Medium",
+          topicName: messageText,
+          files: filesForApi ?? undefined,
+        })
+        if (run.sessionId) {
+          window.location.href = `/session?id=${encodeURIComponent(run.sessionId)}`
+          return
+        }
+      } catch {
+        setCreatingSession(false)
+        setCreateError("Could not start session. Try again.")
+        router.push(`/app?q=${encodeURIComponent(messageText)}`)
+      }
+    })()
   }, [router])
 
   /* After user logs in, auto-submit any pending message */
@@ -1040,6 +1064,50 @@ export function Hero() {
           <ChatBox active={chatActive} onActiveChange={setChatActive} onSubmit={handleHeroSubmit} />
         </div>
       </div>
+
+      {/* Full-screen overlay while creating session → direct navigate to /session?id=... */}
+      {creatingSession && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100,
+            background: "rgba(0,0,0,0.85)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 20,
+          }}
+        >
+          <div
+            style={{
+              width: 32,
+              height: 32,
+              border: "3px solid rgba(255,255,255,0.2)",
+              borderTopColor: "#fff",
+              borderRadius: "50%",
+              animation: "flareSpin 0.8s linear infinite",
+            }}
+          />
+          <p
+            style={{
+              fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+              fontSize: 16,
+              fontWeight: 500,
+              color: "#fff",
+              margin: 0,
+            }}
+          >
+            Creating your exploration…
+          </p>
+          {createError && (
+            <p style={{ fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif", fontSize: 14, color: "rgba(255,255,255,0.8)", margin: 0 }}>
+              {createError}
+            </p>
+          )}
+        </div>
+      )}
 
     </section>
   )

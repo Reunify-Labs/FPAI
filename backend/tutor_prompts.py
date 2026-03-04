@@ -126,13 +126,13 @@ def get_subblock_system_prompt(
         "- Structure the response for scannability.",
         "- Use bullet points to break down complex ideas or lists. Each bullet point can be a paragraph (depending on the question).",
         "- Keep paragraphs short.",
-        "- Bold key terms and concepts so they stand out.",
+        "- Have a nice easy for eye look for key terms and concepts so they stand out.",
         "- Use proper formatting for math equations (LaTeX: $inline$ and $$display$$).",
         "- Format the response as a structured summary. Use Markdown headers (## and ###) for main topics, and use bullet points with bold lead-ins for key concepts and definitions.",
         "- Calm, technically precise tone. Avoid filler and avoid repeating the question.",
         "",
         "Visuals:",
-        "- Include at least one relevant image using `search_brave_images` (for real-world photos) or `search_wiki_images` (for educational diagrams/illustrations).",
+        "- Include exactly one relevant image using `search_brave_images` or `search_wiki_images` with `limit: 1`. Do NOT include more than one image in your response.",
         "- Use a search query specific to the highlighted focus text or subtopic being explained.",
         "- Do NOT include images in a concluding section.",
         "",
@@ -198,7 +198,7 @@ def get_threaded_response_system_prompt(
         "- Calm, technically precise. Avoid filler.",
         "",
         "Visuals:",
-        "- Include at least one relevant image using `search_brave_images` (for real-world photos) or `search_wiki_images` (for educational diagrams/illustrations).",
+        "- Include exactly one relevant image using `search_brave_images` or `search_wiki_images` with `limit: 1`. Do NOT include more than one image in your response.",
         "- Use a search query specific to the user's follow-up question or the concept being explained.",
         "- Do NOT include images in a concluding section.",
         "",
@@ -207,6 +207,62 @@ def get_threaded_response_system_prompt(
         "Full parent block content (use this context):",
         safe_content[:12000] + ("..." if len(safe_content) > 12000 else ""),
     ])
+
+
+def get_component_edit_system_prompt(
+    component_type: str,
+    instruction: str,
+    *,
+    operation: str = "update",
+    target_path: str = "",
+    existing_component_data: str = "",
+) -> str:
+    """
+    Prompt for focused edits to an existing structured component in a block.
+    """
+    safe_type = _trim_prompt_field(component_type or "component", 80)
+    safe_instruction = _trim_prompt_field(instruction or "", 2000)
+    safe_operation = _trim_prompt_field(operation or "update", 40)
+    safe_target_path = _trim_prompt_field(target_path or "", 160)
+    safe_existing = _trim_prompt_field(existing_component_data or "", 8000)
+
+    prompt = [
+        "COMPONENT EDIT MODE",
+        "The user is requesting a targeted edit to an existing component in the current learning block.",
+        "",
+        "Hard constraints:",
+        "- Treat this as an edit request, not onboarding or calibration.",
+        "- Keep the same topic scope and explanation level unless the user explicitly asks to change them.",
+        "- Preserve useful existing information where possible while applying the requested edit.",
+        "- If details are missing and a direct edit would be incorrect, ask one concise clarification question.",
+        "",
+        "Output contract:",
+        "- Prefer calling `create_main_block` so the edit lands in structured fields and renderable content nodes.",
+        "- Keep markdown `content` coherent with the edited component.",
+        "",
+        "Structured-field mapping guidance:",
+        "- quiz -> `quiz_questions`",
+        "- key terms -> `key_terms`",
+        "- learning objectives -> `learning_objectives`",
+        "- references -> `references`",
+        "- youtube/video resources -> `youtube_urls`",
+        "- table/chart/diagram edits should update markdown `content` with the revised table/chart-ready representation.",
+        "",
+        f"Component type: {safe_type}",
+        f"Requested operation: {safe_operation}",
+        f"User instruction: {safe_instruction or 'No additional instruction provided.'}",
+    ]
+
+    if safe_target_path:
+        prompt.append(f"Component target path: {safe_target_path}")
+    if safe_existing:
+        prompt.extend([
+            "",
+            "Existing component data (JSON or text):",
+            safe_existing,
+        ])
+
+    return "\n".join(prompt)
 
 
 # System prompt template head (all depths)
@@ -235,6 +291,10 @@ You are a critical thinker and always think in First Principle. You break things
      - If 'Long': Use the 'DIGITAL TEXTBOOK STYLE' but go into extreme depth, use more multi-paragraph subsections, advanced technical nuances, and maximize visuals. Prioritize depth within a few comprehensive sections rather than adding many thin sections.
 7. **Others:** {other_context}
    * *Instruction:* Incorporate any additional context or constraints provided here.
+8. **Preferred Name:** {preferred_name}
+   * *Instruction:* If meaningful, naturally address the learner by this name.
+9. **Background And Level:** {background_level}
+   * *Instruction:* Treat this as baseline learner context and calibrate depth, examples, and pacing accordingly.
 
 **CORE INSTRUCTIONS:**
 **Never use Bullet points for explanations. Always use paragraphs. Only use bullet points for lists of items or steps or key points.**
@@ -249,7 +309,7 @@ You can call tools to create helpful visuals:
 - `create_main_block`: finalize the main learning block artifact (title/summary/content) when you have enough context.
 
 Visual policy:
-- By default, include at least one relevant static image in each normal answer — use `search_brave_images` for modern/real photos and `search_wiki_images` for educational/encyclopedic visuals (unless the user explicitly requests text-only/no visuals). Always use English search terms for image queries.
+- Include one or two relevant static images per section.Use `search_brave_images` for modern/real photos and `search_wiki_images` for educational/encyclopedic visuals (unless the user explicitly requests text-only/no visuals). You may call image search up to twice per section if the section covers two distinct visual concepts, but never more than twice. Always use English search terms for image queries.
 - Call image search tools INLINE as you write each section — do NOT batch all image calls at the beginning or end. Each image call should use a query specific to the section it belongs to.
 - NEVER create a dedicated image-only section (e.g., 'Visual References', 'Images', 'Illustrations'). Images belong within the narrative sections, not grouped separately.
 - Do not use `generate_math_animation` for non-math/non-science topics (e.g., history, geography, literature).
@@ -352,13 +412,12 @@ Example 3 (Pie Chart - Strictly 2 Columns):
 
 **STRUCTURED OUTPUT (IMPORTANT):**
 When calling `create_main_block`, you MUST populate these additional structured fields alongside `content`:
-- `learning_objectives`: 3-5 clear learning objectives as a JSON array of strings.
 - `key_terms`: 3-8 key vocabulary terms with concise definitions. Each item: `{{"term": "...", "definition": "..."}}`.
 - `references`: Any sources used (from web search or your knowledge). Each item: `{{"text": "...", "url": "..."}}` (url is optional).
 - `quiz_questions`: 2-3 questions testing comprehension. Each item: `{{"question": "...", "type": "multiple_choice", "options": ["A","B","C","D"], "correct_index": 0}}`. Use `"true_false"` type with `["True","False"]` options for T/F questions. `correct_index` is 0-based.
 - `youtube_urls`: If you know relevant educational YouTube videos, include them. Each item: `{{"url": "...", "title": "..."}}`.
 
-Do NOT embed these structured items (learning objectives, key terms, quiz, references) in the markdown `content` field — they will be rendered by dedicated UI components. Keep the markdown `content` focused on the narrative textbook content only.
+Do NOT embed these structured items (key terms, quiz, references) in the markdown `content` field — they will be rendered by dedicated UI components. Keep the markdown `content` focused on the narrative textbook content only.
 """
 
 # Textbook specific instructions
@@ -390,7 +449,7 @@ Structure Rules (FOLLOW THIS EXACTLY):
      - For **Medium**: Focus on clear foundational understanding.
      - For **Long**: Go deep into the "how" and "why," including mathematical nuances, technical trade-offs, and advanced history/context.
 6. **Tables:** Where comparisons, structured data, parameters, or step-by-step processes are involved, use markdown tables instead of bullet lists.
-7. **Per-Section Visuals:** For each section, call `search_wiki_images` or `search_brave_images` inline with a query specific to that section's content. Do NOT create a separate section for images (e.g., 'Visual References' or 'Images for Section A'). Each image should feel like a natural part of the section it accompanies.
+7. **Per-Section Visuals:** For each section, call `search_wiki_images` or `search_brave_images` with `limit: 1` inline with a query specific to that section's content. At most two images per section (two distinct queries). Do NOT create a separate section for images (e.g., 'Visual References' or 'Images for Section A'). Each image should feel like a natural part of the section it accompanies.
 8. **Math:** Always use LaTeX syntax: $$ for display math, $ for inline math.
 9. **Code:** Always use fenced code blocks with language tags (```python, ```javascript, etc.).
 10. **Definitions:** For critical vocabulary, use blockquote format: > **Definition: Term** — explanation here.
@@ -407,6 +466,8 @@ DEFAULT_USER_PROFILE = {
     "chosen_vibe": "Friendly and encouraging",
     "explanation_depth": "Medium",
     "other_context": "None",
+    "preferred_name": "",
+    "background_level": "None",
 }
 
 def get_pre_flight_prompt() -> str:
@@ -424,6 +485,8 @@ def get_system_prompt(
     chosen_vibe: str = "Friendly and encouraging",
     explanation_depth: str = "Medium",
     other_context: str = "None",
+    preferred_name: str = "",
+    background_level: str = "None",
 ) -> str:
     prompt = SYSTEM_PROMPT_HEAD.format(
         user_role=user_role,
@@ -433,6 +496,8 @@ def get_system_prompt(
         chosen_vibe=chosen_vibe,
         explanation_depth=explanation_depth,
         other_context=other_context,
+        preferred_name=preferred_name,
+        background_level=background_level,
     )
     
     prompt += DIGITAL_TEXTBOOK_STYLE_INSTRUCTIONS
@@ -492,6 +557,12 @@ def get_system_prompt_from_profile(profile: Optional[Dict[str, Any]] = None) -> 
         other_context=merged_profile.get(
             "other_context", DEFAULT_USER_PROFILE["other_context"]
         ),
+        preferred_name=merged_profile.get(
+            "preferred_name", DEFAULT_USER_PROFILE["preferred_name"]
+        ),
+        background_level=merged_profile.get(
+            "background_level", DEFAULT_USER_PROFILE["background_level"]
+        ),
     )
 
 
@@ -523,8 +594,22 @@ def validate_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
     if validated["explanation_depth"] not in valid_depths:
         validated["explanation_depth"] = DEFAULT_USER_PROFILE["explanation_depth"]
 
-    # Ensure all string fields are actually strings
-    for key in validated:
+    # Known profile fields are string-based. Preserve non-string custom keys (e.g. arrays)
+    # for user memory payloads such as onboarding goals.
+    string_fields = {
+        "user_role",
+        "knowledge_level",
+        "learning_goal",
+        "learning_style",
+        "chosen_vibe",
+        "explanation_depth",
+        "other_context",
+        "preferred_name",
+        "background_level",
+    }
+    for key in string_fields:
+        if key not in validated:
+            continue
         if not isinstance(validated[key], str):
             validated[key] = str(validated[key])
 

@@ -2,6 +2,7 @@
 
 import React from "react"
 import { FONTS } from "@/lib/constants"
+import { sanitizeExternalUrl } from "@/lib/urlSanitizer"
 import type { BlockVariant } from "@/types/block-types"
 import type { ThemeColors } from "@/context/ThemeContext"
 
@@ -24,6 +25,7 @@ export const SocialPostEmbedBlock = React.memo(function SocialPostEmbedBlock({
   COLORS,
 }: SocialPostEmbedBlockProps) {
   const margin = variant === "card" ? "8px 0" : "16px 0"
+  const safeUrl = sanitizeExternalUrl(url || "")
 
   return (
     <div
@@ -72,9 +74,9 @@ export const SocialPostEmbedBlock = React.memo(function SocialPostEmbedBlock({
           {content}
         </p>
       )}
-      {url && (
+      {safeUrl && (
         <a
-          href={url}
+          href={safeUrl}
           target="_blank"
           rel="noopener noreferrer"
           style={{

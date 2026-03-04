@@ -97,20 +97,123 @@ jobs:
           pip install pip-audit bandit
 
       - name: Run pip-audit (dependency vulnerabilities)
+        id: pip_audit
         working-directory: backend
         run: |
           # Audit declared requirements directly; avoid installing heavy runtime deps (e.g. manim)
           # that require OS libraries just to perform vulnerability checks.
+          set +e
           if grep -qE "^[a-zA-Z]" requirements.txt 2>/dev/null; then
-            pip-audit -r requirements.txt || echo "::warning::Security vulnerabilities found in dependencies"
+            pip-audit -r requirements.txt -f json -o pip-audit-report.json
+            AUDIT_STATUS=$?
           else
             echo "No external dependencies to audit"
+            printf '{"message":"No external dependencies to audit"}\n' > pip-audit-report.json
+            AUDIT_STATUS=0
+          fi
+          set -e
+
+          if [ ! -s pip-audit-report.json ]; then
+            printf '{"audit_error":"pip-audit did not generate a report"}\n' > pip-audit-report.json
           fi
 
+          VULN_COUNT=$(jq -r '
+            if has("dependencies") and (.dependencies | type == "array") then
+              [.dependencies[]? | (.vulns // []) | length] | add // 0
+            else
+              0
+            end
+          ' pip-audit-report.json 2>/dev/null || echo 0)
+
+          if [ "$VULN_COUNT" -gt 0 ]; then
+            echo "::error::pip-audit found $VULN_COUNT vulnerabilities"
+            FINAL_STATUS=1
+          elif [ "$AUDIT_STATUS" -ne 0 ]; then
+            # Dependency-resolution failures (e.g. native build deps) should not block deploy
+            # when no vulnerability report is available.
+            echo "::warning::pip-audit failed to fully resolve dependencies; continuing without blocking on resolver error"
+            FINAL_STATUS=0
+          else
+            FINAL_STATUS=0
+          fi
+
+          echo "status=$FINAL_STATUS" >> "$GITHUB_OUTPUT"
+          echo "vuln_count=$VULN_COUNT" >> "$GITHUB_OUTPUT"
+
       - name: Run Bandit (security linter)
+        id: bandit_scan
         working-directory: backend
         run: |
-          bandit -r . -x ./tests -ll -ii --format github || echo "::warning::Potential security issues found"
+          set +e
+          # Only high-severity issues should block deployment.
+          bandit -r . -x ./tests -lll -ii -f json -o bandit-report.json
+          BANDIT_EXIT=$?
+          set -e
+
+          if [ ! -s bandit-report.json ]; then
+            printf '{"results":[]}\n' > bandit-report.json
+          fi
+
+          HIGH_COUNT=$(jq -r '[.results[]? | select(.issue_severity == "HIGH")] | length' bandit-report.json 2>/dev/null || echo 0)
+          if [ "$HIGH_COUNT" -gt 0 ]; then
+            echo "::error::Bandit detected $HIGH_COUNT high-severity findings"
+            FINAL_STATUS=1
+          else
+            FINAL_STATUS=0
+            if [ "$BANDIT_EXIT" -ne 0 ]; then
+              echo "::warning::Bandit returned non-zero with no high-severity findings"
+            fi
+          fi
+
+          echo "status=$FINAL_STATUS" >> "$GITHUB_OUTPUT"
+          echo "high_count=$HIGH_COUNT" >> "$GITHUB_OUTPUT"
+
+      - name: Upload backend security reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-security-reports
+          path: |
+            backend/pip-audit-report.json
+            backend/bandit-report.json
+          retention-days: 7
+
+      - name: Enforce security gate
+        run: |
+          if [ "${{ steps.pip_audit.outputs.status }}" != "0" ]; then
+            exit 1
+          fi
+          if [ "${{ steps.bandit_scan.outputs.status }}" != "0" ]; then
+            exit 1
+          fi
+
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_REF }}
+          fetch-depth: 0
+
+      - name: Install gitleaks CLI
+        run: |
+          go version
+          go install github.com/zricethezav/gitleaks/v8@v8.24.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Run gitleaks
+        run: |
+          gitleaks detect --source . --redact --report-format sarif --report-path gitleaks-report.sarif
+
+      - name: Upload gitleaks report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-gitleaks-report
+          path: gitleaks-report.sarif
+          retention-days: 7
 
   test:
     name: Unit Tests
@@ -244,6 +347,7 @@ jobs:
               "/chat",
               "/continue",
               "/documents",
+              "/events/frontend",
               "/feedback",
               "/health",
               "/images",
@@ -269,6 +373,7 @@ jobs:
               "handle_clear_memory",
               "handle_continue",
               "handle_delete_session",
+              "handle_frontend_events",
               "handle_feedback",
               "handle_get_access",
               "handle_get_job",
@@ -346,7 +451,7 @@ jobs:
 
   quality-gate:
     name: Quality Gate
-    needs: [lint, security, test, validate-sam, validate-routes]
+    needs: [lint, security, secret-scan, test, validate-sam, validate-routes]
     runs-on: ubuntu-latest
     steps:
       - name: All checks passed
@@ -357,6 +462,7 @@ jobs:
           echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
           echo "| Lint & Code Quality | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
           echo "| Security Scan | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          echo "| Secret Scan | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
           echo "| Unit Tests | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
           echo "| SAM Validation | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
           echo "| Route Validation | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
@@ -375,6 +481,10 @@ jobs:
       FIREBASE_PROJECT_ID: ${{ vars.BACKEND_FIREBASE_PROJECT_ID || 'fpai-cbcb2' }}
       OPENAI_MODEL: ${{ vars.BACKEND_OPENAI_MODEL || 'gpt-5.2' }}
       API_KEYS_SECRET_ID: ${{ vars.BACKEND_API_KEYS_SECRET_ID }}
+      ALLOWED_ORIGINS: ${{ vars.BACKEND_ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:5173,https://fpai.reunifylabs.com,https://d1gyb6wodlq2q2.cloudfront.net' }}
+      ASSETS_ALLOWED_ORIGINS: ${{ vars.BACKEND_ASSETS_ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:5173,https://d1gyb6wodlq2q2.cloudfront.net,https://fpai.reunifylabs.com' }}
+      SHARE_PUBLIC_BASE_URL: ${{ vars.BACKEND_SHARE_PUBLIC_BASE_URL || 'https://fpai.reunifylabs.com' }}
+      REQUIRE_BRAVE_API_KEY: ${{ vars.BACKEND_REQUIRE_BRAVE_API_KEY || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -418,7 +528,9 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          REQUIRE_BRAVE_API_KEY: ${{ env.REQUIRE_BRAVE_API_KEY }}
         run: |
           if [ -z "$OPENAI_API_KEY" ]; then
             echo "::error::Missing GitHub secret OPENAI_API_KEY"
@@ -431,6 +543,10 @@ jobs:
           fi
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
             echo "::error::Missing GitHub secret FIREBASE_SERVICE_ACCOUNT_JSON"
+            exit 1
+          fi
+          if [ "${REQUIRE_BRAVE_API_KEY}" != "false" ] && [ -z "$BRAVE_API_KEY" ]; then
+            echo "::error::Missing GitHub secret BRAVE_API_KEY"
             exit 1
           fi
 
@@ -457,8 +573,12 @@ jobs:
           UPDATED_SECRET=$(printf '%s' "$CURRENT_SECRET" \
             | jq --arg openai_key "$OPENAI_API_KEY" \
                  --arg gemini_key "$EFFECTIVE_GEMINI_API_KEY" \
+                 --arg brave_key "$BRAVE_API_KEY" \
                  --arg firebase_sa "$FIREBASE_SERVICE_ACCOUNT_JSON" \
-              '.OPENAI_API_KEY = $openai_key | .GEMINI_API_KEY = $gemini_key | .FIREBASE_SERVICE_ACCOUNT_JSON = $firebase_sa')
+              '.OPENAI_API_KEY = $openai_key
+               | .GEMINI_API_KEY = $gemini_key
+               | .FIREBASE_SERVICE_ACCOUNT_JSON = $firebase_sa
+               | if (($brave_key // "") | length) > 0 then .BRAVE_API_KEY = $brave_key else . end')
 
           if [ "$SECRET_EXISTS" = "true" ]; then
             aws secretsmanager put-secret-value \
@@ -471,6 +591,59 @@ jobs:
           fi
 
           echo "✅ Updated OPENAI_API_KEY + GEMINI_API_KEY + FIREBASE_SERVICE_ACCOUNT_JSON in Secrets Manager ($SECRET_ID)"
+          if [ -n "$BRAVE_API_KEY" ]; then
+            echo "✅ BRAVE_API_KEY was also updated in Secrets Manager"
+          else
+            echo "INFO: BRAVE_API_KEY not provided; existing Secrets Manager value preserved"
+          fi
+
+      - name: Validate required Secrets Manager fields
+        env:
+          REQUIRE_BRAVE_API_KEY: ${{ env.REQUIRE_BRAVE_API_KEY }}
+        run: |
+          if [ "${{ env.ENVIRONMENT }}" = "prod" ]; then
+            DEFAULT_SECRET_ID="fpai/api-keys"
+          else
+            DEFAULT_SECRET_ID="fpai/api-keys-${{ env.ENVIRONMENT }}"
+          fi
+          SECRET_ID="${API_KEYS_SECRET_ID:-$DEFAULT_SECRET_ID}"
+          SECRET_JSON=$(aws secretsmanager get-secret-value \
+            --secret-id "$SECRET_ID" \
+            --query SecretString \
+            --output text)
+
+          echo "$SECRET_JSON" | jq -e '
+            ((.OPENAI_API_KEY // "") | length > 0) and
+            ((.GEMINI_API_KEY // "") | length > 0) and
+            ((.FIREBASE_SERVICE_ACCOUNT_JSON // "") | length > 0)
+          ' >/dev/null
+
+          if [ "${REQUIRE_BRAVE_API_KEY}" != "false" ]; then
+            echo "$SECRET_JSON" | jq -e '(.BRAVE_API_KEY // "") | length > 0' >/dev/null
+          fi
+
+      - name: Validate required dev assets CORS origins
+        run: |
+          set -euo pipefail
+          ASSETS_ALLOWED_ORIGINS_CLEAN=$(echo "${ASSETS_ALLOWED_ORIGINS}" | tr -d '[:space:]')
+          REQUIRED_ORIGINS=(
+            "http://localhost:3000"
+            "http://localhost:5173"
+            "https://d1gyb6wodlq2q2.cloudfront.net"
+            "https://fpai.reunifylabs.com"
+          )
+
+          MISSING=()
+          for origin in "${REQUIRED_ORIGINS[@]}"; do
+            if [[ ",${ASSETS_ALLOWED_ORIGINS_CLEAN}," != *",${origin},"* ]]; then
+              MISSING+=("${origin}")
+            fi
+          done
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::ASSETS_ALLOWED_ORIGINS is missing required values: ${MISSING[*]}"
+            exit 1
+          fi
 
       - name: SAM Build
         working-directory: backend
@@ -486,6 +659,9 @@ jobs:
           fi
 
           SECRET_ID="${API_KEYS_SECRET_ID:-$DEFAULT_SECRET_ID}"
+          ALLOWED_ORIGINS_CLEAN=$(echo "${ALLOWED_ORIGINS}" | tr -d '[:space:]')
+          ASSETS_ALLOWED_ORIGINS_CLEAN=$(echo "${ASSETS_ALLOWED_ORIGINS}" | tr -d '[:space:]')
+          SHARE_PUBLIC_BASE_URL_CLEAN=$(echo "${SHARE_PUBLIC_BASE_URL}" | tr -d '[:space:]')
 
           if [ "${{ env.ENVIRONMENT }}" = "prod" ]; then
             BETA_GATE_ENABLED=true
@@ -500,7 +676,19 @@ jobs:
             --resolve-s3 \
             --resolve-image-repos \
             --capabilities CAPABILITY_IAM \
-            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=${OPENAI_MODEL} FirebaseProjectId=${FIREBASE_PROJECT_ID} BetaGateEnabled=${BETA_GATE_ENABLED} EnableJobEventStreaming=true ApiKeysSecretId=${SECRET_ID}"
+            --parameter-overrides "Environment=${{ env.ENVIRONMENT }} OpenAIModel=${OPENAI_MODEL} FirebaseProjectId=${FIREBASE_PROJECT_ID} BetaGateEnabled=${BETA_GATE_ENABLED} EnableJobEventStreaming=true ApiKeysSecretId=${SECRET_ID} AllowedOrigins=${ALLOWED_ORIGINS_CLEAN} AssetsAllowedOrigins=${ASSETS_ALLOWED_ORIGINS_CLEAN} SharePublicBaseUrl=${SHARE_PUBLIC_BASE_URL_CLEAN}"
+
+      - name: Force API Gateway stage deployment
+        run: |
+          ENDPOINT=$(aws cloudformation describe-stacks \
+            --stack-name fpai-backend-${{ env.ENVIRONMENT }} \
+            --query 'Stacks[0].Outputs[?OutputKey==`ApiEndpoint`].OutputValue' \
+            --output text)
+          REST_API_ID=$(echo "$ENDPOINT" | sed -E 's#https://([^.]+)\.execute-api\..*#\1#')
+          aws apigateway create-deployment \
+            --rest-api-id "$REST_API_ID" \
+            --stage-name "${{ env.ENVIRONMENT }}" \
+            --description "github-actions-${GITHUB_RUN_ID}-${GITHUB_SHA}"
 
       - name: Get API Endpoint
         id: get-endpoint

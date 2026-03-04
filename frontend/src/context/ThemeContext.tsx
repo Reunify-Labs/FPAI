@@ -129,40 +129,42 @@ function getSystemTheme(): ResolvedTheme {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
 }
 
-function resolve(pref: ThemePreference): ResolvedTheme {
-  return pref === "system" ? getSystemTheme() : pref
+function readStoredPreference(): ThemePreference {
+  if (typeof window === "undefined") return "dark"
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY)
+    if (stored === "dark" || stored === "light" || stored === "system") return stored
+  } catch {}
+  return "dark"
 }
 
 /* ── Provider ── */
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  /* Always start as "dark" on the server/first render — avoids hydration mismatch.
-     Real preference is applied in the mount effect below. */
-  const [preference, setPreferenceState] = useState<ThemePreference>("dark")
-  const [resolved, setResolved] = useState<ResolvedTheme>("dark")
-
-  /* Hydrate from localStorage after first render (client-only) */
-  useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    const pref: ThemePreference = stored === "dark" || stored === "light" || stored === "system" ? stored : "dark"
-    setPreferenceState(pref)
-    setResolved(resolve(pref))
-  }, [])
+  /* Read the stored preference on the client; default to dark on server render. */
+  const [preference, setPreferenceState] = useState<ThemePreference>(() => readStoredPreference())
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme())
+  const resolved: ResolvedTheme = preference === "system" ? systemTheme : preference
 
   /* React to preference changes and system theme changes */
   useEffect(() => {
-    setResolved(resolve(preference))
     if (preference !== "system") return
+    const syncSystemTheme = () => setSystemTheme(getSystemTheme())
+    syncSystemTheme()
     const mq = window.matchMedia("(prefers-color-scheme: dark)")
-    const handler = () => setResolved(getSystemTheme())
+    const handler = () => setSystemTheme(getSystemTheme())
     mq.addEventListener("change", handler)
     return () => mq.removeEventListener("change", handler)
   }, [preference])
 
   const setPreference = useCallback((pref: ThemePreference) => {
     setPreferenceState(pref)
-    setResolved(resolve(pref))
-    localStorage.setItem(STORAGE_KEY, pref)
+    if (pref === "system") {
+      setSystemTheme(getSystemTheme())
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, pref)
+    } catch {}
   }, [])
 
   const value = useMemo(

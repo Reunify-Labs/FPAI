@@ -48,6 +48,21 @@ Parameters:
     Default: fpai/api-keys
     Description: Secrets Manager secret id containing OPENAI_API_KEY, GEMINI_API_KEY, BRAVE_API_KEY, and FIREBASE_SERVICE_ACCOUNT_JSON
 
+  AllowedOrigins:
+    Type: String
+    Default: http://localhost:3000,http://localhost:5173,https://fpai.reunifylabs.com,https://d1gyb6wodlq2q2.cloudfront.net
+    Description: Comma-separated allowed origins for API CORS and share URL fallback
+
+  AssetsAllowedOrigins:
+    Type: String
+    Default: http://localhost:3000,http://localhost:5173,https://d1gyb6wodlq2q2.cloudfront.net,https://fpai.reunifylabs.com
+    Description: Comma-separated allowed origins for S3 asset CORS
+
+  SharePublicBaseUrl:
+    Type: String
+    Default: https://fpai.reunifylabs.com
+    Description: Canonical public base URL for generated share links
+
 Globals:
   Function:
     Timeout: 900
@@ -76,6 +91,9 @@ Resources:
           BRAVE_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:BRAVE_API_KEY}}'
           FIREBASE_SERVICE_ACCOUNT_JSON: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:FIREBASE_SERVICE_ACCOUNT_JSON}}'
           FIREBASE_PROJECT_ID: !Ref FirebaseProjectId
+          ALLOWED_ORIGINS: !Ref AllowedOrigins
+          ASSETS_ALLOWED_ORIGINS: !Ref AssetsAllowedOrigins
+          SHARE_PUBLIC_BASE_URL: !Ref SharePublicBaseUrl
           BETA_GATE_ENABLED: !Ref BetaGateEnabled
           SESSIONS_TABLE: !Ref SessionsTable
           SESSION_ITEMS_TABLE: !Ref SessionItemsTable
@@ -87,6 +105,7 @@ Resources:
           UPLOAD_PREP_TABLE: !Ref UploadPrepTable
           INVITES_TABLE: !Ref InvitesTable
           FEEDBACK_TABLE: !Ref FeedbackTable
+          FRONTEND_EVENTS_TABLE: !Ref FrontendEventsTable
           WAITLIST_TABLE: !Ref WaitlistTable
           ASSETS_BUCKET: !Ref AssetsBucket
       Policies:
@@ -108,6 +127,8 @@ Resources:
             TableName: !Ref InvitesTable
         - DynamoDBCrudPolicy:
             TableName: !Ref FeedbackTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FrontendEventsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref WaitlistTable
         - S3CrudPolicy:
@@ -243,6 +264,12 @@ Resources:
             Path: /memory
             Method: GET
             RestApiId: !Ref FPAIApi
+        PutMemory:
+          Type: Api
+          Properties:
+            Path: /memory
+            Method: PUT
+            RestApiId: !Ref FPAIApi
         DeleteMemory:
           Type: Api
           Properties:
@@ -285,6 +312,12 @@ Resources:
             Path: /uploads/prepare
             Method: POST
             RestApiId: !Ref FPAIApi
+        FrontendEvents:
+          Type: Api
+          Properties:
+            Path: /events/frontend
+            Method: POST
+            RestApiId: !Ref FPAIApi
         UploadPrepCleanup:
           Type: Schedule
           Properties:
@@ -306,10 +339,6 @@ Resources:
     Properties:
       Name: !Sub fpai-backend-api-${Environment}
       StageName: !Ref Environment
-      Cors:
-        AllowOrigin: "'*'"
-        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
-        AllowHeaders: "'Content-Type,Authorization'"
       EndpointConfiguration:
         Type: REGIONAL
 
@@ -534,6 +563,26 @@ Resources:
           Projection:
             ProjectionType: ALL
 
+  # DynamoDB table for frontend analytics events (time-bucketed with TTL)
+  FrontendEventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fpai-frontend-events-${Environment}
+      AttributeDefinitions:
+        - AttributeName: bucket
+          AttributeType: S
+        - AttributeName: ts_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: bucket
+          KeyType: HASH
+        - AttributeName: ts_id
+          KeyType: RANGE
+      BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
   # DynamoDB Table for marketing waitlist signups
   WaitlistTable:
     Type: AWS::DynamoDB::Table
@@ -569,7 +618,7 @@ Resources:
         CorsRules:
           - AllowedHeaders: ["*"]
             AllowedMethods: ["GET", "PUT", "POST"]
-            AllowedOrigins: ["*"]
+            AllowedOrigins: !Split [",", !Ref AssetsAllowedOrigins]
       LifecycleConfiguration:
         Rules:
           - Id: ExpireOrphanUploads

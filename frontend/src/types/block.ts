@@ -33,6 +33,7 @@ export interface ReferenceItem {
   label?: string
   text: string
   url?: string
+  citationType?: "footnote" | "inline" | "bibliography"
 }
 
 export interface KeyTermItem {
@@ -40,18 +41,115 @@ export interface KeyTermItem {
   definition: string
 }
 
+export type QuizQuestionType =
+  | "multiple_choice"
+  | "true_false"
+  | "multi_select"
+  | "ordering"
+  | "matching"
+  | "short_answer"
+  | "long_answer"
+
 export interface QuizQuestion {
   id: string
   question: string
-  type: "multiple_choice" | "true_false"
+  type: QuizQuestionType
   options: string[]
   correctIndex: number
+  /** For multi_select: indices of all correct answers */
+  correctIndices?: number[]
+  /** For ordering: correct order of option indices */
+  correctOrder?: number[]
+  /** For matching: pairs to match left↔right */
+  matchPairs?: { left: string; right: string }[]
+  /** For short/long answer: accepted correct answers */
+  acceptedAnswers?: string[]
+  /** Optional explanation shown after reveal */
+  explanation?: string
 }
 
 export interface TocItem {
   id: string
   label?: string
   title: string
+}
+
+/* ── List style for bullet/ordered lists ── */
+export type ListStyle =
+  | "bullet"
+  | "number"
+  | "alphabet"
+  | "alphabet_upper"
+  | "roman"
+  | "roman_upper"
+
+/* ── Flashcard data ── */
+export interface FlashcardItem {
+  id: string
+  front: string
+  back: string
+  variant?: "vocabulary" | "terminology" | "concept" | "formula" | "definition"
+}
+
+/* ── Diagram data ── */
+export type DiagramType =
+  | "timeline"
+  | "flowchart"
+  | "venn"
+  | "mind_map"
+  | "tree"
+  | "arc"
+  | "network"
+  | "chord"
+  | "sankey"
+  | "illustration"
+  | "brainstorming"
+
+export interface DiagramNode {
+  id: string
+  label: string
+  group?: string
+}
+
+export interface DiagramEdge {
+  from: string
+  to: string
+  label?: string
+  weight?: number
+}
+
+export interface DiagramData {
+  diagramType: DiagramType
+  title?: string
+  nodes?: DiagramNode[]
+  edges?: DiagramEdge[]
+  /** For timeline: items with dates */
+  items?: { label: string; date?: string; description?: string; group?: string }[]
+  /** For venn: set definitions */
+  sets?: { label: string; items: string[] }[]
+  interactive?: boolean
+  /** Optional Mermaid code for rendering */
+  mermaidCode?: string
+}
+
+/* ── Simulation config ── */
+export type SimulationType = "2d" | "3d"
+
+export interface SimulationConfig {
+  simulationType: SimulationType
+  title?: string
+  description?: string
+  parameters?: { name: string; defaultValue: number; min?: number; max?: number; step?: number }[]
+  code?: string
+}
+
+/* ── Link embed data ── */
+export interface LinkEmbedData {
+  url: string
+  title?: string
+  description?: string
+  image?: string
+  siteName?: string
 }
 
 /* Content nodes for interleaved block rendering (text + media inline) */
@@ -65,8 +163,12 @@ export type ContentNode =
   | { type: "tableOfContents"; items: TocItem[] }
   | { type: "youtubeEmbed"; url: string; title?: string }
   | { type: "translation"; original: string; translated: string; language?: string }
-  | { type: "interactiveDiagram"; url?: string; title?: string }
   | { type: "socialPostEmbed"; platform?: string; url?: string; content?: string; author?: string }
+  | { type: "date"; date: string; format?: "short" | "long" | "relative" }
+  | { type: "flashcards"; cards: FlashcardItem[] }
+  | { type: "linkEmbed"; data: LinkEmbedData }
+  | { type: "simulation"; config: SimulationConfig }
+  | { type: "diagram"; data: DiagramData }
 
 export interface Block {
   id: string

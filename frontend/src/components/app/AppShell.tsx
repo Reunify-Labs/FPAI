@@ -1,24 +1,30 @@
 "use client"
 
-import { lazy, Suspense, useEffect, useRef } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { usePathname } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import { ChatProvider, useChat } from "@/context/ChatContext"
 import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ShellLayoutProvider } from "@/context/ShellLayoutContext"
-import { fetchUserMemory, fetchUserStatus } from "@/lib/api"
+import OnboardingModal from "@/components/app/OnboardingModal"
+import { fetchUserMemory, fetchUserStatus, updateUserMemory, type UpdateUserMemoryInput } from "@/lib/api"
+import { trackFrontendEvent } from "@/lib/frontendAnalytics"
 import { setSettingsCache } from "@/lib/settingsCache"
 
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModal").then((m) => ({ default: m.DeleteConfirmModal }))) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 
+function hasCompletedOnboarding(memory: Record<string, unknown>): boolean {
+  const completedAt = memory.onboarding_completed_at
+  return typeof completedAt === "string" && completedAt.trim().length > 0
+}
+
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { user, loading } = useAuth()
-  const hadUserRef = useRef(false)
-  if (user) hadUserRef.current = true
 
   useEffect(() => {
     if (!loading && !user) {
@@ -27,8 +33,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user])
 
-  // Once authenticated, never show the blank gate — redirect effect handles sign-out
-  if (hadUserRef.current) return <>{children}</>
+  if (user) return <>{children}</>
   // First visit, auth loading
   if (loading) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
   // Not authenticated
@@ -40,13 +45,30 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { state } = useChat()
   const { user, loading } = useAuth()
+  const pathname = usePathname()
   const { guideOpen, searchOpen } = state
   const prefetchedRef = useRef(false)
+  const [onboardingChecking, setOnboardingChecking] = useState(true)
+  const [onboardingRequired, setOnboardingRequired] = useState(false)
+  const [onboardingSubmitting, setOnboardingSubmitting] = useState(false)
+  const [onboardingError, setOnboardingError] = useState<string | null>(null)
+  const [memorySnapshot, setMemorySnapshot] = useState<Record<string, unknown>>({})
+
+  useEffect(() => {
+    if (user) return
+    prefetchedRef.current = false
+    setOnboardingChecking(true)
+    setOnboardingRequired(false)
+    setOnboardingError(null)
+    setOnboardingSubmitting(false)
+    setMemorySnapshot({})
+  }, [user])
 
   useEffect(() => {
     if (loading || !user) return
     if (prefetchedRef.current) return
     prefetchedRef.current = true
+    setOnboardingChecking(true)
     void Promise.all([fetchUserMemory(), fetchUserStatus()])
       .then(([memoryRes, statusRes]) => {
         setSettingsCache({
@@ -54,9 +76,42 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           hasMemory: memoryRes.hasMemory,
           tokenUsage: statusRes.usage,
         })
+        setMemorySnapshot(memoryRes.memory)
+        setOnboardingRequired(!hasCompletedOnboarding(memoryRes.memory))
       })
       .catch(() => {})
+      .finally(() => {
+        setOnboardingChecking(false)
+      })
   }, [loading, user])
+
+  const handleOnboardingSubmit = useCallback(async (payload: UpdateUserMemoryInput) => {
+    setOnboardingSubmitting(true)
+    setOnboardingError(null)
+    try {
+      const response = await updateUserMemory(payload)
+      setMemorySnapshot(response.memory)
+      setSettingsCache({
+        memory: response.memory,
+        hasMemory: response.hasMemory,
+      })
+      setOnboardingRequired(!hasCompletedOnboarding(response.memory))
+    } catch (error) {
+      setOnboardingError(error instanceof Error ? error.message : "Failed to save onboarding")
+    } finally {
+      setOnboardingSubmitting(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (loading || !user) return
+    trackFrontendEvent({
+      name: "navigation.page_view",
+      surface: "app_shell",
+      pagePath: pathname || "/app",
+      outcome: "success",
+    })
+  }, [loading, user, pathname])
 
   return (
     <AuthGate>
@@ -74,6 +129,27 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           {searchOpen && <SearchModal COLORS={COLORS} />}
           <DeleteConfirmModal COLORS={COLORS} />
         </Suspense>
+
+        {!loading && user && onboardingChecking && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 2400,
+              background: COLORS.bg,
+            }}
+          />
+        )}
+
+        {!loading && user && !onboardingChecking && onboardingRequired && (
+          <OnboardingModal
+            mode="onboarding"
+            initialMemory={memorySnapshot}
+            submitting={onboardingSubmitting}
+            errorMessage={onboardingError}
+            onSubmit={handleOnboardingSubmit}
+          />
+        )}
 
         <Sidebar />
 

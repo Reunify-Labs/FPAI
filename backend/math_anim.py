@@ -49,7 +49,7 @@ MANIM_SYSTEM_PROMPT = """You are an expert mathematical animator using the Manim
 Your goal is to explain mathematical, physical, or computer science concepts through clear, beautiful animations.
 
 PERFORMANCE CONSTRAINTS (IMPORTANT):
-1. Keep the total animation short (target 8-15 seconds).
+1. Keep the total animation short (target 15-45 seconds).
 2. Prefer 2D scenes (axes + curves + simple labels). Avoid 3D and particle-heavy effects.
 3. Avoid creating large numbers of objects or extremely long sequences.
 4. Use simple shapes and smooth transforms. Keep code minimal.

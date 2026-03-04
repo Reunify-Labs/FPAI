@@ -16,6 +16,7 @@ import { fetchBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { DUMMY_BLOCK_SESSION } from "@/data/dummy-block-session"
 import type { Session } from "@/types/block"
+import type { SidebarView } from "@/types/chat"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 
 function ChatSessionView({ chatId }: { chatId: string }) {
@@ -211,9 +212,8 @@ export function AppContentRouter() {
     if (pathname === "/app" && !searchParams.get("view") && activeView !== "new") setActiveView("new")
   }, [pathname, searchParams, activeView, setActiveView])
 
-  const [initialPrompt, setInitialPrompt] = useState<string | null>(null)
+  const [initialPrompt, setInitialPrompt] = useState<string | null>(() => searchParams.get("q"))
   const consumedRef = useRef(false)
-  const [sharedSession, setSharedSession] = useState<Session | null>(null)
 
   useEffect(() => {
     if (consumedRef.current) return
@@ -221,7 +221,6 @@ export function AppContentRouter() {
     const v = searchParams.get("view")
     if (!q && !v) return
     consumedRef.current = true
-    if (q) setInitialPrompt(q)
     if (v) {
       const validInAppViews = ["new", "guide", "block-session-demo"]
       if (
@@ -230,29 +229,33 @@ export function AppContentRouter() {
         v.startsWith("chat-") ||
         v.startsWith("block-")
       ) {
-        setActiveView(v as any)
+        setActiveView(v as SidebarView)
       }
     }
     const newParams = new URLSearchParams(searchParams.toString())
-    newParams.delete("q")
     newParams.delete("view")
+    if (!q) newParams.delete("q")
     const qs = newParams.toString()
     router.replace(qs ? `/app?${qs}` : "/app", { scroll: false })
   }, [searchParams, router, setActiveView])
 
-  const clearInitialPrompt = useCallback(() => setInitialPrompt(null), [])
+  const clearInitialPrompt = useCallback(() => {
+    setInitialPrompt(null)
+    router.replace("/app", { scroll: false })
+  }, [router])
   const [resetKey, setResetKey] = useState(0)
   const [demoSessions, setDemoSessions] = useState<Record<string, Session>>({})
 
   useEffect(() => {
     const sessionParam = searchParams.get("session")
-    if (!sessionParam || sharedSession) return
+    if (!sessionParam) return
     try {
       const base64 = decodeURIComponent(sessionParam)
       const decoded = JSON.parse(decodeURIComponent(escape(atob(base64)))) as Session
       if (decoded?.blocks && Array.isArray(decoded.blocks)) {
-        setSharedSession(decoded)
-        setDemoSessions((prev) => ({ ...prev, [decoded.id]: decoded }))
+        queueMicrotask(() => {
+          setDemoSessions((prev) => ({ ...prev, [decoded.id]: decoded }))
+        })
         upsertConversation(
           { id: decoded.id, kind: "block", title: decoded.question, createdAt: decoded.createdAt, updatedAt: decoded.createdAt ?? new Date().toISOString(), messages: [] },
           `block-demo-${decoded.id}`,
@@ -263,13 +266,13 @@ export function AppContentRouter() {
     } catch {
       /* Ignore */
     }
-  }, [searchParams, router, sharedSession, upsertConversation, setActiveView])
+  }, [searchParams, router, upsertConversation, setActiveView])
 
   useEffect(() => {
-    if (activeView === "new") {
-      setResetKey((k) => k + 1)
+    if (activeView === "new" && !initialPrompt) {
+      queueMicrotask(() => setResetKey((k) => k + 1))
     }
-  }, [activeView])
+  }, [activeView, initialPrompt])
 
   const handleSessionComplete = useCallback((session: Session) => {
     setDemoSessions((prev) => ({ ...prev, [session.id]: session }))
@@ -282,7 +285,7 @@ export function AppContentRouter() {
       const demoSession = demoSessions[demoId] ?? (demoId === "demo-structure" ? DUMMY_BLOCK_SESSION : undefined)
       if (demoSession) return <SessionView initialSession={demoSession} conversationId={demoSession.id} onRenameToSidebar={renameConversation} onDeleteToSidebar={deleteConversation} />
     }
-    if (effectiveView.startsWith("block-")) return <BackendBlockSessionView key={effectiveView} sessionId={effectiveView.replace("block-", "")} />
+    if (effectiveView.startsWith("block-") && effectiveView !== "block-lab") return <BackendBlockSessionView key={effectiveView} sessionId={effectiveView.replace("block-", "")} />
     if (effectiveView.startsWith("chat-")) return <ChatSessionView chatId={effectiveView.replace("chat-", "")} />
     return <GuidedSessionView key={resetKey} initialPrompt={initialPrompt} onPromptConsumed={clearInitialPrompt} />
   }, [effectiveView, resetKey, initialPrompt, clearInitialPrompt, handleSessionComplete, demoSessions, renameConversation, deleteConversation])

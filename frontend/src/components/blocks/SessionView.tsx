@@ -18,7 +18,7 @@ import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { FILE_INPUT_ACCEPT } from "@/lib/fileUtils"
 import type { AttachedFile } from "@/types/file"
 import { BlockContentRenderer } from "./BlockContentRenderer"
-import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatingTOC } from "./TextbookRenderer"
+import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatingTOC, resolveEntryElement } from "./TextbookRenderer"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
@@ -26,6 +26,7 @@ import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
+import { trackFrontendEvent } from "@/lib/frontendAnalytics"
 import {
   MODEL_OPTIONS,
   DEFAULT_MODEL_ID,
@@ -112,6 +113,11 @@ interface SessionViewProps {
   onSessionRefreshed?: (session: Session, meta: { updated_at?: string; created_at?: string; title?: string }) => void
 }
 
+function resolveActiveBlockId(blocks: Block[], preferredId?: string): string {
+  if (preferredId && blocks.some((b) => b.id === preferredId)) return preferredId
+  return blocks[0]?.id || ""
+}
+
 function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
   const oldBlocks = new Map(previous.blocks.map((b) => [b.id, b]))
 
@@ -169,7 +175,7 @@ function BreadcrumbHoverReveal({
 
   useEffect(() => {
     if (!hovered) {
-      setScrollAmount(0)
+      requestAnimationFrame(() => setScrollAmount(0))
       return
     }
     if (!innerRef.current || !containerRef.current) return
@@ -180,8 +186,7 @@ function BreadcrumbHoverReveal({
       const overflow = innerW - containerW
       setScrollAmount(overflow > 0 ? -overflow : 0)
     }
-    measure()
-    requestAnimationFrame(measure) // re-measure after layout
+    requestAnimationFrame(measure)
   }, [hovered, label, title])
 
   const fullText = `${label}: ${title}`
@@ -297,23 +302,32 @@ function getHighlightChildren(blocks: Block[], block: Block): Block[] {
 }
 
 /* ── Highlight toolbar button (private helper) ── */
-function ToolbarButton({ label, icon, onClick, COLORS }: {
-  label: string; icon: React.ReactNode; onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors
+function ToolbarButton({ label, icon, onClick, COLORS, isDark }: {
+  label: string; icon: React.ReactNode; onClick: () => void
+  COLORS: import("@/context/ThemeContext").ThemeColors; isDark: boolean
 }) {
   const [hovered, setHovered] = useState(false)
+  const [pressed, setPressed] = useState(false)
   return (
     <button
       onClick={onClick}
       onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onMouseLeave={() => { setHovered(false); setPressed(false) }}
+      onMouseDown={() => setPressed(true)}
+      onMouseUp={() => setPressed(false)}
       style={{
-        display: "flex", alignItems: "center", gap: "5px",
-        padding: "6px 12px",
-        background: hovered ? COLORS.hover : "transparent",
-        border: "none", borderRadius: "8px", cursor: "pointer",
-        fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
+        display: "flex", alignItems: "center", gap: "7px",
+        padding: "9px 15px",
+        background: hovered
+          ? isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.06)"
+          : "transparent",
+        border: "none", borderRadius: "10px", cursor: "pointer",
+        fontFamily: FONTS.sans, fontSize: "13px", fontWeight: 500,
         color: hovered ? COLORS.textPrimary : COLORS.textSecondary,
-        whiteSpace: "nowrap", transition: "background 0.15s, color 0.15s",
+        whiteSpace: "nowrap",
+        transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
+        transform: pressed ? "scale(0.94)" : "none",
+        letterSpacing: "0.01em",
       }}
     >
       {icon}
@@ -326,7 +340,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const { openDeleteConfirm } = useChat()
   const COLORS = useThemeColors()
   const isDark = useIsDark()
-  const [session, setSession] = useState<Session>(initialSession)
+  const [session, setSession] = useState<Session>(() => ({
+    ...initialSession,
+    activeBlockId: resolveActiveBlockId(initialSession.blocks, initialSession.activeBlockId),
+  }))
   const [backendId, setBackendId] = useState<string | undefined>(backendSessionId)
   const [mapOpen, setMapOpen] = useState(false)
   const [chatInput, setChatInput] = useState("")
@@ -518,14 +535,26 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     if (!container) return
 
     const check = () => {
-      const refY = container.scrollTop + container.clientHeight * 0.2
+      /* ChatGPT-style: active = last heading that scrolled past the topbar bottom.
+         The scroll container top IS the topbar bottom, so offset 80px means
+         a heading is "active" once it's in the upper visible area (~80px from top).
+         Each entry "owns" the range from its heading down to the next heading.
+         resolveEntryElement finds the actual heading element for subsections
+         (avoids margin-collapsing offset on wrapper divs). */
+      const refY = container.scrollTop + 80
+      const contRect = container.getBoundingClientRect()
       let lastId: string | null = null
       for (const entry of tocEntries) {
-        const el = document.getElementById(entry.id)
+        const el = resolveEntryElement(entry)
         if (!el) continue
         const rect = el.getBoundingClientRect()
-        const contRect = container.getBoundingClientRect()
-        const entryTop = rect.top - contRect.top + container.scrollTop
+        let entryTop = rect.top - contRect.top + container.scrollTop
+        /* Subsection headings (h4) have ~36px top margin that collapses through
+           their wrapper div, so their detected position is lower than where the
+           user perceives the subsection area starting. Pull the activation
+           threshold up to compensate. Sections don't need this because their
+           wrapper div position is already above their heading content. */
+        if (!entry.isSection) entryTop -= 40
         if (entryTop <= refY) lastId = entry.id
       }
       setActiveTocEntryId(lastId ?? tocEntries[0]?.id ?? null)
@@ -546,12 +575,27 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       if (prev.id === initialSession.id) {
         return {
           ...initialSession,
-          activeBlockId: prev.activeBlockId,
+          activeBlockId: resolveActiveBlockId(initialSession.blocks, prev.activeBlockId || initialSession.activeBlockId),
         }
       }
-      return initialSession
+      return {
+        ...initialSession,
+        activeBlockId: resolveActiveBlockId(initialSession.blocks, initialSession.activeBlockId),
+      }
     })
   }, [initialSession, isSendingMessage, isMutating])
+
+  // Self-heal stale activeBlockId after backend refreshes/replacements.
+  useEffect(() => {
+    if (session.blocks.length === 0) return
+    if (session.activeBlockId && session.blocks.some((b) => b.id === session.activeBlockId)) return
+    const fallbackId = session.blocks[0]?.id || ""
+    if (!fallbackId) return
+    setSession((prev) => {
+      if (prev.activeBlockId === fallbackId) return prev
+      return { ...prev, activeBlockId: fallbackId }
+    })
+  }, [session.blocks, session.activeBlockId])
 
   useEffect(() => {
     setBackendId(backendSessionId)
@@ -897,6 +941,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     const apiQuestion = userInput
       ? originQuestion
       : `Explain "${highlightedText}" in more detail`
+    const requestStartedAt = Date.now()
 
     setSelectionPopup(null)
     setHighlightQuote(null)
@@ -908,6 +953,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
     setIsMutating(true)
     setBackendError(null)
+    trackFrontendEvent({
+      name: "chat.send_started",
+      surface: "session_view_highlight",
+      pagePath: "/app",
+      sessionId: backendId,
+    })
     try {
       let sessionId = backendId
       let parentBlockIdForApi = parentBlockForNew.id
@@ -956,6 +1007,13 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         sessionId = startRun.sessionId
         parentBlockIdForApi = startRun.blockId ?? parentBlockForNew.id
         setBackendId(sessionId)
+        trackFrontendEvent({
+          name: "session.created",
+          surface: "session_view_highlight",
+          pagePath: "/app",
+          sessionId,
+          outcome: "success",
+        })
       }
 
       const run = await continueBackendSession({
@@ -988,8 +1046,24 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           parentId: parentBlockForNew.id,
         },
       }, { optimisticUpdatedAt: new Date().toISOString() })
+      trackFrontendEvent({
+        name: "chat.send_succeeded",
+        surface: "session_view_highlight",
+        pagePath: "/app",
+        sessionId: run.sessionId,
+        outcome: "success",
+        durationMs: Date.now() - requestStartedAt,
+      })
       return true
     } catch (error) {
+      trackFrontendEvent({
+        name: "chat.send_failed",
+        surface: "session_view_highlight",
+        pagePath: "/app",
+        sessionId: backendId,
+        outcome: "failed",
+        durationMs: Date.now() - requestStartedAt,
+      })
       setFriendlyBackendError(error, "session.dive_deeper")
       return false
     } finally {
@@ -1140,6 +1214,16 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           throw new Error(`Missing file size for ${file.name}`)
         }
 
+        trackFrontendEvent({
+          name: "upload.presign_requested",
+          surface: "session_view",
+          pagePath: "/app",
+          sessionId: backendId,
+          props: {
+            file_name: file.name,
+            size_bytes: sizeBytes,
+          },
+        })
         const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(file.name, fileType, sizeBytes)
         const uploadResp = await fetch(upload_url, {
           method: "PUT",
@@ -1147,12 +1231,34 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           headers: { "Content-Type": fileType },
         })
         if (!uploadResp.ok) {
+          trackFrontendEvent({
+            name: "upload.put_failed",
+            surface: "session_view",
+            pagePath: "/app",
+            sessionId: backendId,
+            outcome: "failed",
+            props: {
+              file_name: file.name,
+              status: uploadResp.status,
+            },
+          })
           throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
         }
+        trackFrontendEvent({
+          name: "upload.put_succeeded",
+          surface: "session_view",
+          pagePath: "/app",
+          sessionId: backendId,
+          outcome: "success",
+          props: {
+            file_name: file.name,
+            size_bytes: sizeBytes,
+          },
+        })
         return { name: file.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
       }),
     )
-  }, [])
+  }, [backendId])
 
   const handleSendMessage = useCallback(async (
     text: string,
@@ -1165,8 +1271,15 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
     if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return false
     const messageText = trimmed || "See attached files."
+    const requestStartedAt = Date.now()
     setBackendError(null)
     setIsSendingMessage(true)
+    trackFrontendEvent({
+      name: "chat.send_started",
+      surface: "session_view_input",
+      pagePath: "/app",
+      sessionId: backendId,
+    })
 
     /* Bump session to top of sidebar/blocks list when generation starts */
     if (onSessionRefreshed && backendId) {
@@ -1257,8 +1370,24 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         if (run.sessionId !== backendId) setBackendId(run.sessionId)
         programmaticScrollRef.current = true
         await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
+        trackFrontendEvent({
+          name: "chat.send_succeeded",
+          surface: "session_view_input",
+          pagePath: "/app",
+          sessionId: run.sessionId,
+          outcome: "success",
+          durationMs: Date.now() - requestStartedAt,
+        })
         return true
       } catch (error) {
+        trackFrontendEvent({
+          name: "chat.send_failed",
+          surface: "session_view_input",
+          pagePath: "/app",
+          sessionId: backendId,
+          outcome: "failed",
+          durationMs: Date.now() - requestStartedAt,
+        })
         setFriendlyBackendError(error, "session.send_message")
         return true
       } finally {
@@ -1341,6 +1470,14 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     shouldScrollToBlockRef.current = true
 
     setIsSendingMessage(false)
+    trackFrontendEvent({
+      name: "chat.send_succeeded",
+      surface: "session_view_input",
+      pagePath: "/app",
+      sessionId: backendId,
+      outcome: "success",
+      durationMs: Date.now() - requestStartedAt,
+    })
     return true
   }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles, setFriendlyBackendError])
 
@@ -1366,7 +1503,40 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const isStreamingBlock = isSendingMessage || isMutating
   const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isStreamingBlock)
 
-  if (!activeBlock) return null
+  if (!activeBlock) {
+    return (
+      <div style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", background: COLORS.bg, overflow: "hidden" }}>
+        <TopBar
+          title={sidebarTitle ?? session.question}
+          session={session}
+          backendSessionId={backendId}
+          readOnly={readOnly}
+          isMainBlockActive
+          onRename={(t) => {
+            setSession((prev) => ({ ...prev, question: t }))
+            if (conversationId && onRenameToSidebar) onRenameToSidebar(conversationId, t)
+          }}
+          onDelete={() => {
+            if (conversationId) {
+              openDeleteConfirm(conversationId, sidebarTitle ?? session.question)
+            }
+          }}
+          onOpenMap={() => setMapOpen(true)}
+          isSyncing={isBackendMode && (isMutating || isSendingMessage)}
+          COLORS={COLORS}
+          isDark={isDark}
+          showChildHighlights={showChildHighlights}
+          onToggleChildHighlights={() => setShowChildHighlights((p) => !p)}
+          hasChildHighlights={hasAnyChildHighlights}
+        />
+        <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" }}>
+          <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "14px", color: COLORS.textSecondary }}>
+            Loading session content...
+          </p>
+        </div>
+      </div>
+    )
+  }
 
   /* ════════════ RENDER ════════════ */
   return (
@@ -1433,8 +1603,8 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
       {/* ══════════ Content area with Parent (left) / Child (right) edge buttons ══════════ */}
       <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden", position: "relative" }}>
-        {/* LEFT edge — Parent */}
-        <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        {/* LEFT edge — Parent (absolutely positioned so it doesn't shift content centering) */}
+        <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3 }}>
           <EdgeNavBtn label="←" sublabel="Parent" onClick={navigateToParent} disabled={!hasParent} />
         </div>
 
@@ -1451,31 +1621,41 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                 top: `${selectionPopup.anchorTop}px`,
                 zIndex: 5,
                 transform: "translate(-50%, -100%)",
-                marginTop: "-8px",
-                display: "flex", gap: "2px",
-                background: COLORS.modalBg,
-                border: `1px solid ${COLORS.borderLight}`,
-                borderRadius: "10px", padding: "4px",
-                boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
+                marginTop: "-10px",
+                display: "flex", alignItems: "center", gap: "2px",
+                background: isDark ? "rgba(28,28,30,0.78)" : "rgba(255,255,255,0.82)",
+                backdropFilter: "blur(24px) saturate(180%)",
+                WebkitBackdropFilter: "blur(24px) saturate(180%)",
+                border: `0.5px solid ${isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.1)"}`,
+                borderRadius: "14px", padding: "5px",
+                boxShadow: isDark
+                  ? "0 12px 40px rgba(0,0,0,0.5), 0 2px 10px rgba(0,0,0,0.35), inset 0 0.5px 0 rgba(255,255,255,0.06)"
+                  : "0 12px 40px rgba(0,0,0,0.1), 0 2px 10px rgba(0,0,0,0.05), inset 0 0.5px 0 rgba(255,255,255,0.8)",
+                animation: "fpHighlightToolbarIn 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.05) forwards",
               }}
             >
               <ToolbarButton
                 label="Chat"
-                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>}
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>}
                 onClick={handleHighlightChat}
                 COLORS={COLORS}
+                isDark={isDark}
               />
+              <div style={{ width: "1px", height: "18px", background: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)", flexShrink: 0 }} />
               <ToolbarButton
                 label="Ask Why"
-                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>}
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>}
                 onClick={handleHighlightAskWhy}
                 COLORS={COLORS}
+                isDark={isDark}
               />
+              <div style={{ width: "1px", height: "18px", background: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)", flexShrink: 0 }} />
               <ToolbarButton
                 label="Example"
-                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21h6" /><path d="M10 21a2 2 0 0 1-1-1.73V17a6 6 0 1 1 6 0v2.27A2 2 0 0 1 14 21" /><line x1="12" y1="7" x2="12" y2="13" /><line x1="9" y1="10" x2="15" y2="10" /></svg>}
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21h6" /><path d="M10 21a2 2 0 0 1-1-1.73V17a6 6 0 1 1 6 0v2.27A2 2 0 0 1 14 21" /><line x1="12" y1="7" x2="12" y2="13" /><line x1="9" y1="10" x2="15" y2="10" /></svg>}
                 onClick={handleHighlightGiveExample}
                 COLORS={COLORS}
+                isDark={isDark}
               />
             </div>
           )}
@@ -2025,6 +2205,13 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
     if (shareUrl) return shareUrl
     const created = await createSessionShareLink(backendSessionId)
     setShareUrl(created.shareUrl)
+    trackFrontendEvent({
+      name: "session.share_link_created",
+      surface: "session_topbar",
+      pagePath: "/app",
+      sessionId: backendSessionId,
+      outcome: "success",
+    })
     return created.shareUrl
   }, [backendSessionId, fallbackShareUrl, shareUrl])
 
@@ -2036,6 +2223,13 @@ export function TopBar({ title, session, backendSessionId, readOnly = false, isM
         await navigator.clipboard.writeText(nextShareUrl)
         setCopied(true)
         setTimeout(() => setCopied(false), 2000)
+        trackFrontendEvent({
+          name: "session.share_link_copied",
+          surface: "session_topbar",
+          pagePath: "/app",
+          sessionId: backendSessionId || session?.id,
+          outcome: "success",
+        })
       } catch (error) {
         const mapped = toUserFacingError(error, {
           context: "share_link",

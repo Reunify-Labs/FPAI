@@ -25,6 +25,7 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
+const PENDING_REDIRECT_STORAGE_KEY = "fp-auth-pending-redirect"
 
 const fontSans = "var(--font-source-sans), 'Source Sans 3', sans-serif"
 const fontMono = "var(--font-ar-one-sans), 'AR One Sans', sans-serif"
@@ -66,6 +67,26 @@ function GoogleIcon() {
       />
     </svg>
   )
+}
+
+function writePendingRedirect(redirect: string) {
+  if (typeof window === "undefined") return
+  const next = String(redirect || "").trim()
+  if (!next) return
+  try {
+    sessionStorage.setItem(PENDING_REDIRECT_STORAGE_KEY, next)
+  } catch {}
+}
+
+function consumePendingRedirect(): string {
+  if (typeof window === "undefined") return ""
+  try {
+    const redirect = sessionStorage.getItem(PENDING_REDIRECT_STORAGE_KEY) || ""
+    if (redirect) sessionStorage.removeItem(PENDING_REDIRECT_STORAGE_KEY)
+    return redirect
+  } catch {
+    return ""
+  }
 }
 
 function AuthModal({
@@ -318,7 +339,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(() => Boolean(firebaseAuth && firebaseConfigured))
   const [loginOpen, setLoginOpen] = useState(false)
   const [loginReason, setLoginReason] = useState("Please sign in to continue.")
-  const [pendingRedirect, setPendingRedirect] = useState<string | null>(null)
   const [authBannerMessage, setAuthBannerMessage] = useState<string | null>(null)
   const authBannerTimerRef = useRef<number | null>(null)
 
@@ -351,9 +371,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sessionStorage.removeItem("fp-auth-redirect")
         pickedUpRedirectRef.current = true
         if (!user) {
-          setPendingRedirect(redirect)
-          setLoginReason("Sign in to access the app.")
-          setLoginOpen(true)
+          writePendingRedirect(redirect)
+          queueMicrotask(() => {
+            setLoginReason("Sign in to access the app.")
+            setLoginOpen(true)
+          })
         } else {
           window.location.href = redirect
         }
@@ -365,7 +387,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const openLoginModal = useCallback((reason?: string, redirectAfterLogin?: string) => {
     setLoginReason(reason || "Please sign in to continue.")
-    if (redirectAfterLogin) setPendingRedirect(redirectAfterLogin)
+    if (redirectAfterLogin) writePendingRedirect(redirectAfterLogin)
     setLoginOpen(true)
   }, [])
 
@@ -415,12 +437,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /* After successful login, navigate to pending redirect */
   useEffect(() => {
-    if (user && pendingRedirect) {
-      const dest = pendingRedirect
-      setPendingRedirect(null)
-      window.location.href = dest
+    if (user) {
+      const dest = consumePendingRedirect()
+      if (dest) {
+        window.location.href = dest
+      }
     }
-  }, [user, pendingRedirect])
+  }, [user])
 
   const signOutUser = useCallback(async () => {
     if (!firebaseAuth) return

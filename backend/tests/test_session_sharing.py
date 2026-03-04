@@ -56,7 +56,7 @@ def test_create_session_share_stores_hashed_token_and_returns_url(monkeypatch):
     event = _event(
         "POST",
         "/session/shares",
-        headers={"Authorization": "Bearer good", "Origin": "https://fpai.io"},
+        headers={"Authorization": "Bearer good", "Origin": "https://fpai.reunifylabs.com"},
         body=json.dumps({"session_id": "session-1"}),
     )
 
@@ -73,7 +73,7 @@ def test_create_session_share_stores_hashed_token_and_returns_url(monkeypatch):
     assert response["statusCode"] == 200
     body = json.loads(response["body"])
     assert body["success"] is True
-    assert body["share_url"].startswith("https://fpai.io/shared?token=")
+    assert body["share_url"].startswith("https://fpai.reunifylabs.com/shared?token=")
 
     saved_item = mock_table.put_item.call_args.kwargs["Item"]
     assert saved_item["share_id"] == saved_item["token_hash"]
@@ -83,6 +83,30 @@ def test_create_session_share_stores_hashed_token_and_returns_url(monkeypatch):
     full_payload = saved_item["full_payload"]
     assert "user_profile" not in full_payload["session"]
     assert all(msg["role"] in {"user", "assistant"} for msg in full_payload["session"]["messages"])
+
+
+def test_create_session_share_prefers_canonical_share_base_url(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = _event(
+        "POST",
+        "/session/shares",
+        headers={"Authorization": "Bearer good", "Origin": "https://untrusted.example"},
+        body=json.dumps({"session_id": "session-1"}),
+    )
+
+    mock_table = MagicMock()
+    with patch("lambda_handler._verify_firebase_token", return_value={"uid": "user-1", "email": "u@example.com"}), patch(
+        "lambda_handler.session_store"
+    ) as mock_store, patch("lambda_handler.get_session_shares_table", return_value=mock_table), patch(
+        "lambda_handler.regenerate_video_urls_in_blocks", side_effect=lambda blocks: blocks
+    ), patch("lambda_handler.SHARE_PUBLIC_BASE_URL", "https://share.fpai.reunifylabs.com"):
+        mock_store.get.return_value = _sample_session()
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["share_url"].startswith("https://share.fpai.reunifylabs.com/shared?token=")
 
 
 def test_get_session_share_unauthenticated_returns_preview(monkeypatch):

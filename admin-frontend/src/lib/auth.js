@@ -9,6 +9,8 @@ import {
   COGNITO_SCOPE,
 } from "@/lib/config"
 
+let inMemoryIdToken = ""
+
 function b64url(input) {
   return btoa(String.fromCharCode(...new Uint8Array(input)))
     .replace(/\+/g, "-")
@@ -32,13 +34,13 @@ async function sha256(verifier) {
 
 export function getStoredIdToken() {
   if (typeof window === "undefined") return ""
-  return sessionStorage.getItem(AUTH_STORAGE_KEY) || localStorage.getItem(AUTH_STORAGE_KEY) || ""
+  return inMemoryIdToken || sessionStorage.getItem(AUTH_STORAGE_KEY) || ""
 }
 
 function persistIdToken(idToken) {
   if (typeof window === "undefined") return
+  inMemoryIdToken = idToken
   sessionStorage.setItem(AUTH_STORAGE_KEY, idToken)
-  localStorage.setItem(AUTH_STORAGE_KEY, idToken)
 }
 
 function setPkceVerifier(verifier) {
@@ -72,7 +74,9 @@ function clearAuthCodeFromUrl() {
 
 export function clearAuth() {
   if (typeof window === "undefined") return
+  inMemoryIdToken = ""
   sessionStorage.removeItem(AUTH_STORAGE_KEY)
+  // Cleanup legacy storage from previous versions.
   localStorage.removeItem(AUTH_STORAGE_KEY)
   clearPkceVerifier()
 }

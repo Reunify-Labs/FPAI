@@ -23,6 +23,7 @@ import html
 import io
 import json
 import logging
+import math
 import mimetypes
 import os
 import re
@@ -37,12 +38,23 @@ from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
-import boto3
 from botocore.exceptions import ClientError
 
+class _Boto3CompatStub:
+    """Minimal boto3-compatible stub used only when boto3 is unavailable."""
+
+    def client(self, *_args, **_kwargs):
+        raise ImportError("boto3 is required for AWS client operations")
+
+    def resource(self, *_args, **_kwargs):
+        raise ImportError("boto3 is required for AWS resource operations")
+
+
 try:
+    import boto3
     from boto3.dynamodb.conditions import Key
 except ImportError:
+    boto3 = _Boto3CompatStub()
     # fallback for mocked boto3 in CI route checks
     Key = None
 
@@ -59,11 +71,13 @@ from models import session_store, user_store
 from math_anim import wait_for_background_animations
 
 from tutor_prompts import (
+    get_component_edit_system_prompt,
     get_system_prompt_from_profile,
     get_subblock_system_prompt,
     get_threaded_response_system_prompt,
     validate_profile,
 )
+from aws_clients import get_aws_client, get_aws_resource
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +98,7 @@ _invites_table = None
 _waitlist_table = None
 _session_shares_table = None
 _upload_prep_table = None
+_frontend_events_table = None
 
 logger = logging.getLogger(__name__)
 if not logger.handlers:
@@ -112,16 +127,14 @@ def _emit_trace_event(trace_event: str, **fields) -> None:
         # Trace logs are best-effort and must never break user flows.
         pass
 
-# Allowed CORS origins (exact match)
-ALLOWED_ORIGINS = {
+_DEFAULT_ALLOWED_ORIGINS = {
     "http://localhost:3000",
     "http://localhost:5173",
     "https://d1gyb6wodlq2q2.cloudfront.net",
-    "https://fpai.io",
+    "https://fpai.reunifylabs.com",
 }
 
-# Allowed CORS origin suffixes (wildcard subdomain matching)
-_ALLOWED_ORIGIN_SUFFIXES = (
+_DEFAULT_ALLOWED_ORIGIN_SUFFIXES = (
     ".reunifylabs.com",
     ".amplifyapp.com",
     ".vercel.app",
@@ -129,9 +142,33 @@ _ALLOWED_ORIGIN_SUFFIXES = (
 
 # Allowed LLM models that users may select
 ALLOWED_MODELS = {"gpt-5.2"}
+_ALLOWED_MODEL_PREFIXES = ()
+
+
+def _is_allowed_model(model_name: str) -> bool:
+    normalized = str(model_name or "").strip()
+    if not normalized:
+        return False
+    if normalized in ALLOWED_MODELS:
+        return True
+    lowered = normalized.lower()
+    return any(lowered.startswith(prefix) for prefix in _ALLOWED_MODEL_PREFIXES)
+
+
+def _allowed_model_hints() -> List[str]:
+    hints = sorted(ALLOWED_MODELS)
+    hints.extend([f"{prefix}*" for prefix in _ALLOWED_MODEL_PREFIXES])
+    return hints
 
 # Maximum length of the question/message field (characters)
 _MAX_QUESTION_CHARS = 100000
+_MAX_COMPONENT_EDIT_INSTRUCTION_CHARS = 2000
+_MAX_COMPONENT_EDIT_FIELD_CHARS = 160
+_MAX_COMPONENT_EDIT_DATA_CHARS = 12000
+_MAX_COMPONENT_EDIT_SELECTION_TEXT_CHARS = 8000
+_MAX_COMPONENT_EDIT_FULL_BLOCK_CONTENT_CHARS = 16000
+_MAX_COMPONENT_EDIT_FULL_BLOCK_STRUCTURED_CHARS = 12000
+_MAX_COMPONENT_EDIT_LOCAL_CONTEXT_CHARS = 600
 
 # Module-level CORS origin for the current request (safe: Lambda = 1 request per instance)
 _current_cors_origin = ""
@@ -214,11 +251,39 @@ _SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
 _UPLOAD_PREP_TTL_SECONDS = 24 * 60 * 60
 _UPLOAD_PREP_MAX_FILES = 12
 _UPLOAD_PREP_CLEANUP_BATCH_LIMIT = 100
+_FRONTEND_EVENTS_MAX_BATCH = 50
+_FRONTEND_EVENTS_MAX_BODY_BYTES = 256 * 1024
+_FRONTEND_EVENTS_RETENTION_SECONDS = 30 * 24 * 60 * 60
+_FRONTEND_EVENTS_MAX_PAGE_PATH = 300
+_FRONTEND_EVENTS_MAX_SURFACE = 64
+_FRONTEND_EVENTS_MAX_SESSION_ID = 96
+_FRONTEND_EVENTS_MAX_JOB_ID = 96
+_FRONTEND_EVENTS_MAX_OUTCOME = 24
+_FRONTEND_EVENTS_MAX_MODEL = 80
+_FRONTEND_EVENTS_MAX_PROPS = 24
+_FRONTEND_EVENTS_MAX_PROP_KEY_LEN = 64
+_FRONTEND_EVENTS_MAX_PROP_STR_VALUE_LEN = 400
+_FRONTEND_EVENTS_ALLOWED_NAMES = {
+    "navigation.page_view",
+    "chat.send_started",
+    "chat.send_succeeded",
+    "chat.send_failed",
+    "upload.presign_requested",
+    "upload.put_succeeded",
+    "upload.put_failed",
+    "session.created",
+    "session.renamed",
+    "session.deleted",
+    "session.share_link_created",
+    "session.share_link_copied",
+    "feedback.submitted",
+    "auth.session_expired",
+}
 
 def get_lambda_client():
     global _lambda_client
     if _lambda_client is None:
-        _lambda_client = boto3.client("lambda")
+        _lambda_client = get_aws_client("lambda")
     return _lambda_client
 
 def get_jobs_table():
@@ -227,7 +292,7 @@ def get_jobs_table():
         table_name = os.getenv("JOBS_TABLE")
         if table_name:
             try:
-                _dynamodb = boto3.resource("dynamodb")
+                _dynamodb = get_aws_resource("dynamodb")
                 _jobs_table = _dynamodb.Table(table_name)
             except Exception as e:
                 print(f"Warning: Failed to initialize DynamoDB table: {e}")
@@ -240,7 +305,7 @@ def get_job_events_table():
         table_name = os.getenv("JOB_EVENTS_TABLE")
         if table_name:
             try:
-                _dynamodb = boto3.resource("dynamodb")
+                _dynamodb = get_aws_resource("dynamodb")
                 _job_events_table = _dynamodb.Table(table_name)
             except Exception as e:
                 print(f"Warning: Failed to initialize job events table: {e}")
@@ -256,7 +321,106 @@ _JOB_EVENT_POLL_SLEEP_SECONDS = 0.25
 _SHARE_TOKEN_MIN_BYTES = 32
 _SHARE_READ_RATE_LIMIT_WINDOW_SECONDS = 60
 _SHARE_READ_RATE_LIMIT_MAX_REQUESTS = 120
+_SHARE_READ_RATE_LIMIT_MAX_TRACKED_KEYS = 2000
+_SHARE_READ_RATE_LIMIT_TARGET_KEYS = 1500
 _share_read_access_log: Dict[str, List[float]] = {}
+
+
+def _normalize_origin(value: str) -> str:
+    candidate = str(value or "").strip()
+    if not candidate:
+        return ""
+    try:
+        parsed = urlparse(candidate)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if scheme not in {"http", "https"} or not host:
+            return ""
+        if parsed.path not in {"", "/"} or parsed.params or parsed.query or parsed.fragment:
+            return ""
+        port = parsed.port
+    except Exception:
+        return ""
+
+    if port is None:
+        return f"{scheme}://{host}"
+    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
+
+
+def _parse_origin_values(raw: str) -> List[str]:
+    value = str(raw or "").strip()
+    if not value:
+        return []
+    try:
+        parsed = json.loads(value)
+        if isinstance(parsed, list):
+            candidates = [str(item or "").strip() for item in parsed]
+        elif isinstance(parsed, str):
+            candidates = [chunk.strip() for chunk in parsed.split(",")]
+        else:
+            candidates = []
+    except Exception:
+        candidates = [chunk.strip() for chunk in value.split(",")]
+
+    normalized: List[str] = []
+    for candidate in candidates:
+        origin = _normalize_origin(candidate)
+        if origin and origin not in normalized:
+            normalized.append(origin)
+    return normalized
+
+
+def _load_allowed_origins() -> set[str]:
+    configured = _parse_origin_values(os.getenv("ALLOWED_ORIGINS", ""))
+    if configured:
+        return set(configured)
+    return set(_DEFAULT_ALLOWED_ORIGINS)
+
+
+def _load_allowed_origin_suffixes() -> Tuple[str, ...]:
+    raw = str(os.getenv("ALLOWED_ORIGIN_SUFFIXES") or "").strip()
+    if not raw:
+        return _DEFAULT_ALLOWED_ORIGIN_SUFFIXES
+    suffixes = [chunk.strip().lower() for chunk in raw.split(",") if chunk.strip()]
+    normalized = []
+    for suffix in suffixes:
+        value = suffix if suffix.startswith(".") else f".{suffix}"
+        if value not in normalized:
+            normalized.append(value)
+    return tuple(normalized) if normalized else _DEFAULT_ALLOWED_ORIGIN_SUFFIXES
+
+
+def _normalize_public_base_url(value: str) -> str:
+    candidate = str(value or "").strip()
+    if not candidate:
+        return ""
+    try:
+        parsed = urlparse(candidate)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if scheme not in {"http", "https"} or not host:
+            return ""
+        port = parsed.port
+        path = str(parsed.path or "").strip().rstrip("/")
+    except Exception:
+        return ""
+
+    if port is None:
+        netloc = host
+    elif (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        netloc = host
+    else:
+        netloc = f"{host}:{port}"
+    return f"{scheme}://{netloc}{path}"
+
+
+ALLOWED_ORIGINS = _load_allowed_origins()
+_ALLOWED_ORIGIN_SUFFIXES = _load_allowed_origin_suffixes()
+SHARE_PUBLIC_BASE_URL = _normalize_public_base_url(
+    os.getenv("SHARE_PUBLIC_BASE_URL") or os.getenv("APP_PUBLIC_BASE_URL") or ""
+)
 
 def get_feedback_table():
     global _feedback_table
@@ -264,7 +428,7 @@ def get_feedback_table():
         table_name = os.getenv("FEEDBACK_TABLE")
         if table_name:
             try:
-                _dynamodb = boto3.resource("dynamodb")
+                _dynamodb = get_aws_resource("dynamodb")
                 _feedback_table = _dynamodb.Table(table_name)
             except Exception as e:
                 print(f"Warning: Failed to initialize feedback table: {e}")
@@ -281,7 +445,7 @@ def get_waitlist_table():
         table_name = os.getenv("WAITLIST_TABLE")
         if table_name:
             try:
-                _dynamodb = boto3.resource("dynamodb")
+                _dynamodb = get_aws_resource("dynamodb")
                 _waitlist_table = _dynamodb.Table(table_name)
             except Exception as e:
                 print(f"Warning: Failed to initialize waitlist table: {e}")
@@ -294,7 +458,7 @@ def get_invites_table():
         table_name = os.getenv("INVITES_TABLE")
         if table_name:
             try:
-                _dynamodb = boto3.resource("dynamodb")
+                _dynamodb = get_aws_resource("dynamodb")
                 _invites_table = _dynamodb.Table(table_name)
             except Exception as e:
                 print(f"Warning: Failed to initialize invites table: {e}")
@@ -307,7 +471,7 @@ def get_session_shares_table():
         table_name = os.getenv("SESSION_SHARES_TABLE")
         if table_name:
             try:
-                _dynamodb = boto3.resource("dynamodb")
+                _dynamodb = get_aws_resource("dynamodb")
                 _session_shares_table = _dynamodb.Table(table_name)
             except Exception as e:
                 print(f"Warning: Failed to initialize session shares table: {e}")
@@ -320,11 +484,24 @@ def get_upload_prep_table():
         table_name = os.getenv("UPLOAD_PREP_TABLE")
         if table_name:
             try:
-                _dynamodb = boto3.resource("dynamodb")
+                _dynamodb = get_aws_resource("dynamodb")
                 _upload_prep_table = _dynamodb.Table(table_name)
             except Exception as e:
                 print(f"Warning: Failed to initialize upload prep table: {e}")
     return _upload_prep_table
+
+
+def get_frontend_events_table():
+    global _frontend_events_table
+    if _frontend_events_table is None:
+        table_name = os.getenv("FRONTEND_EVENTS_TABLE")
+        if table_name:
+            try:
+                _dynamodb = get_aws_resource("dynamodb")
+                _frontend_events_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize frontend events table: {e}")
+    return _frontend_events_table
 
 
 @dataclass
@@ -337,6 +514,16 @@ class AuthenticatedUser:
 def _auth_required() -> bool:
     # Defaults to secure behavior. Tests can disable via AUTH_REQUIRED=false.
     return str(os.getenv("AUTH_REQUIRED", "true")).strip().lower() not in _FALSEY_ENV_VALUES
+
+
+def _local_dev_mode_enabled() -> bool:
+    return str(os.getenv("LOCAL_DEV_MODE", "false")).strip().lower() not in _FALSEY_ENV_VALUES
+
+
+def _local_sync_jobs_enabled() -> bool:
+    if not _local_dev_mode_enabled():
+        return False
+    return str(os.getenv("LOCAL_SYNC_JOBS", "false")).strip().lower() not in _FALSEY_ENV_VALUES
 
 
 def _beta_gate_enabled() -> bool:
@@ -671,20 +858,15 @@ def _enforce_token_quota(event: Dict[str, Any], auth_user: AuthenticatedUser):
 
 def _resolve_cors_origin(event: Dict[str, Any]) -> str:
     """Validate the request Origin header against the allowlist."""
-    origin = _get_header(event, "Origin").strip()
+    origin = _normalize_origin(_get_header(event, "Origin"))
     if not origin:
         return ""
     if origin in ALLOWED_ORIGINS:
         return origin
-    try:
-        from urllib.parse import urlparse
-        parsed = urlparse(origin)
-        host = (parsed.hostname or "").lower()
-        for suffix in _ALLOWED_ORIGIN_SUFFIXES:
-            if host == suffix.lstrip(".") or host.endswith(suffix):
-                return origin
-    except Exception:
-        pass
+    host = (urlparse(origin).hostname or "").lower()
+    for suffix in _ALLOWED_ORIGIN_SUFFIXES:
+        if host == suffix.lstrip(".") or host.endswith(suffix):
+            return origin
     return ""
 
 
@@ -1269,7 +1451,7 @@ def _cleanup_stale_upload_preps(event: Dict[str, Any]) -> Dict[str, Any]:
         except Exception:
             stale_items = []
 
-    s3_client = boto3.client("s3")
+    s3_client = get_aws_client("s3")
     scanned = len(stale_items)
     deleted = 0
     for item in stale_items:
@@ -1541,6 +1723,158 @@ def _normalize_text(value: Any, max_len: int) -> str:
     return normalized[:max_len]
 
 
+def _serialize_component_edit_data(raw_data: Any) -> str:
+    if raw_data is None:
+        return ""
+    try:
+        serialized = json.dumps(raw_data, ensure_ascii=False, separators=(",", ":"))
+    except TypeError:
+        serialized = str(raw_data)
+    if len(serialized) <= _MAX_COMPONENT_EDIT_DATA_CHARS:
+        return serialized
+    return _trim_to_word_boundary(serialized, _MAX_COMPONENT_EDIT_DATA_CHARS)
+
+
+def _normalize_component_edit_selection(raw_selection: Any) -> Dict[str, Any]:
+    if not isinstance(raw_selection, dict):
+        return {}
+
+    mode = _normalize_text(raw_selection.get("mode") or raw_selection.get("type"), 40).lower()
+    path = _normalize_text(
+        raw_selection.get("path")
+        or raw_selection.get("target_path")
+        or raw_selection.get("node_path"),
+        _MAX_COMPONENT_EDIT_FIELD_CHARS,
+    )
+
+    selected_text_raw = raw_selection.get("selected_text")
+    selected_text = ""
+    if selected_text_raw is not None:
+        selected_text = str(selected_text_raw)
+    if len(selected_text) > _MAX_COMPONENT_EDIT_SELECTION_TEXT_CHARS:
+        selected_text = selected_text[:_MAX_COMPONENT_EDIT_SELECTION_TEXT_CHARS]
+
+    start = raw_selection.get("start")
+    if start is None:
+        start = raw_selection.get("start_offset")
+    end = raw_selection.get("end")
+    if end is None:
+        end = raw_selection.get("end_offset")
+    try:
+        start_int = int(start) if start is not None else None
+    except (TypeError, ValueError):
+        start_int = None
+    try:
+        end_int = int(end) if end is not None else None
+    except (TypeError, ValueError):
+        end_int = None
+
+    occurrence = _parse_bounded_int(
+        raw_selection.get("occurrence"),
+        default=0,
+        minimum=0,
+        maximum=100,
+    )
+
+    mode_aliases = {
+        "range": "text_range",
+        "offset_range": "text_range",
+        "text": "text_match",
+        "match": "text_match",
+        "path": "path",
+        "json_path": "path",
+        "node_path": "path",
+    }
+    mode = mode_aliases.get(mode, mode)
+
+    if not mode:
+        if isinstance(start_int, int) and isinstance(end_int, int):
+            mode = "text_range"
+        elif path:
+            mode = "path"
+        elif selected_text:
+            mode = "text_match"
+
+    normalized: Dict[str, Any] = {}
+    if mode == "text_range":
+        if not isinstance(start_int, int) or not isinstance(end_int, int):
+            return {}
+        if start_int < 0 or end_int <= start_int:
+            return {}
+        normalized = {"mode": "text_range", "start": start_int, "end": end_int}
+        if selected_text:
+            normalized["selected_text"] = selected_text
+        return normalized
+
+    if mode == "text_match":
+        if not selected_text:
+            return {}
+        normalized = {"mode": "text_match", "selected_text": selected_text, "occurrence": occurrence}
+        return normalized
+
+    if mode == "path":
+        if not path:
+            return {}
+        normalized = {"mode": "path", "path": path}
+        if selected_text:
+            normalized["selected_text"] = selected_text
+        return normalized
+
+    return {}
+
+
+def _normalize_component_edit_request(raw_component_edit: Any) -> Dict[str, Any]:
+    if not isinstance(raw_component_edit, dict):
+        return {}
+
+    component_type = _normalize_text(
+        raw_component_edit.get("component_type") or raw_component_edit.get("type"),
+        _MAX_COMPONENT_EDIT_FIELD_CHARS,
+    ).lower()
+    instruction = _normalize_text(
+        raw_component_edit.get("instruction") or raw_component_edit.get("prompt"),
+        _MAX_COMPONENT_EDIT_INSTRUCTION_CHARS,
+    )
+    operation = _normalize_text(
+        raw_component_edit.get("operation") or raw_component_edit.get("mode") or "update",
+        40,
+    ).lower()
+    target_path = _normalize_text(
+        raw_component_edit.get("target_path")
+        or raw_component_edit.get("target")
+        or raw_component_edit.get("node_id"),
+        _MAX_COMPONENT_EDIT_FIELD_CHARS,
+    )
+    source_block_id = _normalize_text(
+        raw_component_edit.get("source_block_id") or raw_component_edit.get("block_id"),
+        _MAX_COMPONENT_EDIT_FIELD_CHARS,
+    )
+    selection = _normalize_component_edit_selection(raw_component_edit.get("selection"))
+    existing_component_data = _serialize_component_edit_data(raw_component_edit.get("existing_data"))
+
+    normalized = {}
+    if component_type:
+        normalized["component_type"] = component_type
+    if instruction:
+        normalized["instruction"] = instruction
+    if operation:
+        normalized["operation"] = operation
+    if target_path:
+        normalized["target_path"] = target_path
+    if source_block_id:
+        normalized["source_block_id"] = source_block_id
+    if selection:
+        normalized["selection"] = selection
+    if existing_component_data:
+        normalized["existing_component_data"] = existing_component_data
+
+    if not normalized:
+        return {}
+    if not normalized.get("component_type") and not normalized.get("instruction"):
+        return {}
+    return normalized
+
+
 def _get_client_ip(event: Dict[str, Any]) -> str:
     request_context = event.get("requestContext") or {}
     identity = request_context.get("identity") or {}
@@ -1594,7 +1928,7 @@ def handle_get_presigned_url(event):
     safe_filename = _sanitize_filename_for_key(filename)
     s3_key = f"uploads/{user_id}/{file_id}/{safe_filename}"
 
-    s3 = boto3.client("s3")
+    s3 = get_aws_client("s3")
     try:
         presigned_url = s3.generate_presigned_url(
             "put_object",
@@ -1694,7 +2028,7 @@ def _consume_prepared_upload_rows(rows: List[Dict[str, Any]]) -> None:
         return
 
     now_iso = datetime.utcnow().isoformat()
-    s3_client = boto3.client("s3")
+    s3_client = get_aws_client("s3")
     for row in rows:
         upload_id = str(row.get("upload_id") or "").strip()
         if not upload_id:
@@ -1761,7 +2095,7 @@ def handle_prepare_uploads(event):
 
     now_iso = datetime.utcnow().isoformat()
     expires_at = int(time.time()) + _UPLOAD_PREP_TTL_SECONDS
-    s3_client = boto3.client("s3")
+    s3_client = get_aws_client("s3")
     prepared_rows: List[Dict[str, Any]] = []
 
     for raw_upload in uploads_payload:
@@ -1943,10 +2277,10 @@ def handle_chat(event):
     model = body.get("model") or os.getenv(
         "OPENAI_MODEL", "gpt-5.2"
     )
-    if model not in ALLOWED_MODELS:
+    if not _is_allowed_model(model):
         return create_response(400, {
             "error": f"Model '{model}' is not allowed",
-            "allowed_models": sorted(ALLOWED_MODELS),
+            "allowed_models": _allowed_model_hints(),
         })
     
     # Handle user profile for personalized tutoring.
@@ -2068,6 +2402,23 @@ def handle_continue(event):
         "session_id": "uuid",
         "question": "follow-up question",
         "parent_block_id": "optional block_id to drill down into (creates subblock)",
+        "context_block_id": "optional block_id for threaded context",
+        "highlight_context": "optional highlighted text from the source block",
+        "component_edit": {
+            "component_type": "quiz|table|chart|key_terms|references|...",
+            "instruction": "user requested edit",
+            "operation": "update|replace|extend (optional)",
+            "target_path": "optional path/id of component in block metadata",
+            "selection": { // Optional strict patch target (preserves non-selected content)
+                "mode": "text_range|text_match|path",
+                "start": 120,        // required for text_range
+                "end": 180,          // required for text_range
+                "selected_text": "...", // required for text_match, optional guard for text_range
+                "occurrence": 0,     // optional for text_match
+                "path": "content_nodes[3]" // required for path
+            },
+            "existing_data": {...}  // Optional existing component payload
+        },
         "topic_name": "optional new topic for calibration questions",
         "update_profile": {  // Optional: update user profile mid-session
             "knowledge_level": "Advanced",
@@ -2104,8 +2455,21 @@ def handle_continue(event):
     session_id = body.get("session_id")
     if not session_id:
         return create_response(400, {"error": "Missing 'session_id' field"})
-    
+
+    parent_block_id = body.get("parent_block_id")  # For drilling down
+    context_block_id = body.get("context_block_id")  # For threaded: block whose context to use (parent_block_id = tree attach)
+    highlight_context = body.get("highlight_context")  # Text user highlighted for subblock
+
+    raw_component_edit = body.get("component_edit")
+    component_edit = _normalize_component_edit_request(raw_component_edit)
+    if raw_component_edit is not None and not component_edit:
+        return create_response(400, {"error": "Invalid 'component_edit' payload"})
+    if component_edit and not (parent_block_id or context_block_id):
+        return create_response(400, {"error": "component_edit requires 'parent_block_id' or 'context_block_id'"})
+
     question = body.get("question")
+    if not question and component_edit.get("instruction"):
+        question = component_edit.get("instruction")
     if not question:
         return create_response(400, {"error": "Missing 'question' field"})
     if isinstance(question, str) and len(question) > _MAX_QUESTION_CHARS:
@@ -2115,15 +2479,14 @@ def handle_continue(event):
     model = body.get("model") or os.getenv(
         "OPENAI_MODEL", "gpt-5.2"
     )
-    if model not in ALLOWED_MODELS:
+    if not _is_allowed_model(model):
         return create_response(400, {
             "error": f"Model '{model}' is not allowed",
-            "allowed_models": sorted(ALLOWED_MODELS),
+            "allowed_models": _allowed_model_hints(),
         })
     topic_name = body.get("topic_name")
     update_profile = body.get("update_profile")
     user_profile_update = body.get("user_profile")
-    parent_block_id = body.get("parent_block_id")  # For drilling down
     
     # Retrieve the session
     session = session_store.get(session_id)
@@ -2166,8 +2529,6 @@ def handle_continue(event):
     
     files = body.get("files")  # Optional: [{name, type, s3_key, s3_bucket, size_bytes}] (legacy content still accepted)
     prepared_upload_ids = body.get("prepared_upload_ids") or []
-    highlight_context = body.get("highlight_context")  # Text user highlighted for subblock
-    context_block_id = body.get("context_block_id")  # For threaded: block whose context to use (parent_block_id = tree attach)
 
     web_search = bool(body.get("web_search"))
 
@@ -2209,6 +2570,7 @@ def handle_continue(event):
         files=files,
         prepared_uploads=prepared_attachments,
         highlight_context=highlight_context,
+        component_edit=component_edit or None,
         web_search=web_search,
         owner_user_id=auth_user.user_id,
         topic_name=topic_name,
@@ -2228,6 +2590,7 @@ def handle_continue(event):
         web_search=web_search,
         parent_block_id=parent_block_id or "",
         context_block_id=context_block_id or "",
+        component_edit_type=str(component_edit.get("component_type") or ""),
         status="PENDING",
     )
 
@@ -2261,6 +2624,336 @@ def find_block_by_id(blocks, block_id):
         if found:
             return found
     return None
+
+
+def find_parent_block_id(blocks, block_id, parent_id=None):
+    """
+    Recursively find parent block id for a given block id.
+    Returns None for root blocks or if target is not found.
+    """
+    for block in blocks:
+        if block.id == block_id:
+            return parent_id
+        found = find_parent_block_id(block.subblocks, block_id, block.id)
+        if found is not None:
+            return found
+    return None
+
+
+def _resolve_component_edit_target_block_id(
+    component_edit: Dict[str, Any],
+    *,
+    parent_block_id: Any,
+    context_block_id: Any,
+) -> str:
+    if not isinstance(component_edit, dict) or not component_edit:
+        return ""
+    source_block_id = str(component_edit.get("source_block_id") or "").strip()
+    if source_block_id:
+        return source_block_id
+    context_id = str(context_block_id or "").strip()
+    if context_id:
+        return context_id
+    return str(parent_block_id or "").strip()
+
+
+_COMPONENT_PATH_TOKEN_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)|\[(\d+)\]")
+
+
+def _parse_component_path_tokens(path: str) -> List[Any]:
+    normalized_path = str(path or "").strip()
+    if not normalized_path:
+        return []
+
+    tokens: List[Any] = []
+    for segment in normalized_path.split("."):
+        if not segment:
+            return []
+        pos = 0
+        for match in _COMPONENT_PATH_TOKEN_RE.finditer(segment):
+            if match.start() != pos:
+                return []
+            key = match.group(1)
+            index = match.group(2)
+            if key is not None:
+                tokens.append(key)
+            elif index is not None:
+                tokens.append(int(index))
+            pos = match.end()
+        if pos != len(segment):
+            return []
+
+    if not tokens:
+        return []
+    if tokens[0] == "content_nodes":
+        return ["metadata", "content_nodes", *tokens[1:]]
+    if tokens[0] not in {"content", "metadata"}:
+        return []
+    return tokens
+
+
+def _resolve_component_path_container(root: Any, tokens: List[Any]) -> Tuple[Any, Any]:
+    if not tokens:
+        raise ValueError("Empty component path tokens")
+
+    current = root
+    for token in tokens[:-1]:
+        if isinstance(token, int):
+            if not isinstance(current, list) or token < 0 or token >= len(current):
+                raise ValueError("Invalid list index in component path")
+            current = current[token]
+            continue
+        if not isinstance(current, dict) or token not in current:
+            raise ValueError("Invalid object key in component path")
+        current = current[token]
+
+    return current, tokens[-1]
+
+
+def _strip_markdown_code_fence(text: str) -> str:
+    candidate = str(text or "").strip()
+    if not candidate.startswith("```"):
+        return candidate
+    candidate = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", candidate, count=1)
+    if candidate.endswith("```"):
+        candidate = candidate[:-3]
+    return candidate.strip()
+
+
+def _extract_json_payload(text: str) -> Any:
+    candidate = _strip_markdown_code_fence(text)
+    if not candidate:
+        raise ValueError("Empty JSON payload")
+    try:
+        return json.loads(candidate)
+    except Exception:
+        pass
+
+    first_object = candidate.find("{")
+    last_object = candidate.rfind("}")
+    if first_object != -1 and last_object > first_object:
+        try:
+            return json.loads(candidate[first_object:last_object + 1])
+        except Exception:
+            pass
+
+    first_array = candidate.find("[")
+    last_array = candidate.rfind("]")
+    if first_array != -1 and last_array > first_array:
+        return json.loads(candidate[first_array:last_array + 1])
+
+    raise ValueError("Could not parse JSON payload")
+
+
+def _replace_selected_text_segment(
+    source_text: str,
+    selection: Dict[str, Any],
+    replacement_text: str,
+) -> Tuple[str, Dict[str, Any]]:
+    mode = str(selection.get("mode") or "")
+    source = str(source_text or "")
+
+    if mode == "text_range":
+        start = int(selection.get("start"))
+        end = int(selection.get("end"))
+        if start < 0 or end <= start or end > len(source):
+            raise ValueError("Invalid text range selection")
+        current = source[start:end]
+        expected = selection.get("selected_text")
+        if isinstance(expected, str) and expected and expected != current:
+            raise ValueError("Selected text does not match current content at range")
+        return (
+            f"{source[:start]}{replacement_text}{source[end:]}",
+            {"mode": "text_range", "start": start, "end": end, "original_text": current},
+        )
+
+    if mode == "text_match":
+        selected_text = str(selection.get("selected_text") or "")
+        if not selected_text:
+            raise ValueError("text_match selection requires selected_text")
+        occurrence = int(selection.get("occurrence") or 0)
+        if occurrence < 0:
+            raise ValueError("text_match occurrence must be non-negative")
+        start_idx = -1
+        cursor = 0
+        for _ in range(occurrence + 1):
+            start_idx = source.find(selected_text, cursor)
+            if start_idx == -1:
+                break
+            cursor = start_idx + len(selected_text)
+        if start_idx < 0:
+            raise ValueError("Selected text was not found in block content")
+        end_idx = start_idx + len(selected_text)
+        return (
+            f"{source[:start_idx]}{replacement_text}{source[end_idx:]}",
+            {
+                "mode": "text_match",
+                "start": start_idx,
+                "end": end_idx,
+                "occurrence": occurrence,
+                "original_text": selected_text,
+            },
+        )
+
+    raise ValueError("Unsupported text selection mode")
+
+
+def _apply_component_edit_selection_patch(
+    *,
+    source_block: Any,
+    component_edit: Dict[str, Any],
+    user_message: str,
+    model: str,
+) -> Tuple[Any, Dict[str, Any], Dict[str, Any]]:
+    selection = component_edit.get("selection")
+    if not isinstance(selection, dict) or not selection:
+        raise ValueError("component_edit.selection is required for selection patch mode")
+
+    source_payload = source_block.to_dict()
+    mode = str(selection.get("mode") or "")
+    selected_value: Any = None
+    current_snapshot = ""
+    patch_meta: Dict[str, Any] = {"mode": mode}
+    local_before_context = ""
+    local_after_context = ""
+
+    if mode in {"text_range", "text_match"}:
+        _, text_meta = _replace_selected_text_segment(
+            str(source_payload.get("content") or ""),
+            selection,
+            replacement_text="__COMPONENT_EDIT_REPLACEMENT_PLACEHOLDER__",
+        )
+        # Track the exact segment currently selected for the LLM prompt.
+        segment_start = int(text_meta.get("start", 0))
+        segment_end = int(text_meta.get("end", 0))
+        full_content = str(source_payload.get("content") or "")
+        selected_value = full_content[segment_start:segment_end]
+        current_snapshot = selected_value
+        local_before_context = full_content[max(0, segment_start - _MAX_COMPONENT_EDIT_LOCAL_CONTEXT_CHARS):segment_start]
+        local_after_context = full_content[segment_end:segment_end + _MAX_COMPONENT_EDIT_LOCAL_CONTEXT_CHARS]
+    elif mode == "path":
+        path = str(selection.get("path") or "").strip()
+        tokens = _parse_component_path_tokens(path)
+        if not tokens:
+            raise ValueError("Invalid component_edit.selection.path")
+        container, final_token = _resolve_component_path_container(source_payload, tokens)
+        if isinstance(final_token, int):
+            if not isinstance(container, list) or final_token < 0 or final_token >= len(container):
+                raise ValueError("Path index is out of bounds")
+            selected_value = container[final_token]
+        else:
+            if not isinstance(container, dict) or final_token not in container:
+                raise ValueError("Path key does not exist")
+            selected_value = container[final_token]
+        current_snapshot = json.dumps(selected_value, ensure_ascii=False, indent=2)
+        patch_meta["path"] = path
+    else:
+        raise ValueError(f"Unsupported component_edit selection mode: {mode}")
+
+    wants_json = not isinstance(selected_value, str)
+    output_contract = (
+        "Return ONLY valid JSON for the replacement value. No prose."
+        if wants_json
+        else "Return ONLY the replacement text for the selected part. No prose."
+    )
+    existing_component_data = str(component_edit.get("existing_component_data") or "")
+    selected_snapshot_bounded = current_snapshot[:8000]
+    full_block_content = _trim_to_word_boundary(
+        str(source_payload.get("content") or ""),
+        _MAX_COMPONENT_EDIT_FULL_BLOCK_CONTENT_CHARS,
+    )
+    full_block_structured_context = _trim_to_word_boundary(
+        _serialize_component_edit_data(
+            {
+                "block_type": source_payload.get("block_type"),
+                "metadata": source_payload.get("metadata"),
+            }
+        ),
+        _MAX_COMPONENT_EDIT_FULL_BLOCK_STRUCTURED_CHARS,
+    )
+    prompt_messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are a precise editor. Edit only the selected fragment and preserve the intent/format."
+            ),
+        },
+        {
+            "role": "user",
+            "content": "\n".join(
+                [
+                    f"Component type: {component_edit.get('component_type') or 'component'}",
+                    f"Operation: {component_edit.get('operation') or 'update'}",
+                    f"User instruction: {component_edit.get('instruction') or user_message}",
+                    f"Selection mode: {mode}",
+                    "Selected fragment:",
+                    selected_snapshot_bounded,
+                    (
+                        f"Local context before selection:\n{local_before_context}"
+                        if local_before_context
+                        else ""
+                    ),
+                    (
+                        f"Local context after selection:\n{local_after_context}"
+                        if local_after_context
+                        else ""
+                    ),
+                    (
+                        f"Full block content context:\n{full_block_content}"
+                        if full_block_content
+                        else ""
+                    ),
+                    (
+                        f"Full block structured context:\n{full_block_structured_context}"
+                        if full_block_structured_context
+                        else ""
+                    ),
+                    (
+                        f"Existing component data:\n{existing_component_data[:8000]}"
+                        if existing_component_data
+                        else ""
+                    ),
+                    output_contract,
+                ]
+            ).strip(),
+        },
+    ]
+    replacement_response = openai_chat(
+        messages=prompt_messages,
+        model=model,
+        temperature=0.2,
+        max_tokens=4000,
+        include_reasoning=False,
+        timeout=45,
+    )
+    usage = replacement_response.get("usage") or {}
+    raw_replacement = str(replacement_response.get("content") or "")
+
+    if wants_json:
+        replacement_value = _extract_json_payload(raw_replacement)
+    else:
+        replacement_value = _strip_markdown_code_fence(raw_replacement)
+
+    if mode in {"text_range", "text_match"}:
+        updated_content, text_meta = _replace_selected_text_segment(
+            str(source_payload.get("content") or ""),
+            selection,
+            replacement_text=str(replacement_value),
+        )
+        source_payload["content"] = updated_content
+        patch_meta.update(text_meta)
+        patch_meta["replacement_text"] = str(replacement_value)
+    else:
+        path_tokens = _parse_component_path_tokens(str(selection.get("path") or ""))
+        container, final_token = _resolve_component_path_container(source_payload, path_tokens)
+        if isinstance(final_token, int):
+            container[final_token] = replacement_value
+        else:
+            container[final_token] = replacement_value
+        patch_meta["replacement_type"] = type(replacement_value).__name__
+
+    patched_block = type(source_block).from_dict(source_payload)
+    return patched_block, usage, patch_meta
 
 
 def handle_list_sessions(event):
@@ -2348,7 +3041,7 @@ def handle_list_documents(event):
     documents: List[Dict[str, Any]] = []
     cursor = params.get("cursor") or None
     scanned_sessions = 0
-    s3_client = boto3.client("s3") if include_preview else None
+    s3_client = get_aws_client("s3") if include_preview else None
     partial_failures = 0
 
     while len(documents) < limit and scanned_sessions < _MAX_DOCUMENTS_SESSION_SCAN:
@@ -2671,7 +3364,7 @@ def handle_get_document_download_url(event):
         return create_response(500, {"success": False, "error": "ASSETS_BUCKET not configured"})
 
     try:
-        s3 = boto3.client("s3")
+        s3 = get_aws_client("s3")
         download_url = s3.generate_presigned_url(
             "get_object",
             Params={
@@ -2716,14 +3409,38 @@ def handle_session(event):
     if ownership_error:
         return ownership_error
     
-    # Convert to dict and regenerate any expired video URLs
-    session_dict = session.to_dict()
+    # Convert to dict, strip internal/system messages, and regenerate expired video URLs.
+    session_dict = _sanitize_session_for_client(session.to_dict())
     session_dict["blocks"] = regenerate_video_urls_in_blocks(session_dict.get("blocks", []))
     
     return create_response(200, {
         "success": True,
         "session": session_dict,
     })
+
+
+def _sanitize_session_for_client(session_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """Remove internal-only session fields before returning to client APIs."""
+    if not isinstance(session_dict, dict):
+        return {}
+
+    sanitized = dict(session_dict)
+    raw_messages = sanitized.get("messages")
+    if not isinstance(raw_messages, list):
+        sanitized["messages"] = []
+        return sanitized
+
+    safe_messages: List[Dict[str, Any]] = []
+    for message in raw_messages:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "").strip().lower()
+        if role not in {"user", "assistant"}:
+            continue
+        safe_messages.append(message)
+
+    sanitized["messages"] = safe_messages
+    return sanitized
 
 
 def _generate_share_token() -> str:
@@ -2936,13 +3653,32 @@ def _serialize_share_summary(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _build_share_url(event: Dict[str, Any], token: str) -> str:
-    origin = _get_header(event, "Origin").strip()
-    if origin.startswith("http://") or origin.startswith("https://"):
-        return f"{origin.rstrip('/')}/shared?token={token}"
-    configured = str(os.getenv("APP_PUBLIC_BASE_URL") or "").strip()
-    if configured:
-        return f"{configured.rstrip('/')}/shared?token={token}"
+    if SHARE_PUBLIC_BASE_URL:
+        return f"{SHARE_PUBLIC_BASE_URL}/shared?token={token}"
+    origin = _resolve_cors_origin(event)
+    if origin:
+        return f"{origin}/shared?token={token}"
     return f"/shared?token={token}"
+
+
+def _prune_share_read_access_log(cutoff: float) -> None:
+    for key, history in list(_share_read_access_log.items()):
+        fresh = [ts for ts in history if ts >= cutoff]
+        if fresh:
+            _share_read_access_log[key] = fresh
+        else:
+            _share_read_access_log.pop(key, None)
+
+    if len(_share_read_access_log) <= _SHARE_READ_RATE_LIMIT_MAX_TRACKED_KEYS:
+        return
+
+    ordered = sorted(
+        _share_read_access_log.items(),
+        key=lambda item: item[1][-1] if item[1] else 0.0,
+    )
+    remove_count = len(_share_read_access_log) - _SHARE_READ_RATE_LIMIT_TARGET_KEYS
+    for key, _ in ordered[:max(0, remove_count)]:
+        _share_read_access_log.pop(key, None)
 
 
 def _share_read_rate_limited(token_hash: str) -> bool:
@@ -2950,16 +3686,14 @@ def _share_read_rate_limited(token_hash: str) -> bool:
         return False
     now = time.time()
     cutoff = now - _SHARE_READ_RATE_LIMIT_WINDOW_SECONDS
-    history = [ts for ts in _share_read_access_log.get(token_hash, []) if ts >= cutoff]
+    _prune_share_read_access_log(cutoff)
+    history = _share_read_access_log.get(token_hash, [])
     if len(history) >= _SHARE_READ_RATE_LIMIT_MAX_REQUESTS:
         _share_read_access_log[token_hash] = history
         return True
     history.append(now)
     _share_read_access_log[token_hash] = history
-    if len(_share_read_access_log) > 2000:
-        for key in list(_share_read_access_log.keys())[:1000]:
-            if not _share_read_access_log.get(key):
-                _share_read_access_log.pop(key, None)
+    _prune_share_read_access_log(cutoff)
     return False
 
 
@@ -3265,16 +3999,69 @@ def handle_get_memory(event):
     })
 
 
+_ONBOARDING_GOAL_VALUES = {
+    "curiosity",
+    "personal_growth",
+    "building_projects",
+    "school_work",
+    "career_work",
+}
+
+_ONBOARDING_DISCOVERY_SOURCE_VALUES = {
+    "linkedin",
+    "twitter",
+    "reddit",
+    "instagram",
+    "tiktok",
+    "search",
+    "friends_family",
+    "product_hunt",
+    "others",
+}
+
+_ONBOARDING_ROLE_VALUES = {
+    "student",
+    "founder",
+    "engineer",
+    "mathematician",
+    "scientist",
+    "it_tech",
+    "philosopher",
+    "creative",
+    "legal",
+    "finance",
+    "marketing",
+}
+
+
+def _normalize_memory_string_list(value: Any, item_max_len: int = 80) -> List[str]:
+    if not isinstance(value, list):
+        return []
+    normalized: List[str] = []
+    seen = set()
+    for item in value:
+        text = _normalize_text(item, item_max_len).lower()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        normalized.append(text)
+    return normalized
+
+
 def handle_update_memory(event):
     """
-    Save persisted user memory/profile fields.
+    Save persisted user memory/profile fields (patch semantics).
 
-    PUT /memory
-    Body: {
-      "name": "Jane Doe",
-      "dob": "1996-04-17",
-      "interest": "AI, robotics, product design"
-    }
+    Legacy body is still supported:
+      {"name": "...", "dob": "YYYY-MM-DD", "interest": "..."}
+
+    New onboarding/profile patch keys include:
+      first_name, last_name, nickname, preferred_name
+      onboarding_goals (list)
+      discovery_source, discovery_source_other
+      user_role
+      background_level
+      complete_onboarding (bool)
     """
     auth_user = _get_authenticated_user(event)
 
@@ -3286,30 +4073,124 @@ def handle_update_memory(event):
     if not isinstance(body, dict):
         return create_response(400, {"success": False, "error": "Invalid JSON body"})
 
-    name = _normalize_text(body.get("name"), 120)
-    dob = _normalize_text(body.get("dob"), 20)
-    interest = _normalize_text(body.get("interest"), 400)
+    fallback_payload: Dict[str, Any] = {}
 
-    if not name:
-        return create_response(400, {"success": False, "error": "Missing required field: name"})
-    if not dob:
-        return create_response(400, {"success": False, "error": "Missing required field: dob"})
-    if not interest:
-        return create_response(400, {"success": False, "error": "Missing required field: interest"})
+    # Backward compatibility for legacy memory payloads.
+    legacy_keys = {"name", "dob", "interest"}
+    if legacy_keys.issubset(set(body.keys())):
+        name = _normalize_text(body.get("name"), 120)
+        dob = _normalize_text(body.get("dob"), 20)
+        interest = _normalize_text(body.get("interest"), 400)
 
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", dob):
-        return create_response(400, {"success": False, "error": "Invalid dob format. Use YYYY-MM-DD."})
-    try:
-        datetime.strptime(dob, "%Y-%m-%d")
-    except ValueError:
-        return create_response(400, {"success": False, "error": "Invalid dob value. Use a real calendar date."})
+        if not name:
+            return create_response(400, {"success": False, "error": "Missing required field: name"})
+        if not dob:
+            return create_response(400, {"success": False, "error": "Missing required field: dob"})
+        if not interest:
+            return create_response(400, {"success": False, "error": "Missing required field: interest"})
 
-    payload = {
-        "name": name,
-        "dob": dob,
-        "interest": interest,
-    }
-    _persist_user_profile(auth_user.user_id, payload, email=auth_user.email)
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", dob):
+            return create_response(400, {"success": False, "error": "Invalid dob format. Use YYYY-MM-DD."})
+        try:
+            datetime.strptime(dob, "%Y-%m-%d")
+        except ValueError:
+            return create_response(400, {"success": False, "error": "Invalid dob value. Use a real calendar date."})
+
+        legacy_payload = {
+            "name": name,
+            "dob": dob,
+            "interest": interest,
+        }
+        fallback_payload = legacy_payload
+        _persist_user_profile(auth_user.user_id, legacy_payload, email=auth_user.email)
+    else:
+        existing_memory = _load_saved_user_profile(auth_user.user_id)
+        if not isinstance(existing_memory, dict):
+            existing_memory = {}
+        existing_memory = {k: v for k, v in existing_memory.items() if not str(k).startswith("__")}
+
+        payload: Dict[str, Any] = {}
+
+        for field_name in ("first_name", "last_name", "nickname", "preferred_name"):
+            if field_name in body:
+                payload[field_name] = _normalize_text(body.get(field_name), 120)
+
+        if "background_level" in body:
+            payload["background_level"] = _normalize_text(body.get("background_level"), 2000)
+
+        if "discovery_source" in body:
+            discovery_source = _normalize_text(body.get("discovery_source"), 120).lower()
+            if discovery_source and discovery_source not in _ONBOARDING_DISCOVERY_SOURCE_VALUES:
+                return create_response(400, {"success": False, "error": f"Invalid discovery_source: {discovery_source}"})
+            payload["discovery_source"] = discovery_source
+
+        if "discovery_source_other" in body:
+            payload["discovery_source_other"] = _normalize_text(body.get("discovery_source_other"), 200)
+
+        if "user_role" in body:
+            user_role = _normalize_text(body.get("user_role"), 120).lower()
+            if user_role and user_role not in _ONBOARDING_ROLE_VALUES:
+                return create_response(400, {"success": False, "error": f"Invalid user_role: {user_role}"})
+            payload["user_role"] = user_role
+
+        if "onboarding_goals" in body:
+            if not isinstance(body.get("onboarding_goals"), list):
+                return create_response(400, {"success": False, "error": "onboarding_goals must be an array"})
+            goals = _normalize_memory_string_list(body.get("onboarding_goals"), 80)
+            for goal in goals:
+                if goal not in _ONBOARDING_GOAL_VALUES:
+                    return create_response(400, {"success": False, "error": f"Invalid onboarding goal: {goal}"})
+            payload["onboarding_goals"] = goals
+
+        complete_onboarding = False
+        if "complete_onboarding" in body:
+            if not isinstance(body.get("complete_onboarding"), bool):
+                return create_response(400, {"success": False, "error": "complete_onboarding must be a boolean"})
+            complete_onboarding = bool(body.get("complete_onboarding"))
+
+        if "first_name" in payload or "nickname" in payload:
+            first_name_for_alias = _normalize_text(payload.get("first_name", existing_memory.get("first_name")), 120)
+            nickname_for_alias = _normalize_text(payload.get("nickname", existing_memory.get("nickname")), 120)
+            payload["preferred_name"] = nickname_for_alias or first_name_for_alias
+
+        if complete_onboarding:
+            merged = {**existing_memory, **payload}
+            first_name = _normalize_text(merged.get("first_name"), 120)
+            last_name = _normalize_text(merged.get("last_name"), 120)
+            background_level = _normalize_text(merged.get("background_level"), 2000)
+            user_role = _normalize_text(merged.get("user_role"), 120).lower()
+            discovery_source = _normalize_text(merged.get("discovery_source"), 120).lower()
+            discovery_source_other = _normalize_text(merged.get("discovery_source_other"), 200)
+            goals = _normalize_memory_string_list(merged.get("onboarding_goals"), 80)
+
+            if not first_name:
+                return create_response(400, {"success": False, "error": "Missing required field: first_name"})
+            if not last_name:
+                return create_response(400, {"success": False, "error": "Missing required field: last_name"})
+            if not background_level:
+                return create_response(400, {"success": False, "error": "Missing required field: background_level"})
+            if not user_role:
+                return create_response(400, {"success": False, "error": "Missing required field: user_role"})
+            if user_role not in _ONBOARDING_ROLE_VALUES:
+                return create_response(400, {"success": False, "error": f"Invalid user_role: {user_role}"})
+            if not discovery_source:
+                return create_response(400, {"success": False, "error": "Missing required field: discovery_source"})
+            if discovery_source not in _ONBOARDING_DISCOVERY_SOURCE_VALUES:
+                return create_response(400, {"success": False, "error": f"Invalid discovery_source: {discovery_source}"})
+            if not goals:
+                return create_response(400, {"success": False, "error": "Missing required field: onboarding_goals"})
+            for goal in goals:
+                if goal not in _ONBOARDING_GOAL_VALUES:
+                    return create_response(400, {"success": False, "error": f"Invalid onboarding goal: {goal}"})
+            if discovery_source == "others" and not discovery_source_other:
+                return create_response(400, {"success": False, "error": "Missing required field: discovery_source_other"})
+
+            payload["onboarding_version"] = "v1"
+            payload["onboarding_completed_at"] = datetime.utcnow().isoformat()
+
+        if payload:
+            fallback_payload = payload
+            _persist_user_profile(auth_user.user_id, payload, email=auth_user.email)
 
     memory = _load_saved_user_profile(auth_user.user_id)
     if isinstance(memory, dict):
@@ -3320,7 +4201,7 @@ def handle_update_memory(event):
         {
             "success": True,
             "user_id": auth_user.user_id,
-            "memory": memory if isinstance(memory, dict) else payload,
+            "memory": memory if isinstance(memory, dict) else fallback_payload,
             "has_memory": bool(isinstance(memory, dict) and memory),
         },
     )
@@ -3687,6 +4568,7 @@ def create_async_job(
     prepared_uploads=None,
     prepared_bundle_id=None,
     highlight_context=None,
+    component_edit=None,
     web_search=False,
     owner_user_id="",
     topic_name=None,
@@ -3715,6 +4597,7 @@ def create_async_job(
         action=action,
         model=model,
         has_files=bool(files or prepared_uploads),
+        component_edit_type=str((component_edit or {}).get("component_type") or ""),
         web_search=bool(web_search),
         status="PENDING",
     )
@@ -3739,10 +4622,26 @@ def create_async_job(
         payload["prepared_bundle_id"] = prepared_bundle_id
     if highlight_context:
         payload["highlight_context"] = highlight_context
+    if component_edit:
+        payload["component_edit"] = component_edit
     payload["web_search"] = bool(web_search)
     if topic_name:
         payload["topic_name"] = topic_name
-    
+
+    if _local_sync_jobs_enabled():
+        try:
+            process_async_job(payload)
+        except Exception as e:
+            print(f"Failed to run synchronous local job worker: {e}")
+            if table:
+                table.update_item(
+                    Key={"id": job_id},
+                    UpdateExpression="SET #s = :s, #e = :e",
+                    ExpressionAttributeNames={"#s": "status", "#e": "error"},
+                    ExpressionAttributeValues={":s": "FAILED", ":e": str(e)},
+                )
+        return job_id
+
     try:
         get_lambda_client().invoke(
             FunctionName=os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "fpai-backend"),
@@ -3782,6 +4681,7 @@ def process_async_job(event):
     files = event.get("files")  # Optional legacy files: [{name, type, s3_key, s3_bucket, size_bytes}]
     prepared_uploads = event.get("prepared_uploads")  # Optional pre-indexed files from /uploads/prepare
     highlight_context = event.get("highlight_context")  # Text user highlighted
+    component_edit = _normalize_component_edit_request(event.get("component_edit"))
     web_search = bool(event.get("web_search"))
     topic_name = event.get("topic_name")
     owner_user_id = str(event.get("owner_user_id") or "").strip()
@@ -3795,6 +4695,7 @@ def process_async_job(event):
         owner_user_id=owner_user_id,
         action=action,
         model=model,
+        component_edit_type=str(component_edit.get("component_type") or ""),
         status="PROCESSING",
     )
     
@@ -3818,7 +4719,7 @@ def process_async_job(event):
 
     if merged_files:
         parts = [user_message]
-        s3 = boto3.client("s3") if any(f.get("s3_key") for f in merged_files if isinstance(f, dict)) else None
+        s3 = get_aws_client("s3") if any(f.get("s3_key") for f in merged_files if isinstance(f, dict)) else None
 
         for f in merged_files:
             if not isinstance(f, dict):
@@ -4025,6 +4926,46 @@ def process_async_job(event):
         if not session:
             raise ValueError(f"Session {session_id} not found")
 
+        component_edit_target_block_id = ""
+        component_edit_tree_parent_id = None
+        component_edit_original_created_at = ""
+        component_edit_target_block = None
+        has_component_edit_selection = bool(
+            isinstance(component_edit.get("selection"), dict) and component_edit.get("selection")
+        )
+        if component_edit:
+            requested_target_block_id = _resolve_component_edit_target_block_id(
+                component_edit,
+                parent_block_id=parent_block_id,
+                context_block_id=context_block_id,
+            )
+            if requested_target_block_id:
+                existing_target_block = find_block_by_id(session.blocks, requested_target_block_id)
+                if existing_target_block:
+                    component_edit_target_block = existing_target_block
+                    component_edit_target_block_id = requested_target_block_id
+                    component_edit_tree_parent_id = find_parent_block_id(
+                        session.blocks,
+                        component_edit_target_block_id,
+                    )
+                    component_edit_original_created_at = str(
+                        getattr(existing_target_block, "created_at", "") or ""
+                    )
+                else:
+                    logger.warning(
+                        "Component edit target block not found; falling back to append mode",
+                        extra={
+                            "session_id": session_id,
+                            "target_block_id": requested_target_block_id,
+                            "job_id": job_id,
+                        },
+                    )
+                    if has_component_edit_selection:
+                        raise ValueError(
+                            "component_edit selection target block not found in current session tree"
+                        )
+        is_component_edit_replace = bool(component_edit_target_block_id)
+
         base_message_count = len(session.messages)
         extra_system_message = None
         parent_context_summary = None
@@ -4079,6 +5020,19 @@ def process_async_job(event):
                         highlight_context=highlight_context or "",
                         is_table_analysis=is_table_analysis,
                     )
+
+        if component_edit:
+            component_edit_prompt = get_component_edit_system_prompt(
+                component_type=str(component_edit.get("component_type") or "component"),
+                instruction=str(component_edit.get("instruction") or ""),
+                operation=str(component_edit.get("operation") or "update"),
+                target_path=str(component_edit.get("target_path") or ""),
+                existing_component_data=str(component_edit.get("existing_component_data") or ""),
+            )
+            if extra_system_message:
+                extra_system_message = f"{extra_system_message}\n\n{component_edit_prompt}"
+            else:
+                extra_system_message = component_edit_prompt
         
         # Run Agent
         stream_text_callback = None
@@ -4089,24 +5043,48 @@ def process_async_job(event):
             def stream_reasoning_callback(delta):
                 stream_writer.emit("reasoning_delta", delta)
 
-        block = run_agent_with_session(
-            session=session,
-            user_message=user_message,
-            model=model,
-            files=image_files,
-            searchable_files=searchable_files,
-            attachment_metadata=attachment_metadata,
-            web_search=web_search,
-            verbose=True,
-            extra_system_message=extra_system_message,
-            block_id=job_id,
-            stream_text_callback=stream_text_callback,
-            stream_reasoning_callback=stream_reasoning_callback,
-            # When drilling down, the new block should live only under the parent (tree),
-            # not duplicated as a new root-level block.
-            persist_block=not bool(parent_block_id),
-            topic_name=topic_name,
-        )
+        strict_selection_patch_applied = False
+        strict_selection_patch_meta: Dict[str, Any] = {}
+        if is_component_edit_replace and has_component_edit_selection and component_edit_target_block:
+            persisted_attachments = attachment_metadata if attachment_metadata else None
+            session.add_user_message(user_message, attachments=persisted_attachments)
+            block, selection_usage, strict_selection_patch_meta = _apply_component_edit_selection_patch(
+                source_block=component_edit_target_block,
+                component_edit=component_edit,
+                user_message=user_message,
+                model=model,
+            )
+            if isinstance(selection_usage, dict) and selection_usage:
+                block.metadata["generation_usage"] = selection_usage
+            patch_ack = "Applied your edit to the selected part of the existing block."
+            session.add_assistant_message(patch_ack)
+            strict_selection_patch_applied = True
+            if stream_writer.enabled:
+                stream_writer.emit("answer_delta", patch_ack)
+        else:
+            block = run_agent_with_session(
+                session=session,
+                user_message=user_message,
+                model=model,
+                files=image_files,
+                searchable_files=searchable_files,
+                attachment_metadata=attachment_metadata,
+                web_search=web_search,
+                verbose=True,
+                extra_system_message=extra_system_message,
+                block_id=component_edit_target_block_id or job_id,
+                stream_text_callback=stream_text_callback,
+                stream_reasoning_callback=stream_reasoning_callback,
+                # Event append is the source of truth. Avoid duplicating root/subtree blocks in-memory,
+                # especially during component replacement where the block id stays constant.
+                persist_block=not bool(parent_block_id or component_edit),
+                topic_name=topic_name,
+            )
+
+        if is_component_edit_replace:
+            block.id = component_edit_target_block_id
+            if component_edit_original_created_at:
+                block.created_at = component_edit_original_created_at
         
         # Generate a short chat title if this is the first message and a new session
         if action == "chat" and not parent_block_id:
@@ -4129,17 +5107,30 @@ def process_async_job(event):
             except Exception as e:
                 logger.error("Failed to generate session title: %s", e)
         
-        # Handle subblock attachment metadata after agent response
-        if parent_block_id:
-            block.metadata["parent_block_id"] = parent_block_id
+        # Handle tree attachment metadata after agent response.
+        metadata_parent_block_id = parent_block_id
+        if is_component_edit_replace:
+            metadata_parent_block_id = component_edit_tree_parent_id
+        if metadata_parent_block_id and metadata_parent_block_id != block.id:
+            block.metadata["parent_block_id"] = metadata_parent_block_id
             if parent_context_summary:
                 block.metadata["parent_context_summary"] = parent_context_summary
         if highlight_context:
             block.metadata["highlight_context"] = highlight_context
+        if component_edit:
+            block.metadata["component_edit"] = component_edit
+        if is_component_edit_replace:
+            block.metadata["replaced_block_id"] = component_edit_target_block_id
+        if strict_selection_patch_applied:
+            block.metadata["component_edit_patch"] = strict_selection_patch_meta
 
         # Persist the new content as an append-only event.
         # parent_block_id = where to attach in tree. For threaded: grandparent; for drill-down: current block.
         tree_parent_id = parent_block_id
+        if is_component_edit_replace:
+            tree_parent_id = component_edit_tree_parent_id
+        if tree_parent_id == block.id:
+            tree_parent_id = None
         new_messages = session.messages[base_message_count:]
         session_store.append_event(
             session_id=session.id,
@@ -4181,8 +5172,12 @@ def process_async_job(event):
             "session_id": session.id,
             "block": block.to_dict(),
         }
-        if parent_block_id:
-            result_data["parent_block_id"] = parent_block_id
+        if tree_parent_id:
+            result_data["parent_block_id"] = tree_parent_id
+        if component_edit:
+            result_data["update_mode"] = "replace" if is_component_edit_replace else "append"
+            result_data["target_block_id"] = component_edit_target_block_id or block.id
+            result_data["strict_selection_applied"] = bool(strict_selection_patch_applied)
         if session.user_profile:
             result_data["user_profile"] = session.user_profile
             
@@ -4498,6 +5493,233 @@ def handle_feedback(event):
         return create_response(500, {"error": str(e)})
 
 
+def _parse_frontend_event_datetime(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    candidate = value.strip()
+    if candidate.endswith("Z"):
+        candidate = candidate[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except Exception:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _normalize_frontend_event_props(value: Any) -> Dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("props must be an object")
+    if len(value) > _FRONTEND_EVENTS_MAX_PROPS:
+        raise ValueError(f"props cannot contain more than {_FRONTEND_EVENTS_MAX_PROPS} keys")
+
+    normalized: Dict[str, Any] = {}
+    for raw_key, raw_val in value.items():
+        key = _normalize_text(raw_key, _FRONTEND_EVENTS_MAX_PROP_KEY_LEN)
+        if not key:
+            raise ValueError("props contains an empty key")
+
+        if isinstance(raw_val, str):
+            normalized[key] = raw_val[:_FRONTEND_EVENTS_MAX_PROP_STR_VALUE_LEN]
+        elif isinstance(raw_val, bool) or raw_val is None:
+            normalized[key] = raw_val
+        elif isinstance(raw_val, int):
+            normalized[key] = raw_val
+        elif isinstance(raw_val, float):
+            if not math.isfinite(raw_val):
+                raise ValueError(f"props.{key} must be a finite number")
+            normalized[key] = raw_val
+        else:
+            raise ValueError(f"props.{key} must be string, number, boolean, or null")
+
+    return normalized
+
+
+def _validate_frontend_event_item(raw_item: Any, index: int) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    if not isinstance(raw_item, dict):
+        return None, {
+            "index": index,
+            "code": "invalid_item",
+            "message": "Event item must be an object",
+        }
+
+    name = str(raw_item.get("name") or "").strip()
+    if not name:
+        return None, {"index": index, "code": "missing_name", "message": "Missing required field: name"}
+    if name not in _FRONTEND_EVENTS_ALLOWED_NAMES:
+        return None, {"index": index, "code": "unknown_event_name", "message": f"Unsupported event name: {name}"}
+
+    occurred_raw = raw_item.get("occurred_at")
+    occurred_dt = _parse_frontend_event_datetime(occurred_raw)
+    if occurred_raw is not None and occurred_dt is None:
+        return None, {"index": index, "code": "invalid_occurred_at", "message": "occurred_at must be an ISO-8601 timestamp"}
+    if occurred_dt is None:
+        occurred_dt = datetime.now(timezone.utc)
+
+    page_path = str(raw_item.get("page_path") or "").strip()
+    if page_path and len(page_path) > _FRONTEND_EVENTS_MAX_PAGE_PATH:
+        return None, {
+            "index": index,
+            "code": "invalid_page_path",
+            "message": f"page_path exceeds {_FRONTEND_EVENTS_MAX_PAGE_PATH} chars",
+        }
+
+    surface = _normalize_text(raw_item.get("surface"), _FRONTEND_EVENTS_MAX_SURFACE)
+    session_id = _normalize_text(raw_item.get("session_id"), _FRONTEND_EVENTS_MAX_SESSION_ID)
+    job_id = _normalize_text(raw_item.get("job_id"), _FRONTEND_EVENTS_MAX_JOB_ID)
+    outcome = _normalize_text(raw_item.get("outcome"), _FRONTEND_EVENTS_MAX_OUTCOME)
+    model = _normalize_text(raw_item.get("model"), _FRONTEND_EVENTS_MAX_MODEL)
+
+    duration_ms: Optional[int] = None
+    duration_raw = raw_item.get("duration_ms")
+    if duration_raw is not None and str(duration_raw).strip() != "":
+        try:
+            duration_ms = int(duration_raw)
+        except (TypeError, ValueError):
+            return None, {
+                "index": index,
+                "code": "invalid_duration_ms",
+                "message": "duration_ms must be an integer",
+            }
+        if duration_ms < 0 or duration_ms > 86_400_000:
+            return None, {
+                "index": index,
+                "code": "invalid_duration_ms",
+                "message": "duration_ms must be between 0 and 86400000",
+            }
+
+    try:
+        props = _normalize_frontend_event_props(raw_item.get("props"))
+    except ValueError as exc:
+        return None, {
+            "index": index,
+            "code": "invalid_props",
+            "message": str(exc),
+        }
+
+    return {
+        "name": name,
+        "occurred_dt": occurred_dt,
+        "page_path": page_path,
+        "surface": surface,
+        "session_id": session_id,
+        "job_id": job_id,
+        "outcome": outcome,
+        "duration_ms": duration_ms,
+        "model": model,
+        "props": props,
+    }, None
+
+
+def _frontend_event_bucket(dt: datetime) -> str:
+    return f"B#{dt.strftime('%Y%m%d%H')}"
+
+
+def handle_frontend_events(event):
+    """POST /events/frontend — ingest explicit frontend analytics events."""
+    auth_user = _get_authenticated_user(event)
+    table = get_frontend_events_table()
+    if not table:
+        return create_response(500, {"success": False, "error": "Frontend events storage not configured"})
+
+    raw_body = event.get("body") or ""
+    if not isinstance(raw_body, str):
+        raw_body = str(raw_body)
+    if len(raw_body.encode("utf-8")) > _FRONTEND_EVENTS_MAX_BODY_BYTES:
+        return create_response(413, {"success": False, "error": "Request body is too large"})
+
+    try:
+        body = json.loads(raw_body or "{}")
+    except json.JSONDecodeError:
+        return create_response(400, {"success": False, "error": "Invalid JSON body"})
+    if not isinstance(body, dict):
+        return create_response(400, {"success": False, "error": "Invalid JSON body"})
+
+    events = body.get("events")
+    if not isinstance(events, list) or not events:
+        return create_response(400, {"success": False, "error": "events must be a non-empty array"})
+
+    user_key = hashlib.sha256(auth_user.user_id.encode("utf-8")).hexdigest()
+    accepted = 0
+    rejected = 0
+    errors: List[Dict[str, Any]] = []
+
+    for idx, raw_item in enumerate(events):
+        if idx >= _FRONTEND_EVENTS_MAX_BATCH:
+            rejected += 1
+            errors.append(
+                {
+                    "index": idx,
+                    "code": "batch_limit_exceeded",
+                    "message": f"Maximum {_FRONTEND_EVENTS_MAX_BATCH} events per request",
+                }
+            )
+            continue
+
+        normalized, item_error = _validate_frontend_event_item(raw_item, idx)
+        if item_error:
+            rejected += 1
+            errors.append(item_error)
+            continue
+
+        occurred_dt = normalized["occurred_dt"]
+        occurred_ms = int(occurred_dt.timestamp() * 1000)
+        event_id = uuid.uuid4().hex
+        item = {
+            "bucket": _frontend_event_bucket(occurred_dt),
+            "ts_id": f"{occurred_ms:013d}#{event_id}",
+            "event_id": event_id,
+            "name": normalized["name"],
+            "occurred_at": occurred_dt.isoformat().replace("+00:00", "Z"),
+            "occurred_at_ms": occurred_ms,
+            "received_at": _utc_now_iso(),
+            "expires_at": int(occurred_dt.timestamp()) + _FRONTEND_EVENTS_RETENTION_SECONDS,
+            "user_key": user_key,
+        }
+        if normalized["page_path"]:
+            item["page_path"] = normalized["page_path"]
+        if normalized["surface"]:
+            item["surface"] = normalized["surface"]
+        if normalized["session_id"]:
+            item["session_id"] = normalized["session_id"]
+        if normalized["job_id"]:
+            item["job_id"] = normalized["job_id"]
+        if normalized["outcome"]:
+            item["outcome"] = normalized["outcome"]
+        if normalized["duration_ms"] is not None:
+            item["duration_ms"] = int(normalized["duration_ms"])
+        if normalized["model"]:
+            item["model"] = normalized["model"]
+        if normalized["props"]:
+            item["props"] = normalized["props"]
+
+        try:
+            table.put_item(Item=item)
+            accepted += 1
+        except Exception as exc:
+            rejected += 1
+            errors.append(
+                {
+                    "index": idx,
+                    "code": "storage_error",
+                    "message": f"Failed to store event: {exc}",
+                }
+            )
+
+    return create_response(
+        200,
+        {
+            "success": rejected == 0,
+            "accepted": accepted,
+            "rejected": rejected,
+            "errors": errors,
+        },
+    )
+
+
 def handler(event, context):
     """
     Main Lambda handler - routes requests to appropriate handlers.
@@ -4589,6 +5811,8 @@ def handler(event, context):
         return handle_clear_memory(event)
     elif path == "/feedback" and method == "POST":
         return handle_feedback(event)
+    elif path == "/events/frontend" and method == "POST":
+        return handle_frontend_events(event)
     elif path == "/access" and method == "GET":
         return handle_get_access(event)
     elif path == "/invites/redeem" and method == "POST":

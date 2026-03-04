@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0, '.')
 
 from tutor_prompts import (
+    get_component_edit_system_prompt,
     get_subblock_system_prompt,
     get_system_prompt,
     get_system_prompt_from_profile,
@@ -94,6 +95,22 @@ def test_get_subblock_system_prompt_table_analysis():
 
     assert "Parent block content (contains the table to analyze" in prompt
     assert "| A | B |" in prompt
+
+
+def test_get_component_edit_system_prompt():
+    prompt = get_component_edit_system_prompt(
+        component_type="quiz",
+        instruction="Increase to 8 questions with mixed difficulty",
+        operation="extend",
+        target_path="content_nodes[5]",
+        existing_component_data='{"questions":[{"id":"q1","question":"What is CPU?"}]}',
+    )
+
+    assert "COMPONENT EDIT MODE" in prompt
+    assert "Component type: quiz" in prompt
+    assert "Increase to 8 questions" in prompt
+    assert "content_nodes[5]" in prompt
+    assert "Existing component data" in prompt
 
 
 def test_get_system_prompt_from_profile():
@@ -208,6 +225,32 @@ def test_validate_profile_missing_fields():
     assert validated["learning_style"] == DEFAULT_USER_PROFILE["learning_style"]
     assert validated["chosen_vibe"] == DEFAULT_USER_PROFILE["chosen_vibe"]
     assert validated["other_context"] == DEFAULT_USER_PROFILE["other_context"]
+    assert validated["preferred_name"] == DEFAULT_USER_PROFILE["preferred_name"]
+    assert validated["background_level"] == DEFAULT_USER_PROFILE["background_level"]
+
+
+def test_get_system_prompt_from_profile_includes_preferred_name_and_background():
+    profile = {
+        "preferred_name": "J",
+        "background_level": "New to machine learning but strong in software engineering.",
+    }
+
+    prompt = get_system_prompt_from_profile(profile)
+
+    assert "Preferred Name" in prompt
+    assert "Background And Level" in prompt
+    assert "J" in prompt
+    assert "New to machine learning but strong in software engineering." in prompt
+
+
+def test_validate_profile_preserves_non_string_custom_fields():
+    profile = {
+        "onboarding_goals": ["curiosity", "career_work"],
+        "discovery_source": "search",
+    }
+    validated = validate_profile(profile)
+    assert isinstance(validated["onboarding_goals"], list)
+    assert validated["onboarding_goals"] == ["curiosity", "career_work"]
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import { useChat } from "@/context/ChatContext"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
+import Link from "next/link"
 
 function formatTimeAgo(updatedAt: string): string {
   const diff = Date.now() - new Date(updatedAt).getTime()
@@ -164,9 +165,40 @@ export function BlocksView() {
 
   return (
     <div style={{ padding: "40px", maxWidth: "720px", margin: "0 auto", width: "100%", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, marginBottom: "6px", flexShrink: 0 }}>
-        Blocks
-      </h2>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "12px", marginBottom: "6px", flexShrink: 0 }}>
+        <h2 style={{ fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 600, color: COLORS.textPrimary, margin: 0 }}>
+          Blocks
+        </h2>
+        <Link
+          href="/block-lab"
+          title="Block Lab — Component showcase"
+          aria-label="Block Lab — Component showcase"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: 28,
+            height: 28,
+            borderRadius: "50%",
+            color: COLORS.textTertiary,
+            transition: "color 0.15s ease, background 0.15s ease",
+            flexShrink: 0,
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.color = COLORS.accent
+            e.currentTarget.style.background = COLORS.accentDim
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.color = COLORS.textTertiary
+            e.currentTarget.style.background = "transparent"
+          }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <circle cx="12" cy="12" r="10" />
+            <path d="M12 16v-4M12 8h.01" />
+          </svg>
+        </Link>
+      </div>
       <p style={{ color: COLORS.iconDefault, fontSize: "14px", fontFamily: FONTS.sans, marginBottom: "16px", flexShrink: 0 }}>
         All your explorations in one place.
       </p>

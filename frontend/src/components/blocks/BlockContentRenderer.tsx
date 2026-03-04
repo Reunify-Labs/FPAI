@@ -1,21 +1,24 @@
 "use client"
 
 import React, { useMemo } from "react"
-import type { Block, ContentNode } from "@/types/block"
+import type { Block, ContentNode, MediaItem } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish, type HighlightRange } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import {
-  LearningObjectivesBlock,
   ReferencesBlock,
   KeyTermsBlock,
   QuizBlock,
   TableOfContentsBlock,
   YouTubeEmbedBlock,
   TranslationBlock,
-  InteractiveDiagramBlock,
+  DiagramBlock,
   SocialPostEmbedBlock,
+  DateBlock,
+  FlashcardBlock,
+  LinkEmbedBlock,
+  SimulationBlock,
 } from "@/components/block-types"
 import { useThemeColors } from "@/context/ThemeContext"
 
@@ -167,6 +170,8 @@ export function BlockContentRenderer({
   showChildHighlights = false,
   isStreaming = false,
 }: BlockContentRendererProps) {
+  const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
+
   if (isStreaming && block.content != null) {
     return (
       <div
@@ -183,26 +188,61 @@ export function BlockContentRenderer({
     )
   }
 
-  const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
-
   const blockHasMedia = (block.media?.length ?? 0) > 0
   const handleAnalyzeTable = onAnalyzeTable ? () => onAnalyzeTable(block.id) : undefined
+
+  // Group consecutive media nodes for side-by-side rendering (max 2).
+  type GroupEntry = { type: "single"; index: number } | { type: "mediaPair"; indices: [number, number] }
+  const grouped = useMemo(() => {
+    const result: GroupEntry[] = []
+    let i = 0
+    while (i < nodes.length) {
+      if (
+        nodes[i].type === "media" &&
+        i + 1 < nodes.length &&
+        nodes[i + 1].type === "media"
+      ) {
+        result.push({ type: "mediaPair", indices: [i, i + 1] })
+        i += 2
+      } else {
+        result.push({ type: "single", index: i })
+        i++
+      }
+    }
+    return result
+  }, [nodes])
+
   return (
     <div style={style}>
-      {nodes.map((node, i) => (
-        <ContentNodeView
-          key={i}
-          node={node}
-          variant={variant}
-          childBlocks={childBlocks}
-          onNavigateToChild={onNavigateToChild}
-          blockHasMedia={blockHasMedia}
-          onAnalyzeTable={handleAnalyzeTable}
-          temporaryHighlightChildId={temporaryHighlightChildId}
-          temporaryHighlightFading={temporaryHighlightFading}
-          showChildHighlights={showChildHighlights}
-        />
-      ))}
+      {grouped.map((entry, gi) => {
+        if (entry.type === "mediaPair") {
+          const [a, b] = entry.indices
+          return (
+            <div key={gi} style={{ display: "flex", flexDirection: "row", gap: "16px", marginBottom: "16px", flexWrap: "wrap" }}>
+              <div style={{ flex: "1 1 0%", minWidth: 0 }}>
+                <MediaPlaceholder item={(nodes[a] as { type: "media"; item: MediaItem }).item} />
+              </div>
+              <div style={{ flex: "1 1 0%", minWidth: 0 }}>
+                <MediaPlaceholder item={(nodes[b] as { type: "media"; item: MediaItem }).item} />
+              </div>
+            </div>
+          )
+        }
+        return (
+          <ContentNodeView
+            key={gi}
+            node={nodes[entry.index]}
+            variant={variant}
+            childBlocks={childBlocks}
+            onNavigateToChild={onNavigateToChild}
+            blockHasMedia={blockHasMedia}
+            onAnalyzeTable={handleAnalyzeTable}
+            temporaryHighlightChildId={temporaryHighlightChildId}
+            temporaryHighlightFading={temporaryHighlightFading}
+            showChildHighlights={showChildHighlights}
+          />
+        )
+      })}
     </div>
   )
 }
@@ -281,13 +321,6 @@ function ContentNodeView({
       </div>
     )
   }
-  if (node.type === "learningObjectives") {
-    return (
-      <div style={{ marginBottom: "16px" }}>
-        <LearningObjectivesBlock objectives={node.objectives} variant={variant} COLORS={COLORS} />
-      </div>
-    )
-  }
   if (node.type === "references") {
     return (
       <div style={{ marginBottom: "16px" }}>
@@ -336,10 +369,38 @@ function ContentNodeView({
       </div>
     )
   }
-  if (node.type === "interactiveDiagram") {
+  if (node.type === "diagram") {
     return (
       <div style={{ marginBottom: "16px" }}>
-        <InteractiveDiagramBlock url={node.url} title={node.title} variant={variant} COLORS={COLORS} />
+        <DiagramBlock data={node.data} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "date") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <DateBlock date={node.date} format={node.format} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "flashcards") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <FlashcardBlock cards={node.cards} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "linkEmbed") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <LinkEmbedBlock data={node.data} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "simulation") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <SimulationBlock config={node.config} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
@@ -359,33 +420,6 @@ function ContentNodeView({
   }
 
   return null
-}
-
-function MarkdownContentWithMedia({
-  content,
-  variant,
-  blockHasMedia,
-  onAnalyzeTable,
-}: {
-  content: string
-  variant: Variant
-  blockHasMedia?: boolean
-  onAnalyzeTable?: () => void
-}) {
-  const { text: cleanText, media } = extractMediaFromText(content, { maxItems: 12 })
-  const showExtractedMedia = !blockHasMedia && media.length > 0
-  return (
-    <>
-      <Markdownish content={cleanText} variant={variant} onAnalyzeTable={onAnalyzeTable} />
-      {showExtractedMedia && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
-          {media.map((item) => (
-            <MediaPlaceholder key={item.id} item={item} />
-          ))}
-        </div>
-      )}
-    </>
-  )
 }
 
 /** Renders markdown content with child-block highlights as clickable spans. Use in TextbookRenderer sections.

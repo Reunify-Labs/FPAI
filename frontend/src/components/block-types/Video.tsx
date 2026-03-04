@@ -70,7 +70,7 @@ export const AsyncVideo = React.memo(function AsyncVideo({ src, style, onError, 
   }, [attempts, isAsyncSource, src])
 
   return (
-    <div style={{ position: "relative", width: "100%" }}>
+    <div style={{ position: "relative", width: "100%", minHeight: isGenerating ? "240px" : undefined }}>
       {isGenerating && (
         <div style={{
           position: "absolute",

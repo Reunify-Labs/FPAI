@@ -282,6 +282,27 @@ interface PrepareUploadsResponse {
   error?: string
 }
 
+interface FrontendEventsIngestResponse {
+  success?: boolean
+  accepted?: number
+  rejected?: number
+  errors?: Array<{ index?: number; code?: string; message?: string }>
+  error?: string
+}
+
+export interface FrontendEventIngestItem {
+  name: string
+  occurred_at: string
+  page_path: string
+  surface?: string
+  session_id?: string
+  job_id?: string
+  outcome?: string
+  duration_ms?: number
+  model?: string
+  props?: Record<string, string | number | boolean | null>
+}
+
 export async function getPresignedUrl(
   filename: string,
   fileType: string,
@@ -300,6 +321,60 @@ export async function getPresignedUrl(
   }
 
   return data
+}
+
+/** File ref shape used when starting a session with uploaded files. */
+export type ApiFileRef = { name: string; type: string; s3_key: string; s3_bucket: string; size_bytes: number }
+
+const LANDING_ATTACHMENTS_KEY = "fp-landing-attachments"
+
+/**
+ * Upload stashed landing-page attachments (from sessionStorage) to S3 and return
+ * file refs for startBackendSession. Safe to call from client only; returns undefined on server.
+ */
+export async function uploadLandingStashedFiles(signal?: AbortSignal): Promise<ApiFileRef[] | undefined> {
+  if (typeof window === "undefined") return undefined
+  const stashed = sessionStorage.getItem(LANDING_ATTACHMENTS_KEY)
+  if (!stashed) return undefined
+  sessionStorage.removeItem(LANDING_ATTACHMENTS_KEY)
+
+  let parsed: { name: string; type: string; base64?: string; size?: number }[] = []
+  try {
+    parsed = JSON.parse(stashed) as { name: string; type: string; base64?: string; size?: number }[]
+  } catch {
+    throw new Error("Failed to parse stashed attachments.")
+  }
+  const candidates = parsed.filter((f) => f.base64)
+  if (!candidates.length) return undefined
+
+  return Promise.all(
+    candidates.map(async (f) => {
+      const bin = atob(f.base64 as string)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      const fileType = f.type || "application/octet-stream"
+      const blob = new Blob([bytes], { type: fileType })
+      const sizeBytes = Number(f.size || blob.size || 0)
+      if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+        throw new Error(`Missing file size for ${f.name}`)
+      }
+      const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(f.name, fileType, sizeBytes, signal)
+      const uploadResp = await fetch(upload_url, {
+        method: "PUT",
+        body: blob,
+        headers: { "Content-Type": fileType },
+        signal,
+      })
+      if (!uploadResp.ok) throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
+      return {
+        name: f.name,
+        type: fileType,
+        s3_key,
+        s3_bucket,
+        size_bytes: sizeBytes,
+      }
+    }),
+  )
 }
 
 export async function prepareUploads(
@@ -325,6 +400,25 @@ export async function prepareUploads(
     bundleId: typeof data.bundle_id === "string" && data.bundle_id.trim() ? data.bundle_id : null,
     vectorStoreId: typeof data.vector_store_id === "string" && data.vector_store_id.trim() ? data.vector_store_id : null,
     preparedUploads: Array.isArray(data.prepared_uploads) ? data.prepared_uploads : [],
+  }
+}
+
+export async function sendFrontendEventsBatch(
+  events: FrontendEventIngestItem[],
+  signal?: AbortSignal,
+): Promise<{ success: boolean; accepted: number; rejected: number; errors: Array<{ index?: number; code?: string; message?: string }> }> {
+  const payload = { events }
+  const data = await fetchJson<FrontendEventsIngestResponse>("/events/frontend", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  }, { suppressAuthExpired: true })
+  return {
+    success: data.success !== false,
+    accepted: Number(data.accepted || 0),
+    rejected: Number(data.rejected || 0),
+    errors: Array.isArray(data.errors) ? data.errors : [],
   }
 }
 
@@ -382,7 +476,11 @@ function extractModel(metadata?: BackendBlockNode["metadata"]): string | undefin
   return metadata.model.trim() ? metadata.model : undefined
 }
 
-async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchJson<T>(
+  path: string,
+  init?: RequestInit,
+  opts?: { suppressAuthExpired?: boolean },
+): Promise<T> {
   const perform = async (forceRefreshToken: boolean): Promise<{ response: Response; data: Record<string, unknown> }> => {
     const headers = new Headers(init?.headers)
     const token = await (firebaseAuth?.currentUser?.getIdToken(forceRefreshToken).catch(() => null) ?? null)
@@ -414,7 +512,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    if (response.status === 401 && firebaseAuth?.currentUser) {
+    if (response.status === 401 && firebaseAuth?.currentUser && !opts?.suppressAuthExpired) {
       emitAuthExpired("Session expired, please sign in again.")
     }
     const message = typeof data?.error === "string" ? data.error : `Request failed (${response.status})`
@@ -1163,9 +1261,20 @@ export interface UserMemory {
 }
 
 export interface UpdateUserMemoryInput {
-  name: string
-  dob: string
-  interest: string
+  first_name?: string
+  last_name?: string
+  nickname?: string
+  preferred_name?: string
+  onboarding_goals?: string[]
+  discovery_source?: string
+  discovery_source_other?: string
+  user_role?: string
+  background_level?: string
+  complete_onboarding?: boolean
+  // Legacy payload compatibility
+  name?: string
+  dob?: string
+  interest?: string
 }
 
 export async function fetchUserMemory(signal?: AbortSignal): Promise<UserMemory> {
@@ -1218,14 +1327,40 @@ export async function fetchUserStatus(signal?: AbortSignal): Promise<UserStatus>
 }
 
 export async function updateUserMemory(input: UpdateUserMemoryInput, signal?: AbortSignal): Promise<UserMemory> {
+  const body: Record<string, unknown> = {}
+
+  const hasOwn = (key: keyof UpdateUserMemoryInput) => Object.prototype.hasOwnProperty.call(input, key)
+  const assignTrimmed = (key: keyof UpdateUserMemoryInput) => {
+    if (!hasOwn(key)) return
+    const value = input[key]
+    body[key] = value == null ? "" : String(value).trim()
+  }
+
+  assignTrimmed("first_name")
+  assignTrimmed("last_name")
+  assignTrimmed("nickname")
+  assignTrimmed("preferred_name")
+  assignTrimmed("discovery_source")
+  assignTrimmed("discovery_source_other")
+  assignTrimmed("user_role")
+  assignTrimmed("background_level")
+  assignTrimmed("name")
+  assignTrimmed("dob")
+  assignTrimmed("interest")
+
+  if (hasOwn("onboarding_goals")) {
+    const raw = input.onboarding_goals
+    body.onboarding_goals = Array.isArray(raw) ? raw : []
+  }
+
+  if (hasOwn("complete_onboarding")) {
+    body.complete_onboarding = Boolean(input.complete_onboarding)
+  }
+
   const data = await fetchJson<MemoryResponse>("/memory", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: input.name.trim(),
-      dob: input.dob.trim(),
-      interest: input.interest.trim(),
-    }),
+    body: JSON.stringify(body),
     signal,
   })
 

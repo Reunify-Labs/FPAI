@@ -113,6 +113,8 @@ function PolygonIndicator({ active, hovered }: { active: boolean; hovered: boole
   )
 }
 
+const SIDEBAR_ICON_SIZE = 20
+
 const MenuItem = memo(function MenuItem({
   icon,
   label,
@@ -121,6 +123,7 @@ const MenuItem = memo(function MenuItem({
   onClick,
   indicator = false,
   overrideColor,
+  iconSize = SIDEBAR_ICON_SIZE,
 }: {
   icon: React.ReactNode
   label: string
@@ -131,6 +134,8 @@ const MenuItem = memo(function MenuItem({
   indicator?: boolean
   /** When set (e.g. sidebar dark mode), use this for text/icon color */
   overrideColor?: string
+  /** Icon slot size (same when expanded or collapsed) */
+  iconSize?: number
 }) {
   const COLORS = useThemeColors()
   const [hovered, setHovered] = useState(false)
@@ -159,7 +164,7 @@ const MenuItem = memo(function MenuItem({
         outline: "none",
       }}
     >
-      <span style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", width: 20, height: 20 }}>{icon}</span>
+      <span style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", width: iconSize, height: iconSize }}>{icon}</span>
       {expanded && (
         <span
           style={{
@@ -443,14 +448,10 @@ export const Sidebar = memo(function Sidebar() {
     }
   }, [resizing, setSidebarWidth])
 
-  /* Keep last non-empty list so sidebar never black-outs when switching to a chat (ChatGPT-style). Seed ref from cache on mount. */
-  const prevConversationsRef = useRef<Conversation[]>([])
-  useLayoutEffect(() => {
-    const cached = readSidebarListFromStorage()
-    if (cached.length > 0 && prevConversationsRef.current.length === 0) prevConversationsRef.current = cached
-  }, [])
-  const stableConversations = conversations.length > 0 ? conversations : prevConversationsRef.current
-  if (conversations.length > 0) prevConversationsRef.current = conversations
+  const stableConversations = useMemo(
+    () => (conversations.length > 0 ? conversations : readSidebarListFromStorage()),
+    [conversations],
+  )
 
   const { groupedConversations, pinnedConversations } = useMemo(() => {
     const grouped: Record<RecentBucketKey, Conversation[]> = {
@@ -556,14 +557,7 @@ export const Sidebar = memo(function Sidebar() {
     return () => document.removeEventListener("mousedown", onMouseDown)
   }, [profileMenuOpen])
 
-  /* Cache profile so when switching pages (e.g. to chat) we never flash "P Profile"; ref = last known from storage or user. */
-  const profileDisplayRef = useRef<{ displayName: string; email: string; photoURL: string } | null>(null)
-  if (!profileDisplayRef.current) profileDisplayRef.current = readProfileCache()
-  useLayoutEffect(() => {
-    if (user) profileDisplayRef.current = { displayName: user.displayName?.trim() ?? "", email: user.email ?? "", photoURL: user.photoURL ?? "" }
-    else if (!authLoading) profileDisplayRef.current = null
-  }, [user, authLoading])
-  const cached = profileDisplayRef.current
+  const cached = useMemo(() => readProfileCache(), [])
   const displayName =
     user?.displayName?.trim() ||
     user?.email?.split("@")[0] ||
@@ -597,6 +591,7 @@ export const Sidebar = memo(function Sidebar() {
     feedback: "/feedback",
     profile: "/profile",
     settings: "/settings",
+    "block-lab": "/block-lab",
   }
 
   const saveRecentsScroll = useCallback(() => {
@@ -712,7 +707,7 @@ export const Sidebar = memo(function Sidebar() {
               style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex" }}
               aria-label="Go to New Block"
             >
-              <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={24} height={24} style={isDark ? logoFilter : {}} draggable={false} priority />
+              <Image src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="FP" width={28} height={28} style={isDark ? logoFilter : {}} draggable={false} priority />
             </button>
           )}
 
@@ -730,7 +725,7 @@ export const Sidebar = memo(function Sidebar() {
 
         {/* Menu items */}
         <div role="menu" style={{ display: "flex", flexDirection: "column", gap: "2px", padding: "0 8px", flexShrink: 0 }}>
-          <MenuItem icon={<span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 20, height: 20, flexShrink: 0 }}><Image src="/assets/New%20Block%20Icon.svg" alt="" width={20} height={20} style={{ display: "block", width: 20, height: 20, objectFit: "contain", ...(isDark ? {} : { filter: "invert(1)" }) }} /></span>} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
+          <MenuItem icon={<span style={{ display: "flex", alignItems: "center", justifyContent: "center", width: SIDEBAR_ICON_SIZE, height: SIDEBAR_ICON_SIZE, flexShrink: 0, overflow: "visible" }}><Image src="/assets/New%20Block%20Icon.svg" alt="" width={22} height={22} style={{ display: "block", width: 22, height: 22, objectFit: "contain", ...(isDark ? {} : { filter: "invert(1)" }) }} /></span>} label="New Block" expanded={expanded} active={activeView === "new" && !isOnStaticRoute && !isOnSessionPage} onClick={() => handleNavigateToView("new")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<BlocksIcon />} label="Blocks" expanded={expanded} active={normPath === "/blocks" || activeView === "blocks"} onClick={() => handleNavigateToView("blocks")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<DocumentsIcon />} label="My documents" expanded={expanded} active={normPath === "/documents" || activeView === "documents"} onClick={() => handleNavigateToView("documents")} indicator overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />
           <MenuItem icon={<SearchIcon />} label="Search" expanded={expanded} onClick={openSearch} overrideColor={isDark ? "#FFFFFF" : "#1a1a1a"} />

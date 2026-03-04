@@ -82,7 +82,7 @@ export function parseTextbookContent(content: string): ParsedContent {
     const lines = content.split("\n")
     const result: ParsedContent = { bookTitle: null, abstract: "", sections: [] }
     let currentSection: ParsedSection | null = null
-    let abstractLines: string[] = []
+    const abstractLines: string[] = []
     let foundFirstSection = false
     let autoLabel = 0  // fallback for non-labeled ## headings
 
@@ -228,14 +228,25 @@ const TOC_BAR_HEIGHT = 3.5
 const TOC_SECTION_WIDTH = 38
 const TOC_SUBSECTION_WIDTH = 22
 const TOC_BAR_GAP = 12
-const TOC_PERSPECTIVE = 200
-const TOC_MAX_ROTATE_DEG = 60
 const TOC_STRIP_WIDTH = 56
+
+/** Resolve the DOM element whose position represents the TOC entry's heading.
+ *  For subsections the wrapper div may be offset from the heading due to margin
+ *  collapsing, so we find the first h2/h3/h4 inside the wrapper instead. */
+export function resolveEntryElement(entry: TocEntry): HTMLElement | null {
+    const el = document.getElementById(entry.id)
+    if (!el) return entry.parentId ? document.getElementById(entry.parentId) : null
+    if (!entry.isSection) {
+        const heading = el.querySelector("h2, h3, h4") as HTMLElement | null
+        if (heading) return heading
+    }
+    return el
+}
 
 /** Scroll main content to a TOC entry (section or subsection). */
 function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObject<HTMLDivElement | null>) {
     const contentContainer = contentScrollRef?.current
-    const el = document.getElementById(entry.id)
+    const el = resolveEntryElement(entry)
     if (el && contentContainer) {
         const contRect = contentContainer.getBoundingClientRect()
         const elRect = el.getBoundingClientRect()
@@ -243,16 +254,6 @@ function scrollContentToEntry(entry: TocEntry, contentScrollRef?: React.RefObjec
         contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
     } else if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "start" })
-    } else if (entry.parentId) {
-        const parent = document.getElementById(entry.parentId)
-        if (parent && contentContainer) {
-            const contRect = contentContainer.getBoundingClientRect()
-            const elRect = parent.getBoundingClientRect()
-            const elTopInContent = elRect.top - contRect.top + contentContainer.scrollTop
-            contentContainer.scrollTo({ top: Math.max(0, elTopInContent - 24), behavior: "smooth" })
-        } else if (parent) {
-            parent.scrollIntoView({ behavior: "smooth", block: "start" })
-        }
     }
 }
 
@@ -270,6 +271,8 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
     const [isHoveringStrip, setIsHoveringStrip] = useState(false)
     const rafRef = useRef<number>(0)
     const wheelAccRef = useRef(0)
+    const [clickedIdx, setClickedIdx] = useState<number | null>(null)
+    const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
     /* Compute fractional index from main content scroll position */
     useEffect(() => {
@@ -280,36 +283,40 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
             const positions: number[] = []
             const contRect = container.getBoundingClientRect()
             for (const entry of entries) {
-                const el = document.getElementById(entry.id)
-                    ?? (entry.parentId ? document.getElementById(entry.parentId) : null)
+                const el = resolveEntryElement(entry)
                 if (el) {
                     const elRect = el.getBoundingClientRect()
-                    positions.push(elRect.top - contRect.top + container.scrollTop)
+                    let pos = elRect.top - contRect.top + container.scrollTop
+                    /* Subsection headings have ~36px collapsed top margin —
+                       pull their position up so they activate earlier, matching
+                       the user's visual perception (same offset as SessionView). */
+                    if (!entry.isSection) pos -= 40
+                    positions.push(pos)
                 } else {
                     positions.push(positions.length > 0 ? positions[positions.length - 1] : 0)
                 }
             }
 
-            const scrollY = container.scrollTop
-            const viewportMid = scrollY + container.clientHeight * 0.3
-
-            let frac = 0
-            for (let i = 0; i < positions.length - 1; i++) {
-                if (viewportMid >= positions[i] && viewportMid < positions[i + 1]) {
-                    const range = positions[i + 1] - positions[i]
-                    frac = range > 0 ? i + (viewportMid - positions[i]) / range : i
+            /* ChatGPT-style: active = last heading that scrolled past the top area.
+               Each entry owns the range from its heading to the next heading.
+               Offset 80 = heading is "active" once it's in the upper visible area. */
+            const refPoint = container.scrollTop + 80
+            let activeIdx = 0
+            for (let i = positions.length - 1; i >= 0; i--) {
+                if (refPoint >= positions[i]) {
+                    activeIdx = i
                     break
                 }
-                if (i === positions.length - 2 && viewportMid >= positions[i + 1]) {
-                    frac = positions.length - 1
-                }
             }
-            setFractionalIndex(frac)
+            setFractionalIndex(activeIdx)
         }
 
         const onScroll = () => {
             cancelAnimationFrame(rafRef.current)
             rafRef.current = requestAnimationFrame(computeFractional)
+            /* Clear click lock after scroll animation settles */
+            if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current)
+            scrollTimeoutRef.current = setTimeout(() => setClickedIdx(null), 600)
         }
 
         computeFractional()
@@ -317,17 +324,19 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
         return () => {
             container.removeEventListener("scroll", onScroll)
             cancelAnimationFrame(rafRef.current)
+            if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current)
         }
     }, [entries, contentScrollRef])
 
-    /* Sync fractional index when activeEntryId changes */
-    useEffect(() => {
-        if (!activeEntryId) return
-        const idx = entries.findIndex((e) => e.id === activeEntryId)
-        if (idx >= 0) setFractionalIndex(idx)
+    const activeEntryIndex = useMemo(() => {
+        if (!activeEntryId) return -1
+        return entries.findIndex((entry) => entry.id === activeEntryId)
     }, [activeEntryId, entries])
+    const visualFractionalIndex = clickedIdx !== null ? clickedIdx : activeEntryIndex >= 0 ? activeEntryIndex : fractionalIndex
 
-    const handleBarClick = useCallback((entry: TocEntry) => {
+    const handleBarClick = useCallback((entry: TocEntry, idx: number) => {
+        setClickedIdx(idx)
+        if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current)
         scrollContentToEntry(entry, contentScrollRef)
     }, [contentScrollRef])
 
@@ -339,19 +348,24 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
         if (Math.abs(wheelAccRef.current) >= threshold) {
             const direction = wheelAccRef.current > 0 ? 1 : -1
             wheelAccRef.current = 0
-            const currentIdx = Math.round(fractionalIndex)
+            const currentIdx = clickedIdx !== null ? clickedIdx : Math.round(visualFractionalIndex)
             const nextIdx = Math.max(0, Math.min(entries.length - 1, currentIdx + direction))
             if (entries[nextIdx]) {
+                setClickedIdx(nextIdx)
+                if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current)
                 scrollContentToEntry(entries[nextIdx], contentScrollRef)
             }
         }
-    }, [fractionalIndex, entries, contentScrollRef])
+    }, [visualFractionalIndex, clickedIdx, entries, contentScrollRef])
 
     if (entries.length < 2) return null
 
     const rowStep = TOC_BAR_HEIGHT + TOC_BAR_GAP
-    const totalBarSpace = entries.length * rowStep - TOC_BAR_GAP
-    const containerHeight = Math.max(totalBarSpace + 48, 80)
+    /* Fixed visible window — iOS clock picker shows limited slots */
+    const VISIBLE_SLOTS = 9
+    const visibleHeight = VISIBLE_SLOTS * rowStep
+    const padY = 16
+    const containerHeight = visibleHeight + padY * 2
 
     /* Neumorphic background — frosted glass pill hugging right screen edge */
     const stripBg = isDark
@@ -364,9 +378,9 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
         ? "0 0 0 0.5px rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.04)"
         : "0 0 0 0.5px rgba(0,0,0,0.04), 0 2px 12px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,0.7)"
 
-    /* Compute hovered entry's pixel Y offset for tooltip positioning (outside 3D context) */
+    /* Tooltip Y offset: hovered bar position relative to centered active */
     const hoveredYOffset = hoveredIdx !== null
-        ? (hoveredIdx - fractionalIndex) * rowStep
+        ? (hoveredIdx - visualFractionalIndex) * rowStep
         : 0
 
     return (
@@ -382,9 +396,6 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 zIndex: 100,
                 width: TOC_STRIP_WIDTH,
                 height: containerHeight,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
                 cursor: "pointer",
             }}
         >
@@ -393,7 +404,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 aria-hidden
                 style={{
                     position: "absolute",
-                    inset: "0 0 0 4px",
+                    inset: `0 0 0 4px`,
                     borderRadius: "12px 0 0 12px",
                     background: stripBg,
                     border: `1px solid ${stripBorder}`,
@@ -407,7 +418,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 }}
             />
 
-            {/* Active entry highlight band */}
+            {/* Active entry highlight band — always at vertical center (iOS picker: active = center) */}
             <div
                 aria-hidden
                 style={{
@@ -416,7 +427,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                     right: 0,
                     top: "50%",
                     transform: "translateY(-50%)",
-                    height: rowStep + 8,
+                    height: rowStep,
                     borderRadius: "6px 0 0 6px",
                     background: isDark ? "rgba(196,117,0,0.10)" : "rgba(196,117,0,0.07)",
                     pointerEvents: "none",
@@ -425,68 +436,79 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 }}
             />
 
-            {/* Flat hit-target layer (no 3D transforms) — sits on top for reliable hover/click */}
+            {/* Hit-target layer: entries centered around active, clipped to visible window */}
             <div
                 style={{
                     position: "absolute",
-                    inset: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "center",
-                    alignItems: "stretch",
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    overflow: "hidden",
                     zIndex: 2,
                 }}
             >
-                {entries.map((entry, idx) => (
-                    <div
-                        key={`hit-${entry.id}`}
-                        style={{
-                            flex: 1,
-                            cursor: "pointer",
-                        }}
-                        onClick={() => handleBarClick(entry)}
-                        onMouseEnter={() => setHoveredIdx(idx)}
-                        onMouseLeave={() => setHoveredIdx(null)}
-                        onMouseDown={(e) => e.preventDefault()}
-                    />
-                ))}
+                {entries.map((entry, idx) => {
+                    const yOffset = (idx - visualFractionalIndex) * rowStep
+                    return (
+                        <div
+                            key={`hit-${entry.id}`}
+                            style={{
+                                position: "absolute",
+                                top: "50%",
+                                left: 0,
+                                right: 0,
+                                height: rowStep,
+                                transform: `translateY(${yOffset - rowStep / 2}px)`,
+                                transition: "transform 0.4s cubic-bezier(0.23,1,0.32,1)",
+                                cursor: "pointer",
+                            }}
+                            onClick={() => handleBarClick(entry, idx)}
+                            onMouseEnter={() => setHoveredIdx(idx)}
+                            onMouseLeave={() => setHoveredIdx(null)}
+                            onMouseDown={(e) => e.preventDefault()}
+                        />
+                    )
+                })}
             </div>
 
-            {/* Visual bar layer with 3D perspective (pointer-events: none, purely decorative) */}
+            {/* Visual bar layer with 3D perspective — bars centered around active entry */}
             <div
                 style={{
-                    position: "relative",
+                    position: "absolute",
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
                     width: TOC_STRIP_WIDTH - 8,
-                    height: totalBarSpace,
-                    transformStyle: "preserve-3d",
-                    perspective: TOC_PERSPECTIVE,
+                    overflow: "hidden",
                     pointerEvents: "none",
                 }}
             >
                 {entries.map((entry, idx) => {
-                    const offset = idx - fractionalIndex
+                    const offset = idx - visualFractionalIndex
                     const absOffset = Math.abs(offset)
                     const isSection = entry.isSection
                     const barWidth = isSection ? TOC_SECTION_WIDTH : TOC_SUBSECTION_WIDTH
 
-                    /* 3D cylinder rotation */
-                    const rotateDeg = Math.min(absOffset * 16, TOC_MAX_ROTATE_DEG) * Math.sign(offset)
-                    const yShift = offset * rowStep
+                    /* Position: offset from active entry (active = center) */
+                    const yFromCenter = offset * rowStep
 
-                    /* Opacity: active = full, fades with distance */
                     const isActive = absOffset < 0.5
-                    const opacity = isActive ? 1 : Math.max(0.2, 1 - absOffset * 0.16)
-
                     const isHovered = hoveredIdx === idx
+
+                    /* Opacity: non-hover shows dimmed bars (image 1); hover shows all bars evenly (image 2) */
+                    const opacity = isActive
+                        ? 1
+                        : isHoveringStrip ? 0.55 : 0.3
 
                     /* Color: gold active, bright on hover, muted otherwise */
                     const barColor = isActive
                         ? "#C47500"
                         : isHovered
-                            ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.55)")
+                            ? (isDark ? "rgba(255,255,255,0.75)" : "rgba(0,0,0,0.55)")
                             : isDark
-                                ? `rgba(255,255,255,${opacity * 0.35})`
-                                : `rgba(0,0,0,${opacity * 0.3})`
+                                ? "rgba(255,255,255,0.5)"
+                                : "rgba(0,0,0,0.4)"
 
                     /* Hover: bar grows wider + thicker */
                     const hoverWidthBoost = isHovered ? 10 : 0
@@ -511,7 +533,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                                 borderRadius: 2,
                                 background: barColor,
                                 boxShadow: barShadow,
-                                transform: `translateY(${yShift - TOC_BAR_HEIGHT / 2}px) rotateX(${rotateDeg}deg)`,
+                                transform: `translateY(${yFromCenter - TOC_BAR_HEIGHT / 2}px)`,
                                 transition: "transform 0.4s cubic-bezier(0.23,1,0.32,1), opacity 0.35s, width 0.2s ease, height 0.2s ease, background 0.25s, box-shadow 0.25s",
                                 opacity,
                                 transformOrigin: "center center",
@@ -522,29 +544,49 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 })}
             </div>
 
-            {/* Tooltip — rendered OUTSIDE 3D context so it's never tilted */}
+            {/* Neumorphic tooltip with depth + glow — rendered outside 3D context */}
             {hoveredIdx !== null && entries[hoveredIdx] && (
                 <div
                     style={{
                         position: "absolute",
-                        right: TOC_STRIP_WIDTH + 6,
+                        right: TOC_STRIP_WIDTH + 8,
                         top: "50%",
                         transform: `translateY(calc(-50% + ${hoveredYOffset}px))`,
                         whiteSpace: "nowrap",
                         fontFamily: FONTS.sans,
-                        fontSize: 14,
+                        fontSize: 15,
                         lineHeight: 1.4,
-                        fontWeight: entries[hoveredIdx].isSection ? 600 : 500,
+                        fontWeight: entries[hoveredIdx].isSection ? 700 : 600,
                         letterSpacing: "-0.01em",
-                        color: isDark ? "#fff" : "rgba(0,0,0,0.9)",
-                        background: isDark ? "rgba(36,36,38,0.94)" : "rgba(255,255,255,0.96)",
-                        backdropFilter: "blur(24px) saturate(1.4)",
-                        WebkitBackdropFilter: "blur(24px) saturate(1.4)",
-                        padding: "8px 16px",
-                        borderRadius: 10,
+                        color: isDark ? "#fff" : "rgba(0,0,0,0.92)",
+                        background: isDark
+                            ? "linear-gradient(145deg, rgba(52,52,56,0.97), rgba(34,34,38,0.98))"
+                            : "linear-gradient(145deg, rgba(255,255,255,0.99), rgba(242,242,245,0.97))",
+                        backdropFilter: "blur(24px) saturate(1.6)",
+                        WebkitBackdropFilter: "blur(24px) saturate(1.6)",
+                        padding: "10px 20px",
+                        borderRadius: 14,
+                        border: isDark
+                            ? "1px solid rgba(255,255,255,0.09)"
+                            : "1px solid rgba(0,0,0,0.05)",
                         boxShadow: isDark
-                            ? "0 6px 24px rgba(0,0,0,0.5), 0 0 0 0.5px rgba(255,255,255,0.1)"
-                            : "0 6px 24px rgba(0,0,0,0.12), 0 0 0 0.5px rgba(0,0,0,0.06)",
+                            ? [
+                                "0 10px 40px rgba(0,0,0,0.55)",
+                                "0 2px 8px rgba(0,0,0,0.35)",
+                                "inset 0 1px 0 rgba(255,255,255,0.1)",
+                                "inset 0 -1px 0 rgba(0,0,0,0.25)",
+                                "0 0 24px rgba(196,117,0,0.1)",
+                            ].join(", ")
+                            : [
+                                "0 10px 40px rgba(0,0,0,0.1)",
+                                "0 2px 8px rgba(0,0,0,0.05)",
+                                "inset 0 1px 0 rgba(255,255,255,0.95)",
+                                "inset 0 -1px 0 rgba(0,0,0,0.04)",
+                                "0 0 24px rgba(196,117,0,0.06)",
+                            ].join(", "),
+                        textShadow: isDark
+                            ? "0 0 16px rgba(255,255,255,0.12), 0 1px 2px rgba(0,0,0,0.5)"
+                            : "0 0 12px rgba(0,0,0,0.04), 0 1px 1px rgba(0,0,0,0.06)",
                         pointerEvents: "none",
                         zIndex: 101,
                         transition: "transform 0.25s cubic-bezier(0.23,1,0.32,1)",
@@ -871,9 +913,11 @@ function SectionBlock({
                     return <>{elements}</>
                 })()}
                 {media.length > 0 && (
-                    <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                    <div style={{ marginTop: "20px", display: "flex", flexDirection: media.length === 2 ? "row" : "column", gap: "16px", flexWrap: "wrap" }}>
                         {media.map((item) => (
-                            <MediaPlaceholder key={item.id} item={item} />
+                            <div key={item.id} style={media.length === 2 ? { flex: "1 1 0%", minWidth: 0 } : undefined}>
+                                <MediaPlaceholder item={item} />
+                            </div>
                         ))}
                     </div>
                 )}
@@ -1000,25 +1044,6 @@ function ConclusionBlock({
 export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, showChildHighlights = false, temporaryHighlightChildId, temporaryHighlightFading = false, isStreaming = false }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
-    /* While streaming, show raw content (table/latex syntax) so it appears char-by-char; render when complete */
-    if (isStreaming && block.content != null) {
-        return (
-            <div
-                style={{
-                    fontFamily: FONTS.sans,
-                    fontSize: "15px",
-                    lineHeight: 1.65,
-                    color: "inherit",
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                    overflowWrap: "break-word",
-                }}
-            >
-                {block.content}
-            </div>
-        )
-    }
-
     const parsed = useMemo(() => parseTextbookContent(block.content?.trim() || ""), [block.content])
 
     const { abstractMedia, sectionMedia, conclusionMedia } = useMemo(() => {
@@ -1042,20 +1067,35 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
         }
 
         const numSections = parsed.sections.filter((s) => s.type === "section").length
-        const hasConclusion = parsed.sections.some((s) => s.type === "conclusion")
-        const numSlots = 1 + numSections + (hasConclusion ? 1 : 0)
+        // Distribute extra media across abstract + content sections only (no conclusion).
+        const numSlots = 1 + numSections
         const slotCounts = new Array(numSlots).fill(0)
         for (let i = 0; i < extras.length; i++) {
             const idx = numSlots > 1 ? Math.min(Math.floor((i * (numSlots - 1)) / Math.max(1, extras.length - 1)), numSlots - 1) : 0
             slotCounts[idx]++
         }
 
-        let extraIdx = 0
-        const take = (n: number) => extras.slice(extraIdx, (extraIdx += n))
+        const slotOffsets = slotCounts.reduce<number[]>(
+            (offsets, count) => [...offsets, offsets[offsets.length - 1] + count],
+            [0],
+        )
+        const takeSlot = (slotIndex: number) => {
+            const start = slotOffsets[slotIndex] ?? 0
+            const end = slotOffsets[slotIndex + 1] ?? start
+            return extras.slice(start, end)
+        }
+        const rawAbstract = takeSlot(0)
+        // Keep images in abstract but move videos (animations) to the first content section.
+        const abstractImages = rawAbstract.filter((m) => m.type !== "video")
+        const abstractVideos = rawAbstract.filter((m) => m.type === "video")
+        const sMedia = Array.from({ length: numSections }, (_, i) => takeSlot(i + 1))
+        if (abstractVideos.length > 0 && sMedia.length > 0) {
+            sMedia[0] = [...abstractVideos, ...sMedia[0]]
+        }
         return {
-            abstractMedia: take(slotCounts[0] ?? 0),
-            sectionMedia: Array.from({ length: numSections }, (_, i) => take(slotCounts[i + 1] ?? 0)),
-            conclusionMedia: take(slotCounts[numSlots - 1] ?? 0),
+            abstractMedia: abstractImages,
+            sectionMedia: sMedia,
+            conclusionMedia: [] as MediaItem[],
         }
     }, [block.content, block.media, parsed])
 
@@ -1067,6 +1107,25 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
        Do not force display it for simple 'Short' chat interactions that don't output headers. */
     const displayTitle = parsed.bookTitle
     const shouldShowHeader = !!displayTitle || hasSections
+
+    /* While streaming, show raw content (table/latex syntax) so it appears char-by-char; render when complete */
+    if (isStreaming && block.content != null) {
+        return (
+            <div
+                style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "15px",
+                    lineHeight: 1.65,
+                    color: "inherit",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    overflowWrap: "break-word",
+                }}
+            >
+                {block.content}
+            </div>
+        )
+    }
 
     return (
         <article
