@@ -913,9 +913,11 @@ function SectionBlock({
                     return <>{elements}</>
                 })()}
                 {media.length > 0 && (
-                    <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
+                    <div style={{ marginTop: "20px", display: "flex", flexDirection: media.length === 2 ? "row" : "column", gap: "16px", flexWrap: "wrap" }}>
                         {media.map((item) => (
-                            <MediaPlaceholder key={item.id} item={item} />
+                            <div key={item.id} style={media.length === 2 ? { flex: "1 1 0%", minWidth: 0 } : undefined}>
+                                <MediaPlaceholder item={item} />
+                            </div>
                         ))}
                     </div>
                 )}

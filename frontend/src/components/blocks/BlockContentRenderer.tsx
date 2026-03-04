@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useMemo } from "react"
-import type { Block, ContentNode } from "@/types/block"
+import type { Block, ContentNode, MediaItem } from "@/types/block"
 import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish, type HighlightRange } from "@/components/ui/RichText"
@@ -187,22 +187,59 @@ export function BlockContentRenderer({
 
   const blockHasMedia = (block.media?.length ?? 0) > 0
   const handleAnalyzeTable = onAnalyzeTable ? () => onAnalyzeTable(block.id) : undefined
+
+  // Group consecutive media nodes for side-by-side rendering (max 2).
+  type GroupEntry = { type: "single"; index: number } | { type: "mediaPair"; indices: [number, number] }
+  const grouped = useMemo(() => {
+    const result: GroupEntry[] = []
+    let i = 0
+    while (i < nodes.length) {
+      if (
+        nodes[i].type === "media" &&
+        i + 1 < nodes.length &&
+        nodes[i + 1].type === "media"
+      ) {
+        result.push({ type: "mediaPair", indices: [i, i + 1] })
+        i += 2
+      } else {
+        result.push({ type: "single", index: i })
+        i++
+      }
+    }
+    return result
+  }, [nodes])
+
   return (
     <div style={style}>
-      {nodes.map((node, i) => (
-        <ContentNodeView
-          key={i}
-          node={node}
-          variant={variant}
-          childBlocks={childBlocks}
-          onNavigateToChild={onNavigateToChild}
-          blockHasMedia={blockHasMedia}
-          onAnalyzeTable={handleAnalyzeTable}
-          temporaryHighlightChildId={temporaryHighlightChildId}
-          temporaryHighlightFading={temporaryHighlightFading}
-          showChildHighlights={showChildHighlights}
-        />
-      ))}
+      {grouped.map((entry, gi) => {
+        if (entry.type === "mediaPair") {
+          const [a, b] = entry.indices
+          return (
+            <div key={gi} style={{ display: "flex", flexDirection: "row", gap: "16px", marginBottom: "16px", flexWrap: "wrap" }}>
+              <div style={{ flex: "1 1 0%", minWidth: 0 }}>
+                <MediaPlaceholder item={(nodes[a] as { type: "media"; item: MediaItem }).item} />
+              </div>
+              <div style={{ flex: "1 1 0%", minWidth: 0 }}>
+                <MediaPlaceholder item={(nodes[b] as { type: "media"; item: MediaItem }).item} />
+              </div>
+            </div>
+          )
+        }
+        return (
+          <ContentNodeView
+            key={gi}
+            node={nodes[entry.index]}
+            variant={variant}
+            childBlocks={childBlocks}
+            onNavigateToChild={onNavigateToChild}
+            blockHasMedia={blockHasMedia}
+            onAnalyzeTable={handleAnalyzeTable}
+            temporaryHighlightChildId={temporaryHighlightChildId}
+            temporaryHighlightFading={temporaryHighlightFading}
+            showChildHighlights={showChildHighlights}
+          />
+        )
+      })}
     </div>
   )
 }

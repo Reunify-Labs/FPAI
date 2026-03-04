@@ -1183,20 +1183,24 @@ def _build_content_nodes(created_main_block, tool_results=None):
         if not _CONCLUSION_HEADING.match(first_line):
             eligible_indices.append(idx)
 
-    max_media = max(len(eligible_indices), 1)
+    max_media = max(len(eligible_indices) * 2, 1)  # up to 2 images per section
     media_items = media_items[:max_media]
 
-    # --- 3. Interleave markdown sections + media (1 per eligible section, no stacking)
+    # --- 3. Interleave markdown sections + media (up to 2 per eligible section)
     # Distribute media across eligible sections, skipping conclusion/preamble.
-    media_assignment = {}  # section_index -> media_item
+    media_assignment: dict[int, list] = {}  # section_index -> [media_items]
     for i, media in enumerate(media_items):
-        if i < len(eligible_indices):
-            media_assignment[eligible_indices[i]] = media
+        # Round-robin: fill each eligible section with 1, then loop back for 2nd
+        slot = i % len(eligible_indices) if eligible_indices else 0
+        sec_idx = eligible_indices[slot] if slot < len(eligible_indices) else 0
+        media_assignment.setdefault(sec_idx, [])
+        if len(media_assignment[sec_idx]) < 2:
+            media_assignment[sec_idx].append(media)
 
     for idx, section in enumerate(sections):
         nodes.append({"type": "markdown", "content": section})
-        if idx in media_assignment:
-            nodes.append(media_assignment[idx])
+        for media in media_assignment.get(idx, []):
+            nodes.append(media)
 
     # --- 4. Append structured nodes -------------------------------------------
     lo = created_main_block.get("learning_objectives")
