@@ -126,7 +126,7 @@ def get_subblock_system_prompt(
         "- Structure the response for scannability.",
         "- Use bullet points to break down complex ideas or lists. Each bullet point can be a paragraph (depending on the question).",
         "- Keep paragraphs short.",
-        "- Bold key terms and concepts so they stand out.",
+        "- Have a nice easy for eye look for key terms and concepts so they stand out.",
         "- Use proper formatting for math equations (LaTeX: $inline$ and $$display$$).",
         "- Format the response as a structured summary. Use Markdown headers (## and ###) for main topics, and use bullet points with bold lead-ins for key concepts and definitions.",
         "- Calm, technically precise tone. Avoid filler and avoid repeating the question.",
