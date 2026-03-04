@@ -1065,8 +1065,8 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
         }
 
         const numSections = parsed.sections.filter((s) => s.type === "section").length
-        const hasConclusion = parsed.sections.some((s) => s.type === "conclusion")
-        const numSlots = 1 + numSections + (hasConclusion ? 1 : 0)
+        // Distribute extra media across abstract + content sections only (no conclusion).
+        const numSlots = 1 + numSections
         const slotCounts = new Array(numSlots).fill(0)
         for (let i = 0; i < extras.length; i++) {
             const idx = numSlots > 1 ? Math.min(Math.floor((i * (numSlots - 1)) / Math.max(1, extras.length - 1)), numSlots - 1) : 0
@@ -1085,7 +1085,7 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
         return {
             abstractMedia: takeSlot(0),
             sectionMedia: Array.from({ length: numSections }, (_, i) => takeSlot(i + 1)),
-            conclusionMedia: takeSlot(numSlots - 1),
+            conclusionMedia: [] as MediaItem[],
         }
     }, [block.content, block.media, parsed])
 
