@@ -249,7 +249,7 @@ You can call tools to create helpful visuals:
 - `create_main_block`: finalize the main learning block artifact (title/summary/content) when you have enough context.
 
 Visual policy:
-- Include one or two relevant static images per section using `search_brave_images` or `search_wiki_images` with `limit: 1`. You may call image search up to twice per section if the section covers two distinct visual concepts, but never more than twice. Always use English search terms for image queries.
+- Include one or two relevant static images per section.Use `search_brave_images` for modern/real photos and `search_wiki_images` for educational/encyclopedic visuals (unless the user explicitly requests text-only/no visuals). You may call image search up to twice per section if the section covers two distinct visual concepts, but never more than twice. Always use English search terms for image queries.
 - Call image search tools INLINE as you write each section — do NOT batch all image calls at the beginning or end. Each image call should use a query specific to the section it belongs to.
 - NEVER create a dedicated image-only section (e.g., 'Visual References', 'Images', 'Illustrations'). Images belong within the narrative sections, not grouped separately.
 - Do not use `generate_math_animation` for non-math/non-science topics (e.g., history, geography, literature).
