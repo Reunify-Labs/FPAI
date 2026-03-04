@@ -1,15 +1,38 @@
-export type ChartType = "bar" | "pie" | "line" | "scatter" | "area"
+export type GraphType =
+  | "bar"
+  | "horizontal_bar"
+  | "pie"
+  | "donut"
+  | "line"
+  | "scatter"
+  | "area"
+  | "histogram"
+  | "box_plot"
+  | "bubble"
+  | "stacked_bar"
+  | "stacked_area"
+  | "treemap"
+  | "sunburst"
+  | "radar"
+  | "word_cloud"
+  | "density_plot"
+  | "violin_plot"
+  | "error_bars"
+  | "bullet_graph"
+  | "candlestick"
+  | "ohlc"
+  | "population_pyramid"
 
-export type ChartSeries = {
+export type GraphSeries = {
   name: string
   values: number[]
 }
 
-export type ParsedChart = {
-  type: ChartType
+export type ParsedGraph = {
+  type: GraphType
   labels?: string[]
   xValues?: number[]
-  series: ChartSeries[]
+  series: GraphSeries[]
 }
 
 function parseNumericCell(value: string): number | null {
@@ -50,14 +73,14 @@ function allZero(values: number[]): boolean {
   return values.every((v) => v === 0)
 }
 
-export function parseChartFromTable(type: ChartType, headers: string[], body: string[][]): ParsedChart | null {
+export function parseGraphFromTable(type: GraphType, headers: string[], body: string[][]): ParsedGraph | null {
   const normalized = normalizeTable(headers, body)
   if (!normalized) return null
 
   const cleanHeaders = normalized.headers
   const cleanBody = normalized.body
 
-  if (type === "pie") {
+  if (type === "pie" || type === "donut") {
     if (cleanHeaders.length < 2) return null
 
     const preferredHeader = /(percent|share|ratio|portion|weight|%)/i
@@ -89,11 +112,11 @@ export function parseChartFromTable(type: ChartType, headers: string[], body: st
     }
   }
 
-  if (type === "scatter") {
+  if (type === "scatter" || type === "bubble") {
     if (cleanHeaders.length < 2) return null
 
     const xValues: number[] = []
-    const series: ChartSeries[] = cleanHeaders.slice(1).map((name) => ({ name, values: [] }))
+    const series: GraphSeries[] = cleanHeaders.slice(1).map((name) => ({ name, values: [] }))
 
     for (const row of cleanBody) {
       const x = parseNumericCell(row[0])
@@ -119,7 +142,7 @@ export function parseChartFromTable(type: ChartType, headers: string[], body: st
 
   if (cleanHeaders.length < 2) return null
   const labels: string[] = []
-  const series: ChartSeries[] = cleanHeaders.slice(1).map((name) => ({ name, values: [] }))
+  const series: GraphSeries[] = cleanHeaders.slice(1).map((name) => ({ name, values: [] }))
 
   for (const row of cleanBody) {
     const label = row[0]

@@ -13,8 +13,12 @@ import {
   TableOfContentsBlock,
   YouTubeEmbedBlock,
   TranslationBlock,
-  InteractiveDiagramBlock,
+  DiagramBlock,
   SocialPostEmbedBlock,
+  DateBlock,
+  FlashcardBlock,
+  LinkEmbedBlock,
+  SimulationBlock,
 } from "@/components/block-types"
 import { useThemeColors } from "@/context/ThemeContext"
 
@@ -365,10 +369,38 @@ function ContentNodeView({
       </div>
     )
   }
-  if (node.type === "interactiveDiagram") {
+  if (node.type === "diagram") {
     return (
       <div style={{ marginBottom: "16px" }}>
-        <InteractiveDiagramBlock url={node.url} title={node.title} variant={variant} COLORS={COLORS} />
+        <DiagramBlock data={node.data} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "date") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <DateBlock date={node.date} format={node.format} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "flashcards") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <FlashcardBlock cards={node.cards} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "linkEmbed") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <LinkEmbedBlock data={node.data} variant={variant} COLORS={COLORS} />
+      </div>
+    )
+  }
+  if (node.type === "simulation") {
+    return (
+      <div style={{ marginBottom: "16px" }}>
+        <SimulationBlock config={node.config} variant={variant} COLORS={COLORS} />
       </div>
     )
   }

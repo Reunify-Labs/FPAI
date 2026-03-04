@@ -5,10 +5,10 @@ import { FONTS } from "@/lib/constants"
 import { getVariantStyles } from "./variantStyles"
 import type { BlockVariant } from "@/types/block-types"
 import type { ThemeColors } from "@/context/ThemeContext"
-import type { ParsedChart } from "@/lib/chartFromTable"
+import type { ParsedGraph } from "@/lib/graphFromTable"
 
-type ChartBlockProps = {
-  chart: ParsedChart
+type GraphBlockProps = {
+  chart: ParsedGraph
   variant?: BlockVariant
   COLORS: ThemeColors
   onAnalyze?: () => void
@@ -16,7 +16,7 @@ type ChartBlockProps = {
 
 type PlotBounds = { left: number; top: number; width: number; height: number }
 
-const CHART_COLORS = [
+const GRAPH_COLORS = [
   "#C47500",
   "#4F8EF7",
   "#3CB179",
@@ -27,7 +27,7 @@ const CHART_COLORS = [
 ]
 
 function buildPalette(fallback: string, count: number): string[] {
-  const palette = [...CHART_COLORS]
+  const palette = [...GRAPH_COLORS]
   if (!palette.includes(fallback)) palette.unshift(fallback)
   return Array.from({ length: count }, (_, i) => palette[i % palette.length])
 }
@@ -59,7 +59,7 @@ function legend({ COLORS, labels, colors }: { COLORS: ThemeColors; labels: strin
   )
 }
 
-function getChartHeight(variant: BlockVariant): number {
+function getGraphHeight(variant: BlockVariant): number {
   if (variant === "textbook") return 340
   if (variant === "card") return 220
   return 280
@@ -82,23 +82,28 @@ function yFromValue(value: number, bounds: PlotBounds, minY: number, maxY: numbe
   return bounds.top + bounds.height - pct * bounds.height
 }
 
-export const ChartBlock = React.memo(function ChartBlock({
+/** Format graph type for display label */
+function formatGraphLabel(type: string): string {
+  return type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+export const GraphBlock = React.memo(function GraphBlock({
   chart,
   variant = "view",
   COLORS,
   onAnalyze,
-}: ChartBlockProps) {
+}: GraphBlockProps) {
   const styles = getVariantStyles(COLORS)[variant]
   const width = 720
-  const height = getChartHeight(variant)
+  const height = getGraphHeight(variant)
   const bounds: PlotBounds = { left: 60, top: 16, width: width - 90, height: height - 60 }
 
   const seriesNames = chart.series.map((s) => s.name || "Series")
   const colors = buildPalette(COLORS.accent, chart.series.length)
   const pieColors = buildPalette(COLORS.accent, chart.labels?.length ?? 0)
 
-  const chartSvg = (() => {
-    if (chart.type === "pie") {
+  const graphSvg = (() => {
+    if (chart.type === "pie" || chart.type === "donut") {
       const labels = chart.labels ?? []
       const values = chart.series[0]?.values ?? []
       const total = values.reduce((sum, value) => sum + value, 0)
@@ -107,6 +112,7 @@ export const ChartBlock = React.memo(function ChartBlock({
       const cx = width / 2
       const cy = Math.max(90, height / 2 - 8)
       const radius = Math.min(width, height) * 0.28
+      const innerRadius = chart.type === "donut" ? radius * 0.55 : 0
       const cumulative = values.reduce<number[]>((acc, value) => {
         const prev = acc.length > 0 ? acc[acc.length - 1] : 0
         acc.push(prev + value)
@@ -130,14 +136,19 @@ export const ChartBlock = React.memo(function ChartBlock({
               />
             )
           })}
+          {chart.type === "donut" && (
+            <circle cx={cx} cy={cy} r={innerRadius} fill={COLORS.bg} />
+          )}
         </>
       )
     }
 
-    if (chart.type === "bar") {
+    if (chart.type === "bar" || chart.type === "stacked_bar") {
       const labels = chart.labels ?? []
       if (!labels.length || chart.series.length === 0) return null
-      const allValues = chart.series.flatMap((s) => s.values)
+      const allValues = chart.type === "stacked_bar"
+        ? labels.map((_, li) => chart.series.reduce((sum, s) => sum + (s.values[li] ?? 0), 0))
+        : chart.series.flatMap((s) => s.values)
       if (allValues.length === 0) return null
       const minY = Math.min(0, ...allValues)
       const maxY = Math.max(0, ...allValues)
@@ -145,7 +156,9 @@ export const ChartBlock = React.memo(function ChartBlock({
 
       const groupWidth = bounds.width / labels.length
       const groupInner = groupWidth * 0.74
-      const barWidth = Math.max(4, groupInner / chart.series.length)
+      const barWidth = chart.type === "stacked_bar"
+        ? Math.max(4, groupInner)
+        : Math.max(4, groupInner / chart.series.length)
       const yTicks = 4
 
       return (
@@ -164,27 +177,50 @@ export const ChartBlock = React.memo(function ChartBlock({
               />
             )
           })}
-          {chart.series.map((series, sIdx) =>
-            series.values.map((value, i) => {
-              const xGroup = bounds.left + i * groupWidth
-              const xStart = xGroup + (groupWidth - groupInner) / 2
-              const x = xStart + sIdx * barWidth
-              const yValue = yFromValue(value, bounds, minY, maxY)
-              const y = Math.min(yZero, yValue)
-              const barHeight = Math.abs(yZero - yValue)
-              return (
-                <rect
-                  key={`bar-${sIdx}-${i}`}
-                  x={x}
-                  y={y}
-                  width={Math.max(2, barWidth - 1)}
-                  height={Math.max(1, barHeight)}
-                  fill={colors[sIdx]}
-                  rx={2}
-                />
+          {chart.type === "stacked_bar"
+            ? labels.map((_, li) => {
+                const xGroup = bounds.left + li * groupWidth
+                const xStart = xGroup + (groupWidth - groupInner) / 2
+                let cumY = yZero
+                return chart.series.map((series, sIdx) => {
+                  const value = series.values[li] ?? 0
+                  const barH = Math.abs(yFromValue(value, bounds, minY, maxY) - yFromValue(0, bounds, minY, maxY))
+                  cumY -= barH
+                  return (
+                    <rect
+                      key={`bar-${sIdx}-${li}`}
+                      x={xStart}
+                      y={cumY}
+                      width={Math.max(2, barWidth - 1)}
+                      height={Math.max(1, barH)}
+                      fill={colors[sIdx]}
+                      rx={sIdx === chart.series.length - 1 ? 2 : 0}
+                    />
+                  )
+                })
+              })
+            : chart.series.map((series, sIdx) =>
+                series.values.map((value, i) => {
+                  const xGroup = bounds.left + i * groupWidth
+                  const xStart = xGroup + (groupWidth - groupInner) / 2
+                  const x = xStart + sIdx * barWidth
+                  const yValue = yFromValue(value, bounds, minY, maxY)
+                  const y = Math.min(yZero, yValue)
+                  const barHeight = Math.abs(yZero - yValue)
+                  return (
+                    <rect
+                      key={`bar-${sIdx}-${i}`}
+                      x={x}
+                      y={y}
+                      width={Math.max(2, barWidth - 1)}
+                      height={Math.max(1, barHeight)}
+                      fill={colors[sIdx]}
+                      rx={2}
+                    />
+                  )
+                }),
               )
-            }),
-          )}
+          }
           <line x1={bounds.left} y1={yZero} x2={bounds.left + bounds.width} y2={yZero} stroke={COLORS.borderMedium} strokeWidth={1} />
           {labels.map((label, i) => {
             const x = bounds.left + i * groupWidth + groupWidth / 2
@@ -204,7 +240,35 @@ export const ChartBlock = React.memo(function ChartBlock({
       )
     }
 
-    if (chart.type === "line" || chart.type === "area") {
+    if (chart.type === "horizontal_bar") {
+      const labels = chart.labels ?? []
+      if (!labels.length || chart.series.length === 0) return null
+      const allValues = chart.series.flatMap((s) => s.values)
+      if (allValues.length === 0) return null
+      const maxVal = Math.max(0, ...allValues)
+      const barHeight = Math.max(4, (bounds.height / labels.length) * 0.7)
+      const gap = (bounds.height / labels.length) * 0.3
+
+      return (
+        <>
+          {labels.map((label, i) => {
+            const y = bounds.top + i * (barHeight + gap)
+            const value = chart.series[0]?.values[i] ?? 0
+            const barW = maxVal > 0 ? (value / maxVal) * bounds.width : 0
+            return (
+              <g key={`hbar-${i}`}>
+                <rect x={bounds.left} y={y} width={Math.max(2, barW)} height={barHeight} fill={colors[0]} rx={2} />
+                <text x={bounds.left - 8} y={y + barHeight / 2} textAnchor="end" dominantBaseline="middle" style={{ fontFamily: FONTS.sans, fontSize: "11px", fill: COLORS.textTertiary }}>
+                  {label}
+                </text>
+              </g>
+            )
+          })}
+        </>
+      )
+    }
+
+    if (chart.type === "line" || chart.type === "area" || chart.type === "stacked_area") {
       const labels = chart.labels ?? []
       if (!labels.length || chart.series.length === 0) return null
       const allValues = chart.series.flatMap((s) => s.values)
@@ -233,7 +297,7 @@ export const ChartBlock = React.memo(function ChartBlock({
 
             return (
               <g key={`series-${sIdx}`}>
-                {chart.type === "area" && areaPath ? (
+                {(chart.type === "area" || chart.type === "stacked_area") && areaPath ? (
                   <path d={areaPath} fill={colors[sIdx]} fillOpacity={0.18} stroke="none" />
                 ) : null}
                 <polyline fill="none" stroke={colors[sIdx]} strokeWidth={2} points={pointPath} />
@@ -261,7 +325,7 @@ export const ChartBlock = React.memo(function ChartBlock({
       )
     }
 
-    if (chart.type === "scatter") {
+    if (chart.type === "scatter" || chart.type === "bubble") {
       const xValues = chart.xValues ?? []
       if (!xValues.length || chart.series.length === 0) return null
       const yValues = chart.series.flatMap((s) => s.values)
@@ -282,9 +346,9 @@ export const ChartBlock = React.memo(function ChartBlock({
                 key={`scatter-${sIdx}-${i}`}
                 cx={xFromValue(xValues[i])}
                 cy={yFromValue(value, bounds, yRange.min, yRange.max)}
-                r={4}
+                r={chart.type === "bubble" ? Math.max(4, Math.min(20, Math.abs(value) / 2)) : 4}
                 fill={colors[sIdx]}
-                fillOpacity={0.85}
+                fillOpacity={chart.type === "bubble" ? 0.6 : 0.85}
               />
             )),
           )}
@@ -292,10 +356,33 @@ export const ChartBlock = React.memo(function ChartBlock({
       )
     }
 
-    return null
+    // Placeholder for graph types not yet fully rendered
+    // histogram, box_plot, treemap, sunburst, radar, word_cloud, density_plot,
+    // violin_plot, error_bars, bullet_graph, candlestick, ohlc, population_pyramid
+    const labels = chart.labels ?? []
+    return (
+      <>
+        <text
+          x={width / 2}
+          y={height / 2 - 10}
+          textAnchor="middle"
+          style={{ fontFamily: FONTS.mono, fontSize: "11px", fill: COLORS.textTertiary, textTransform: "uppercase", letterSpacing: "0.08em" }}
+        >
+          {formatGraphLabel(chart.type)}
+        </text>
+        <text
+          x={width / 2}
+          y={height / 2 + 14}
+          textAnchor="middle"
+          style={{ fontFamily: FONTS.sans, fontSize: "13px", fill: COLORS.textSecondary }}
+        >
+          {labels.length} labels, {chart.series.length} series
+        </text>
+      </>
+    )
   })()
 
-  if (!chartSvg) return null
+  if (!graphSvg) return null
 
   return (
     <div style={{ overflowX: "auto", margin: variant === "card" ? "8px 0" : "10px 0" }}>
@@ -331,15 +418,15 @@ export const ChartBlock = React.memo(function ChartBlock({
           background: COLORS.hover,
         }}
       >
-        {chartSvg}
+        {graphSvg}
       </svg>
       {legend({
         COLORS,
-        labels: chart.type === "pie" ? (chart.labels ?? []) : seriesNames,
-        colors: chart.type === "pie" ? pieColors : colors,
+        labels: chart.type === "pie" || chart.type === "donut" ? (chart.labels ?? []) : seriesNames,
+        colors: chart.type === "pie" || chart.type === "donut" ? pieColors : colors,
       })}
       <div style={{ marginTop: "4px", fontFamily: FONTS.sans, fontSize: styles.table.fontSize, color: COLORS.textDimmed }}>
-        {chart.type.toUpperCase()} chart
+        {formatGraphLabel(chart.type)} graph
       </div>
     </div>
   )

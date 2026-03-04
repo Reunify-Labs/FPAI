@@ -9,7 +9,7 @@ import {
   CodeBlock,
   ParagraphBlock,
   TableBlock,
-  ChartBlock,
+  GraphBlock,
   HeadingBlock,
   BulletListBlock,
   QuoteBlock,
@@ -23,10 +23,15 @@ import {
   QuizBlock,
   TableOfContentsBlock,
   TranslationBlock,
-  InteractiveDiagramBlock,
+  DiagramBlock,
   SocialPostEmbedBlock,
+  DateBlock,
+  FlashcardBlock,
+  ConclusionBlock,
+  LinkEmbedBlock,
+  SimulationBlock,
 } from "@/components/block-types"
-import { parseChartFromTable } from "@/lib/chartFromTable"
+import { parseGraphFromTable } from "@/lib/graphFromTable"
 import type { BlockVariant } from "@/types/block-types"
 
 /* ═══════════════════════════════════════════════════════════
@@ -64,7 +69,7 @@ export function BlockLabView() {
   const renderCell = (text: string) => <span>{text}</span>
   const renderItem = (text: string) => <span>{text}</span>
 
-  const sampleChart = parseChartFromTable("bar", ["Language", "Popularity %"], [
+  const sampleChart = parseGraphFromTable("bar", ["Language", "Popularity %"], [
     ["Python", "28.1"],
     ["JavaScript", "17.4"],
     ["Java", "15.8"],
@@ -72,14 +77,14 @@ export function BlockLabView() {
     ["Rust", "4.7"],
   ])
 
-  const samplePieChart = parseChartFromTable("pie", ["Category", "Share"], [
+  const samplePieChart = parseGraphFromTable("pie", ["Category", "Share"], [
     ["Frontend", "35"],
     ["Backend", "40"],
     ["DevOps", "15"],
     ["Design", "10"],
   ])
 
-  const sampleLineChart = parseChartFromTable("line", ["Year", "Users (M)", "Revenue ($M)"], [
+  const sampleLineChart = parseGraphFromTable("line", ["Year", "Users (M)", "Revenue ($M)"], [
     ["2020", "10", "5"],
     ["2021", "25", "15"],
     ["2022", "60", "45"],
@@ -236,23 +241,23 @@ class SimpleNet(nn.Module):
         </Section>
 
         {/* ─── 7. Chart ─── */}
-        <Section label="ChartBlock" description="SVG charts from table data — bar, pie, line, area, scatter">
+        <Section label="GraphBlock" description="SVG graphs from table data — bar, pie, line, area, scatter, and more">
           {sampleChart && (
             <>
               <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bar Chart</HeadingBlock>
-              <ChartBlock chart={sampleChart} variant={variant} COLORS={COLORS} onAnalyze={() => alert("Analyze chart")} />
+              <GraphBlock chart={sampleChart} variant={variant} COLORS={COLORS} onAnalyze={() => alert("Analyze chart")} />
             </>
           )}
           {samplePieChart && (
             <>
               <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Pie Chart</HeadingBlock>
-              <ChartBlock chart={samplePieChart} variant={variant} COLORS={COLORS} />
+              <GraphBlock chart={samplePieChart} variant={variant} COLORS={COLORS} />
             </>
           )}
           {sampleLineChart && (
             <>
               <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Line Chart</HeadingBlock>
-              <ChartBlock chart={sampleLineChart} variant={variant} COLORS={COLORS} />
+              <GraphBlock chart={sampleLineChart} variant={variant} COLORS={COLORS} />
             </>
           )}
         </Section>
@@ -396,17 +401,27 @@ class SimpleNet(nn.Module):
           />
         </Section>
 
-        {/* ─── 19. Interactive Diagram ─── */}
-        <Section label="InteractiveDiagramBlock" description="Miro/iframe embed placeholder">
-          <InteractiveDiagramBlock
-            title="Neural Network Architecture Diagram"
+        {/* ─── 19. Diagram ─── */}
+        <Section label="DiagramBlock" description="Structured diagrams — timeline, flowchart, venn, mind map, etc.">
+          <DiagramBlock
+            data={{ diagramType: "flowchart", title: "Neural Network Training Pipeline", nodes: [{ id: "1", label: "Input" }, { id: "2", label: "Forward Pass" }, { id: "3", label: "Loss" }, { id: "4", label: "Backward Pass" }], edges: [{ from: "1", to: "2" }, { from: "2", to: "3" }, { from: "3", to: "4" }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <DiagramBlock
+            data={{ diagramType: "timeline", title: "AI Milestones", items: [{ label: "Perceptron", date: "1958" }, { label: "Backpropagation", date: "1986" }, { label: "AlexNet", date: "2012" }, { label: "Transformer", date: "2017" }, { label: "GPT-4", date: "2023" }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <DiagramBlock
+            data={{ diagramType: "venn", title: "AI vs ML vs DL", sets: [{ label: "Artificial Intelligence", items: ["Expert Systems", "Planning"] }, { label: "Machine Learning", items: ["SVM", "Random Forest"] }, { label: "Deep Learning", items: ["CNN", "RNN", "Transformer"] }] }}
             variant={variant}
             COLORS={COLORS}
           />
         </Section>
 
         {/* ─── 20. Social Post Embed ─── */}
-        <Section label="SocialPostEmbedBlock" description="Social media post card">
+        <Section label="SocialPostEmbedBlock" description="Social media post card (X/Twitter)">
           <SocialPostEmbedBlock
             platform="Twitter"
             author="@karpathy"
@@ -414,6 +429,72 @@ class SimpleNet(nn.Module):
             url="https://twitter.com/karpathy/status/1617979122625712128"
             variant={variant}
             COLORS={COLORS}
+          />
+        </Section>
+
+        {/* ─── 21. Date ─── */}
+        <Section label="DateBlock" description="Formatted date display">
+          <DateBlock date="2024-06-15" format="long" variant={variant} COLORS={COLORS} />
+          <DateBlock date="2024-06-15" format="short" variant={variant} COLORS={COLORS} />
+          <DateBlock date="2024-06-15" format="relative" variant={variant} COLORS={COLORS} />
+        </Section>
+
+        {/* ─── 22. Flashcard ─── */}
+        <Section label="FlashcardBlock" description="Vocabulary / terminology / concept flashcards with flip">
+          <FlashcardBlock
+            variant={variant}
+            COLORS={COLORS}
+            cards={[
+              { id: "fc1", front: "Gradient Descent", back: "An iterative optimization algorithm that adjusts parameters in the direction of steepest decrease of the loss function.", variant: "concept" },
+              { id: "fc2", front: "Epoch", back: "One complete pass through the entire training dataset during model training.", variant: "terminology" },
+              { id: "fc3", front: "Overfitting", back: "When a model learns the training data too well, including noise, and performs poorly on unseen data.", variant: "concept" },
+            ]}
+          />
+        </Section>
+
+        {/* ─── 23. Conclusion ─── */}
+        <Section label="ConclusionBlock" description="Summary / conclusion with key takeaways">
+          <ConclusionBlock
+            variant={variant}
+            COLORS={COLORS}
+            title="Conclusion"
+            content="Neural networks have revolutionized machine learning by enabling automatic feature extraction from raw data, eliminating the need for manual feature engineering."
+            keyTakeaways={[
+              "Neural networks learn hierarchical representations of data",
+              "Backpropagation enables efficient gradient computation",
+              "Transformer architecture has become the dominant paradigm for NLP",
+            ]}
+          />
+        </Section>
+
+        {/* ─── 24. Link Embed ─── */}
+        <Section label="LinkEmbedBlock" description="Generic URL link preview card">
+          <LinkEmbedBlock
+            variant={variant}
+            COLORS={COLORS}
+            data={{
+              url: "https://arxiv.org/abs/1706.03762",
+              title: "Attention Is All You Need",
+              description: "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks...",
+              siteName: "arXiv",
+            }}
+          />
+        </Section>
+
+        {/* ─── 25. Simulation ─── */}
+        <Section label="SimulationBlock" description="Interactive 2D/3D simulation playground">
+          <SimulationBlock
+            variant={variant}
+            COLORS={COLORS}
+            config={{
+              simulationType: "2d",
+              title: "Gradient Descent Visualization",
+              description: "Watch how gradient descent navigates a loss landscape to find the minimum.",
+              parameters: [
+                { name: "Learning Rate", defaultValue: 0.01, min: 0.001, max: 1, step: 0.001 },
+                { name: "Momentum", defaultValue: 0.9, min: 0, max: 0.99, step: 0.01 },
+              ],
+            }}
           />
         </Section>
 
