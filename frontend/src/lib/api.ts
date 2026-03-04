@@ -1261,9 +1261,20 @@ export interface UserMemory {
 }
 
 export interface UpdateUserMemoryInput {
-  name: string
-  dob: string
-  interest: string
+  first_name?: string
+  last_name?: string
+  nickname?: string
+  preferred_name?: string
+  onboarding_goals?: string[]
+  discovery_source?: string
+  discovery_source_other?: string
+  user_role?: string
+  background_level?: string
+  complete_onboarding?: boolean
+  // Legacy payload compatibility
+  name?: string
+  dob?: string
+  interest?: string
 }
 
 export async function fetchUserMemory(signal?: AbortSignal): Promise<UserMemory> {
@@ -1316,14 +1327,40 @@ export async function fetchUserStatus(signal?: AbortSignal): Promise<UserStatus>
 }
 
 export async function updateUserMemory(input: UpdateUserMemoryInput, signal?: AbortSignal): Promise<UserMemory> {
+  const body: Record<string, unknown> = {}
+
+  const hasOwn = (key: keyof UpdateUserMemoryInput) => Object.prototype.hasOwnProperty.call(input, key)
+  const assignTrimmed = (key: keyof UpdateUserMemoryInput) => {
+    if (!hasOwn(key)) return
+    const value = input[key]
+    body[key] = value == null ? "" : String(value).trim()
+  }
+
+  assignTrimmed("first_name")
+  assignTrimmed("last_name")
+  assignTrimmed("nickname")
+  assignTrimmed("preferred_name")
+  assignTrimmed("discovery_source")
+  assignTrimmed("discovery_source_other")
+  assignTrimmed("user_role")
+  assignTrimmed("background_level")
+  assignTrimmed("name")
+  assignTrimmed("dob")
+  assignTrimmed("interest")
+
+  if (hasOwn("onboarding_goals")) {
+    const raw = input.onboarding_goals
+    body.onboarding_goals = Array.isArray(raw) ? raw : []
+  }
+
+  if (hasOwn("complete_onboarding")) {
+    body.complete_onboarding = Boolean(input.complete_onboarding)
+  }
+
   const data = await fetchJson<MemoryResponse>("/memory", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: input.name.trim(),
-      dob: input.dob.trim(),
-      interest: input.interest.trim(),
-    }),
+    body: JSON.stringify(body),
     signal,
   })
 

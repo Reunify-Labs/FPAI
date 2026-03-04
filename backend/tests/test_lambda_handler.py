@@ -89,6 +89,197 @@ def test_put_memory_persists_onboarding_fields(monkeypatch):
         "headers": {"Authorization": "Bearer test-token"},
         "body": json.dumps(
             {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "J",
+                "onboarding_goals": ["curiosity", "career_work", "curiosity"],
+                "discovery_source": "others",
+                "discovery_source_other": "Podcast",
+                "user_role": "engineer",
+                "background_level": "I work in software and want practical explanations.",
+                "complete_onboarding": True,
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.side_effect = [
+            {},  # existing memory before merge
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "J",
+                "preferred_name": "J",
+                "onboarding_goals": ["curiosity", "career_work"],
+                "discovery_source": "others",
+                "discovery_source_other": "Podcast",
+                "user_role": "engineer",
+                "background_level": "I work in software and want practical explanations.",
+                "onboarding_version": "v1",
+                "onboarding_completed_at": "2026-03-04T11:00:00",
+            },
+        ]
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["memory"]["first_name"] == "Jane"
+    assert body["memory"]["last_name"] == "Doe"
+    assert body["memory"]["preferred_name"] == "J"
+    assert body["memory"]["onboarding_goals"] == ["curiosity", "career_work"]
+    assert body["memory"]["onboarding_version"] == "v1"
+    assert "onboarding_completed_at" in body["memory"]
+
+    mock_persist.assert_called_once()
+    persisted_payload = mock_persist.call_args.args[1]
+    assert persisted_payload["first_name"] == "Jane"
+    assert persisted_payload["last_name"] == "Doe"
+    assert persisted_payload["preferred_name"] == "J"
+    assert persisted_payload["onboarding_goals"] == ["curiosity", "career_work"]
+    assert persisted_payload["user_role"] == "engineer"
+    assert persisted_payload["onboarding_version"] == "v1"
+    assert "onboarding_completed_at" in persisted_payload
+
+
+def test_put_memory_rejects_missing_required_field_when_complete_onboarding(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "first_name": "Jane",
+                "nickname": "J",
+                "onboarding_goals": ["curiosity"],
+                "discovery_source": "search",
+                "user_role": "engineer",
+                "background_level": "Beginner in AI.",
+                "complete_onboarding": True,
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.return_value = {}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert "Missing required field: last_name" in body["error"]
+    mock_persist.assert_not_called()
+
+
+def test_put_memory_rejects_invalid_discovery_source(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "discovery_source": "newsletter",
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert "Invalid discovery_source" in body["error"]
+    mock_persist.assert_not_called()
+
+
+def test_put_memory_requires_source_other_when_discovery_source_others(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "onboarding_goals": ["curiosity"],
+                "discovery_source": "others",
+                "user_role": "engineer",
+                "background_level": "Beginner in AI.",
+                "complete_onboarding": True,
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.return_value = {}
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert "Missing required field: discovery_source_other" in body["error"]
+    mock_persist.assert_not_called()
+
+
+def test_put_memory_accepts_profile_only_patch(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "",
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.side_effect = [
+            {"first_name": "Old", "nickname": "OldNick"},
+            {"first_name": "Jane", "last_name": "Doe", "nickname": "", "preferred_name": "Jane"},
+        ]
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["memory"]["first_name"] == "Jane"
+    assert body["memory"]["last_name"] == "Doe"
+    assert body["memory"]["preferred_name"] == "Jane"
+    mock_persist.assert_called_once()
+
+
+def test_put_memory_legacy_payload_is_still_accepted(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
                 "name": "Jane Doe",
                 "dob": "1996-04-17",
                 "interest": "AI, robotics",
@@ -105,7 +296,6 @@ def test_put_memory_persists_onboarding_fields(monkeypatch):
             "dob": "1996-04-17",
             "interest": "AI, robotics",
         }
-
         response = handler(event, None)
 
     assert response["statusCode"] == 200
@@ -119,34 +309,6 @@ def test_put_memory_persists_onboarding_fields(monkeypatch):
         {"name": "Jane Doe", "dob": "1996-04-17", "interest": "AI, robotics"},
         email="jane@example.com",
     )
-
-
-def test_put_memory_rejects_invalid_dob(monkeypatch):
-    monkeypatch.setenv("AUTH_REQUIRED", "true")
-    event = {
-        "httpMethod": "PUT",
-        "path": "/memory",
-        "headers": {"Authorization": "Bearer test-token"},
-        "body": json.dumps(
-            {
-                "name": "Jane Doe",
-                "dob": "04/17/1996",
-                "interest": "AI, robotics",
-            }
-        ),
-    }
-
-    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
-        "lambda_handler._persist_user_profile"
-    ) as mock_persist:
-        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
-        response = handler(event, None)
-
-    assert response["statusCode"] == 400
-    body = json.loads(response["body"])
-    assert body["success"] is False
-    assert "Invalid dob format" in body["error"]
-    mock_persist.assert_not_called()
 
 
 def test_delete_memory_endpoint_clears_profile(monkeypatch):

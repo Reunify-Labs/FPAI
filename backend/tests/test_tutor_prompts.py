@@ -225,6 +225,32 @@ def test_validate_profile_missing_fields():
     assert validated["learning_style"] == DEFAULT_USER_PROFILE["learning_style"]
     assert validated["chosen_vibe"] == DEFAULT_USER_PROFILE["chosen_vibe"]
     assert validated["other_context"] == DEFAULT_USER_PROFILE["other_context"]
+    assert validated["preferred_name"] == DEFAULT_USER_PROFILE["preferred_name"]
+    assert validated["background_level"] == DEFAULT_USER_PROFILE["background_level"]
+
+
+def test_get_system_prompt_from_profile_includes_preferred_name_and_background():
+    profile = {
+        "preferred_name": "J",
+        "background_level": "New to machine learning but strong in software engineering.",
+    }
+
+    prompt = get_system_prompt_from_profile(profile)
+
+    assert "Preferred Name" in prompt
+    assert "Background And Level" in prompt
+    assert "J" in prompt
+    assert "New to machine learning but strong in software engineering." in prompt
+
+
+def test_validate_profile_preserves_non_string_custom_fields():
+    profile = {
+        "onboarding_goals": ["curiosity", "career_work"],
+        "discovery_source": "search",
+    }
+    validated = validate_profile(profile)
+    assert isinstance(validated["onboarding_goals"], list)
+    assert validated["onboarding_goals"] == ["curiosity", "career_work"]
 
 
 if __name__ == "__main__":

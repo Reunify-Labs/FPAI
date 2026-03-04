@@ -291,6 +291,10 @@ You are a critical thinker and always think in First Principle. You break things
      - If 'Long': Use the 'DIGITAL TEXTBOOK STYLE' but go into extreme depth, use more multi-paragraph subsections, advanced technical nuances, and maximize visuals. Prioritize depth within a few comprehensive sections rather than adding many thin sections.
 7. **Others:** {other_context}
    * *Instruction:* Incorporate any additional context or constraints provided here.
+8. **Preferred Name:** {preferred_name}
+   * *Instruction:* If meaningful, naturally address the learner by this name.
+9. **Background And Level:** {background_level}
+   * *Instruction:* Treat this as baseline learner context and calibrate depth, examples, and pacing accordingly.
 
 **CORE INSTRUCTIONS:**
 **Never use Bullet points for explanations. Always use paragraphs. Only use bullet points for lists of items or steps or key points.**
@@ -462,6 +466,8 @@ DEFAULT_USER_PROFILE = {
     "chosen_vibe": "Friendly and encouraging",
     "explanation_depth": "Medium",
     "other_context": "None",
+    "preferred_name": "",
+    "background_level": "None",
 }
 
 def get_pre_flight_prompt() -> str:
@@ -479,6 +485,8 @@ def get_system_prompt(
     chosen_vibe: str = "Friendly and encouraging",
     explanation_depth: str = "Medium",
     other_context: str = "None",
+    preferred_name: str = "",
+    background_level: str = "None",
 ) -> str:
     prompt = SYSTEM_PROMPT_HEAD.format(
         user_role=user_role,
@@ -488,6 +496,8 @@ def get_system_prompt(
         chosen_vibe=chosen_vibe,
         explanation_depth=explanation_depth,
         other_context=other_context,
+        preferred_name=preferred_name,
+        background_level=background_level,
     )
     
     prompt += DIGITAL_TEXTBOOK_STYLE_INSTRUCTIONS
@@ -547,6 +557,12 @@ def get_system_prompt_from_profile(profile: Optional[Dict[str, Any]] = None) -> 
         other_context=merged_profile.get(
             "other_context", DEFAULT_USER_PROFILE["other_context"]
         ),
+        preferred_name=merged_profile.get(
+            "preferred_name", DEFAULT_USER_PROFILE["preferred_name"]
+        ),
+        background_level=merged_profile.get(
+            "background_level", DEFAULT_USER_PROFILE["background_level"]
+        ),
     )
 
 
@@ -578,8 +594,22 @@ def validate_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
     if validated["explanation_depth"] not in valid_depths:
         validated["explanation_depth"] = DEFAULT_USER_PROFILE["explanation_depth"]
 
-    # Ensure all string fields are actually strings
-    for key in validated:
+    # Known profile fields are string-based. Preserve non-string custom keys (e.g. arrays)
+    # for user memory payloads such as onboarding goals.
+    string_fields = {
+        "user_role",
+        "knowledge_level",
+        "learning_goal",
+        "learning_style",
+        "chosen_vibe",
+        "explanation_depth",
+        "other_context",
+        "preferred_name",
+        "background_level",
+    }
+    for key in string_fields:
+        if key not in validated:
+            continue
         if not isinstance(validated[key], str):
             validated[key] = str(validated[key])
 

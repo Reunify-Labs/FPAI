@@ -3987,16 +3987,69 @@ def handle_get_memory(event):
     })
 
 
+_ONBOARDING_GOAL_VALUES = {
+    "curiosity",
+    "personal_growth",
+    "building_projects",
+    "school_work",
+    "career_work",
+}
+
+_ONBOARDING_DISCOVERY_SOURCE_VALUES = {
+    "linkedin",
+    "twitter",
+    "reddit",
+    "instagram",
+    "tiktok",
+    "search",
+    "friends_family",
+    "product_hunt",
+    "others",
+}
+
+_ONBOARDING_ROLE_VALUES = {
+    "student",
+    "founder",
+    "engineer",
+    "mathematician",
+    "scientist",
+    "it_tech",
+    "philosopher",
+    "creative",
+    "legal",
+    "finance",
+    "marketing",
+}
+
+
+def _normalize_memory_string_list(value: Any, item_max_len: int = 80) -> List[str]:
+    if not isinstance(value, list):
+        return []
+    normalized: List[str] = []
+    seen = set()
+    for item in value:
+        text = _normalize_text(item, item_max_len).lower()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        normalized.append(text)
+    return normalized
+
+
 def handle_update_memory(event):
     """
-    Save persisted user memory/profile fields.
+    Save persisted user memory/profile fields (patch semantics).
 
-    PUT /memory
-    Body: {
-      "name": "Jane Doe",
-      "dob": "1996-04-17",
-      "interest": "AI, robotics, product design"
-    }
+    Legacy body is still supported:
+      {"name": "...", "dob": "YYYY-MM-DD", "interest": "..."}
+
+    New onboarding/profile patch keys include:
+      first_name, last_name, nickname, preferred_name
+      onboarding_goals (list)
+      discovery_source, discovery_source_other
+      user_role
+      background_level
+      complete_onboarding (bool)
     """
     auth_user = _get_authenticated_user(event)
 
@@ -4008,30 +4061,124 @@ def handle_update_memory(event):
     if not isinstance(body, dict):
         return create_response(400, {"success": False, "error": "Invalid JSON body"})
 
-    name = _normalize_text(body.get("name"), 120)
-    dob = _normalize_text(body.get("dob"), 20)
-    interest = _normalize_text(body.get("interest"), 400)
+    fallback_payload: Dict[str, Any] = {}
 
-    if not name:
-        return create_response(400, {"success": False, "error": "Missing required field: name"})
-    if not dob:
-        return create_response(400, {"success": False, "error": "Missing required field: dob"})
-    if not interest:
-        return create_response(400, {"success": False, "error": "Missing required field: interest"})
+    # Backward compatibility for legacy memory payloads.
+    legacy_keys = {"name", "dob", "interest"}
+    if legacy_keys.issubset(set(body.keys())):
+        name = _normalize_text(body.get("name"), 120)
+        dob = _normalize_text(body.get("dob"), 20)
+        interest = _normalize_text(body.get("interest"), 400)
 
-    if not re.match(r"^\d{4}-\d{2}-\d{2}$", dob):
-        return create_response(400, {"success": False, "error": "Invalid dob format. Use YYYY-MM-DD."})
-    try:
-        datetime.strptime(dob, "%Y-%m-%d")
-    except ValueError:
-        return create_response(400, {"success": False, "error": "Invalid dob value. Use a real calendar date."})
+        if not name:
+            return create_response(400, {"success": False, "error": "Missing required field: name"})
+        if not dob:
+            return create_response(400, {"success": False, "error": "Missing required field: dob"})
+        if not interest:
+            return create_response(400, {"success": False, "error": "Missing required field: interest"})
 
-    payload = {
-        "name": name,
-        "dob": dob,
-        "interest": interest,
-    }
-    _persist_user_profile(auth_user.user_id, payload, email=auth_user.email)
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", dob):
+            return create_response(400, {"success": False, "error": "Invalid dob format. Use YYYY-MM-DD."})
+        try:
+            datetime.strptime(dob, "%Y-%m-%d")
+        except ValueError:
+            return create_response(400, {"success": False, "error": "Invalid dob value. Use a real calendar date."})
+
+        legacy_payload = {
+            "name": name,
+            "dob": dob,
+            "interest": interest,
+        }
+        fallback_payload = legacy_payload
+        _persist_user_profile(auth_user.user_id, legacy_payload, email=auth_user.email)
+    else:
+        existing_memory = _load_saved_user_profile(auth_user.user_id)
+        if not isinstance(existing_memory, dict):
+            existing_memory = {}
+        existing_memory = {k: v for k, v in existing_memory.items() if not str(k).startswith("__")}
+
+        payload: Dict[str, Any] = {}
+
+        for field_name in ("first_name", "last_name", "nickname", "preferred_name"):
+            if field_name in body:
+                payload[field_name] = _normalize_text(body.get(field_name), 120)
+
+        if "background_level" in body:
+            payload["background_level"] = _normalize_text(body.get("background_level"), 2000)
+
+        if "discovery_source" in body:
+            discovery_source = _normalize_text(body.get("discovery_source"), 120).lower()
+            if discovery_source and discovery_source not in _ONBOARDING_DISCOVERY_SOURCE_VALUES:
+                return create_response(400, {"success": False, "error": f"Invalid discovery_source: {discovery_source}"})
+            payload["discovery_source"] = discovery_source
+
+        if "discovery_source_other" in body:
+            payload["discovery_source_other"] = _normalize_text(body.get("discovery_source_other"), 200)
+
+        if "user_role" in body:
+            user_role = _normalize_text(body.get("user_role"), 120).lower()
+            if user_role and user_role not in _ONBOARDING_ROLE_VALUES:
+                return create_response(400, {"success": False, "error": f"Invalid user_role: {user_role}"})
+            payload["user_role"] = user_role
+
+        if "onboarding_goals" in body:
+            if not isinstance(body.get("onboarding_goals"), list):
+                return create_response(400, {"success": False, "error": "onboarding_goals must be an array"})
+            goals = _normalize_memory_string_list(body.get("onboarding_goals"), 80)
+            for goal in goals:
+                if goal not in _ONBOARDING_GOAL_VALUES:
+                    return create_response(400, {"success": False, "error": f"Invalid onboarding goal: {goal}"})
+            payload["onboarding_goals"] = goals
+
+        complete_onboarding = False
+        if "complete_onboarding" in body:
+            if not isinstance(body.get("complete_onboarding"), bool):
+                return create_response(400, {"success": False, "error": "complete_onboarding must be a boolean"})
+            complete_onboarding = bool(body.get("complete_onboarding"))
+
+        if "first_name" in payload or "nickname" in payload:
+            first_name_for_alias = _normalize_text(payload.get("first_name", existing_memory.get("first_name")), 120)
+            nickname_for_alias = _normalize_text(payload.get("nickname", existing_memory.get("nickname")), 120)
+            payload["preferred_name"] = nickname_for_alias or first_name_for_alias
+
+        if complete_onboarding:
+            merged = {**existing_memory, **payload}
+            first_name = _normalize_text(merged.get("first_name"), 120)
+            last_name = _normalize_text(merged.get("last_name"), 120)
+            background_level = _normalize_text(merged.get("background_level"), 2000)
+            user_role = _normalize_text(merged.get("user_role"), 120).lower()
+            discovery_source = _normalize_text(merged.get("discovery_source"), 120).lower()
+            discovery_source_other = _normalize_text(merged.get("discovery_source_other"), 200)
+            goals = _normalize_memory_string_list(merged.get("onboarding_goals"), 80)
+
+            if not first_name:
+                return create_response(400, {"success": False, "error": "Missing required field: first_name"})
+            if not last_name:
+                return create_response(400, {"success": False, "error": "Missing required field: last_name"})
+            if not background_level:
+                return create_response(400, {"success": False, "error": "Missing required field: background_level"})
+            if not user_role:
+                return create_response(400, {"success": False, "error": "Missing required field: user_role"})
+            if user_role not in _ONBOARDING_ROLE_VALUES:
+                return create_response(400, {"success": False, "error": f"Invalid user_role: {user_role}"})
+            if not discovery_source:
+                return create_response(400, {"success": False, "error": "Missing required field: discovery_source"})
+            if discovery_source not in _ONBOARDING_DISCOVERY_SOURCE_VALUES:
+                return create_response(400, {"success": False, "error": f"Invalid discovery_source: {discovery_source}"})
+            if not goals:
+                return create_response(400, {"success": False, "error": "Missing required field: onboarding_goals"})
+            for goal in goals:
+                if goal not in _ONBOARDING_GOAL_VALUES:
+                    return create_response(400, {"success": False, "error": f"Invalid onboarding goal: {goal}"})
+            if discovery_source == "others" and not discovery_source_other:
+                return create_response(400, {"success": False, "error": "Missing required field: discovery_source_other"})
+
+            payload["onboarding_version"] = "v1"
+            payload["onboarding_completed_at"] = datetime.utcnow().isoformat()
+
+        if payload:
+            fallback_payload = payload
+            _persist_user_profile(auth_user.user_id, payload, email=auth_user.email)
 
     memory = _load_saved_user_profile(auth_user.user_id)
     if isinstance(memory, dict):
@@ -4042,7 +4189,7 @@ def handle_update_memory(event):
         {
             "success": True,
             "user_id": auth_user.user_id,
-            "memory": memory if isinstance(memory, dict) else payload,
+            "memory": memory if isinstance(memory, dict) else fallback_payload,
             "has_memory": bool(isinstance(memory, dict) and memory),
         },
     )

@@ -1,11 +1,12 @@
 "use client"
 
-import { useState, useMemo, useEffect } from "react"
+import { useState, useMemo, useEffect, useCallback } from "react"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ThemeToggle } from "@/components/app/ThemeToggle"
 import { FONTS } from "@/lib/constants"
 import { readProfileCache } from "@/lib/profileCache"
+import { fetchUserMemory, updateUserMemory } from "@/lib/api"
 
 export function ProfileView() {
   const COLORS = useThemeColors()
@@ -18,17 +19,96 @@ export function ProfileView() {
   const email = user?.email ?? cached?.email ?? ""
   const displayName = user?.displayName?.trim() ?? cached?.displayName ?? ""
   const photoURL = user?.photoURL ?? cached?.photoURL ?? ""
-  const initials = (displayName || email.split("@")[0] || "U")
+  const derivedFirstName = useMemo(() => displayName.split(/\s+/).filter(Boolean)[0] ?? "", [displayName])
+  const derivedLastName = useMemo(() => displayName.split(/\s+/).filter(Boolean).slice(1).join(" "), [displayName])
+
+  const [firstName, setFirstName] = useState(derivedFirstName)
+  const [lastName, setLastName] = useState(derivedLastName)
+  const [nickname, setNickname] = useState("")
+  const [loadingMemory, setLoadingMemory] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [savedMessage, setSavedMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!firstName && derivedFirstName) setFirstName(derivedFirstName)
+    if (!lastName && derivedLastName) setLastName(derivedLastName)
+  }, [derivedFirstName, derivedLastName, firstName, lastName])
+
+  useEffect(() => {
+    let cancelled = false
+    setLoadingMemory(true)
+    setError(null)
+
+    void fetchUserMemory()
+      .then((result) => {
+        if (cancelled) return
+        const memory = result.memory || {}
+        const memFirst = typeof memory.first_name === "string" ? memory.first_name : ""
+        const memLast = typeof memory.last_name === "string" ? memory.last_name : ""
+        const memNick = typeof memory.nickname === "string" ? memory.nickname : ""
+
+        if (memFirst) setFirstName(memFirst)
+        if (memLast) setLastName(memLast)
+        if (typeof memory.nickname === "string") setNickname(memNick)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setError(err instanceof Error ? err.message : "Failed to load profile")
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMemory(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const visibleName = `${firstName} ${lastName}`.trim() || displayName || email.split("@")[0] || "Builder"
+  const initials = (visibleName || "U")
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((s) => s[0]?.toUpperCase() || "")
     .join("")
 
-  const [nameValue, setNameValue] = useState(displayName)
-  useEffect(() => {
-    setNameValue(displayName)
-  }, [displayName])
+  const saveProfile = useCallback(async () => {
+    const normalizedFirst = firstName.trim()
+    const normalizedLast = lastName.trim()
+    const normalizedNick = nickname.trim()
+
+    if (!normalizedFirst) {
+      setError("First name is required.")
+      return
+    }
+    if (!normalizedLast) {
+      setError("Last name is required.")
+      return
+    }
+
+    setSaving(true)
+    setError(null)
+    setSavedMessage(null)
+
+    try {
+      const result = await updateUserMemory({
+        first_name: normalizedFirst,
+        last_name: normalizedLast,
+        nickname: normalizedNick,
+        preferred_name: normalizedNick || normalizedFirst,
+      })
+      const memory = result.memory || {}
+      setFirstName(typeof memory.first_name === "string" ? memory.first_name : normalizedFirst)
+      setLastName(typeof memory.last_name === "string" ? memory.last_name : normalizedLast)
+      setNickname(typeof memory.nickname === "string" ? memory.nickname : normalizedNick)
+      setSavedMessage("Profile updated.")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save profile")
+    } finally {
+      setSaving(false)
+    }
+  }, [firstName, lastName, nickname])
 
   const fieldStyle: React.CSSProperties = {
     width: "100%",
@@ -92,7 +172,7 @@ export function ProfileView() {
         </div>
         <div style={{ minWidth: 0 }}>
           <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600, color: COLORS.textPrimary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {displayName || email.split("@")[0] || "Builder"}
+            {visibleName}
           </p>
           {email && (
             <p style={{ margin: "2px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -105,17 +185,33 @@ export function ProfileView() {
       {/* Account fields */}
       <div style={{ display: "flex", flexDirection: "column", gap: "18px", marginBottom: "32px" }}>
         <div>
-          <p style={labelStyle}>Display Name</p>
+          <p style={labelStyle}>First Name</p>
           <input
-            value={nameValue}
-            onChange={(e) => setNameValue(e.target.value)}
-            placeholder="Not set"
+            value={firstName}
+            onChange={(e) => { setFirstName(e.target.value); setSavedMessage(null) }}
+            placeholder="First name"
             style={fieldStyle}
-            readOnly
           />
-          <p style={{ margin: "4px 0 0", fontFamily: FONTS.sans, fontSize: "11px", color: COLORS.textTertiary }}>
-            Editable name support coming soon.
-          </p>
+        </div>
+
+        <div>
+          <p style={labelStyle}>Last Name</p>
+          <input
+            value={lastName}
+            onChange={(e) => { setLastName(e.target.value); setSavedMessage(null) }}
+            placeholder="Last name"
+            style={fieldStyle}
+          />
+        </div>
+
+        <div>
+          <p style={labelStyle}>Nickname (Optional)</p>
+          <input
+            value={nickname}
+            onChange={(e) => { setNickname(e.target.value); setSavedMessage(null) }}
+            placeholder="What should AAI call you?"
+            style={fieldStyle}
+          />
         </div>
 
         <div>
@@ -127,6 +223,43 @@ export function ProfileView() {
             tabIndex={-1}
           />
         </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          <button
+            onClick={() => { void saveProfile() }}
+            disabled={saving || loadingMemory}
+            style={{
+              border: "none",
+              borderRadius: "8px",
+              background: COLORS.textPrimary,
+              color: COLORS.bg,
+              fontFamily: FONTS.sans,
+              fontSize: "13px",
+              fontWeight: 700,
+              padding: "9px 14px",
+              cursor: saving || loadingMemory ? "not-allowed" : "pointer",
+              opacity: saving || loadingMemory ? 0.65 : 1,
+            }}
+          >
+            {saving ? "Saving..." : "Save Profile"}
+          </button>
+          {loadingMemory && (
+            <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+              Loading saved profile...
+            </span>
+          )}
+        </div>
+
+        {error && (
+          <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.danger }}>
+            {error}
+          </p>
+        )}
+        {savedMessage && !error && (
+          <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+            {savedMessage}
+          </p>
+        )}
       </div>
 
       {/* Appearance */}
