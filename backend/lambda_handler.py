@@ -1519,59 +1519,6 @@ def _build_parent_context_fallback(parent_content: str) -> str:
     return _trim_to_word_boundary(parent_content or "", _SUBBLOCK_CONTEXT_FALLBACK_MAX_CHARS)
 
 
-def _detect_topic_switch(user_message: str, parent_topic: str, parent_content: str) -> bool:
-    """Lightweight LLM check: is the user switching to a completely new, unrelated topic?
-
-    Returns True when the user's message introduces a brand-new subject that is
-    NOT a follow-up, clarification, or related question to the parent block.
-    """
-    topic_hint = (parent_topic or "").strip() or "the current topic"
-    # Use a short content excerpt so the call stays fast/cheap.
-    content_excerpt = (parent_content or "").strip()[:600]
-
-    messages = [
-        {
-            "role": "system",
-            "content": (
-                "You are a topic-relevance detector. Given the parent topic/content "
-                "and a new user message, decide if the user is switching to a "
-                "completely NEW, UNRELATED topic.\n\n"
-                "Rules:\n"
-                "- If the message is a follow-up, clarification, or related question "
-                "about the parent topic -> output SAME\n"
-                "- If the message asks about something mentioned or connected in the "
-                "parent content -> output SAME\n"
-                "- If the message introduces a completely new, unrelated subject "
-                "-> output NEW\n\n"
-                "Output ONLY one word: SAME or NEW"
-            ),
-        },
-        {
-            "role": "user",
-            "content": (
-                f"Parent topic: {topic_hint}\n"
-                f"Parent content excerpt: {content_excerpt}\n\n"
-                f"User's new message: {user_message}"
-            ),
-        },
-    ]
-
-    try:
-        response = openai_chat(
-            messages,
-            model="gpt-5.2",
-            temperature=0,
-            max_tokens=5,
-            timeout=10,
-            include_reasoning=False,
-        )
-        answer = str((response or {}).get("content") or "").strip().upper()
-        return answer.startswith("NEW")
-    except Exception as e:
-        logger.warning("Topic-switch detection failed, defaulting to same topic: %s", e)
-        return False
-
-
 def _summarize_parent_block_context(parent_topic: str, parent_content: str) -> Tuple[str, int]:
     content = (parent_content or "").strip()
     if not content:
@@ -4258,7 +4205,6 @@ def process_async_job(event):
         extra_system_message = None
         parent_context_summary = None
         summary_tokens = 0
-        force_main_block = False
         if parent_block_id or context_block_id:
             # For threaded from sub-block: context_block_id = block we're continuing from, parent_block_id = tree attach (grandparent)
             block_for_context_id = (context_block_id or parent_block_id)
@@ -4273,24 +4219,15 @@ def process_async_job(event):
                 explanation_depth = str((session.user_profile or {}).get("explanation_depth", "Medium"))
 
                 if not has_highlight:
-                    # Check for topic switch: if the user is asking about a new,
-                    # unrelated topic, route through pre-flight instead of
-                    # generating a threaded response.
-                    is_root = any(b.id == block_for_context_id for b in (session.blocks or []))
-                    if is_root and _detect_topic_switch(user_message, parent_topic, parent_block.content or ""):
-                        # New topic detected — skip threaded prompt, force pre-flight
-                        force_main_block = True
-                        logger.info("Topic switch detected for message: %s", user_message[:80])
-                    else:
-                        # Same topic — threaded response: use full parent context
-                        raw_content = (parent_block.content or "").strip()
-                        parent_context_summary = raw_content[:12000] + ("..." if len(raw_content) > 12000 else "")
-                        summary_tokens = 0
-                        extra_system_message = get_threaded_response_system_prompt(
-                            parent_topic=parent_topic,
-                            parent_content=raw_content,
-                            explanation_depth=explanation_depth,
-                        )
+                    # Threaded response: use full parent context (flowchart: "use this context session")
+                    raw_content = (parent_block.content or "").strip()
+                    parent_context_summary = raw_content[:12000] + ("..." if len(raw_content) > 12000 else "")
+                    summary_tokens = 0
+                    extra_system_message = get_threaded_response_system_prompt(
+                        parent_topic=parent_topic,
+                        parent_content=raw_content,
+                        explanation_depth=explanation_depth,
+                    )
                 else:
                     # Drill-down (sub-block): use highlighted + summary (flowchart: "highlighted context + summary")
                     hl = (highlight_context or "").strip().lower()
@@ -4345,7 +4282,6 @@ def process_async_job(event):
             # not duplicated as a new root-level block.
             persist_block=not bool(parent_block_id),
             topic_name=topic_name,
-            force_main_block=force_main_block,
         )
         
         # Generate a short chat title if this is the first message and a new session

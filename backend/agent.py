@@ -1559,7 +1559,6 @@ def run_agent_with_session(
     stream_reasoning_callback=None,
     topic_name=None,
     attachment_metadata=None,
-    force_main_block=False,
 ):
     """
     Run the agent with session context, maintaining conversation history.
@@ -1826,19 +1825,18 @@ def run_agent_with_session(
     # --- Pre-Flight Check ---
     # Only if this is a main block generation (depth 0)
 
-    is_main_block = force_main_block
-    if not is_main_block:
-        if hasattr(session, 'blocks') and session.blocks:
-            if block_id:
-                for b in session.blocks:
-                    if b.id == block_id and getattr(b, 'depth', None) == 0:
-                        is_main_block = True
-                        break
-            else:
-                 # Assume new block is main if block_id is none and no persist_block?
-                 is_main_block = True
+    is_main_block = False
+    if hasattr(session, 'blocks') and session.blocks:
+        if block_id:
+            for b in session.blocks:
+                if b.id == block_id and b.depth == 0:
+                    is_main_block = True
+                    break
         else:
-            is_main_block = True
+             # Assume new block is main if block_id is none and no persist_block?
+             is_main_block = True
+    else:
+        is_main_block = True
 
     if is_main_block:
         is_ready, pre_flight_content = assess_context_or_answer_simple(
