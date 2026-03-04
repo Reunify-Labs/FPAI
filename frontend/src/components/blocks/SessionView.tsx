@@ -1582,8 +1582,8 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
       {/* ══════════ Content area with Parent (left) / Child (right) edge buttons ══════════ */}
       <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden", position: "relative" }}>
-        {/* LEFT edge — Parent */}
-        <div style={{ flexShrink: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        {/* LEFT edge — Parent (absolutely positioned so it doesn't shift content centering) */}
+        <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "56px", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3 }}>
           <EdgeNavBtn label="←" sublabel="Parent" onClick={navigateToParent} disabled={!hasParent} />
         </div>
 

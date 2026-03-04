@@ -349,11 +349,11 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
     if (entries.length < 2) return null
 
     const rowStep = TOC_BAR_HEIGHT + TOC_BAR_GAP
-    /* Total height of the bar area: N rows of rowStep each (last row still gets full rowStep for hit target) */
-    const barsHeight = entries.length * rowStep
-    /* Padding above/below the bars inside the container */
-    const padY = 12
-    const containerHeight = barsHeight + padY * 2
+    /* Fixed visible window — iOS clock picker shows limited slots */
+    const VISIBLE_SLOTS = 9
+    const visibleHeight = VISIBLE_SLOTS * rowStep
+    const padY = 16
+    const containerHeight = visibleHeight + padY * 2
 
     /* Neumorphic background — frosted glass pill hugging right screen edge */
     const stripBg = isDark
@@ -366,9 +366,9 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
         ? "0 0 0 0.5px rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.04)"
         : "0 0 0 0.5px rgba(0,0,0,0.04), 0 2px 12px rgba(0,0,0,0.08), inset 0 1px 0 rgba(255,255,255,0.7)"
 
-    /* Tooltip Y offset: relative to the center of the bar area */
+    /* Tooltip Y offset: hovered bar position relative to centered active */
     const hoveredYOffset = hoveredIdx !== null
-        ? (hoveredIdx - (entries.length - 1) / 2) * rowStep
+        ? (hoveredIdx - visualFractionalIndex) * rowStep
         : 0
 
     return (
@@ -406,61 +406,68 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 }}
             />
 
-            {/* Active entry highlight band — positioned at active bar's Y */}
+            {/* Active entry highlight band — always at vertical center (iOS picker: active = center) */}
             <div
                 aria-hidden
                 style={{
                     position: "absolute",
                     left: 4,
                     right: 0,
-                    top: padY + Math.round(fractionalIndex * rowStep),
+                    top: "50%",
+                    transform: "translateY(-50%)",
                     height: rowStep,
                     borderRadius: "6px 0 0 6px",
                     background: isDark ? "rgba(196,117,0,0.10)" : "rgba(196,117,0,0.07)",
                     pointerEvents: "none",
                     opacity: isHoveringStrip ? 1 : 0.5,
-                    transition: "top 0.4s cubic-bezier(0.23,1,0.32,1), opacity 0.3s ease",
+                    transition: "opacity 0.3s ease",
                 }}
             />
 
-            {/* Hit-target layer: fixed rowStep per entry, exactly aligned with bars */}
+            {/* Hit-target layer: entries centered around active, clipped to visible window */}
             <div
                 style={{
                     position: "absolute",
-                    top: padY,
+                    top: 0,
                     left: 0,
                     right: 0,
-                    height: barsHeight,
+                    bottom: 0,
+                    overflow: "hidden",
                     zIndex: 2,
                 }}
             >
-                {entries.map((entry, idx) => (
-                    <div
-                        key={`hit-${entry.id}`}
-                        style={{
-                            position: "absolute",
-                            top: idx * rowStep,
-                            left: 0,
-                            right: 0,
-                            height: rowStep,
-                            cursor: "pointer",
-                        }}
-                        onClick={() => handleBarClick(entry)}
-                        onMouseEnter={() => setHoveredIdx(idx)}
-                        onMouseLeave={() => setHoveredIdx(null)}
-                        onMouseDown={(e) => e.preventDefault()}
-                    />
-                ))}
+                {entries.map((entry, idx) => {
+                    const yOffset = (idx - visualFractionalIndex) * rowStep
+                    return (
+                        <div
+                            key={`hit-${entry.id}`}
+                            style={{
+                                position: "absolute",
+                                top: "50%",
+                                left: 0,
+                                right: 0,
+                                height: rowStep,
+                                transform: `translateY(${yOffset - rowStep / 2}px)`,
+                                transition: "transform 0.4s cubic-bezier(0.23,1,0.32,1)",
+                                cursor: "pointer",
+                            }}
+                            onClick={() => handleBarClick(entry)}
+                            onMouseEnter={() => setHoveredIdx(idx)}
+                            onMouseLeave={() => setHoveredIdx(null)}
+                            onMouseDown={(e) => e.preventDefault()}
+                        />
+                    )
+                })}
             </div>
 
-            {/* Visual bar layer with 3D perspective (pointer-events: none, purely decorative) */}
+            {/* Visual bar layer with 3D perspective — bars centered around active entry */}
             <div
                 style={{
                     position: "absolute",
-                    top: padY,
+                    top: 0,
                     right: 0,
+                    bottom: 0,
                     width: TOC_STRIP_WIDTH - 8,
-                    height: barsHeight,
                     transformStyle: "preserve-3d",
                     perspective: TOC_PERSPECTIVE,
                     pointerEvents: "none",
@@ -474,25 +481,28 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
 
                     /* 3D cylinder rotation */
                     const rotateDeg = Math.min(absOffset * 16, TOC_MAX_ROTATE_DEG) * Math.sign(offset)
-                    /* Position: bar's center Y relative to the bar area center */
-                    const barCenterY = idx * rowStep + rowStep / 2
-                    const areaCenterY = barsHeight / 2
-                    const yFromCenter = barCenterY - areaCenterY
+                    /* Position: offset from active entry (active = center) */
+                    const yFromCenter = offset * rowStep
 
-                    /* Opacity: active = full, fades with distance */
                     const isActive = absOffset < 0.5
-                    const opacity = isActive ? 1 : Math.max(0.2, 1 - absOffset * 0.16)
-
                     const isHovered = hoveredIdx === idx
+
+                    /* Opacity: when not hovering strip, only active bar visible;
+                       on hover, all nearby bars revealed clearly */
+                    const opacity = isActive
+                        ? 1
+                        : isHoveringStrip
+                            ? Math.max(0.15, 1 - absOffset * 0.18)
+                            : Math.max(0, 0.1 - absOffset * 0.025)
 
                     /* Color: gold active, bright on hover, muted otherwise */
                     const barColor = isActive
                         ? "#C47500"
                         : isHovered
-                            ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.55)")
+                            ? (isDark ? "rgba(255,255,255,0.75)" : "rgba(0,0,0,0.55)")
                             : isDark
-                                ? `rgba(255,255,255,${opacity * 0.35})`
-                                : `rgba(0,0,0,${opacity * 0.3})`
+                                ? `rgba(255,255,255,${Math.max(0.08, opacity * 0.55)})`
+                                : `rgba(0,0,0,${Math.max(0.06, opacity * 0.45)})`
 
                     /* Hover: bar grows wider + thicker */
                     const hoverWidthBoost = isHovered ? 10 : 0
@@ -528,29 +538,49 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 })}
             </div>
 
-            {/* Tooltip — rendered OUTSIDE 3D context so it's never tilted */}
+            {/* Neumorphic tooltip with depth + glow — rendered outside 3D context */}
             {hoveredIdx !== null && entries[hoveredIdx] && (
                 <div
                     style={{
                         position: "absolute",
-                        right: TOC_STRIP_WIDTH + 6,
+                        right: TOC_STRIP_WIDTH + 8,
                         top: "50%",
                         transform: `translateY(calc(-50% + ${hoveredYOffset}px))`,
                         whiteSpace: "nowrap",
                         fontFamily: FONTS.sans,
-                        fontSize: 14,
+                        fontSize: 15,
                         lineHeight: 1.4,
-                        fontWeight: entries[hoveredIdx].isSection ? 600 : 500,
+                        fontWeight: entries[hoveredIdx].isSection ? 700 : 600,
                         letterSpacing: "-0.01em",
-                        color: isDark ? "#fff" : "rgba(0,0,0,0.9)",
-                        background: isDark ? "rgba(36,36,38,0.94)" : "rgba(255,255,255,0.96)",
-                        backdropFilter: "blur(24px) saturate(1.4)",
-                        WebkitBackdropFilter: "blur(24px) saturate(1.4)",
-                        padding: "8px 16px",
-                        borderRadius: 10,
+                        color: isDark ? "#fff" : "rgba(0,0,0,0.92)",
+                        background: isDark
+                            ? "linear-gradient(145deg, rgba(52,52,56,0.97), rgba(34,34,38,0.98))"
+                            : "linear-gradient(145deg, rgba(255,255,255,0.99), rgba(242,242,245,0.97))",
+                        backdropFilter: "blur(24px) saturate(1.6)",
+                        WebkitBackdropFilter: "blur(24px) saturate(1.6)",
+                        padding: "10px 20px",
+                        borderRadius: 14,
+                        border: isDark
+                            ? "1px solid rgba(255,255,255,0.09)"
+                            : "1px solid rgba(0,0,0,0.05)",
                         boxShadow: isDark
-                            ? "0 6px 24px rgba(0,0,0,0.5), 0 0 0 0.5px rgba(255,255,255,0.1)"
-                            : "0 6px 24px rgba(0,0,0,0.12), 0 0 0 0.5px rgba(0,0,0,0.06)",
+                            ? [
+                                "0 10px 40px rgba(0,0,0,0.55)",
+                                "0 2px 8px rgba(0,0,0,0.35)",
+                                "inset 0 1px 0 rgba(255,255,255,0.1)",
+                                "inset 0 -1px 0 rgba(0,0,0,0.25)",
+                                "0 0 24px rgba(196,117,0,0.1)",
+                            ].join(", ")
+                            : [
+                                "0 10px 40px rgba(0,0,0,0.1)",
+                                "0 2px 8px rgba(0,0,0,0.05)",
+                                "inset 0 1px 0 rgba(255,255,255,0.95)",
+                                "inset 0 -1px 0 rgba(0,0,0,0.04)",
+                                "0 0 24px rgba(196,117,0,0.06)",
+                            ].join(", "),
+                        textShadow: isDark
+                            ? "0 0 16px rgba(255,255,255,0.12), 0 1px 2px rgba(0,0,0,0.5)"
+                            : "0 0 12px rgba(0,0,0,0.04), 0 1px 1px rgba(0,0,0,0.06)",
                         pointerEvents: "none",
                         zIndex: 101,
                         transition: "transform 0.25s cubic-bezier(0.23,1,0.32,1)",
