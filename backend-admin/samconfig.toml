@@ -19,17 +19,17 @@ s3_prefix = "fpai-admin-backend"
 
 [prod.deploy.parameters]
 stack_name = "fpai-admin-backend-prod"
-parameter_overrides = "Environment=prod AdminUserPoolArn=REQUIRED AdminAllowedOrigin=https://admin.fpai.io AdminAllowedOrigins=https://admin.fpai.io AdminEmailAllowlist=REQUIRED AdminGroupAllowlist="
+parameter_overrides = "Environment=prod AdminUserPoolArn=REQUIRED AdminAllowedOrigin=https://admin.fpai.reunifylabs.com AdminAllowedOrigins=https://admin.fpai.reunifylabs.com AdminEmailAllowlist=REQUIRED AdminGroupAllowlist= FrontendEventsTableName=REQUIRED"
 confirm_changeset = false
 fail_on_empty_changeset = false
 
 [staging.deploy.parameters]
 stack_name = "fpai-admin-backend-staging"
-parameter_overrides = "Environment=staging AdminUserPoolArn=REQUIRED AdminAllowedOrigin=https://admin.fpai.io AdminAllowedOrigins=https://admin.fpai.io AdminEmailAllowlist=REQUIRED AdminGroupAllowlist="
+parameter_overrides = "Environment=staging AdminUserPoolArn=REQUIRED AdminAllowedOrigin=https://admin.fpai.reunifylabs.com AdminAllowedOrigins=https://admin.fpai.reunifylabs.com AdminEmailAllowlist=REQUIRED AdminGroupAllowlist= FrontendEventsTableName=REQUIRED"
 confirm_changeset = true
 
 [dev.deploy.parameters]
 stack_name = "fpai-admin-backend-dev"
-parameter_overrides = "Environment=dev AdminUserPoolArn=REQUIRED AdminAllowedOrigin=https://admin.fpai.io AdminAllowedOrigins=https://admin.fpai.io AdminEmailAllowlist=REQUIRED AdminGroupAllowlist="
+parameter_overrides = "Environment=dev AdminUserPoolArn=REQUIRED AdminAllowedOrigin=https://admin.fpai.reunifylabs.com AdminAllowedOrigins=https://admin.fpai.reunifylabs.com AdminEmailAllowlist=REQUIRED AdminGroupAllowlist= FrontendEventsTableName=REQUIRED"
 confirm_changeset = false
 fail_on_empty_changeset = false
