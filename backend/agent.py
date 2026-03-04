@@ -1198,6 +1198,17 @@ def _build_content_nodes(created_main_block, tool_results=None):
             nodes.append(media)
 
     # --- 4. Append structured nodes -------------------------------------------
+    objectives = created_main_block.get("learning_objectives")
+    if isinstance(objectives, list) and objectives:
+        items = []
+        for i, objective in enumerate(objectives):
+            text = str(objective or "").strip()
+            if not text:
+                continue
+            items.append({"id": f"obj-{i + 1}", "text": text})
+        if items:
+            nodes.append({"type": "learningObjectives", "items": items})
+
     kt = created_main_block.get("key_terms")
     if isinstance(kt, list) and kt:
         terms = []
@@ -1517,7 +1528,7 @@ def run_subagent(
                     "summary": str(result.get("summary") or "").strip(),
                     "content": str(result.get("content") or "").strip(),
                 }
-                for _fld in ("key_terms", "references", "quiz_questions", "youtube_urls"):
+                for _fld in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
                     if isinstance(result.get(_fld), list) and result[_fld]:
                         sub_created_main_block[_fld] = result[_fld]
                         
@@ -1915,7 +1926,7 @@ def run_agent_with_session(
                     combined_main_block["title"] = cmb["title"]
                 if cmb.get("summary") and not combined_main_block.get("summary"):
                     combined_main_block["summary"] = cmb["summary"]
-                for _fld in ("key_terms", "references", "quiz_questions", "youtube_urls"):
+                for _fld in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
                     if cmb.get(_fld):
                         combined_main_block.setdefault(_fld, []).extend(cmb[_fld])
                         
@@ -2146,7 +2157,7 @@ def run_agent_with_session(
                     "content": str(result.get("content") or "").strip(),
                 }
                 # Carry through structured fields for content_nodes assembly.
-                for _fld in ("key_terms", "references", "quiz_questions", "youtube_urls"):
+                for _fld in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
                     if isinstance(result.get(_fld), list) and result[_fld]:
                         created_main_block[_fld] = result[_fld]
             

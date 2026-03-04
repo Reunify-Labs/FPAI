@@ -40,9 +40,21 @@ from urllib.parse import unquote, urlparse
 
 from botocore.exceptions import ClientError
 
+class _Boto3CompatStub:
+    """Minimal boto3-compatible stub used only when boto3 is unavailable."""
+
+    def client(self, *_args, **_kwargs):
+        raise ImportError("boto3 is required for AWS client operations")
+
+    def resource(self, *_args, **_kwargs):
+        raise ImportError("boto3 is required for AWS resource operations")
+
+
 try:
+    import boto3
     from boto3.dynamodb.conditions import Key
 except ImportError:
+    boto3 = _Boto3CompatStub()
     # fallback for mocked boto3 in CI route checks
     Key = None
 
