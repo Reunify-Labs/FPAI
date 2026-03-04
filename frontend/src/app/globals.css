@@ -74,6 +74,18 @@ a:visited {
   }
 }
 
+/* Highlight toolbar — entrance animation (spring scale + fade) */
+@keyframes fpHighlightToolbarIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -100%) scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-fp-skeleton="true"] {
     animation: none !important;

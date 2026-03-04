@@ -302,23 +302,32 @@ function getHighlightChildren(blocks: Block[], block: Block): Block[] {
 }
 
 /* ── Highlight toolbar button (private helper) ── */
-function ToolbarButton({ label, icon, onClick, COLORS }: {
-  label: string; icon: React.ReactNode; onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors
+function ToolbarButton({ label, icon, onClick, COLORS, isDark }: {
+  label: string; icon: React.ReactNode; onClick: () => void
+  COLORS: import("@/context/ThemeContext").ThemeColors; isDark: boolean
 }) {
   const [hovered, setHovered] = useState(false)
+  const [pressed, setPressed] = useState(false)
   return (
     <button
       onClick={onClick}
       onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onMouseLeave={() => { setHovered(false); setPressed(false) }}
+      onMouseDown={() => setPressed(true)}
+      onMouseUp={() => setPressed(false)}
       style={{
-        display: "flex", alignItems: "center", gap: "5px",
-        padding: "6px 12px",
-        background: hovered ? COLORS.hover : "transparent",
-        border: "none", borderRadius: "8px", cursor: "pointer",
-        fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
+        display: "flex", alignItems: "center", gap: "7px",
+        padding: "9px 15px",
+        background: hovered
+          ? isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.06)"
+          : "transparent",
+        border: "none", borderRadius: "10px", cursor: "pointer",
+        fontFamily: FONTS.sans, fontSize: "13px", fontWeight: 500,
         color: hovered ? COLORS.textPrimary : COLORS.textSecondary,
-        whiteSpace: "nowrap", transition: "background 0.15s, color 0.15s",
+        whiteSpace: "nowrap",
+        transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
+        transform: pressed ? "scale(0.94)" : "none",
+        letterSpacing: "0.01em",
       }}
     >
       {icon}
@@ -527,12 +536,12 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
     const check = () => {
       /* ChatGPT-style: active = last heading that scrolled past the topbar bottom.
-         The scroll container top IS the topbar bottom, so offset 30px ≈ just below
-         the topbar edge. Matches scrollContentToEntry's 24px scroll margin + 6px buffer.
+         The scroll container top IS the topbar bottom, so offset 80px means
+         a heading is "active" once it's in the upper visible area (~80px from top).
          Each entry "owns" the range from its heading down to the next heading.
          resolveEntryElement finds the actual heading element for subsections
          (avoids margin-collapsing offset on wrapper divs). */
-      const refY = container.scrollTop + 30
+      const refY = container.scrollTop + 80
       const contRect = container.getBoundingClientRect()
       let lastId: string | null = null
       for (const entry of tocEntries) {
@@ -1606,31 +1615,41 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                 top: `${selectionPopup.anchorTop}px`,
                 zIndex: 5,
                 transform: "translate(-50%, -100%)",
-                marginTop: "-8px",
-                display: "flex", gap: "2px",
-                background: COLORS.modalBg,
-                border: `1px solid ${COLORS.borderLight}`,
-                borderRadius: "10px", padding: "4px",
-                boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
+                marginTop: "-10px",
+                display: "flex", alignItems: "center", gap: "2px",
+                background: isDark ? "rgba(28,28,30,0.78)" : "rgba(255,255,255,0.82)",
+                backdropFilter: "blur(24px) saturate(180%)",
+                WebkitBackdropFilter: "blur(24px) saturate(180%)",
+                border: `0.5px solid ${isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.1)"}`,
+                borderRadius: "14px", padding: "5px",
+                boxShadow: isDark
+                  ? "0 12px 40px rgba(0,0,0,0.5), 0 2px 10px rgba(0,0,0,0.35), inset 0 0.5px 0 rgba(255,255,255,0.06)"
+                  : "0 12px 40px rgba(0,0,0,0.1), 0 2px 10px rgba(0,0,0,0.05), inset 0 0.5px 0 rgba(255,255,255,0.8)",
+                animation: "fpHighlightToolbarIn 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.05) forwards",
               }}
             >
               <ToolbarButton
                 label="Chat"
-                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>}
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>}
                 onClick={handleHighlightChat}
                 COLORS={COLORS}
+                isDark={isDark}
               />
+              <div style={{ width: "1px", height: "18px", background: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)", flexShrink: 0 }} />
               <ToolbarButton
                 label="Ask Why"
-                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>}
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>}
                 onClick={handleHighlightAskWhy}
                 COLORS={COLORS}
+                isDark={isDark}
               />
+              <div style={{ width: "1px", height: "18px", background: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)", flexShrink: 0 }} />
               <ToolbarButton
                 label="Example"
-                icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21h6" /><path d="M10 21a2 2 0 0 1-1-1.73V17a6 6 0 1 1 6 0v2.27A2 2 0 0 1 14 21" /><line x1="12" y1="7" x2="12" y2="13" /><line x1="9" y1="10" x2="15" y2="10" /></svg>}
+                icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21h6" /><path d="M10 21a2 2 0 0 1-1-1.73V17a6 6 0 1 1 6 0v2.27A2 2 0 0 1 14 21" /><line x1="12" y1="7" x2="12" y2="13" /><line x1="9" y1="10" x2="15" y2="10" /></svg>}
                 onClick={handleHighlightGiveExample}
                 COLORS={COLORS}
+                isDark={isDark}
               />
             </div>
           )}

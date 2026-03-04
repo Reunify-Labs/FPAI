@@ -294,9 +294,8 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
 
             /* ChatGPT-style: active = last heading that scrolled past the top area.
                Each entry owns the range from its heading to the next heading.
-               Offset 30 ≈ scroll-to margin (24px) + 6px buffer — keeps click-to-scroll
-               and manual scroll tracking perfectly in sync, even for short sections. */
-            const refPoint = container.scrollTop + 30
+               Offset 80 = heading is "active" once it's in the upper visible area. */
+            const refPoint = container.scrollTop + 80
             let activeIdx = 0
             for (let i = positions.length - 1; i >= 0; i--) {
                 if (refPoint >= positions[i]) {
