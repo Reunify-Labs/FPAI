@@ -65,6 +65,15 @@ const RECENT_BUCKET_LABELS: Record<RecentBucketKey, string> = {
   older: "Older",
 }
 
+const STATIC_VIEW_ROUTES: Record<string, string> = {
+  blocks: "/blocks",
+  documents: "/documents",
+  feedback: "/feedback",
+  profile: "/profile",
+  settings: "/settings",
+  "block-lab": "/block-lab",
+}
+
 function parseConversationTime(conversation: Conversation): number {
   const ts = Date.parse(conversation.updatedAt || conversation.createdAt || "")
   return Number.isNaN(ts) ? 0 : ts
@@ -582,16 +591,7 @@ export const Sidebar = memo(function Sidebar() {
 
   const handleSettings = () => {
     setProfileMenuOpen(false)
-    router.push("/settings")
-  }
-
-  const STATIC_VIEW_ROUTES: Record<string, string> = {
-    blocks: "/blocks",
-    documents: "/documents",
-    feedback: "/feedback",
-    profile: "/profile",
-    settings: "/settings",
-    "block-lab": "/block-lab",
+    router.push("/settings", { scroll: false })
   }
 
   const saveRecentsScroll = useCallback(() => {
@@ -602,17 +602,33 @@ export const Sidebar = memo(function Sidebar() {
   }, [])
 
   const handleNavigateToView = useCallback((view: string) => {
+    const onSessionRoute = pathname?.startsWith("/session")
+
     if (view === "new") {
       setActiveView("new")
       saveRecentsScroll()
-      if (!pathname?.startsWith("/app")) router.push("/app")
+      // Let SessionPageClient perform the cross-route push to avoid duplicate navigation.
+      if (onSessionRoute) return
+      if (!pathname?.startsWith("/app")) router.push("/app", { scroll: false })
       return
     }
     const route = STATIC_VIEW_ROUTES[view]
     if (route) {
       setActiveView(view)
       saveRecentsScroll()
-      router.push(route)
+      const handledBySessionRoute = Boolean(
+        onSessionRoute && (
+          view === "blocks"
+          || view === "documents"
+          || view === "feedback"
+          || view === "settings"
+          || view === "profile"
+          || view === "block-lab"
+        ),
+      )
+      // Avoid route churn: SessionPageClient listens to activeView and will navigate once.
+      if (handledBySessionRoute) return
+      router.push(route, { scroll: false })
     } else {
       setActiveView(view)
     }
@@ -620,13 +636,13 @@ export const Sidebar = memo(function Sidebar() {
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
-    router.push("/")
+    router.push("/", { scroll: false })
   }
 
   const handleLogout = async () => {
     setProfileMenuOpen(false)
     await signOutUser()
-    router.push("/")
+    router.push("/", { scroll: false })
   }
 
   return (
@@ -692,7 +708,7 @@ export const Sidebar = memo(function Sidebar() {
           >
           {expanded ? (
             <button
-              onClick={() => router.push("/app")}
+              onClick={() => handleNavigateToView("new")}
               style={{ display: "flex", alignItems: "center", gap: "10px", background: "none", border: "none", cursor: "pointer", padding: 0 }}
               aria-label="Go to New Block"
             >
@@ -703,7 +719,7 @@ export const Sidebar = memo(function Sidebar() {
             </button>
           ) : (
             <button
-              onClick={() => router.push("/app")}
+              onClick={() => handleNavigateToView("new")}
               style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex" }}
               aria-label="Go to New Block"
             >
@@ -782,7 +798,9 @@ export const Sidebar = memo(function Sidebar() {
                               return
                             }
                             setActiveView(viewKey)
-                            router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                            if (!pathname?.startsWith("/session")) {
+                              router.push(`/session?id=${encodeURIComponent(blockSessionId)}`, { scroll: false })
+                            }
                           }}
                           onRename={renameConversation}
                           onDelete={openDeleteConfirm}
@@ -815,7 +833,9 @@ export const Sidebar = memo(function Sidebar() {
                         return
                       }
                       setActiveView(viewKey)
-                      router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                      if (!pathname?.startsWith("/session")) {
+                        router.push(`/session?id=${encodeURIComponent(blockSessionId)}`, { scroll: false })
+                      }
                     }}
                     onRename={renameConversation}
                     onDelete={openDeleteConfirm}
@@ -981,7 +1001,7 @@ export const Sidebar = memo(function Sidebar() {
                 <button
                   onClick={() => {
                     setProfileMenuOpen(false)
-                    router.push("/profile")
+                    router.push("/profile", { scroll: false })
                   }}
                   style={{
                     width: "100%",
