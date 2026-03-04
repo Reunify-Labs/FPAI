@@ -30,6 +30,7 @@ import {
   ConclusionBlock,
   LinkEmbedBlock,
   SimulationBlock,
+  VideoBlock,
 } from "@/components/block-types"
 import { parseGraphFromTable } from "@/lib/graphFromTable"
 import type { BlockVariant } from "@/types/block-types"
@@ -69,28 +70,46 @@ export function BlockLabView() {
   const renderCell = (text: string) => <span>{text}</span>
   const renderItem = (text: string) => <span>{text}</span>
 
-  const sampleChart = parseGraphFromTable("bar", ["Language", "Popularity %"], [
-    ["Python", "28.1"],
-    ["JavaScript", "17.4"],
-    ["Java", "15.8"],
-    ["C++", "10.2"],
-    ["Rust", "4.7"],
-  ])
+  // ─── Graph sample data for all 23 types ───
+  const langHeaders = ["Language", "Popularity %"]
+  const langBody: string[][] = [["Python", "28.1"], ["JavaScript", "17.4"], ["Java", "15.8"], ["C++", "10.2"], ["Rust", "4.7"]]
+  const catHeaders = ["Category", "Share"]
+  const catBody: string[][] = [["Frontend", "35"], ["Backend", "40"], ["DevOps", "15"], ["Design", "10"]]
+  const yearHeaders = ["Year", "Users (M)", "Revenue ($M)"]
+  const yearBody: string[][] = [["2020", "10", "5"], ["2021", "25", "15"], ["2022", "60", "45"], ["2023", "120", "110"], ["2024", "200", "250"]]
+  const scatterHeaders = ["X", "Y"]
+  const scatterBody: string[][] = [["1", "2"], ["3", "5"], ["5", "4"], ["7", "8"], ["9", "6"], ["11", "10"]]
+  const bubbleHeaders = ["X", "Y", "Size"]
+  const bubbleBody: string[][] = [["10", "20", "30"], ["30", "40", "15"], ["50", "10", "50"], ["70", "60", "25"], ["90", "30", "40"]]
+  const stackHeaders = ["Quarter", "Product A", "Product B", "Product C"]
+  const stackBody: string[][] = [["Q1", "30", "20", "15"], ["Q2", "35", "25", "18"], ["Q3", "28", "30", "22"], ["Q4", "40", "28", "25"]]
+  const placeholderHeaders = ["Category", "Value"]
+  const placeholderBody: string[][] = [["A", "40"], ["B", "25"], ["C", "35"], ["D", "20"], ["E", "30"]]
 
-  const samplePieChart = parseGraphFromTable("pie", ["Category", "Share"], [
-    ["Frontend", "35"],
-    ["Backend", "40"],
-    ["DevOps", "15"],
-    ["Design", "10"],
-  ])
-
-  const sampleLineChart = parseGraphFromTable("line", ["Year", "Users (M)", "Revenue ($M)"], [
-    ["2020", "10", "5"],
-    ["2021", "25", "15"],
-    ["2022", "60", "45"],
-    ["2023", "120", "110"],
-    ["2024", "200", "250"],
-  ])
+  const sampleChart = parseGraphFromTable("bar", langHeaders, langBody)
+  const sampleHorizontalBar = parseGraphFromTable("horizontal_bar", langHeaders, langBody)
+  const samplePieChart = parseGraphFromTable("pie", catHeaders, catBody)
+  const sampleDonut = parseGraphFromTable("donut", catHeaders, catBody)
+  const sampleLineChart = parseGraphFromTable("line", yearHeaders, yearBody)
+  const sampleScatter = parseGraphFromTable("scatter", scatterHeaders, scatterBody)
+  const sampleArea = parseGraphFromTable("area", yearHeaders, yearBody)
+  const sampleStackedBar = parseGraphFromTable("stacked_bar", stackHeaders, stackBody)
+  const sampleStackedArea = parseGraphFromTable("stacked_area", stackHeaders, stackBody)
+  const sampleBubble = parseGraphFromTable("bubble", bubbleHeaders, bubbleBody)
+  // Placeholder-rendered types (show type label + metadata)
+  const sampleHistogram = parseGraphFromTable("histogram", placeholderHeaders, placeholderBody)
+  const sampleBoxPlot = parseGraphFromTable("box_plot", placeholderHeaders, placeholderBody)
+  const sampleTreemap = parseGraphFromTable("treemap", placeholderHeaders, placeholderBody)
+  const sampleSunburst = parseGraphFromTable("sunburst", placeholderHeaders, placeholderBody)
+  const sampleRadar = parseGraphFromTable("radar", placeholderHeaders, placeholderBody)
+  const sampleWordCloud = parseGraphFromTable("word_cloud", placeholderHeaders, placeholderBody)
+  const sampleDensity = parseGraphFromTable("density_plot", placeholderHeaders, placeholderBody)
+  const sampleViolin = parseGraphFromTable("violin_plot", placeholderHeaders, placeholderBody)
+  const sampleErrorBars = parseGraphFromTable("error_bars", placeholderHeaders, placeholderBody)
+  const sampleBulletGraph = parseGraphFromTable("bullet_graph", placeholderHeaders, placeholderBody)
+  const sampleCandlestick = parseGraphFromTable("candlestick", placeholderHeaders, placeholderBody)
+  const sampleOhlc = parseGraphFromTable("ohlc", placeholderHeaders, placeholderBody)
+  const samplePopPyramid = parseGraphFromTable("population_pyramid", placeholderHeaders, placeholderBody)
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -151,8 +170,8 @@ export function BlockLabView() {
         </Section>
 
         {/* ─── 3. BulletList ─── */}
-        <Section label="BulletListBlock" description="Unordered and ordered lists">
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Unordered</HeadingBlock>
+        <Section label="BulletListBlock" description="All list styles: bullet, number, alphabet, roman, nested">
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Unordered (bullet)</HeadingBlock>
           <BulletListBlock
             variant={variant}
             COLORS={COLORS}
@@ -163,24 +182,115 @@ export function BlockLabView() {
               { text: "Batch normalization stabilizes training" },
             ]}
           />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Ordered</HeadingBlock>
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Ordered (number)</HeadingBlock>
           <BulletListBlock
             ordered
+            listStyle="number"
             variant={variant}
             COLORS={COLORS}
             renderItem={renderItem}
             items={[
-              { text: "Initialize weights randomly", label: "1." },
-              { text: "Forward pass: compute predictions", label: "2." },
-              { text: "Compute loss against ground truth", label: "3." },
-              { text: "Backward pass: compute gradients", label: "4." },
-              { text: "Update weights using optimizer", label: "5." },
+              { text: "Initialize weights randomly" },
+              { text: "Forward pass: compute predictions" },
+              { text: "Compute loss against ground truth" },
+              { text: "Backward pass: compute gradients" },
+              { text: "Update weights using optimizer" },
+            ]}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Alphabet (lowercase)</HeadingBlock>
+          <BulletListBlock
+            ordered
+            listStyle="alphabet"
+            variant={variant}
+            COLORS={COLORS}
+            renderItem={renderItem}
+            items={[
+              { text: "Supervised learning uses labeled data" },
+              { text: "Unsupervised learning finds hidden patterns" },
+              { text: "Reinforcement learning maximizes cumulative reward" },
+              { text: "Semi-supervised learning combines both approaches" },
+            ]}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Alphabet (uppercase)</HeadingBlock>
+          <BulletListBlock
+            ordered
+            listStyle="alphabet_upper"
+            variant={variant}
+            COLORS={COLORS}
+            renderItem={renderItem}
+            items={[
+              { text: "Convolutional Neural Networks (CNNs)" },
+              { text: "Recurrent Neural Networks (RNNs)" },
+              { text: "Generative Adversarial Networks (GANs)" },
+            ]}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Roman (lowercase)</HeadingBlock>
+          <BulletListBlock
+            ordered
+            listStyle="roman"
+            variant={variant}
+            COLORS={COLORS}
+            renderItem={renderItem}
+            items={[
+              { text: "Define the problem and collect data" },
+              { text: "Preprocess and clean the dataset" },
+              { text: "Select and train the model" },
+              { text: "Evaluate performance on test set" },
+            ]}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Roman (uppercase)</HeadingBlock>
+          <BulletListBlock
+            ordered
+            listStyle="roman_upper"
+            variant={variant}
+            COLORS={COLORS}
+            renderItem={renderItem}
+            items={[
+              { text: "Introduction to Neural Networks" },
+              { text: "Training and Optimization" },
+              { text: "Advanced Architectures" },
+            ]}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Nested (with children)</HeadingBlock>
+          <BulletListBlock
+            variant={variant}
+            COLORS={COLORS}
+            renderItem={renderItem}
+            items={[
+              {
+                text: "Machine Learning Paradigms",
+                children: [
+                  {
+                    text: "Supervised Learning",
+                    children: [
+                      { text: "Classification" },
+                      { text: "Regression" },
+                    ],
+                  },
+                  {
+                    text: "Unsupervised Learning",
+                    children: [
+                      { text: "Clustering" },
+                      { text: "Dimensionality Reduction" },
+                    ],
+                  },
+                ],
+              },
+              {
+                text: "Deep Learning Architectures",
+                children: [
+                  { text: "Transformers" },
+                  { text: "CNNs" },
+                  { text: "RNNs / LSTMs" },
+                ],
+              },
             ]}
           />
         </Section>
 
         {/* ─── 4. Code ─── */}
-        <Section label="CodeBlock" description="Syntax-highlighted code with copy button">
+        <Section label="CodeBlock" description="Syntax-highlighted code — Python, TypeScript, Rust, SQL, Bash">
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Python</HeadingBlock>
           <CodeBlock
             variant={variant}
             COLORS={COLORS}
@@ -198,6 +308,7 @@ class SimpleNet(nn.Module):
     def forward(self, x):
         return self.fc2(self.relu(self.fc1(x)))`}
           />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>TypeScript</HeadingBlock>
           <CodeBlock
             variant={variant}
             COLORS={COLORS}
@@ -208,18 +319,74 @@ class SimpleNet(nn.Module):
   return res.json()
 }`}
           />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Rust</HeadingBlock>
+          <CodeBlock
+            variant={variant}
+            COLORS={COLORS}
+            language="rust"
+            code={`fn fibonacci(n: u64) -> u64 {
+    match n {
+        0 => 0,
+        1 => 1,
+        _ => fibonacci(n - 1) + fibonacci(n - 2),
+    }
+}`}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>SQL</HeadingBlock>
+          <CodeBlock
+            variant={variant}
+            COLORS={COLORS}
+            language="sql"
+            code={`SELECT u.name, COUNT(o.id) AS order_count, SUM(o.total) AS revenue
+FROM users u
+JOIN orders o ON u.id = o.user_id
+WHERE o.created_at >= '2024-01-01'
+GROUP BY u.name
+ORDER BY revenue DESC
+LIMIT 10;`}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bash</HeadingBlock>
+          <CodeBlock
+            variant={variant}
+            COLORS={COLORS}
+            language="bash"
+            code={`#!/bin/bash
+for file in *.csv; do
+  echo "Processing $file..."
+  wc -l "$file"
+done`}
+          />
         </Section>
 
         {/* ─── 5. Math ─── */}
-        <Section label="MathBlock" description="LaTeX math — display and inline modes">
+        <Section label="MathBlock" description="LaTeX math — display and inline, various equation types">
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Policy Gradient</HeadingBlock>
           <div style={{ margin: "12px 0", textAlign: "center" }}>
             <MathBlock tex="\\nabla_{\\theta} J(\\theta) = \\mathbb{E}_{\\pi_\\theta} \\left[ \\sum_{t=0}^{T} \\nabla_\\theta \\log \\pi_\\theta(a_t | s_t) \\cdot G_t \\right]" displayMode fallbackColor={COLORS.textSecondary} />
           </div>
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Inline — Softmax</HeadingBlock>
           <ParagraphBlock variant={variant} COLORS={COLORS}>
             The softmax function is defined as <MathBlock tex="\sigma(z_i) = \frac{e^{z_i}}{\sum_{j=1}^{K} e^{z_j}}" displayMode={false} fallbackColor={COLORS.textSecondary} /> where each output is a probability in the range (0, 1).
           </ParagraphBlock>
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Cross-Entropy Loss</HeadingBlock>
           <div style={{ margin: "12px 0", textAlign: "center" }}>
             <MathBlock tex="\\mathcal{L}(\\theta) = -\\frac{1}{N} \\sum_{i=1}^{N} \\left[ y_i \\log \\hat{y}_i + (1 - y_i) \\log(1 - \\hat{y}_i) \\right]" displayMode fallbackColor={COLORS.textSecondary} />
+          </div>
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Matrix Multiplication</HeadingBlock>
+          <div style={{ margin: "12px 0", textAlign: "center" }}>
+            <MathBlock tex="\\mathbf{C} = \\mathbf{A} \\mathbf{B}, \\quad C_{ij} = \\sum_{k=1}^{n} A_{ik} B_{kj}" displayMode fallbackColor={COLORS.textSecondary} />
+          </div>
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Definite Integral</HeadingBlock>
+          <div style={{ margin: "12px 0", textAlign: "center" }}>
+            <MathBlock tex="\\int_{a}^{b} f(x) \\, dx = F(b) - F(a)" displayMode fallbackColor={COLORS.textSecondary} />
+          </div>
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Summation — Geometric Series</HeadingBlock>
+          <div style={{ margin: "12px 0", textAlign: "center" }}>
+            <MathBlock tex="\\sum_{k=0}^{n} ar^k = a \\cdot \\frac{1 - r^{n+1}}{1 - r}, \\quad r \\neq 1" displayMode fallbackColor={COLORS.textSecondary} />
+          </div>
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bayes&apos; Theorem</HeadingBlock>
+          <div style={{ margin: "12px 0", textAlign: "center" }}>
+            <MathBlock tex="P(A|B) = \\frac{P(B|A) \\cdot P(A)}{P(B)}" displayMode fallbackColor={COLORS.textSecondary} />
           </div>
         </Section>
 
@@ -240,26 +407,31 @@ class SimpleNet(nn.Module):
           />
         </Section>
 
-        {/* ─── 7. Chart ─── */}
-        <Section label="GraphBlock" description="SVG graphs from table data — bar, pie, line, area, scatter, and more">
-          {sampleChart && (
-            <>
-              <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bar Chart</HeadingBlock>
-              <GraphBlock chart={sampleChart} variant={variant} COLORS={COLORS} onAnalyze={() => alert("Analyze chart")} />
-            </>
-          )}
-          {samplePieChart && (
-            <>
-              <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Pie Chart</HeadingBlock>
-              <GraphBlock chart={samplePieChart} variant={variant} COLORS={COLORS} />
-            </>
-          )}
-          {sampleLineChart && (
-            <>
-              <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Line Chart</HeadingBlock>
-              <GraphBlock chart={sampleLineChart} variant={variant} COLORS={COLORS} />
-            </>
-          )}
+        {/* ─── 7. Graph — all 23 types ─── */}
+        <Section label="GraphBlock" description="All 23 graph types — 10 fully rendered, 13 placeholder">
+          {sampleChart && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bar</HeadingBlock><GraphBlock chart={sampleChart} variant={variant} COLORS={COLORS} onAnalyze={() => alert("Analyze")} /></>)}
+          {sampleHorizontalBar && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Horizontal Bar</HeadingBlock><GraphBlock chart={sampleHorizontalBar} variant={variant} COLORS={COLORS} /></>)}
+          {samplePieChart && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Pie</HeadingBlock><GraphBlock chart={samplePieChart} variant={variant} COLORS={COLORS} /></>)}
+          {sampleDonut && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Donut</HeadingBlock><GraphBlock chart={sampleDonut} variant={variant} COLORS={COLORS} /></>)}
+          {sampleLineChart && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Line</HeadingBlock><GraphBlock chart={sampleLineChart} variant={variant} COLORS={COLORS} /></>)}
+          {sampleScatter && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Scatter</HeadingBlock><GraphBlock chart={sampleScatter} variant={variant} COLORS={COLORS} /></>)}
+          {sampleArea && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Area</HeadingBlock><GraphBlock chart={sampleArea} variant={variant} COLORS={COLORS} /></>)}
+          {sampleStackedBar && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Stacked Bar</HeadingBlock><GraphBlock chart={sampleStackedBar} variant={variant} COLORS={COLORS} /></>)}
+          {sampleStackedArea && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Stacked Area</HeadingBlock><GraphBlock chart={sampleStackedArea} variant={variant} COLORS={COLORS} /></>)}
+          {sampleBubble && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bubble</HeadingBlock><GraphBlock chart={sampleBubble} variant={variant} COLORS={COLORS} /></>)}
+          {sampleHistogram && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Histogram (placeholder)</HeadingBlock><GraphBlock chart={sampleHistogram} variant={variant} COLORS={COLORS} /></>)}
+          {sampleBoxPlot && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Box Plot (placeholder)</HeadingBlock><GraphBlock chart={sampleBoxPlot} variant={variant} COLORS={COLORS} /></>)}
+          {sampleTreemap && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Treemap (placeholder)</HeadingBlock><GraphBlock chart={sampleTreemap} variant={variant} COLORS={COLORS} /></>)}
+          {sampleSunburst && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Sunburst (placeholder)</HeadingBlock><GraphBlock chart={sampleSunburst} variant={variant} COLORS={COLORS} /></>)}
+          {sampleRadar && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Radar (placeholder)</HeadingBlock><GraphBlock chart={sampleRadar} variant={variant} COLORS={COLORS} /></>)}
+          {sampleWordCloud && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Word Cloud (placeholder)</HeadingBlock><GraphBlock chart={sampleWordCloud} variant={variant} COLORS={COLORS} /></>)}
+          {sampleDensity && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Density Plot (placeholder)</HeadingBlock><GraphBlock chart={sampleDensity} variant={variant} COLORS={COLORS} /></>)}
+          {sampleViolin && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Violin Plot (placeholder)</HeadingBlock><GraphBlock chart={sampleViolin} variant={variant} COLORS={COLORS} /></>)}
+          {sampleErrorBars && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Error Bars (placeholder)</HeadingBlock><GraphBlock chart={sampleErrorBars} variant={variant} COLORS={COLORS} /></>)}
+          {sampleBulletGraph && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bullet Graph (placeholder)</HeadingBlock><GraphBlock chart={sampleBulletGraph} variant={variant} COLORS={COLORS} /></>)}
+          {sampleCandlestick && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Candlestick (placeholder)</HeadingBlock><GraphBlock chart={sampleCandlestick} variant={variant} COLORS={COLORS} /></>)}
+          {sampleOhlc && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>OHLC (placeholder)</HeadingBlock><GraphBlock chart={sampleOhlc} variant={variant} COLORS={COLORS} /></>)}
+          {samplePopPyramid && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Population Pyramid (placeholder)</HeadingBlock><GraphBlock chart={samplePopPyramid} variant={variant} COLORS={COLORS} /></>)}
         </Section>
 
         {/* ─── 8. Quote ─── */}
@@ -337,8 +509,8 @@ class SimpleNet(nn.Module):
           />
         </Section>
 
-        {/* ─── 15. Quiz ─── */}
-        <Section label="QuizBlock" description="Interactive multiple-choice with answer reveal">
+        {/* ─── 15. Quiz — all 7 question types ─── */}
+        <Section label="QuizBlock" description="All 7 types: MC, T/F, multi-select, ordering, matching, short/long answer">
           <QuizBlock
             variant={variant}
             COLORS={COLORS}
@@ -354,6 +526,7 @@ class SimpleNet(nn.Module):
                   "The maximum value in the input",
                 ],
                 correctIndex: 1,
+                explanation: "Softmax converts a vector of real numbers into a probability distribution where all values are in (0,1) and sum to 1.",
               },
               {
                 id: "q2",
@@ -361,6 +534,61 @@ class SimpleNet(nn.Module):
                 type: "true_false",
                 options: ["True", "False"],
                 correctIndex: 1,
+                explanation: "Transformers rely on self-attention, not recurrence. This allows parallel processing of all tokens.",
+              },
+              {
+                id: "q3",
+                question: "Which of the following are valid activation functions? (Select all that apply)",
+                type: "multi_select",
+                options: ["ReLU", "Softmin", "Sigmoid", "Tanh", "Linear Regression"],
+                correctIndex: 0,
+                correctIndices: [0, 2, 3],
+                explanation: "ReLU, Sigmoid, and Tanh are standard activation functions. Softmin is a variant but not commonly listed. Linear Regression is a model, not an activation function.",
+              },
+              {
+                id: "q4",
+                question: "Put these steps of the machine learning pipeline in the correct order:",
+                type: "ordering",
+                options: [
+                  "Train the model",
+                  "Deploy to production",
+                  "Collect and clean data",
+                  "Evaluate on test set",
+                ],
+                correctIndex: 0,
+                correctOrder: [2, 0, 3, 1],
+                explanation: "The correct order is: Collect data → Train → Evaluate → Deploy.",
+              },
+              {
+                id: "q5",
+                question: "Match each term with its definition:",
+                type: "matching",
+                options: [],
+                correctIndex: 0,
+                matchPairs: [
+                  { left: "Epoch", right: "One complete pass through the training data" },
+                  { left: "Batch Size", right: "Number of samples per gradient update" },
+                  { left: "Learning Rate", right: "Step size for parameter updates" },
+                  { left: "Dropout", right: "Regularization by randomly zeroing neurons" },
+                ],
+              },
+              {
+                id: "q6",
+                question: "What is the most commonly used optimizer in modern deep learning?",
+                type: "short_answer",
+                options: [],
+                correctIndex: 0,
+                acceptedAnswers: ["Adam", "adam", "ADAM", "Adam optimizer"],
+                explanation: "Adam (Adaptive Moment Estimation) combines momentum and RMSprop, making it the default choice for most tasks.",
+              },
+              {
+                id: "q7",
+                question: "Explain how backpropagation works in a neural network. Include the role of the chain rule.",
+                type: "long_answer",
+                options: [],
+                correctIndex: 0,
+                acceptedAnswers: ["Backpropagation computes gradients of the loss function with respect to each weight by applying the chain rule of calculus, propagating error signals backward from the output layer to the input layer. Each layer's gradient is computed as the product of the local gradient and the gradient flowing from the subsequent layer."],
+                explanation: "Backpropagation uses the chain rule to efficiently compute gradients layer by layer, from output to input.",
               },
             ]}
           />
@@ -401,20 +629,71 @@ class SimpleNet(nn.Module):
           />
         </Section>
 
-        {/* ─── 19. Diagram ─── */}
-        <Section label="DiagramBlock" description="Structured diagrams — timeline, flowchart, venn, mind map, etc.">
+        {/* ─── 19. Diagram — all 11 types ─── */}
+        <Section label="DiagramBlock" description="All 11 diagram types with sample data">
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Flowchart</HeadingBlock>
           <DiagramBlock
             data={{ diagramType: "flowchart", title: "Neural Network Training Pipeline", nodes: [{ id: "1", label: "Input" }, { id: "2", label: "Forward Pass" }, { id: "3", label: "Loss" }, { id: "4", label: "Backward Pass" }], edges: [{ from: "1", to: "2" }, { from: "2", to: "3" }, { from: "3", to: "4" }] }}
             variant={variant}
             COLORS={COLORS}
           />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Timeline</HeadingBlock>
           <DiagramBlock
             data={{ diagramType: "timeline", title: "AI Milestones", items: [{ label: "Perceptron", date: "1958" }, { label: "Backpropagation", date: "1986" }, { label: "AlexNet", date: "2012" }, { label: "Transformer", date: "2017" }, { label: "GPT-4", date: "2023" }] }}
             variant={variant}
             COLORS={COLORS}
           />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Venn</HeadingBlock>
           <DiagramBlock
             data={{ diagramType: "venn", title: "AI vs ML vs DL", sets: [{ label: "Artificial Intelligence", items: ["Expert Systems", "Planning"] }, { label: "Machine Learning", items: ["SVM", "Random Forest"] }, { label: "Deep Learning", items: ["CNN", "RNN", "Transformer"] }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Mind Map</HeadingBlock>
+          <DiagramBlock
+            data={{ diagramType: "mind_map", title: "Deep Learning Concepts", nodes: [{ id: "c", label: "Deep Learning" }, { id: "1", label: "CNNs" }, { id: "2", label: "RNNs" }, { id: "3", label: "Transformers" }, { id: "4", label: "GANs" }], edges: [{ from: "c", to: "1" }, { from: "c", to: "2" }, { from: "c", to: "3" }, { from: "c", to: "4" }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Tree</HeadingBlock>
+          <DiagramBlock
+            data={{ diagramType: "tree", title: "Organization Chart", nodes: [{ id: "ceo", label: "CEO" }, { id: "cto", label: "CTO" }, { id: "cfo", label: "CFO" }, { id: "eng", label: "Engineering" }, { id: "data", label: "Data Science" }], edges: [{ from: "ceo", to: "cto" }, { from: "ceo", to: "cfo" }, { from: "cto", to: "eng" }, { from: "cto", to: "data" }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Arc</HeadingBlock>
+          <DiagramBlock
+            data={{ diagramType: "arc", title: "Data Processing Pipeline", nodes: [{ id: "1", label: "Ingest" }, { id: "2", label: "Transform" }, { id: "3", label: "Validate" }, { id: "4", label: "Store" }], edges: [{ from: "1", to: "2" }, { from: "2", to: "3" }, { from: "3", to: "4" }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Network</HeadingBlock>
+          <DiagramBlock
+            data={{ diagramType: "network", title: "Microservice Architecture", nodes: [{ id: "gw", label: "API Gateway" }, { id: "auth", label: "Auth Service" }, { id: "user", label: "User Service" }, { id: "db", label: "Database" }, { id: "cache", label: "Cache" }], edges: [{ from: "gw", to: "auth" }, { from: "gw", to: "user" }, { from: "auth", to: "db" }, { from: "user", to: "db" }, { from: "user", to: "cache" }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Chord</HeadingBlock>
+          <DiagramBlock
+            data={{ diagramType: "chord", title: "Cross-Team Dependencies", nodes: [{ id: "fe", label: "Frontend" }, { id: "be", label: "Backend" }, { id: "ml", label: "ML" }, { id: "infra", label: "Infra" }], edges: [{ from: "fe", to: "be", weight: 5 }, { from: "be", to: "ml", weight: 3 }, { from: "ml", to: "infra", weight: 2 }, { from: "fe", to: "infra", weight: 1 }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Sankey</HeadingBlock>
+          <DiagramBlock
+            data={{ diagramType: "sankey", title: "Energy Flow", nodes: [{ id: "solar", label: "Solar" }, { id: "wind", label: "Wind" }, { id: "grid", label: "Grid" }, { id: "homes", label: "Homes" }, { id: "industry", label: "Industry" }], edges: [{ from: "solar", to: "grid", weight: 40 }, { from: "wind", to: "grid", weight: 30 }, { from: "grid", to: "homes", weight: 45 }, { from: "grid", to: "industry", weight: 25 }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Illustration</HeadingBlock>
+          <DiagramBlock
+            data={{ diagramType: "illustration", title: "Cell Structure", nodes: [{ id: "1", label: "Nucleus" }, { id: "2", label: "Mitochondria" }, { id: "3", label: "Cell Membrane" }, { id: "4", label: "Ribosome" }] }}
+            variant={variant}
+            COLORS={COLORS}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Brainstorming</HeadingBlock>
+          <DiagramBlock
+            data={{ diagramType: "brainstorming", title: "Startup Ideas", nodes: [{ id: "c", label: "AI Startup" }, { id: "1", label: "EdTech" }, { id: "2", label: "HealthTech" }, { id: "3", label: "FinTech" }, { id: "4", label: "Developer Tools" }], edges: [{ from: "c", to: "1" }, { from: "c", to: "2" }, { from: "c", to: "3" }, { from: "c", to: "4" }] }}
             variant={variant}
             COLORS={COLORS}
           />
@@ -439,15 +718,17 @@ class SimpleNet(nn.Module):
           <DateBlock date="2024-06-15" format="relative" variant={variant} COLORS={COLORS} />
         </Section>
 
-        {/* ─── 22. Flashcard ─── */}
-        <Section label="FlashcardBlock" description="Vocabulary / terminology / concept flashcards with flip">
+        {/* ─── 22. Flashcard — all 5 variants ─── */}
+        <Section label="FlashcardBlock" description="All 5 variants: vocabulary, terminology, concept, formula, definition">
           <FlashcardBlock
             variant={variant}
             COLORS={COLORS}
             cards={[
               { id: "fc1", front: "Gradient Descent", back: "An iterative optimization algorithm that adjusts parameters in the direction of steepest decrease of the loss function.", variant: "concept" },
               { id: "fc2", front: "Epoch", back: "One complete pass through the entire training dataset during model training.", variant: "terminology" },
-              { id: "fc3", front: "Overfitting", back: "When a model learns the training data too well, including noise, and performs poorly on unseen data.", variant: "concept" },
+              { id: "fc3", front: "Tensor", back: "A multi-dimensional array used as the fundamental data structure in deep learning frameworks like PyTorch and TensorFlow.", variant: "vocabulary" },
+              { id: "fc4", front: "Cross-Entropy Loss", back: "L = -1/N * sum(y_i * log(y_hat_i) + (1-y_i) * log(1-y_hat_i))", variant: "formula" },
+              { id: "fc5", front: "Machine Learning", back: "A branch of artificial intelligence that enables systems to learn and improve from experience without being explicitly programmed.", variant: "definition" },
             ]}
           />
         </Section>
@@ -481,8 +762,9 @@ class SimpleNet(nn.Module):
           />
         </Section>
 
-        {/* ─── 25. Simulation ─── */}
-        <Section label="SimulationBlock" description="Interactive 2D/3D simulation playground">
+        {/* ─── 25. Simulation — 2D & 3D ─── */}
+        <Section label="SimulationBlock" description="Both 2D and 3D simulation types">
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>2D Simulation</HeadingBlock>
           <SimulationBlock
             variant={variant}
             COLORS={COLORS}
@@ -495,6 +777,29 @@ class SimpleNet(nn.Module):
                 { name: "Momentum", defaultValue: 0.9, min: 0, max: 0.99, step: 0.01 },
               ],
             }}
+          />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>3D Simulation</HeadingBlock>
+          <SimulationBlock
+            variant={variant}
+            COLORS={COLORS}
+            config={{
+              simulationType: "3d",
+              title: "3D Neural Network Visualization",
+              description: "Explore the 3D structure of a neural network with interactive layer inspection.",
+              parameters: [
+                { name: "Layers", defaultValue: 4, min: 1, max: 10, step: 1 },
+                { name: "Neurons per Layer", defaultValue: 16, min: 4, max: 128, step: 4 },
+                { name: "Rotation Speed", defaultValue: 0.5, min: 0, max: 2, step: 0.1 },
+              ],
+            }}
+          />
+        </Section>
+
+        {/* ─── 26. Video ─── */}
+        <Section label="VideoBlock" description="Video / animation player (Manim animations)">
+          <VideoBlock
+            src="https://sample-videos.com/video321/mp4/240/big_buck_bunny_240p_1mb.mp4"
+            variant={variant}
           />
         </Section>
 
