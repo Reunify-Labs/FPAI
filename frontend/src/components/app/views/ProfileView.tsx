@@ -4,6 +4,7 @@ import { useState, useMemo, useEffect, useCallback } from "react"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ThemeToggle } from "@/components/app/ThemeToggle"
+import OnboardingModal from "@/components/app/OnboardingModal"
 import { FONTS } from "@/lib/constants"
 import { readProfileCache } from "@/lib/profileCache"
 import { fetchUserMemory, updateUserMemory } from "@/lib/api"
@@ -29,6 +30,7 @@ export function ProfileView() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedMessage, setSavedMessage] = useState<string | null>(null)
+  const [tutorialOpen, setTutorialOpen] = useState(false)
 
   useEffect(() => {
     if (!firstName && derivedFirstName) setFirstName(derivedFirstName)
@@ -243,6 +245,23 @@ export function ProfileView() {
           >
             {saving ? "Saving..." : "Save Profile"}
           </button>
+          <button
+            type="button"
+            onClick={() => setTutorialOpen(true)}
+            style={{
+              borderRadius: "8px",
+              border: `1px solid ${COLORS.border}`,
+              background: "transparent",
+              color: COLORS.textPrimary,
+              fontFamily: FONTS.sans,
+              fontSize: "13px",
+              fontWeight: 600,
+              padding: "9px 14px",
+              cursor: "pointer",
+            }}
+          >
+            Replay platform tutorial
+          </button>
           {loadingMemory && (
             <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
               Loading saved profile...
@@ -267,6 +286,13 @@ export function ProfileView() {
         <p style={{ ...labelStyle, marginBottom: "10px" }}>Appearance</p>
         <ThemeToggle />
       </div>
+
+      {tutorialOpen && (
+        <OnboardingModal
+          mode="tutorial"
+          onClose={() => setTutorialOpen(false)}
+        />
+      )}
 
     </div>
   )

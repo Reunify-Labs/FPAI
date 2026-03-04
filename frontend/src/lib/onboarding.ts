@@ -71,3 +71,57 @@ export const ONBOARDING_ROLE_LABELS: Record<OnboardingRole, string> = {
   finance: "Finance",
   marketing: "Marketing",
 }
+
+export type OnboardingTutorialMediaType = "image" | "video"
+
+export interface OnboardingTutorialSlide {
+  id: string
+  title: string
+  description: string
+  mediaType: OnboardingTutorialMediaType
+  src: string
+  alt: string
+}
+
+export const ONBOARDING_TUTORIAL_SLIDES: OnboardingTutorialSlide[] = [
+  {
+    id: "upload",
+    title: "Upload, Paste, or Record",
+    description: "Bring in your study material quickly. Upload files, paste content, or record notes.",
+    mediaType: "image",
+    src: "/onboarding/slide-1-upload.png",
+    alt: "Tutorial placeholder showing upload flow",
+  },
+  {
+    id: "chat",
+    title: "Chat With AI",
+    description: "Ask questions about your material and get guided explanations with interactive follow-ups.",
+    mediaType: "image",
+    src: "/onboarding/slide-2-chat.png",
+    alt: "Tutorial placeholder showing chat flow",
+  },
+  {
+    id: "organize",
+    title: "Organize Your Sessions",
+    description: "Keep related topics in sessions so you can return to your learning path anytime.",
+    mediaType: "image",
+    src: "/onboarding/slide-3-organize.png",
+    alt: "Tutorial placeholder showing session organization",
+  },
+  {
+    id: "deep-dive",
+    title: "Dive Deeper With Blocks",
+    description: "Use blocks to break big topics into structured explanations and drills.",
+    mediaType: "image",
+    src: "/onboarding/slide-4-deep-dive.png",
+    alt: "Tutorial placeholder showing block deep-dive workflow",
+  },
+  {
+    id: "voice",
+    title: "Use Voice Mode",
+    description: "Practice naturally by speaking your questions and getting fast responses.",
+    mediaType: "image",
+    src: "/onboarding/slide-5-voice.png",
+    alt: "Tutorial placeholder showing voice mode",
+  },
+]

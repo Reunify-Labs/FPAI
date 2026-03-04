@@ -143,6 +143,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
 
         {!loading && user && !onboardingChecking && onboardingRequired && (
           <OnboardingModal
+            mode="onboarding"
             initialMemory={memorySnapshot}
             submitting={onboardingSubmitting}
             errorMessage={onboardingError}
