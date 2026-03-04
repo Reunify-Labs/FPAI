@@ -264,6 +264,12 @@ Resources:
             Path: /memory
             Method: GET
             RestApiId: !Ref FPAIApi
+        PutMemory:
+          Type: Api
+          Properties:
+            Path: /memory
+            Method: PUT
+            RestApiId: !Ref FPAIApi
         DeleteMemory:
           Type: Api
           Properties:
