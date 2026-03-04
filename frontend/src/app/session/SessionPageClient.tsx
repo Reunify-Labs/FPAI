@@ -211,6 +211,7 @@ function SessionRouteContent() {
       feedback: "/feedback",
       settings: "/settings",
       profile: "/profile",
+      "block-lab": "/block-lab",
     }
     if (STATIC_ROUTES[view]) {
       router.push(STATIC_ROUTES[view])
