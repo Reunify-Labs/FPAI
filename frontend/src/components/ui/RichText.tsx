@@ -9,7 +9,7 @@ import {
   CodeBlock,
   ParagraphBlock,
   TableBlock,
-  ChartBlock,
+  GraphBlock,
   HeadingBlock,
   BulletListBlock,
   QuoteBlock,
@@ -25,18 +25,18 @@ import {
   YouTubeEmbedBlock,
   getVariantStyles,
 } from "@/components/block-types"
-import { parseChartFromTable, type ChartType } from "@/lib/chartFromTable"
+import { parseGraphFromTable, type GraphType } from "@/lib/graphFromTable"
 import { AsyncVideo } from "@/components/block-types/Video"
 import type { QuizQuestion } from "@/types/block"
 import type { BlockVariant, VariantStyle } from "@/types/block-types"
 
 type Variant = BlockVariant
-const CHART_TAG_RE = /^<<\s*(bar|pie|line|scatter|area)\s*>>$/i
+const GRAPH_TAG_RE = /^<<\s*(bar|horizontal_bar|pie|donut|line|scatter|area|histogram|box_plot|bubble|stacked_bar|stacked_area|treemap|sunburst|radar|word_cloud|density_plot|violin_plot|error_bars|bullet_graph|candlestick|ohlc|population_pyramid)\s*>>$/i
 
-function parseChartTag(line: string): ChartType | null {
-  const match = line.trim().match(CHART_TAG_RE)
+function parseGraphTag(line: string): GraphType | null {
+  const match = line.trim().match(GRAPH_TAG_RE)
   if (!match?.[1]) return null
-  return match[1].toLowerCase() as ChartType
+  return match[1].toLowerCase() as GraphType
 }
 
 function findNextIndex(haystack: string, from: number, needle: string): number {
@@ -702,15 +702,15 @@ export function Markdownish({
   let inTable = false
   const consumedControlLines = new Set<number>()
 
-  const findChartTagAfter = (startLine: number): { chartType: ChartType | null; tagLineIndex: number | null } => {
+  const findGraphTagAfter = (startLine: number): { graphType: GraphType | null; tagLineIndex: number | null } => {
     for (let idx = startLine; idx < lines.length; idx++) {
       const trimmed = lines[idx].trim()
       if (!trimmed) continue
-      const chartType = parseChartTag(trimmed)
-      if (!chartType) return { chartType: null, tagLineIndex: null }
-      return { chartType, tagLineIndex: idx }
+      const graphType = parseGraphTag(trimmed)
+      if (!graphType) return { graphType: null, tagLineIndex: null }
+      return { graphType, tagLineIndex: idx }
     }
-    return { chartType: null, tagLineIndex: null }
+    return { graphType: null, tagLineIndex: null }
   }
 
   const flushTable = (lookaheadFromLine: number) => {
@@ -766,15 +766,15 @@ export function Markdownish({
       )
     }
 
-    const chartDirective = findChartTagAfter(lookaheadFromLine)
-    if (chartDirective.chartType && chartDirective.tagLineIndex != null) {
-      consumedControlLines.add(chartDirective.tagLineIndex)
-      const parsedChart = parseChartFromTable(chartDirective.chartType, headers, body)
-      if (parsedChart) {
+    const graphDirective = findGraphTagAfter(lookaheadFromLine)
+    if (graphDirective.graphType && graphDirective.tagLineIndex != null) {
+      consumedControlLines.add(graphDirective.tagLineIndex)
+      const parsedGraph = parseGraphFromTable(graphDirective.graphType, headers, body)
+      if (parsedGraph) {
         elements.push(
-          <ChartBlock
-            key={`chart-${elements.length}`}
-            chart={parsedChart}
+          <GraphBlock
+            key={`graph-${elements.length}`}
+            chart={parsedGraph}
             variant={variant}
             COLORS={COLORS}
             onAnalyze={onAnalyzeTable}
@@ -824,7 +824,7 @@ export function Markdownish({
       parsedTableLine = parseTableLine(line)
     }
 
-    if (parseChartTag(trimmed)) continue
+    if (parseGraphTag(trimmed)) continue
 
     // Markdown image on its own line: ![alt](url)
     const imgLineMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/)

@@ -325,7 +325,7 @@ const DUMMY_SPEC = {
             },
           ],
         },
-        { type: "interactiveDiagram" as const, title: "Miro diagram placeholder" },
+        { type: "diagram" as const, data: { diagramType: "flowchart" as const, title: "Sample diagram placeholder" } },
         {
           type: "socialPostEmbed" as const,
           platform: "X",
