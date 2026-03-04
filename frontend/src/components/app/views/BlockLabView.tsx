@@ -28,6 +28,8 @@ import {
   ConclusionBlock,
   LinkEmbedBlock,
   VideoBlock,
+  DiagramBlock,
+  SimulationBlock,
 } from "@/components/block-types"
 import { parseGraphFromTable } from "@/lib/graphFromTable"
 import type { BlockVariant } from "@/types/block-types"
@@ -91,6 +93,56 @@ export function BlockLabView() {
   const sampleStackedBar = parseGraphFromTable("stacked_bar", stackHeaders, stackBody)
   const sampleStackedArea = parseGraphFromTable("stacked_area", stackHeaders, stackBody)
   const sampleBubble = parseGraphFromTable("bubble", bubbleHeaders, bubbleBody)
+
+  // ─── Additional graph types (13 remaining) ───
+  const histHeaders = ["Bin", "Frequency"]
+  const histBody: string[][] = [["0-10", "5"], ["10-20", "12"], ["20-30", "25"], ["30-40", "18"], ["40-50", "30"], ["50-60", "22"], ["60-70", "15"], ["70-80", "8"]]
+  const sampleHistogram = parseGraphFromTable("histogram", histHeaders, histBody)
+
+  const boxHeaders = ["Dataset", "Min", "Q1", "Median", "Q3", "Max"]
+  const boxBody: string[][] = [["Model A", "10", "25", "40", "55", "80"], ["Model B", "15", "30", "50", "65", "90"], ["Model C", "5", "20", "35", "50", "70"]]
+  const sampleBoxPlot = parseGraphFromTable("box_plot", boxHeaders, boxBody)
+
+  const tmHeaders = ["Technology", "Market Share"]
+  const tmBody: string[][] = [["Cloud", "35"], ["AI/ML", "25"], ["Mobile", "18"], ["IoT", "12"], ["Blockchain", "6"], ["AR/VR", "4"]]
+  const sampleTreemap = parseGraphFromTable("treemap", tmHeaders, tmBody)
+
+  const sbHeaders = ["Category", "Value"]
+  const sbBody: string[][] = [["Research", "30"], ["Development", "45"], ["Testing", "15"], ["Deployment", "10"]]
+  const sampleSunburst = parseGraphFromTable("sunburst", sbHeaders, sbBody)
+
+  const radarHeaders = ["Metric", "Team A", "Team B"]
+  const radarBody: string[][] = [["Speed", "80", "65"], ["Accuracy", "90", "85"], ["Efficiency", "70", "80"], ["Scalability", "60", "90"], ["Reliability", "85", "75"]]
+  const sampleRadar = parseGraphFromTable("radar", radarHeaders, radarBody)
+
+  const wcHeaders = ["Word", "Frequency"]
+  const wcBody: string[][] = [["Neural", "45"], ["Learning", "38"], ["Network", "35"], ["Deep", "30"], ["Model", "28"], ["Training", "25"], ["Data", "40"], ["Gradient", "20"], ["Loss", "18"], ["Epoch", "15"]]
+  const sampleWordCloud = parseGraphFromTable("word_cloud", wcHeaders, wcBody)
+
+  const densHeaders = ["X", "Density"]
+  const densBody: string[][] = [["0", "2"], ["1", "8"], ["2", "20"], ["3", "35"], ["4", "28"], ["5", "15"], ["6", "5"], ["7", "2"]]
+  const sampleDensity = parseGraphFromTable("density_plot", densHeaders, densBody)
+
+  const violinHeaders = ["Category", "Spread"]
+  const violinBody: string[][] = [["Model A", "40"], ["Model B", "65"], ["Model C", "30"], ["Model D", "55"]]
+  const sampleViolin = parseGraphFromTable("violin_plot", violinHeaders, violinBody)
+
+  const errHeaders = ["Trial", "Value", "Error"]
+  const errBody: string[][] = [["1", "20", "3"], ["2", "35", "5"], ["3", "30", "4"], ["4", "45", "6"], ["5", "40", "3"], ["6", "55", "7"]]
+  const sampleErrorBars = parseGraphFromTable("error_bars", errHeaders, errBody)
+
+  const bulletHeaders = ["Metric", "Actual", "Target"]
+  const bulletBody: string[][] = [["Revenue", "75", "90"], ["Users", "85", "80"], ["NPS", "60", "70"]]
+  const sampleBullet = parseGraphFromTable("bullet_graph", bulletHeaders, bulletBody)
+
+  const csHeaders = ["Date", "Open", "High", "Low", "Close"]
+  const csBody: string[][] = [["Mon", "100", "115", "95", "110"], ["Tue", "110", "120", "105", "108"], ["Wed", "108", "125", "100", "122"], ["Thu", "122", "130", "118", "125"], ["Fri", "125", "135", "120", "130"], ["Sat", "130", "132", "115", "118"], ["Sun", "118", "128", "112", "126"]]
+  const sampleCandlestick = parseGraphFromTable("candlestick", csHeaders, csBody)
+  const sampleOHLC = parseGraphFromTable("ohlc", csHeaders, csBody)
+
+  const ppHeaders = ["Age Group", "Male", "Female"]
+  const ppBody: string[][] = [["0-14", "25", "23"], ["15-24", "30", "28"], ["25-34", "35", "33"], ["35-44", "32", "30"], ["45-54", "28", "27"], ["55-64", "22", "24"], ["65+", "15", "18"]]
+  const samplePyramid = parseGraphFromTable("population_pyramid", ppHeaders, ppBody)
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -860,8 +912,8 @@ For a convex function $f$ with $L$-Lipschitz gradient:
           />
         </Section>
 
-        {/* ─── 7. Graph ─── */}
-        <Section label="GraphBlock" description="10 rendered graph types: bar, horizontal bar, pie, donut, line, scatter, area, stacked bar, stacked area, bubble">
+        {/* ─── 7. Graph — all 23 types ─── */}
+        <Section label="GraphBlock" description="All 23 graph types with real SVG rendering">
           {sampleChart && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bar</HeadingBlock><GraphBlock chart={sampleChart} variant={variant} COLORS={COLORS} onAnalyze={() => alert("Analyze")} /></>)}
           {sampleHorizontalBar && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Horizontal Bar</HeadingBlock><GraphBlock chart={sampleHorizontalBar} variant={variant} COLORS={COLORS} /></>)}
           {samplePieChart && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Pie</HeadingBlock><GraphBlock chart={samplePieChart} variant={variant} COLORS={COLORS} /></>)}
@@ -872,6 +924,192 @@ For a convex function $f$ with $L$-Lipschitz gradient:
           {sampleStackedBar && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Stacked Bar</HeadingBlock><GraphBlock chart={sampleStackedBar} variant={variant} COLORS={COLORS} /></>)}
           {sampleStackedArea && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Stacked Area</HeadingBlock><GraphBlock chart={sampleStackedArea} variant={variant} COLORS={COLORS} /></>)}
           {sampleBubble && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bubble</HeadingBlock><GraphBlock chart={sampleBubble} variant={variant} COLORS={COLORS} /></>)}
+          {sampleHistogram && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Histogram</HeadingBlock><GraphBlock chart={sampleHistogram} variant={variant} COLORS={COLORS} /></>)}
+          {sampleBoxPlot && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Box Plot</HeadingBlock><GraphBlock chart={sampleBoxPlot} variant={variant} COLORS={COLORS} /></>)}
+          {sampleTreemap && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Treemap</HeadingBlock><GraphBlock chart={sampleTreemap} variant={variant} COLORS={COLORS} /></>)}
+          {sampleSunburst && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Sunburst</HeadingBlock><GraphBlock chart={sampleSunburst} variant={variant} COLORS={COLORS} /></>)}
+          {sampleRadar && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Radar</HeadingBlock><GraphBlock chart={sampleRadar} variant={variant} COLORS={COLORS} /></>)}
+          {sampleWordCloud && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Word Cloud</HeadingBlock><GraphBlock chart={sampleWordCloud} variant={variant} COLORS={COLORS} /></>)}
+          {sampleDensity && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Density Plot</HeadingBlock><GraphBlock chart={sampleDensity} variant={variant} COLORS={COLORS} /></>)}
+          {sampleViolin && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Violin Plot</HeadingBlock><GraphBlock chart={sampleViolin} variant={variant} COLORS={COLORS} /></>)}
+          {sampleErrorBars && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Error Bars</HeadingBlock><GraphBlock chart={sampleErrorBars} variant={variant} COLORS={COLORS} /></>)}
+          {sampleBullet && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bullet Graph</HeadingBlock><GraphBlock chart={sampleBullet} variant={variant} COLORS={COLORS} /></>)}
+          {sampleCandlestick && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Candlestick</HeadingBlock><GraphBlock chart={sampleCandlestick} variant={variant} COLORS={COLORS} /></>)}
+          {sampleOHLC && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>OHLC</HeadingBlock><GraphBlock chart={sampleOHLC} variant={variant} COLORS={COLORS} /></>)}
+          {samplePyramid && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Population Pyramid</HeadingBlock><GraphBlock chart={samplePyramid} variant={variant} COLORS={COLORS} /></>)}
+        </Section>
+
+        {/* ─── 7b. Diagram — all 11 types ─── */}
+        <Section label="DiagramBlock" description="All 11 diagram types with SVG rendering">
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Timeline</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "timeline", title: "History of Neural Networks",
+            items: [
+              { label: "Perceptron", date: "1958", description: "Frank Rosenblatt" },
+              { label: "Backprop", date: "1986", description: "Rumelhart et al." },
+              { label: "CNN (LeNet)", date: "1998", description: "Yann LeCun" },
+              { label: "Deep Learning", date: "2012", description: "AlexNet wins ImageNet" },
+              { label: "Transformer", date: "2017", description: "Attention Is All You Need" },
+              { label: "GPT-4", date: "2023", description: "Large multimodal model" },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Flowchart</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "flowchart", title: "ML Pipeline",
+            nodes: [
+              { id: "n1", label: "Collect Data" }, { id: "n2", label: "Preprocess" },
+              { id: "n3", label: "Train Model" }, { id: "n4", label: "Evaluate" },
+              { id: "n5", label: "Deploy" }, { id: "n6", label: "Monitor" },
+            ],
+            edges: [
+              { from: "n1", to: "n2" }, { from: "n2", to: "n3" },
+              { from: "n3", to: "n4" }, { from: "n4", to: "n5", label: "pass" },
+              { from: "n4", to: "n3", label: "fail" }, { from: "n5", to: "n6" },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Venn Diagram</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "venn", title: "ML vs DL vs AI",
+            sets: [
+              { label: "AI", items: ["Expert Systems", "Planning", "NLP"] },
+              { label: "ML", items: ["SVM", "Random Forest", "K-Means"] },
+              { label: "DL", items: ["CNN", "RNN", "Transformer"] },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Mind Map</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "mind_map", title: "Machine Learning",
+            nodes: [
+              { id: "root", label: "ML" },
+              { id: "sl", label: "Supervised" }, { id: "ul", label: "Unsupervised" },
+              { id: "rl", label: "Reinforcement" }, { id: "tl", label: "Transfer" },
+              { id: "fl", label: "Federated" }, { id: "ssl", label: "Self-Supervised" },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Tree</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "tree", title: "Organization Chart",
+            nodes: [
+              { id: "ceo", label: "CEO" }, { id: "cto", label: "CTO" }, { id: "cfo", label: "CFO" },
+              { id: "eng", label: "Engineering" }, { id: "data", label: "Data Science" },
+              { id: "fin", label: "Finance" }, { id: "ops", label: "Operations" },
+            ],
+            edges: [
+              { from: "ceo", to: "cto" }, { from: "ceo", to: "cfo" },
+              { from: "cto", to: "eng" }, { from: "cto", to: "data" },
+              { from: "cfo", to: "fin" }, { from: "cfo", to: "ops" },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Arc Diagram</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "arc", title: "Process Dependencies",
+            nodes: [
+              { id: "a", label: "Input" }, { id: "b", label: "Parse" },
+              { id: "c", label: "Validate" }, { id: "d", label: "Transform" },
+              { id: "e", label: "Output" },
+            ],
+            edges: [
+              { from: "a", to: "b" }, { from: "b", to: "c" },
+              { from: "c", to: "d" }, { from: "d", to: "e" },
+              { from: "a", to: "d" }, { from: "b", to: "e" },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Network</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "network", title: "Service Mesh",
+            nodes: [
+              { id: "api", label: "API GW" }, { id: "auth", label: "Auth" },
+              { id: "users", label: "Users" }, { id: "db", label: "Database" },
+              { id: "cache", label: "Cache" }, { id: "queue", label: "Queue" },
+            ],
+            edges: [
+              { from: "api", to: "auth" }, { from: "api", to: "users" },
+              { from: "users", to: "db" }, { from: "users", to: "cache" },
+              { from: "auth", to: "db" }, { from: "api", to: "queue" },
+              { from: "queue", to: "users" },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Chord</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "chord", title: "Module Dependencies",
+            nodes: [
+              { id: "fe", label: "Frontend" }, { id: "be", label: "Backend" },
+              { id: "db", label: "Database" }, { id: "auth", label: "Auth" },
+              { id: "api", label: "API" },
+            ],
+            edges: [
+              { from: "fe", to: "api" }, { from: "api", to: "be" },
+              { from: "be", to: "db" }, { from: "fe", to: "auth" },
+              { from: "auth", to: "be" }, { from: "api", to: "db" },
+              { from: "fe", to: "be" },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Sankey</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "sankey", title: "Traffic Flow",
+            nodes: [
+              { id: "organic", label: "Organic" }, { id: "paid", label: "Paid" },
+              { id: "social", label: "Social" },
+              { id: "landing", label: "Landing" }, { id: "product", label: "Product" },
+              { id: "convert", label: "Convert" }, { id: "bounce", label: "Bounce" },
+            ],
+            edges: [
+              { from: "organic", to: "landing", weight: 40 }, { from: "paid", to: "landing", weight: 30 },
+              { from: "social", to: "product", weight: 20 },
+              { from: "landing", to: "product", weight: 50 }, { from: "landing", to: "bounce", weight: 20 },
+              { from: "product", to: "convert", weight: 35 }, { from: "product", to: "bounce", weight: 15 },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Illustration</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "illustration", title: "System Components",
+            nodes: [
+              { id: "cpu", label: "CPU" }, { id: "gpu", label: "GPU" },
+              { id: "ram", label: "RAM" }, { id: "ssd", label: "SSD" },
+              { id: "nic", label: "NIC" }, { id: "psu", label: "PSU" },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Brainstorming</HeadingBlock>
+          <DiagramBlock variant={variant} COLORS={COLORS} data={{
+            diagramType: "brainstorming", title: "Feature Ideas",
+            nodes: [
+              { id: "i1", label: "Dark Mode" }, { id: "i2", label: "Offline Support" },
+              { id: "i3", label: "Collaboration" }, { id: "i4", label: "AI Assistant" },
+              { id: "i5", label: "Export PDF" }, { id: "i6", label: "Voice Input" },
+            ],
+            edges: [
+              { from: "i1", to: "i4" }, { from: "i2", to: "i3" },
+              { from: "i3", to: "i4" }, { from: "i5", to: "i6" },
+            ],
+          }} />
+        </Section>
+
+        {/* ─── 7c. Simulation — 2D & 3D ─── */}
+        <Section label="SimulationBlock" description="2D and 3D simulation canvas with parameters">
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>2D Particle Simulation</HeadingBlock>
+          <SimulationBlock variant={variant} COLORS={COLORS} config={{
+            simulationType: "2d",
+            title: "Particle Physics Simulation",
+            description: "Interactive 2D simulation of particle dynamics with configurable forces and collision detection.",
+            parameters: [
+              { name: "gravity", defaultValue: 9.81, min: 0, max: 20, step: 0.1 },
+              { name: "friction", defaultValue: 0.3, min: 0, max: 1, step: 0.05 },
+              { name: "particles", defaultValue: 50, min: 10, max: 200, step: 10 },
+              { name: "speed", defaultValue: 1.0, min: 0.1, max: 5, step: 0.1 },
+            ],
+          }} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>3D Neural Network Visualization</HeadingBlock>
+          <SimulationBlock variant={variant} COLORS={COLORS} config={{
+            simulationType: "3d",
+            title: "3D Neural Network Visualization",
+            description: "Explore a 3D representation of neural network layers, weights, and activations in real-time.",
+            parameters: [
+              { name: "layers", defaultValue: 4, min: 2, max: 8, step: 1 },
+              { name: "neurons", defaultValue: 16, min: 4, max: 64, step: 4 },
+              { name: "learning_rate", defaultValue: 0.001, min: 0.0001, max: 0.1, step: 0.0001 },
+              { name: "rotation", defaultValue: 45, min: 0, max: 360, step: 5 },
+            ],
+          }} />
         </Section>
 
         {/* ─── 8. Quote ─── */}
