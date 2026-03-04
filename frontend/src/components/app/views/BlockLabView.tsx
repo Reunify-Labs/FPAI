@@ -17,19 +17,16 @@ import {
   DividerBlock,
   ImageBlock,
   YouTubeEmbedBlock,
-  LearningObjectivesBlock,
   ReferencesBlock,
   KeyTermsBlock,
   QuizBlock,
   TableOfContentsBlock,
   TranslationBlock,
-  DiagramBlock,
   SocialPostEmbedBlock,
   DateBlock,
   FlashcardBlock,
   ConclusionBlock,
   LinkEmbedBlock,
-  SimulationBlock,
   VideoBlock,
 } from "@/components/block-types"
 import { parseGraphFromTable } from "@/lib/graphFromTable"
@@ -83,8 +80,6 @@ export function BlockLabView() {
   const bubbleBody: string[][] = [["10", "20", "30"], ["30", "40", "15"], ["50", "10", "50"], ["70", "60", "25"], ["90", "30", "40"]]
   const stackHeaders = ["Quarter", "Product A", "Product B", "Product C"]
   const stackBody: string[][] = [["Q1", "30", "20", "15"], ["Q2", "35", "25", "18"], ["Q3", "28", "30", "22"], ["Q4", "40", "28", "25"]]
-  const placeholderHeaders = ["Category", "Value"]
-  const placeholderBody: string[][] = [["A", "40"], ["B", "25"], ["C", "35"], ["D", "20"], ["E", "30"]]
 
   const sampleChart = parseGraphFromTable("bar", langHeaders, langBody)
   const sampleHorizontalBar = parseGraphFromTable("horizontal_bar", langHeaders, langBody)
@@ -96,20 +91,6 @@ export function BlockLabView() {
   const sampleStackedBar = parseGraphFromTable("stacked_bar", stackHeaders, stackBody)
   const sampleStackedArea = parseGraphFromTable("stacked_area", stackHeaders, stackBody)
   const sampleBubble = parseGraphFromTable("bubble", bubbleHeaders, bubbleBody)
-  // Placeholder-rendered types (show type label + metadata)
-  const sampleHistogram = parseGraphFromTable("histogram", placeholderHeaders, placeholderBody)
-  const sampleBoxPlot = parseGraphFromTable("box_plot", placeholderHeaders, placeholderBody)
-  const sampleTreemap = parseGraphFromTable("treemap", placeholderHeaders, placeholderBody)
-  const sampleSunburst = parseGraphFromTable("sunburst", placeholderHeaders, placeholderBody)
-  const sampleRadar = parseGraphFromTable("radar", placeholderHeaders, placeholderBody)
-  const sampleWordCloud = parseGraphFromTable("word_cloud", placeholderHeaders, placeholderBody)
-  const sampleDensity = parseGraphFromTable("density_plot", placeholderHeaders, placeholderBody)
-  const sampleViolin = parseGraphFromTable("violin_plot", placeholderHeaders, placeholderBody)
-  const sampleErrorBars = parseGraphFromTable("error_bars", placeholderHeaders, placeholderBody)
-  const sampleBulletGraph = parseGraphFromTable("bullet_graph", placeholderHeaders, placeholderBody)
-  const sampleCandlestick = parseGraphFromTable("candlestick", placeholderHeaders, placeholderBody)
-  const sampleOhlc = parseGraphFromTable("ohlc", placeholderHeaders, placeholderBody)
-  const samplePopPyramid = parseGraphFromTable("population_pyramid", placeholderHeaders, placeholderBody)
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -289,13 +270,9 @@ export function BlockLabView() {
         </Section>
 
         {/* ─── 4. Code ─── */}
-        <Section label="CodeBlock" description="Syntax-highlighted code — Python, TypeScript, Rust, SQL, Bash">
+        <Section label="CodeBlock" description="Syntax-highlighted code — 25+ languages with real examples">
           <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Python</HeadingBlock>
-          <CodeBlock
-            variant={variant}
-            COLORS={COLORS}
-            language="python"
-            code={`import torch
+          <CodeBlock variant={variant} COLORS={COLORS} language="python" code={`import torch
 import torch.nn as nn
 
 class SimpleNet(nn.Module):
@@ -306,56 +283,532 @@ class SimpleNet(nn.Module):
         self.fc2 = nn.Linear(hidden_dim, output_dim)
 
     def forward(self, x):
-        return self.fc2(self.relu(self.fc1(x)))`}
-          />
+        return self.fc2(self.relu(self.fc1(x)))`} />
           <HeadingBlock level={3} variant={variant} COLORS={COLORS}>TypeScript</HeadingBlock>
-          <CodeBlock
-            variant={variant}
-            COLORS={COLORS}
-            language="typescript"
-            code={`const fetchData = async (url: string): Promise<Response> => {
-  const res = await fetch(url, { headers: { 'Content-Type': 'application/json' } })
-  if (!res.ok) throw new Error(\`HTTP \${res.status}\`)
-  return res.json()
-}`}
-          />
+          <CodeBlock variant={variant} COLORS={COLORS} language="typescript" code={`interface User {
+  id: string;
+  name: string;
+  email: string;
+  roles: readonly string[];
+}
+
+async function getUser(id: string): Promise<User> {
+  const res = await fetch(\`/api/users/\${id}\`);
+  if (!res.ok) throw new Error(\`HTTP \${res.status}\`);
+  return res.json();
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>JavaScript</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="javascript" code={`const debounce = (fn, ms) => {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+};
+
+document.querySelector('#search').addEventListener(
+  'input',
+  debounce((e) => console.log(e.target.value), 300)
+);`} />
           <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Rust</HeadingBlock>
-          <CodeBlock
-            variant={variant}
-            COLORS={COLORS}
-            language="rust"
-            code={`fn fibonacci(n: u64) -> u64 {
-    match n {
-        0 => 0,
-        1 => 1,
-        _ => fibonacci(n - 1) + fibonacci(n - 2),
+          <CodeBlock variant={variant} COLORS={COLORS} language="rust" code={`use std::collections::HashMap;
+
+fn word_count(text: &str) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for word in text.split_whitespace() {
+        *counts.entry(word).or_insert(0) += 1;
     }
-}`}
-          />
+    counts
+}
+
+fn main() {
+    let text = "hello world hello rust world";
+    let counts = word_count(text);
+    for (word, count) in &counts {
+        println!("{word}: {count}");
+    }
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Go</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="go" code={`package main
+
+import (
+    "fmt"
+    "net/http"
+    "encoding/json"
+)
+
+type Response struct {
+    Message string \`json:"message"\`
+    Status  int    \`json:"status"\`
+}
+
+func handler(w http.ResponseWriter, r *http.Request) {
+    resp := Response{Message: "Hello, World!", Status: 200}
+    w.Header().Set("Content-Type", "application/json")
+    json.NewEncoder(w).Encode(resp)
+}
+
+func main() {
+    http.HandleFunc("/", handler)
+    fmt.Println("Server listening on :8080")
+    http.ListenAndServe(":8080", nil)
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Java</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="java" code={`import java.util.stream.Collectors;
+import java.util.List;
+import java.util.Map;
+
+public class WordFrequency {
+    public static Map<String, Long> count(List<String> words) {
+        return words.stream()
+            .collect(Collectors.groupingBy(
+                String::toLowerCase,
+                Collectors.counting()
+            ));
+    }
+
+    public static void main(String[] args) {
+        var words = List.of("Java", "Python", "java", "Rust");
+        count(words).forEach((k, v) ->
+            System.out.printf("%s: %d%n", k, v));
+    }
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>C++</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="cpp" code={`#include <iostream>
+#include <vector>
+#include <algorithm>
+
+template <typename T>
+T median(std::vector<T> v) {
+    std::sort(v.begin(), v.end());
+    size_t n = v.size();
+    if (n % 2 == 0)
+        return (v[n/2 - 1] + v[n/2]) / 2;
+    return v[n/2];
+}
+
+int main() {
+    std::vector<double> data = {3.1, 1.4, 1.5, 9.2, 6.5};
+    std::cout << "Median: " << median(data) << std::endl;
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>C</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="c" code={`#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct Node {
+    int data;
+    struct Node* next;
+} Node;
+
+Node* push(Node* head, int val) {
+    Node* node = malloc(sizeof(Node));
+    node->data = val;
+    node->next = head;
+    return node;
+}
+
+void print_list(Node* head) {
+    for (Node* cur = head; cur; cur = cur->next)
+        printf("%d -> ", cur->data);
+    printf("NULL\\n");
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>C#</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="csharp" code={[
+'using System.Linq;',
+'',
+'public record Product(string Name, decimal Price, string Category);',
+'',
+'public static class Analytics',
+'{',
+'    public static void PrintSummary(IEnumerable<Product> products)',
+'    {',
+'        var grouped = products',
+'            .GroupBy(p => p.Category)',
+'            .Select(g => new {',
+'                Category = g.Key,',
+'                Avg = g.Average(p => p.Price),',
+'                Count = g.Count()',
+'            });',
+'',
+'        foreach (var item in grouped)',
+'            Console.WriteLine($"{item.Category}: {item.Count} items, avg {item.Avg:F2}");',
+'    }',
+'}',
+].join('\n')} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Swift</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="swift" code={`import Foundation
+
+struct Task: Codable, Identifiable {
+    let id: UUID
+    var title: String
+    var isComplete: Bool
+
+    mutating func toggle() {
+        isComplete.toggle()
+    }
+}
+
+func loadTasks(from url: URL) async throws -> [Task] {
+    let (data, _) = try await URLSession.shared.data(from: url)
+    return try JSONDecoder().decode([Task].self, from: data)
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Kotlin</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="kotlin" code={`data class User(val name: String, val age: Int)
+
+fun List<User>.averageAge(): Double =
+    map { it.age }.average()
+
+fun main() {
+    val users = listOf(
+        User("Alice", 30),
+        User("Bob", 25),
+        User("Carol", 35)
+    )
+    println("Average age: \${users.averageAge()}")
+    users.filter { it.age > 28 }
+         .sortedByDescending { it.age }
+         .forEach { println(it) }
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Ruby</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="ruby" code={`class BankAccount
+  attr_reader :balance, :owner
+
+  def initialize(owner, balance = 0)
+    @owner = owner
+    @balance = balance
+  end
+
+  def deposit(amount)
+    raise ArgumentError, "Must be positive" unless amount > 0
+    @balance += amount
+    self
+  end
+
+  def to_s
+    "#{owner}: $#{'%.2f' % balance}"
+  end
+end
+
+acct = BankAccount.new("Alice").deposit(100).deposit(50)
+puts acct`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>PHP</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="php" code={`<?php
+class Router {
+    private array $routes = [];
+
+    public function get(string $path, callable $handler): void {
+        $this->routes['GET'][$path] = $handler;
+    }
+
+    public function dispatch(string $method, string $uri): string {
+        $handler = $this->routes[$method][$uri] ?? null;
+        if (!$handler) {
+            http_response_code(404);
+            return json_encode(['error' => 'Not Found']);
+        }
+        return call_user_func($handler);
+    }
+}
+
+$router = new Router();
+$router->get('/api/health', fn() => json_encode(['status' => 'ok']));
+?>`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Dart</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="dart" code={`class Result<T> {
+  final T? value;
+  final String? error;
+
+  Result.success(this.value) : error = null;
+  Result.failure(this.error) : value = null;
+
+  bool get isSuccess => error == null;
+
+  R fold<R>(R Function(T) onSuccess, R Function(String) onFailure) {
+    if (isSuccess) return onSuccess(value as T);
+    return onFailure(error!);
+  }
+}
+
+void main() {
+  final result = Result<int>.success(42);
+  print(result.fold(
+    (v) => 'Value: \$v',
+    (e) => 'Error: \$e',
+  ));
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Scala</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="scala" code={`case class Point(x: Double, y: Double) {
+  def distanceTo(other: Point): Double =
+    math.sqrt(math.pow(x - other.x, 2) + math.pow(y - other.y, 2))
+}
+
+object KMeans {
+  def closestCenter(point: Point, centers: Seq[Point]): Int =
+    centers.zipWithIndex.minBy { case (c, _) => point.distanceTo(c) }._2
+
+  def updateCenters(points: Seq[Point], assignments: Seq[Int], k: Int): Seq[Point] =
+    (0 until k).map { i =>
+      val cluster = points.zip(assignments).filter(_._2 == i).map(_._1)
+      Point(cluster.map(_.x).sum / cluster.size, cluster.map(_.y).sum / cluster.size)
+    }
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Haskell</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="haskell" code={`module QuickSort where
+
+quicksort :: Ord a => [a] -> [a]
+quicksort []     = []
+quicksort (x:xs) = quicksort smaller ++ [x] ++ quicksort larger
+  where
+    smaller = filter (<= x) xs
+    larger  = filter (> x) xs
+
+main :: IO ()
+main = do
+  let nums = [3, 6, 8, 10, 1, 2, 1]
+  print (quicksort nums)`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Elixir</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="elixir" code={`defmodule Pipeline do
+  def process(data) do
+    data
+    |> Enum.filter(&(&1 > 0))
+    |> Enum.map(&(&1 * 2))
+    |> Enum.sort(:desc)
+    |> Enum.take(5)
+  end
+end
+
+defmodule Counter do
+  use GenServer
+
+  def start_link(initial \\\\ 0), do: GenServer.start_link(__MODULE__, initial)
+  def increment(pid), do: GenServer.cast(pid, :increment)
+  def value(pid), do: GenServer.call(pid, :value)
+
+  @impl true
+  def init(count), do: {:ok, count}
+  def handle_cast(:increment, count), do: {:noreply, count + 1}
+  def handle_call(:value, _from, count), do: {:reply, count, count}
+end`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Lua</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="lua" code={`local Vector = {}
+Vector.__index = Vector
+
+function Vector.new(x, y)
+  return setmetatable({x = x, y = y}, Vector)
+end
+
+function Vector:magnitude()
+  return math.sqrt(self.x^2 + self.y^2)
+end
+
+function Vector:__add(other)
+  return Vector.new(self.x + other.x, self.y + other.y)
+end
+
+function Vector:__tostring()
+  return string.format("(%g, %g)", self.x, self.y)
+end
+
+local a = Vector.new(3, 4)
+local b = Vector.new(1, 2)
+print(tostring(a + b), (a + b):magnitude())`} />
           <HeadingBlock level={3} variant={variant} COLORS={COLORS}>SQL</HeadingBlock>
-          <CodeBlock
-            variant={variant}
-            COLORS={COLORS}
-            language="sql"
-            code={`SELECT u.name, COUNT(o.id) AS order_count, SUM(o.total) AS revenue
+          <CodeBlock variant={variant} COLORS={COLORS} language="sql" code={`SELECT u.name, COUNT(o.id) AS order_count, SUM(o.total) AS revenue
 FROM users u
 JOIN orders o ON u.id = o.user_id
 WHERE o.created_at >= '2024-01-01'
 GROUP BY u.name
+HAVING SUM(o.total) > 1000
 ORDER BY revenue DESC
-LIMIT 10;`}
-          />
+LIMIT 10;`} />
           <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bash</HeadingBlock>
-          <CodeBlock
-            variant={variant}
-            COLORS={COLORS}
-            language="bash"
-            code={`#!/bin/bash
-for file in *.csv; do
-  echo "Processing $file..."
-  wc -l "$file"
-done`}
-          />
+          <CodeBlock variant={variant} COLORS={COLORS} language="bash" code={`#!/bin/bash
+set -euo pipefail
+
+deploy() {
+  local env="\${1:?Usage: deploy <env>}"
+  echo "Deploying to $env..."
+
+  docker build -t "app:$env" .
+  docker push "registry.example.com/app:$env"
+
+  kubectl set image "deployment/app" "app=registry.example.com/app:$env"
+  kubectl rollout status "deployment/app" --timeout=120s
+
+  echo "Deployed to $env successfully"
+}
+
+deploy "$@"`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>HTML</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="html" code={`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <nav class="sidebar" role="navigation">
+    <a href="/home" class="nav-link active">Home</a>
+    <a href="/settings" class="nav-link">Settings</a>
+  </nav>
+  <main id="content">
+    <h1>Welcome back</h1>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>CSS</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="css" code={`:root {
+  --bg: #0a0a0a;
+  --text: #ededed;
+  --accent: #3b82f6;
+}
+
+.card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1rem;
+  padding: 1.5rem;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+@media (max-width: 640px) {
+  .card { grid-template-columns: 1fr; }
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>JSON</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="json" code={`{
+  "name": "fpai-frontend",
+  "version": "2.40.0",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "next": "^16.0.0"
+  }
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>YAML</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="yaml" code={`name: CI Pipeline
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [18, 20]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: \${{ matrix.node }}
+      - run: npm ci
+      - run: npm test`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Docker</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="docker" code={`FROM node:20-alpine AS builder
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --production=false
+COPY . .
+RUN npm run build
+
+FROM node:20-alpine
+WORKDIR /app
+COPY --from=builder /app/.next ./.next
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/package.json ./
+EXPOSE 3000
+CMD ["npm", "start"]`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>GraphQL</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="graphql" code={`type User {
+  id: ID!
+  name: String!
+  email: String!
+  posts(limit: Int = 10): [Post!]!
+}
+
+type Post {
+  id: ID!
+  title: String!
+  body: String!
+  author: User!
+  createdAt: DateTime!
+}
+
+type Query {
+  user(id: ID!): User
+  posts(filter: PostFilter): [Post!]!
+}
+
+input PostFilter {
+  authorId: ID
+  since: DateTime
+}`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Markdown</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="markdown" code={`# Project README
+
+> A brief description of what this project does.
+
+## Installation
+
+${"```"}bash
+npm install my-package
+${"```"}
+
+## Features
+
+- **Fast** — optimized for performance
+- **Type-safe** — full TypeScript support
+
+| Feature | Status |
+|---------|--------|
+| Auth    | Done   |
+| API     | WIP    |`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Diff</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="diff" code={`--- a/src/config.ts
++++ b/src/config.ts
+@@ -12,8 +12,10 @@
+ export const config = {
+   port: 3000,
+-  database: 'postgres://localhost/mydb',
+-  debug: false,
++  database: process.env.DATABASE_URL,
++  debug: process.env.NODE_ENV !== 'production',
++  redis: process.env.REDIS_URL,
++  maxRetries: 3,
+ };`} />
+          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>LaTeX</HeadingBlock>
+          <CodeBlock variant={variant} COLORS={COLORS} language="latex" code={`\\documentclass{article}
+\\usepackage{amsmath, amssymb}
+
+\\title{Gradient Descent Convergence}
+\\author{First Principle AI}
+
+\\begin{document}
+\\maketitle
+
+\\section{Theorem}
+For a convex function $f$ with $L$-Lipschitz gradient:
+\\begin{equation}
+  f(x_k) - f(x^*) \\leq \\frac{L \\|x_0 - x^*\\|^2}{2k}
+\\end{equation}
+
+\\end{document}`} />
         </Section>
 
         {/* ─── 5. Math ─── */}
@@ -407,8 +860,8 @@ done`}
           />
         </Section>
 
-        {/* ─── 7. Graph — all 23 types ─── */}
-        <Section label="GraphBlock" description="All 23 graph types — 10 fully rendered, 13 placeholder">
+        {/* ─── 7. Graph ─── */}
+        <Section label="GraphBlock" description="10 rendered graph types: bar, horizontal bar, pie, donut, line, scatter, area, stacked bar, stacked area, bubble">
           {sampleChart && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bar</HeadingBlock><GraphBlock chart={sampleChart} variant={variant} COLORS={COLORS} onAnalyze={() => alert("Analyze")} /></>)}
           {sampleHorizontalBar && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Horizontal Bar</HeadingBlock><GraphBlock chart={sampleHorizontalBar} variant={variant} COLORS={COLORS} /></>)}
           {samplePieChart && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Pie</HeadingBlock><GraphBlock chart={samplePieChart} variant={variant} COLORS={COLORS} /></>)}
@@ -419,19 +872,6 @@ done`}
           {sampleStackedBar && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Stacked Bar</HeadingBlock><GraphBlock chart={sampleStackedBar} variant={variant} COLORS={COLORS} /></>)}
           {sampleStackedArea && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Stacked Area</HeadingBlock><GraphBlock chart={sampleStackedArea} variant={variant} COLORS={COLORS} /></>)}
           {sampleBubble && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bubble</HeadingBlock><GraphBlock chart={sampleBubble} variant={variant} COLORS={COLORS} /></>)}
-          {sampleHistogram && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Histogram (placeholder)</HeadingBlock><GraphBlock chart={sampleHistogram} variant={variant} COLORS={COLORS} /></>)}
-          {sampleBoxPlot && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Box Plot (placeholder)</HeadingBlock><GraphBlock chart={sampleBoxPlot} variant={variant} COLORS={COLORS} /></>)}
-          {sampleTreemap && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Treemap (placeholder)</HeadingBlock><GraphBlock chart={sampleTreemap} variant={variant} COLORS={COLORS} /></>)}
-          {sampleSunburst && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Sunburst (placeholder)</HeadingBlock><GraphBlock chart={sampleSunburst} variant={variant} COLORS={COLORS} /></>)}
-          {sampleRadar && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Radar (placeholder)</HeadingBlock><GraphBlock chart={sampleRadar} variant={variant} COLORS={COLORS} /></>)}
-          {sampleWordCloud && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Word Cloud (placeholder)</HeadingBlock><GraphBlock chart={sampleWordCloud} variant={variant} COLORS={COLORS} /></>)}
-          {sampleDensity && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Density Plot (placeholder)</HeadingBlock><GraphBlock chart={sampleDensity} variant={variant} COLORS={COLORS} /></>)}
-          {sampleViolin && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Violin Plot (placeholder)</HeadingBlock><GraphBlock chart={sampleViolin} variant={variant} COLORS={COLORS} /></>)}
-          {sampleErrorBars && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Error Bars (placeholder)</HeadingBlock><GraphBlock chart={sampleErrorBars} variant={variant} COLORS={COLORS} /></>)}
-          {sampleBulletGraph && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Bullet Graph (placeholder)</HeadingBlock><GraphBlock chart={sampleBulletGraph} variant={variant} COLORS={COLORS} /></>)}
-          {sampleCandlestick && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Candlestick (placeholder)</HeadingBlock><GraphBlock chart={sampleCandlestick} variant={variant} COLORS={COLORS} /></>)}
-          {sampleOhlc && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>OHLC (placeholder)</HeadingBlock><GraphBlock chart={sampleOhlc} variant={variant} COLORS={COLORS} /></>)}
-          {samplePopPyramid && (<><HeadingBlock level={3} variant={variant} COLORS={COLORS}>Population Pyramid (placeholder)</HeadingBlock><GraphBlock chart={samplePopPyramid} variant={variant} COLORS={COLORS} /></>)}
         </Section>
 
         {/* ─── 8. Quote ─── */}
@@ -469,21 +909,7 @@ done`}
           <ParagraphBlock variant={variant} COLORS={COLORS}>Content below divider.</ParagraphBlock>
         </Section>
 
-        {/* ─── 12. Learning Objectives ─── */}
-        <Section label="LearningObjectivesBlock" description="Objectives list in accent-bordered container">
-          <LearningObjectivesBlock
-            variant={variant}
-            COLORS={COLORS}
-            objectives={[
-              "Understand the architecture of transformer models",
-              "Explain how self-attention mechanisms work",
-              "Implement a basic attention layer in PyTorch",
-              "Compare transformers with RNNs and CNNs for sequence tasks",
-            ]}
-          />
-        </Section>
-
-        {/* ─── 13. Key Terms ─── */}
+{/* ─── 13. Key Terms ─── */}
         <Section label="KeyTermsBlock" description="Term + definition pairs">
           <KeyTermsBlock
             variant={variant}
@@ -629,77 +1055,7 @@ done`}
           />
         </Section>
 
-        {/* ─── 19. Diagram — all 11 types ─── */}
-        <Section label="DiagramBlock" description="All 11 diagram types with sample data">
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Flowchart</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "flowchart", title: "Neural Network Training Pipeline", nodes: [{ id: "1", label: "Input" }, { id: "2", label: "Forward Pass" }, { id: "3", label: "Loss" }, { id: "4", label: "Backward Pass" }], edges: [{ from: "1", to: "2" }, { from: "2", to: "3" }, { from: "3", to: "4" }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Timeline</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "timeline", title: "AI Milestones", items: [{ label: "Perceptron", date: "1958" }, { label: "Backpropagation", date: "1986" }, { label: "AlexNet", date: "2012" }, { label: "Transformer", date: "2017" }, { label: "GPT-4", date: "2023" }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Venn</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "venn", title: "AI vs ML vs DL", sets: [{ label: "Artificial Intelligence", items: ["Expert Systems", "Planning"] }, { label: "Machine Learning", items: ["SVM", "Random Forest"] }, { label: "Deep Learning", items: ["CNN", "RNN", "Transformer"] }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Mind Map</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "mind_map", title: "Deep Learning Concepts", nodes: [{ id: "c", label: "Deep Learning" }, { id: "1", label: "CNNs" }, { id: "2", label: "RNNs" }, { id: "3", label: "Transformers" }, { id: "4", label: "GANs" }], edges: [{ from: "c", to: "1" }, { from: "c", to: "2" }, { from: "c", to: "3" }, { from: "c", to: "4" }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Tree</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "tree", title: "Organization Chart", nodes: [{ id: "ceo", label: "CEO" }, { id: "cto", label: "CTO" }, { id: "cfo", label: "CFO" }, { id: "eng", label: "Engineering" }, { id: "data", label: "Data Science" }], edges: [{ from: "ceo", to: "cto" }, { from: "ceo", to: "cfo" }, { from: "cto", to: "eng" }, { from: "cto", to: "data" }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Arc</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "arc", title: "Data Processing Pipeline", nodes: [{ id: "1", label: "Ingest" }, { id: "2", label: "Transform" }, { id: "3", label: "Validate" }, { id: "4", label: "Store" }], edges: [{ from: "1", to: "2" }, { from: "2", to: "3" }, { from: "3", to: "4" }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Network</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "network", title: "Microservice Architecture", nodes: [{ id: "gw", label: "API Gateway" }, { id: "auth", label: "Auth Service" }, { id: "user", label: "User Service" }, { id: "db", label: "Database" }, { id: "cache", label: "Cache" }], edges: [{ from: "gw", to: "auth" }, { from: "gw", to: "user" }, { from: "auth", to: "db" }, { from: "user", to: "db" }, { from: "user", to: "cache" }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Chord</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "chord", title: "Cross-Team Dependencies", nodes: [{ id: "fe", label: "Frontend" }, { id: "be", label: "Backend" }, { id: "ml", label: "ML" }, { id: "infra", label: "Infra" }], edges: [{ from: "fe", to: "be", weight: 5 }, { from: "be", to: "ml", weight: 3 }, { from: "ml", to: "infra", weight: 2 }, { from: "fe", to: "infra", weight: 1 }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Sankey</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "sankey", title: "Energy Flow", nodes: [{ id: "solar", label: "Solar" }, { id: "wind", label: "Wind" }, { id: "grid", label: "Grid" }, { id: "homes", label: "Homes" }, { id: "industry", label: "Industry" }], edges: [{ from: "solar", to: "grid", weight: 40 }, { from: "wind", to: "grid", weight: 30 }, { from: "grid", to: "homes", weight: 45 }, { from: "grid", to: "industry", weight: 25 }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Illustration</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "illustration", title: "Cell Structure", nodes: [{ id: "1", label: "Nucleus" }, { id: "2", label: "Mitochondria" }, { id: "3", label: "Cell Membrane" }, { id: "4", label: "Ribosome" }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>Brainstorming</HeadingBlock>
-          <DiagramBlock
-            data={{ diagramType: "brainstorming", title: "Startup Ideas", nodes: [{ id: "c", label: "AI Startup" }, { id: "1", label: "EdTech" }, { id: "2", label: "HealthTech" }, { id: "3", label: "FinTech" }, { id: "4", label: "Developer Tools" }], edges: [{ from: "c", to: "1" }, { from: "c", to: "2" }, { from: "c", to: "3" }, { from: "c", to: "4" }] }}
-            variant={variant}
-            COLORS={COLORS}
-          />
-        </Section>
-
-        {/* ─── 20. Social Post Embed ─── */}
+{/* ─── 20. Social Post Embed ─── */}
         <Section label="SocialPostEmbedBlock" description="Social media post card (X/Twitter)">
           <SocialPostEmbedBlock
             platform="Twitter"
@@ -762,40 +1118,7 @@ done`}
           />
         </Section>
 
-        {/* ─── 25. Simulation — 2D & 3D ─── */}
-        <Section label="SimulationBlock" description="Both 2D and 3D simulation types">
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>2D Simulation</HeadingBlock>
-          <SimulationBlock
-            variant={variant}
-            COLORS={COLORS}
-            config={{
-              simulationType: "2d",
-              title: "Gradient Descent Visualization",
-              description: "Watch how gradient descent navigates a loss landscape to find the minimum.",
-              parameters: [
-                { name: "Learning Rate", defaultValue: 0.01, min: 0.001, max: 1, step: 0.001 },
-                { name: "Momentum", defaultValue: 0.9, min: 0, max: 0.99, step: 0.01 },
-              ],
-            }}
-          />
-          <HeadingBlock level={3} variant={variant} COLORS={COLORS}>3D Simulation</HeadingBlock>
-          <SimulationBlock
-            variant={variant}
-            COLORS={COLORS}
-            config={{
-              simulationType: "3d",
-              title: "3D Neural Network Visualization",
-              description: "Explore the 3D structure of a neural network with interactive layer inspection.",
-              parameters: [
-                { name: "Layers", defaultValue: 4, min: 1, max: 10, step: 1 },
-                { name: "Neurons per Layer", defaultValue: 16, min: 4, max: 128, step: 4 },
-                { name: "Rotation Speed", defaultValue: 0.5, min: 0, max: 2, step: 0.1 },
-              ],
-            }}
-          />
-        </Section>
-
-        {/* ─── 26. Video ─── */}
+{/* ─── 26. Video ─── */}
         <Section label="VideoBlock" description="Video / animation player (Manim animations)">
           <VideoBlock
             src="https://sample-videos.com/video321/mp4/240/big_buck_bunny_240p_1mb.mp4"
