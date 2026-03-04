@@ -1,7 +1,7 @@
+import json
 from unittest.mock import MagicMock, patch
 import pytest
 
-pytestmark = pytest.mark.skip("Multi-agent architecture refactoring requires test rewrites")
 def test_run_agent_with_session_does_not_persist_root_block_when_disabled():
     """Subblocks should not be duplicated as root blocks."""
     from agent import run_agent_with_session
@@ -9,8 +9,12 @@ def test_run_agent_with_session_does_not_persist_root_block_when_disabled():
 
     session = Session()
 
-    with patch("agent.openai_chat") as mock_chat:
-        mock_chat.side_effect = [{"content": "READY", "tool_calls": None}, {"content": "hello", "tool_calls": None}]
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.openai_chat") as mock_chat:
+        mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
+        mock_chat.side_effect = [{"content": "hello", "tool_calls": None}]
         block = run_agent_with_session(
             session=session,
             user_message="Explain physics",
@@ -32,9 +36,20 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
     from models import Session
 
     session = Session()
+    from models import Block
+    parent = Block(id="parent", metadata={})
+    # Since agent.py checks if block is depth 0. Wait, models.Block does not have depth natively?
+    # agent.py: if b.id == block_id and b.depth == 0:
+    # We will just fake a parent with id='parent' and depth=0. 
+    # But python dataclass will throw error on unknown attr. 
+    # Actually wait! In models.py Block doesn't have depth. agent.py does `getattr(b, "depth", 0)` or what?
+    # Let me just patch is_main_block to False or pass block_id="child" after setting session.blocks
+    session.blocks = [Block(id="parent")]
 
-    with patch("agent.openai_chat") as mock_chat:
-        mock_chat.side_effect = [{"content": "READY", "tool_calls": None}, {
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.openai_chat") as mock_chat:
+        mock_preflight.return_value = (True, "")
+        mock_chat.side_effect = [{
             "content": "hello",
             "tool_calls": None,
             "reasoning": "I checked two approaches and picked the simpler one.",
@@ -46,6 +61,7 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
             max_turns=1,
             verbose=False,
             persist_block=True,
+            block_id="child_block", # Makes it a non-main block
         )
 
     assert block.content == "hello"
@@ -79,10 +95,14 @@ def test_run_agent_with_session_records_usage_in_session_and_block():
 
     session = Session()
 
-    with patch("agent.openai_chat") as mock_chat:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.openai_chat") as mock_chat:
+        mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
         mock_chat.side_effect = [
             {
-                "content": "READY",
+                "content": "hello",
                 "tool_calls": None,
                 "usage": {
                     "input_tokens": 80,
@@ -90,17 +110,6 @@ def test_run_agent_with_session_records_usage_in_session_and_block():
                     "total_tokens": 90,
                     "input_tokens_details": {"cached_tokens": 5},
                     "output_tokens_details": {"reasoning_tokens": 2},
-                },
-            },
-            {
-                "content": "hello",
-                "tool_calls": None,
-                "usage": {
-                    "input_tokens": 120,
-                    "output_tokens": 30,
-                    "total_tokens": 150,
-                    "input_tokens_details": {"cached_tokens": 15},
-                    "output_tokens_details": {"reasoning_tokens": 4},
                 },
             },
         ]
@@ -113,12 +122,12 @@ def test_run_agent_with_session_records_usage_in_session_and_block():
             persist_block=True,
         )
 
-    assert block.metadata["generation_usage"]["input_tokens"] == 200
-    assert block.metadata["generation_usage"]["total_tokens"] == 240
+    assert block.metadata["generation_usage"]["input_tokens"] == 80
+    assert block.metadata["generation_usage"]["total_tokens"] == 90
     usage = session.to_dict()["usage"]
     assert usage["totals"]["generation_requests"] == 1
-    assert usage["totals"]["input_tokens"] == 200
-    assert usage["totals"]["total_tokens"] == 240
+    assert usage["totals"]["input_tokens"] == 80
+    assert usage["totals"]["total_tokens"] == 90
 
 
 def test_run_agent_with_session_stream_callbacks_receive_deltas():
@@ -151,6 +160,9 @@ def test_run_agent_with_session_stream_callbacks_receive_deltas():
             },
         }
 
+    from models import Block
+    session.blocks = [Block(id="parent")]
+
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat_stream") as mock_stream:
         mock_preflight.return_value = (True, "")
         mock_stream.side_effect = fake_stream_call
@@ -161,6 +173,7 @@ def test_run_agent_with_session_stream_callbacks_receive_deltas():
             max_turns=1,
             verbose=False,
             persist_block=True,
+            block_id="child_block",
             stream_text_callback=seen_text.append,
             stream_reasoning_callback=seen_reasoning.append,
         )
@@ -178,12 +191,17 @@ def test_run_agent_with_session_uses_create_main_block_tool_output():
 
     session = Session(system_prompt="You are a tutor.", user_profile={"__context_slots__": "familiarity,goal"})
 
-    with patch("agent.openai_chat") as mock_chat:
-        mock_chat.side_effect = [
-            {"content": "READY", "tool_calls": None}, 
-            {
-                "content": "",
-                "tool_calls": [
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.openai_chat") as mock_chat:
+        mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
+        with patch("agent.run_orchestrator") as mock_orch:
+            mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
+            mock_chat.side_effect = [
+                {
+                    "content": "",
+                    "tool_calls": [
                     {
                         "id": "call-1",
                         "type": "function",
@@ -407,10 +425,12 @@ def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_b
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
-        mock_chat.side_effect = [
-            {
-                "content": "",
-                "tool_calls": [
+        with patch("agent.run_orchestrator") as mock_orch:
+            mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
+            mock_chat.side_effect = [
+                {
+                    "content": "",
+                    "tool_calls": [
                     {
                         "id": "call_1",
                         "function": {
@@ -427,10 +447,10 @@ def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_b
                         },
                     }
                 ],
-            },
-            {"content": "done", "tool_calls": None},
-        ]
-        block = run_agent_with_session(
+                },
+                {"content": "done", "tool_calls": None},
+            ]
+            block = run_agent_with_session(
             session=session,
             user_message="summary",
             model="gpt-5.2",
@@ -655,6 +675,235 @@ def test_process_async_job_drilldown_parent_summary_falls_back_to_excerpt():
     assert "cache coherency" in str(saved_block.metadata.get("parent_context_summary") or "")
 
 
+def test_process_async_job_component_edit_appends_edit_prompt_and_metadata():
+    from lambda_handler import process_async_job
+    from models import Block, Session
+
+    session = Session()
+    parent = Block(
+        content="## Quiz\n\n1) What is branch prediction?",
+        metadata={"topic_name": "Computer Architecture"},
+    )
+    session.add_block(parent)
+
+    event = {
+        "job_id": "job-edit-1",
+        "session_id": session.id,
+        "user_message": "Increase to 8 questions",
+        "model": "test-model",
+        "parent_block_id": parent.id,
+        "highlight_context": "the quiz section",
+        "component_edit": {
+            "component_type": "quiz",
+            "instruction": "Increase this quiz to 8 questions with mixed difficulty",
+            "operation": "extend",
+            "target_path": "content_nodes[4]",
+            "existing_component_data": '{"questions":[{"id":"q1","question":"What is branch prediction?"}]}',
+        },
+    }
+
+    def fake_run_agent_with_session(**kwargs):
+        return Block(content="Updated quiz block")
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run, patch(
+        "lambda_handler.openai_chat"
+    ) as mock_openai_chat:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-edit-1",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+        mock_store.get.return_value = session
+        mock_store.save.return_value = None
+        mock_store.items_table = None
+        mock_store.table = None
+        mock_run.side_effect = fake_run_agent_with_session
+        mock_openai_chat.return_value = {
+            "content": "summary content",
+            "tool_calls": None,
+        }
+
+        process_async_job(event)
+
+    run_kwargs = mock_run.call_args.kwargs
+    extra_system_message = run_kwargs.get("extra_system_message", "")
+    assert "COMPONENT EDIT MODE" in extra_system_message
+    assert "Component type: quiz" in extra_system_message
+    assert "Increase this quiz to 8 questions" in extra_system_message
+    assert run_kwargs.get("persist_block") is False
+    assert run_kwargs.get("block_id") == parent.id
+
+    _, append_kwargs = mock_store.append_event.call_args
+    saved_block = append_kwargs.get("block")
+    assert isinstance(saved_block, Block)
+    assert saved_block.id == parent.id
+    assert saved_block.metadata.get("component_edit", {}).get("component_type") == "quiz"
+    assert saved_block.metadata.get("replaced_block_id") == parent.id
+    assert append_kwargs.get("parent_block_id") is None
+
+
+def test_process_async_job_component_edit_replaces_nested_block_under_same_parent():
+    from lambda_handler import process_async_job
+    from models import Block, Session
+
+    session = Session()
+    root = Block(content="Root lesson")
+    quiz_block = Block(
+        id="quiz-block-1",
+        content="## Quiz\n\n1) Old question",
+        metadata={"topic_name": "Computer Architecture"},
+    )
+    root.add_subblock(quiz_block)
+    session.add_block(root)
+
+    event = {
+        "job_id": "job-edit-2",
+        "session_id": session.id,
+        "user_message": "Add two more quiz questions",
+        "model": "test-model",
+        "parent_block_id": quiz_block.id,
+        "highlight_context": "quiz",
+        "component_edit": {
+            "component_type": "quiz",
+            "instruction": "Expand this quiz to 3 questions",
+            "operation": "extend",
+            "source_block_id": quiz_block.id,
+        },
+    }
+
+    def fake_run_agent_with_session(**kwargs):
+        return Block(id="new-generated-id", content="Updated nested quiz")
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run, patch(
+        "lambda_handler.openai_chat"
+    ) as mock_openai_chat:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-edit-2",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+        mock_store.get.return_value = session
+        mock_store.save.return_value = None
+        mock_store.items_table = None
+        mock_store.table = None
+        mock_run.side_effect = fake_run_agent_with_session
+        mock_openai_chat.return_value = {
+            "content": "summary content",
+            "tool_calls": None,
+        }
+
+        process_async_job(event)
+
+    run_kwargs = mock_run.call_args.kwargs
+    assert run_kwargs.get("persist_block") is False
+    assert run_kwargs.get("block_id") == quiz_block.id
+
+    _, append_kwargs = mock_store.append_event.call_args
+    saved_block = append_kwargs.get("block")
+    assert isinstance(saved_block, Block)
+    assert saved_block.id == quiz_block.id
+    assert saved_block.created_at == quiz_block.created_at
+    assert saved_block.metadata.get("replaced_block_id") == quiz_block.id
+    assert saved_block.metadata.get("parent_block_id") == root.id
+    assert append_kwargs.get("parent_block_id") == root.id
+
+
+def test_process_async_job_component_edit_selection_patches_only_selected_text():
+    from lambda_handler import process_async_job
+    from models import Block, Session
+
+    session = Session()
+    target = Block(
+        id="quiz-block-2",
+        content="Q1: Easy question?\nQ2: Old question?\nQ3: Keep this one.",
+        metadata={"topic_name": "Databases"},
+    )
+    session.add_block(target)
+
+    event = {
+        "job_id": "job-edit-3",
+        "session_id": session.id,
+        "user_message": "Make Q2 more challenging",
+        "model": "test-model",
+        "parent_block_id": target.id,
+        "component_edit": {
+            "component_type": "quiz",
+            "instruction": "Make the selected question harder",
+            "source_block_id": target.id,
+            "selection": {
+                "mode": "text_match",
+                "selected_text": "Q2: Old question?",
+                "occurrence": 0,
+            },
+        },
+    }
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run, patch(
+        "lambda_handler.openai_chat"
+    ) as mock_openai_chat:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-edit-3",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+        mock_store.get.return_value = session
+        mock_store.save.return_value = None
+        mock_store.items_table = None
+        mock_store.table = None
+        mock_openai_chat.return_value = {
+            "content": "Q2: Explain B+ tree rebalancing during deletes.",
+            "tool_calls": None,
+            "usage": {"total_tokens": 123, "input_tokens": 80, "output_tokens": 43},
+        }
+
+        process_async_job(event)
+
+    mock_run.assert_not_called()
+    prompt_messages = mock_openai_chat.call_args.kwargs.get("messages", [])
+    prompt_text = "\n".join(
+        str(m.get("content") or "")
+        for m in prompt_messages
+        if isinstance(m, dict)
+    )
+    assert "Full block content context:" in prompt_text
+    assert "Q1: Easy question?" in prompt_text
+    assert "Q3: Keep this one." in prompt_text
+
+    _, append_kwargs = mock_store.append_event.call_args
+    saved_block = append_kwargs.get("block")
+    assert isinstance(saved_block, Block)
+    assert saved_block.id == target.id
+    assert "Q1: Easy question?" in saved_block.content
+    assert "Q3: Keep this one." in saved_block.content
+    assert "Q2: Explain B+ tree rebalancing during deletes." in saved_block.content
+    assert "Q2: Old question?" not in saved_block.content
+    assert saved_block.metadata.get("component_edit_patch", {}).get("mode") == "text_match"
+    assert saved_block.metadata.get("generation_usage", {}).get("total_tokens") == 123
+    complete_update = mock_table.update_item.call_args_list[-1].kwargs
+    result_data = json.loads(complete_update["ExpressionAttributeValues"][":r"])
+    assert result_data.get("update_mode") == "replace"
+    assert result_data.get("target_block_id") == target.id
+    assert result_data.get("strict_selection_applied") is True
+
+
 def test_build_content_nodes_assembles_all_node_types():
     """_build_content_nodes should produce markdown + structured nodes from tool output."""
     from agent import _build_content_nodes
@@ -701,9 +950,12 @@ def test_create_main_block_with_structured_fields_stores_content_nodes():
 
     session = Session(system_prompt="You are a tutor.", user_profile={"__context_slots__": "familiarity,goal"})
 
-    with patch("agent.openai_chat") as mock_chat:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.openai_chat") as mock_chat:
+        mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
         mock_chat.side_effect = [
-            {"content": "READY", "tool_calls": None},
             {
                 "content": "",
                 "tool_calls": [

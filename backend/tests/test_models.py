@@ -3,6 +3,7 @@ Unit tests for data models.
 """
 
 
+import json
 from unittest.mock import MagicMock
 
 from botocore.exceptions import ClientError
@@ -251,3 +252,79 @@ def test_session_usage_tracking_aggregates_and_upserts_by_request_id():
     assert usage["totals"]["llm_calls"] == 4
     assert usage["totals"]["input_tokens"] == 170
     assert usage["totals"]["total_tokens"] == 205
+
+
+def test_session_store_get_upserts_repeated_block_ids_without_duplicates():
+    store = SessionStore()
+    store.table = MagicMock()
+    store.items_table = MagicMock()
+
+    store.table.get_item.return_value = {
+        "Item": {
+            "id": "session-1",
+            "created_at": "2026-03-04T00:00:00",
+            "updated_at": "2026-03-04T00:00:01",
+            "system_prompt": "SYS",
+            "user_profile": "{}",
+        }
+    }
+    store.items_table.query.return_value = {
+        "Items": [
+            {
+                "session_id": "session-1",
+                "sk": "EVT#001#job-1",
+                "messages_json": "[]",
+                "block_json": json.dumps(
+                    {
+                        "id": "b1",
+                        "content": "Original root",
+                        "block_type": "text",
+                        "subblocks": [],
+                        "metadata": {},
+                        "created_at": "2026-03-04T00:00:00",
+                    }
+                ),
+                "parent_block_id": "",
+            },
+            {
+                "session_id": "session-1",
+                "sk": "EVT#002#job-2",
+                "messages_json": "[]",
+                "block_json": json.dumps(
+                    {
+                        "id": "child-1",
+                        "content": "Child node",
+                        "block_type": "text",
+                        "subblocks": [],
+                        "metadata": {},
+                        "created_at": "2026-03-04T00:00:02",
+                    }
+                ),
+                "parent_block_id": "b1",
+            },
+            {
+                "session_id": "session-1",
+                "sk": "EVT#003#job-3",
+                "messages_json": "[]",
+                "block_json": json.dumps(
+                    {
+                        "id": "b1",
+                        "content": "Updated root",
+                        "block_type": "text",
+                        "subblocks": [],
+                        "metadata": {"replaced_block_id": "b1"},
+                        "created_at": "2026-03-04T00:00:03",
+                    }
+                ),
+                "parent_block_id": "",
+            },
+        ]
+    }
+
+    session = store.get("session-1")
+    assert session is not None
+    assert len(session.blocks) == 1
+    assert session.blocks[0].id == "b1"
+    assert session.blocks[0].content == "Updated root"
+    assert len(session.blocks[0].subblocks) == 1
+    assert session.blocks[0].subblocks[0].id == "child-1"

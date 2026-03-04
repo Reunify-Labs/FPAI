@@ -1003,6 +1003,126 @@ def test_continue_prepared_uploads_forwarded_to_async_job():
     mock_consume.assert_called_once()
 
 
+def test_continue_component_edit_forwarded_to_async_job():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "question": "Make this quiz harder",
+                "parent_block_id": "block-1",
+                "component_edit": {
+                    "component_type": "quiz",
+                    "instruction": "Increase to 8 questions with harder distractors",
+                    "operation": "extend",
+                    "target_path": "content_nodes[4]",
+                    "existing_data": {"questions": [{"id": "q1", "question": "What is CPU?"}]},
+                },
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["component_edit"]["component_type"] == "quiz"
+    assert kwargs["component_edit"]["operation"] == "extend"
+    assert "harder distractors" in kwargs["component_edit"]["instruction"]
+    assert "questions" in kwargs["component_edit"]["existing_component_data"]
+
+
+def test_continue_component_edit_instruction_can_backfill_question():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "parent_block_id": "block-1",
+                "component_edit": {
+                    "component_type": "table",
+                    "instruction": "Convert this table into a pie chart with interpretation",
+                },
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["user_message"] == "Convert this table into a pie chart with interpretation"
+
+
+def test_continue_component_edit_selection_is_forwarded_to_async_job():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "parent_block_id": "block-1",
+                "component_edit": {
+                    "component_type": "quiz",
+                    "instruction": "Make this one harder",
+                    "source_block_id": "block-1",
+                    "selection": {
+                        "mode": "text_range",
+                        "start": 12,
+                        "end": 26,
+                        "selected_text": "Old question?",
+                    },
+                },
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.id = "session-1"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.is_hidden = False
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    selection = kwargs["component_edit"]["selection"]
+    assert selection["mode"] == "text_range"
+    assert selection["start"] == 12
+    assert selection["end"] == 26
+    assert selection["selected_text"] == "Old question?"
+
+
 def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {

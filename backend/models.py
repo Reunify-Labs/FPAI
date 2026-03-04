@@ -14,11 +14,11 @@ import logging
 import uuid
 import os
 import json
-import boto3
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 from botocore.exceptions import ClientError
+from aws_clients import get_aws_resource
 
 logger = logging.getLogger(__name__)
 
@@ -320,7 +320,7 @@ class UserStore:
 
         if self.table_name:
             try:
-                self.dynamodb = boto3.resource("dynamodb")
+                self.dynamodb = get_aws_resource("dynamodb")
                 self.table = self.dynamodb.Table(self.table_name)
             except Exception as e:
                 print(f"Error initializing Users DynamoDB: {e}")
@@ -453,7 +453,7 @@ class SessionStore:
         
         if self.table_name:
             try:
-                self.dynamodb = boto3.resource("dynamodb")
+                self.dynamodb = get_aws_resource("dynamodb")
                 self.table = self.dynamodb.Table(self.table_name)
                 if self.items_table_name:
                     self.items_table = self.dynamodb.Table(self.items_table_name)
@@ -591,6 +591,8 @@ class SessionStore:
                         blocks_map[b.id] = b
                         parent = ev.get("parent_block_id") or None
                         parent_by_id[b.id] = parent if isinstance(parent, str) and parent.strip() else None
+                        if b.id in block_order:
+                            block_order.remove(b.id)
                         block_order.append(b.id)
 
                 roots: List[Block] = []
