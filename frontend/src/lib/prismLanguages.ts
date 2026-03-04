@@ -7,6 +7,9 @@
  */
 import "@/lib/prismGlobal"
 
+/* ── Group 0: utility grammars needed by Group 1+ ── */
+import "prismjs/components/prism-markup-templating" // needed by PHP
+
 /* ── Group 1: languages with no deps beyond what prism-react-renderer bundles ── */
 import "prismjs/components/prism-bash"
 import "prismjs/components/prism-java"
