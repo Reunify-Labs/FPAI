@@ -597,32 +597,84 @@ export const GraphBlock = React.memo(function GraphBlock({
 
     if (chart.type === "violin_plot") {
       const labels = chart.labels ?? []
-      if (!labels.length || chart.series.length === 0) return null
-      const values = chart.series[0]?.values ?? []
-      if (!values.length) return null
-      const maxVal = Math.max(1, ...values)
-      const groupW = bounds.width / labels.length
+      if (labels.length < 3 || chart.series.length === 0) return null
+
+      // Column 1 = Y-axis numeric positions (parse from string labels)
+      const yVals: number[] = []
+      for (const l of labels) {
+        const n = parseFloat(l.replace(/[^\d.\-eE]/g, ""))
+        if (!isFinite(n)) return null
+        yVals.push(n)
+      }
+      const yMin = Math.min(...yVals)
+      const yMax = Math.max(...yVals)
+      if (yMin === yMax) return null
+
+      // Sort by Y value so path draws top-to-bottom correctly
+      const order = yVals.map((_, i) => i).sort((a, b) => yVals[a] - yVals[b])
+      const sortedY = order.map(i => yVals[i])
+
+      const slotW = bounds.width / chart.series.length
+      const maxHalfW = slotW * 0.40
+      const yPos = (v: number) => yFromValue(v, bounds, yMin, yMax)
+
       return (
         <>
-          <line x1={bounds.left} y1={bounds.top + bounds.height} x2={bounds.left + bounds.width} y2={bounds.top + bounds.height} stroke={COLORS.borderLight} />
-          {labels.map((label, i) => {
-            const cx = bounds.left + i * groupW + groupW / 2
-            const halfW = (values[i] / maxVal) * (groupW * 0.4)
-            const top = bounds.top + bounds.height * 0.1
-            const mid = bounds.top + bounds.height * 0.5
-            const bot = bounds.top + bounds.height * 0.85
-            const qTop = bounds.top + bounds.height * 0.3
-            const qBot = bounds.top + bounds.height * 0.7
-            const path = `M ${cx} ${top} C ${cx + halfW * 0.3} ${qTop}, ${cx + halfW} ${mid - 20}, ${cx + halfW} ${mid} C ${cx + halfW} ${mid + 20}, ${cx + halfW * 0.3} ${qBot}, ${cx} ${bot} C ${cx - halfW * 0.3} ${qBot}, ${cx - halfW} ${mid + 20}, ${cx - halfW} ${mid} C ${cx - halfW} ${mid - 20}, ${cx - halfW * 0.3} ${qTop}, ${cx} ${top} Z`
+          {Array.from({ length: 5 }, (_, i) => {
+            const y = bounds.top + (bounds.height / 4) * i
+            return <line key={`g-${i}`} x1={bounds.left} y1={y} x2={bounds.left + bounds.width} y2={y} stroke={COLORS.borderLight} strokeWidth={0.5} />
+          })}
+          <line x1={bounds.left} y1={bounds.top} x2={bounds.left} y2={bounds.top + bounds.height} stroke={COLORS.borderMedium} strokeWidth={1} />
+          {chart.series.map((series, sIdx) => {
+            const cx = bounds.left + sIdx * slotW + slotW / 2
+            const rawValues = order.map(i => series.values[i] ?? 0)
+            const maxDensity = Math.max(1e-9, ...rawValues)
+            const pts = sortedY.map((_, i) => ({
+              y: yPos(sortedY[i]),
+              hw: (rawValues[i] / maxDensity) * maxHalfW,
+            }))
+
+            // Smooth closed path: taper to cx at top and bottom, cubic bezier sides
+            let d = `M ${cx} ${pts[0].y}`
+            for (let i = 0; i < pts.length; i++) {
+              if (i === 0) {
+                d += ` L ${cx + pts[i].hw} ${pts[i].y}`
+              } else {
+                const p0 = pts[i - 1], p1 = pts[i]
+                const midY = (p0.y + p1.y) / 2
+                d += ` C ${cx + p0.hw} ${midY} ${cx + p1.hw} ${midY} ${cx + p1.hw} ${p1.y}`
+              }
+            }
+            d += ` L ${cx} ${pts[pts.length - 1].y}`
+            for (let i = pts.length - 1; i >= 0; i--) {
+              if (i === pts.length - 1) {
+                d += ` L ${cx - pts[i].hw} ${pts[i].y}`
+              } else {
+                const p0 = pts[i + 1], p1 = pts[i]
+                const midY = (p0.y + p1.y) / 2
+                d += ` C ${cx - p0.hw} ${midY} ${cx - p1.hw} ${midY} ${cx - p1.hw} ${p1.y}`
+              }
+            }
+            d += " Z"
+
+            const midIdx = Math.floor(pts.length / 2)
+            const { y: medY, hw: medHW } = pts[midIdx]
             return (
-              <g key={`vio-${i}`}>
-                <path d={path} fill={colors[0]} fillOpacity={0.3} stroke={colors[0]} strokeWidth={1.5} />
-                <line x1={cx} y1={top} x2={cx} y2={bot} stroke={colors[0]} strokeWidth={1} strokeDasharray="3,3" />
-                <circle cx={cx} cy={mid} r={3} fill={colors[0]} />
-                <text x={cx} y={height - 14} textAnchor="middle" style={{ fontFamily: FONTS.sans, fontSize: "11px", fill: COLORS.textTertiary }}>{label}</text>
+              <g key={`v-${sIdx}`}>
+                <path d={d} fill={colors[sIdx]} fillOpacity={0.3} stroke={colors[sIdx]} strokeWidth={1.5} />
+                <line x1={cx - medHW} y1={medY} x2={cx + medHW} y2={medY} stroke={colors[sIdx]} strokeWidth={2} />
+                <circle cx={cx} cy={medY} r={3} fill={COLORS.bg} stroke={colors[sIdx]} strokeWidth={2} />
+                <text x={cx} y={height - 14} textAnchor="middle" style={{ fontFamily: FONTS.sans, fontSize: "11px", fill: COLORS.textTertiary }}>
+                  {series.name}
+                </text>
               </g>
             )
           })}
+          {[yMin, (yMin + yMax) / 2, yMax].map((val, i) => (
+            <text key={`yl-${i}`} x={bounds.left - 6} y={yPos(val)} textAnchor="end" dominantBaseline="middle" style={{ fontFamily: FONTS.sans, fontSize: "10px", fill: COLORS.textTertiary }}>
+              {Number.isInteger(val) ? val : val.toFixed(1)}
+            </text>
+          ))}
         </>
       )
     }
