@@ -258,6 +258,7 @@ def get_component_edit_system_prompt(
         "- references -> `references`",
         "- youtube/video resources -> `youtube_urls`",
         "- table/chart/diagram edits should update markdown `content` with the revised table/chart-ready representation.",
+        "- If the instruction requests a specific target chart type (for example pie, bar, or line), the final output MUST use that exact chart type and corresponding chart tag. Do not keep the old chart type and do not substitute a different one.",
         "",
         f"Component type: {safe_type}",
         f"Requested operation: {safe_operation}",

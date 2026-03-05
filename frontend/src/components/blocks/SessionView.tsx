@@ -1712,7 +1712,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     return handleSendMessage(text, files, webSearchEnabled, prepared)
   }, [highlightQuote, createSubBlockFromHighlight, handleSendMessage, uploadAttachedFiles])
 
-  const isStreamingBlock = isSendingMessage || isMutating
+  const isStreamingBlock = isSendingMessage
   const streamingDisplayContent = useStreamingDisplay(activeBlock?.content ?? "", isStreamingBlock)
   const activeBlockHasMeaningfulContent = Boolean((activeBlock?.content || "").trim())
   const activeThinkingPhase = useAgentThinkingPhase({

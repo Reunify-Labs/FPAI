@@ -39,7 +39,7 @@ export const getTableActions: ActionResolver<TableComponentSnapshot> = (_ctx, sn
       request: {
         actionType: "convert" as const,
         componentType: "table" as const,
-        instruction: `Convert this table into a ${targetType} chart. Keep data accurate and add a short interpretation.`,
+        instruction: `Convert this table into a ${targetType} chart. The final chart type must be ${targetType}; do not keep the current chart type or substitute a different one. Keep data accurate and add a short interpretation.`,
         operation: "replace" as const,
         targetGraphType: targetType,
         selection: snippet
@@ -79,7 +79,7 @@ export const getGraphActions: ActionResolver<GraphComponentSnapshot> = (_ctx, sn
     request: {
       actionType: "convert" as const,
       componentType: "graph" as const,
-      instruction: `Convert this graph into a ${targetType} chart while preserving the underlying data.`,
+      instruction: `Convert this graph into a ${targetType} chart while preserving the underlying data. The final chart type must be ${targetType}; do not keep the current chart type or return a different graph type.`,
       operation: "replace" as const,
       targetGraphType: targetType,
       selection: snapshot?.markdownSnippet
