@@ -188,7 +188,7 @@ export function DocumentsView() {
       }
     } catch (err) {
       const mapped = toUserFacingError(err, {
-        context: "documents_delete",
+        context: "generic",
         fallback: "We could not delete this document right now. Please try again.",
       })
       logHiddenError("documents.delete", err, {
