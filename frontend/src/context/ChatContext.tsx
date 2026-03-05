@@ -34,7 +34,6 @@ import {
 import { normalizeSessionFacingText } from "@/lib/sessionText"
 import { useAuth } from "@/context/AuthContext"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
-import { trackFrontendEvent } from "@/lib/frontendAnalytics"
 
 /* ═══════════════════════════════════════════════════════════
  *  Chat Reducer — pure function, easy to test, no side effects.
@@ -43,12 +42,6 @@ import { trackFrontendEvent } from "@/lib/frontendAnalytics"
 
 const SIDEBAR_SESSIONS_CACHE_KEY = "fpai:sidebar-sessions:v1"
 const SIDEBAR_SESSIONS_CACHE_MAX = 100
-const SIDEBAR_UI_CACHE_KEY = "fpai:sidebar-ui:v1"
-
-interface SidebarUiCache {
-  sidebarExpanded: boolean
-  sidebarWidth: number | null
-}
 
 /** Minimal conversation for cache (no messages) */
 interface CachedConversation {
@@ -127,37 +120,6 @@ function writeSidebarSessionsCache(conversations: Conversation[], nextCursor: st
   }
 }
 
-function readSidebarUiCache(): SidebarUiCache | null {
-  if (typeof window === "undefined") return null
-  try {
-    const raw = sessionStorage.getItem(SIDEBAR_UI_CACHE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<SidebarUiCache>
-    const width = Number(parsed.sidebarWidth)
-    return {
-      sidebarExpanded: parsed.sidebarExpanded !== false,
-      sidebarWidth: Number.isFinite(width) ? width : null,
-    }
-  } catch {
-    return null
-  }
-}
-
-function writeSidebarUiCache(state: Pick<ChatState, "sidebarExpanded" | "sidebarWidth">): void {
-  if (typeof window === "undefined") return
-  try {
-    sessionStorage.setItem(
-      SIDEBAR_UI_CACHE_KEY,
-      JSON.stringify({
-        sidebarExpanded: state.sidebarExpanded,
-        sidebarWidth: state.sidebarWidth,
-      } satisfies SidebarUiCache),
-    )
-  } catch {
-    // ignore cache write failures
-  }
-}
-
 const initialState: ChatState = {
   conversations: [],
   activeView: "new",
@@ -176,21 +138,15 @@ const initialState: ChatState = {
 
 function getInitialState(): ChatState {
   const cached = readSidebarSessionsCache()
-  const uiCache = readSidebarUiCache()
-  const base: ChatState = {
-    ...initialState,
-    sidebarExpanded: uiCache?.sidebarExpanded ?? initialState.sidebarExpanded,
-    sidebarWidth: uiCache?.sidebarWidth ?? initialState.sidebarWidth,
-  }
   if (cached?.conversations?.length) {
     return {
-      ...base,
+      ...initialState,
       conversations: cached.conversations.map(fromCachedConversation),
       sessionsNextCursor: cached.nextCursor,
       sessionsLoading: false,
     }
   }
-  return base
+  return initialState
 }
 
 function sanitizeTitle(value: string): string {
@@ -655,13 +611,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     writeSidebarSessionsCache(state.conversations, state.sessionsNextCursor)
   }, [state.conversations, state.sessionsNextCursor])
 
-  useEffect(() => {
-    writeSidebarUiCache({
-      sidebarExpanded: state.sidebarExpanded,
-      sidebarWidth: state.sidebarWidth,
-    })
-  }, [state.sidebarExpanded, state.sidebarWidth])
-
   const setActiveView = useCallback(
     (view: SidebarView) => {
       if (view === "guide") {
@@ -723,13 +672,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "DELETE_CONVERSATION", id: conversation.id })
       const nextList = state.conversations.filter((c) => c.id !== conversation.id && c.backendSessionId !== conversation.id)
       writeSidebarSessionsCache(nextList, state.sessionsNextCursor)
-      trackFrontendEvent({
-        name: "session.deleted",
-        surface: "sidebar",
-        sessionId: backendSessionId || conversation.id,
-        pagePath: "/app",
-        outcome: "success",
-      })
 
       if (!backendSessionId) return
 
@@ -782,13 +724,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         )
         list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
         writeSidebarSessionsCache(list, state.sessionsNextCursor)
-        trackFrontendEvent({
-          name: "session.renamed",
-          surface: "sidebar",
-          sessionId: backendSessionId || conversation.id,
-          pagePath: "/app",
-          outcome: "success",
-        })
       }
 
       if (!backendSessionId) {
@@ -846,18 +781,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         createdAt: new Date().toISOString(),
         streamStatus: "streaming",
       }
-      const sendStartedAt = Date.now()
 
       sendingRef.current = true
       dispatch({ type: "SET_IS_SENDING", isSending: true })
       dispatch({ type: "ADD_MESSAGE", conversationId, message: userMessage })
       dispatch({ type: "ADD_MESSAGE", conversationId, message: assistantPlaceholder })
-      trackFrontendEvent({
-        name: "chat.send_started",
-        surface: "chat_input",
-        sessionId: existingConversation?.backendSessionId,
-        pagePath: "/app",
-      })
 
       try {
         const preparedUploadIds = (options?.preparedUploadIds || [])
@@ -884,16 +812,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                 throw new Error(`Missing file size for attachment: ${a.name}`)
               }
 
-              trackFrontendEvent({
-                name: "upload.presign_requested",
-                surface: "chat_input",
-                sessionId: existingConversation?.backendSessionId,
-                pagePath: "/app",
-                props: {
-                  file_name: a.name,
-                  size_bytes: sizeBytes,
-                },
-              })
               const { upload_url, s3_key, s3_bucket } = await getPresignedUrl(a.name, fileType, sizeBytes)
               const uploadResp = await fetch(upload_url, {
                 method: "PUT",
@@ -902,30 +820,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               })
 
               if (!uploadResp.ok) {
-                trackFrontendEvent({
-                  name: "upload.put_failed",
-                  surface: "chat_input",
-                  sessionId: existingConversation?.backendSessionId,
-                  pagePath: "/app",
-                  outcome: "failed",
-                  props: {
-                    file_name: a.name,
-                    status: uploadResp.status,
-                  },
-                })
                 throw new Error(`S3 upload failed: ${uploadResp.statusText}`)
               }
-              trackFrontendEvent({
-                name: "upload.put_succeeded",
-                surface: "chat_input",
-                sessionId: existingConversation?.backendSessionId,
-                pagePath: "/app",
-                outcome: "success",
-                props: {
-                  file_name: a.name,
-                  size_bytes: sizeBytes,
-                },
-              })
 
               return { name: a.name, type: fileType, s3_key, s3_bucket, size_bytes: sizeBytes }
             }),
@@ -993,13 +889,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         })
         // Background: fetch the backend-generated title for new sessions (ChatGPT-style)
         if (reply.sessionId && !existingConversation?.backendSessionId) {
-          trackFrontendEvent({
-            name: "session.created",
-            surface: "chat_input",
-            sessionId: reply.sessionId,
-            pagePath: "/app",
-            outcome: "success",
-          })
           void fetchSessionTitle(reply.sessionId)
             .then((generatedTitle) => {
               if (generatedTitle) {
@@ -1015,28 +904,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               // Silent — user can always manually rename
             })
         }
-        trackFrontendEvent({
-          name: "chat.send_succeeded",
-          surface: "chat_input",
-          sessionId: reply.sessionId || existingConversation?.backendSessionId,
-          pagePath: "/app",
-          outcome: "success",
-          durationMs: Date.now() - sendStartedAt,
-        })
 
         return { started: true, sessionId: reply.sessionId }
       } catch (error) {
-        trackFrontendEvent({
-          name: "chat.send_failed",
-          surface: "chat_input",
-          sessionId: existingConversation?.backendSessionId,
-          pagePath: "/app",
-          outcome: "failed",
-          durationMs: Date.now() - sendStartedAt,
-          props: {
-            error_message: error instanceof Error ? error.message : "unknown_error",
-          },
-        })
         if (error instanceof ApiError && error.status === 401) {
           openLoginModal("Your session expired. Please sign in again.")
         }

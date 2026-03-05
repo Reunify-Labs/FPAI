@@ -53,79 +53,6 @@ function readOnboardingRole(memory: Record<string, unknown>): OnboardingRole | "
 }
 
 const ONBOARDING_STEPS = ["Welcome", "Identity", "Personalize", "Tutorial"]
-const ONBOARDING_DRAFT_KEY = "fpai:onboarding-draft:v1"
-
-interface OnboardingDraft {
-  firstName: string
-  lastName: string
-  nickname: string
-  goals: OnboardingGoal[]
-  source: OnboardingSource | ""
-  sourceOther: string
-  role: OnboardingRole | ""
-  background: string
-  currentStep: number
-  currentTutorialSlide: number
-  savedAt: number
-}
-
-function readOnboardingDraft(): OnboardingDraft | null {
-  if (typeof window === "undefined") return null
-  try {
-    const raw = sessionStorage.getItem(ONBOARDING_DRAFT_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<OnboardingDraft>
-    const step = Number(parsed.currentStep)
-    const slide = Number(parsed.currentTutorialSlide)
-    return {
-      firstName: String(parsed.firstName || ""),
-      lastName: String(parsed.lastName || ""),
-      nickname: String(parsed.nickname || ""),
-      goals: Array.isArray(parsed.goals)
-        ? parsed.goals
-            .map((item) => String(item || "").trim().toLowerCase())
-            .filter((item): item is OnboardingGoal => ONBOARDING_GOALS.includes(item as OnboardingGoal))
-        : [],
-      source: ONBOARDING_SOURCES.includes(String(parsed.source || "").toLowerCase() as OnboardingSource)
-        ? (String(parsed.source || "").toLowerCase() as OnboardingSource)
-        : "",
-      sourceOther: String(parsed.sourceOther || ""),
-      role: ONBOARDING_ROLES.includes(String(parsed.role || "").toLowerCase() as OnboardingRole)
-        ? (String(parsed.role || "").toLowerCase() as OnboardingRole)
-        : "",
-      background: String(parsed.background || ""),
-      currentStep: Number.isFinite(step) ? Math.max(0, Math.min(3, step)) : 0,
-      currentTutorialSlide: Number.isFinite(slide) ? Math.max(0, Math.min(ONBOARDING_TUTORIAL_SLIDES.length - 1, slide)) : 0,
-      savedAt: Number(parsed.savedAt) || 0,
-    }
-  } catch {
-    return null
-  }
-}
-
-function writeOnboardingDraft(draft: Omit<OnboardingDraft, "savedAt">): void {
-  if (typeof window === "undefined") return
-  try {
-    sessionStorage.setItem(
-      ONBOARDING_DRAFT_KEY,
-      JSON.stringify({
-        ...draft,
-        savedAt: Date.now(),
-      } satisfies OnboardingDraft),
-    )
-  } catch {
-    // ignore draft persistence errors
-  }
-}
-
-function clearOnboardingDraft(): void {
-  if (typeof window === "undefined") return
-  try {
-    sessionStorage.removeItem(ONBOARDING_DRAFT_KEY)
-  } catch {
-    // ignore cleanup errors
-  }
-}
 
 export default function OnboardingModal({
   initialMemory = {},
@@ -141,25 +68,19 @@ export default function OnboardingModal({
   const panelRef = useRef<HTMLDivElement | null>(null)
 
   const isOnboardingMode = mode === "onboarding"
-  const restoredDraft = useMemo(
-    () => (isOnboardingMode ? readOnboardingDraft() : null),
-    [isOnboardingMode],
-  )
 
   const initial = useMemo(
     () => ({
-      firstName: restoredDraft?.firstName ?? readString(initialMemory, "first_name"),
-      lastName: restoredDraft?.lastName ?? readString(initialMemory, "last_name"),
-      nickname: restoredDraft?.nickname ?? readString(initialMemory, "nickname"),
-      goals: restoredDraft?.goals ?? readOnboardingGoals(initialMemory),
-      source: restoredDraft?.source ?? readOnboardingSource(initialMemory),
-      sourceOther: restoredDraft?.sourceOther ?? readString(initialMemory, "discovery_source_other"),
-      role: restoredDraft?.role ?? readOnboardingRole(initialMemory),
-      background: restoredDraft?.background ?? readString(initialMemory, "background_level"),
-      currentStep: restoredDraft?.currentStep ?? 0,
-      currentTutorialSlide: restoredDraft?.currentTutorialSlide ?? 0,
+      firstName: readString(initialMemory, "first_name"),
+      lastName: readString(initialMemory, "last_name"),
+      nickname: readString(initialMemory, "nickname"),
+      goals: readOnboardingGoals(initialMemory),
+      source: readOnboardingSource(initialMemory),
+      sourceOther: readString(initialMemory, "discovery_source_other"),
+      role: readOnboardingRole(initialMemory),
+      background: readString(initialMemory, "background_level"),
     }),
-    [initialMemory, restoredDraft],
+    [initialMemory],
   )
 
   const [firstName, setFirstName] = useState(initial.firstName)
@@ -171,8 +92,8 @@ export default function OnboardingModal({
   const [role, setRole] = useState<OnboardingRole | "">(initial.role)
   const [background, setBackground] = useState(initial.background)
   const [fieldError, setFieldError] = useState<string | null>(null)
-  const [currentStep, setCurrentStep] = useState(isOnboardingMode ? initial.currentStep : 3)
-  const [currentTutorialSlide, setCurrentTutorialSlide] = useState(initial.currentTutorialSlide)
+  const [currentStep, setCurrentStep] = useState(isOnboardingMode ? 0 : 3)
+  const [currentTutorialSlide, setCurrentTutorialSlide] = useState(0)
 
   useEffect(() => {
     if (!open) return
@@ -211,29 +132,10 @@ export default function OnboardingModal({
     }
   }, [open])
 
-  useEffect(() => {
-    if (!isOnboardingMode || !open) return
-    writeOnboardingDraft({
-      firstName,
-      lastName,
-      nickname,
-      goals,
-      source,
-      sourceOther,
-      role,
-      background,
-      currentStep,
-      currentTutorialSlide,
-    })
-  }, [isOnboardingMode, open, firstName, lastName, nickname, goals, source, sourceOther, role, background, currentStep, currentTutorialSlide])
-
   if (!open) return null
 
   const totalSlides = ONBOARDING_TUTORIAL_SLIDES.length
   const tutorialSlide = ONBOARDING_TUTORIAL_SLIDES[currentTutorialSlide]
-  const onboardingProgress = isOnboardingMode
-    ? Math.round(((currentStep + 1) / ONBOARDING_STEPS.length) * 100)
-    : 0
 
   const fieldStyle: React.CSSProperties = {
     width: "100%",
@@ -370,7 +272,6 @@ export default function OnboardingModal({
       background_level: backgroundValue,
       complete_onboarding: true,
     })
-    clearOnboardingDraft()
   }
 
   const handleTutorialBack = () => {
@@ -778,39 +679,15 @@ export default function OnboardingModal({
               )}
             </div>
             {isOnboardingMode && (
-              <div style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "10px" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                  {ONBOARDING_STEPS.map((label, index) => (
-                    <div key={label} style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span style={stepDotStyle(index)} aria-current={index === currentStep ? "step" : undefined} />
-                      <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: index === currentStep ? COLORS.textPrimary : COLORS.textTertiary }}>
-                        {label}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div
-                  aria-label={`Onboarding progress ${onboardingProgress}%`}
-                  style={{
-                    width: "100%",
-                    height: "6px",
-                    borderRadius: "999px",
-                    background: COLORS.border,
-                    overflow: "hidden",
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${onboardingProgress}%`,
-                      height: "100%",
-                      background: COLORS.textPrimary,
-                      transition: "width 220ms ease",
-                    }}
-                  />
-                </div>
-                <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
-                  {restoredDraft ? "Draft restored and auto-saved on this device." : "Auto-saved on this device while you complete setup."}
-                </p>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "12px" }}>
+                {ONBOARDING_STEPS.map((label, index) => (
+                  <div key={label} style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span style={stepDotStyle(index)} aria-current={index === currentStep ? "step" : undefined} />
+                    <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: index === currentStep ? COLORS.textPrimary : COLORS.textTertiary }}>
+                      {label}
+                    </span>
+                  </div>
+                ))}
               </div>
             )}
           </div>

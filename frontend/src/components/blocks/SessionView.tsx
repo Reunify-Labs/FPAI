@@ -27,7 +27,6 @@ import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 import { trackFrontendEvent } from "@/lib/frontendAnalytics"
-import { readSessionUiCache, writeSessionUiCache } from "@/lib/sessionUiCache"
 import { AgentThinkingStatus, useAgentThinkingPhase } from "@/components/app/AgentThinkingStatus"
 import {
   MODEL_OPTIONS,
@@ -75,13 +74,6 @@ function nextId(prefix: string): string {
 
 function normalizeUserText(value: string | undefined): string {
   return (value || "").replace(/\s+/g, " ").trim().toLowerCase()
-}
-
-function normalizeCachedModelId(value: string): ModelOptionId {
-  if (MODEL_OPTIONS.some((option) => option.id === value)) {
-    return value as ModelOptionId
-  }
-  return DEFAULT_MODEL_ID
 }
 
 /** Format originQuestion for display: strip [Focus: "..."] and show as input: "highlighted" */
@@ -367,7 +359,6 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const programmaticScrollRef = useRef(false)
   const shouldScrollToBlockRef = useRef(false)
   const printContentRef = useRef<HTMLDivElement>(null)
-  const sessionCacheId = (backendId || initialSession.id || session.id || "").trim()
   const handlePrint = useReactToPrint({
     contentRef: printContentRef,
     documentTitle: session.question,
@@ -400,31 +391,6 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const [blockInViewId, setBlockInViewId] = useState<string | null>(null)
   /* ── Section in view for TOC magnifier (which entry to emphasize) ── */
   const [activeTocEntryId, setActiveTocEntryId] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!sessionCacheId) return
-    const cachedUi = readSessionUiCache(sessionCacheId)
-    if (!cachedUi) return
-    setChatInput(cachedUi.draft || "")
-    setInputModel(normalizeCachedModelId(cachedUi.model))
-    setInputLength(cachedUi.lengthPreset)
-    if (!sidebarTitle && cachedUi.title.trim()) {
-      setSession((prev) => {
-        if (prev.question === cachedUi.title) return prev
-        return { ...prev, question: cachedUi.title }
-      })
-    }
-  }, [sessionCacheId, sidebarTitle])
-
-  useEffect(() => {
-    if (!sessionCacheId) return
-    writeSessionUiCache(sessionCacheId, {
-      title: sidebarTitle ?? session.question,
-      draft: chatInput,
-      model: inputModel,
-      lengthPreset: inputLength,
-    })
-  }, [sessionCacheId, sidebarTitle, session.question, chatInput, inputModel, inputLength])
 
   /* ════════════ Derived data ════════════ */
 

@@ -1,9 +1,6 @@
 "use client"
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
-
-/** Delay before showing unauthenticated overlay/redirect so auth persistence can restore (avoids sidebar flash). */
-const AUTH_SETTLE_MS = 220
 import { usePathname } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
@@ -14,7 +11,7 @@ import { ShellLayoutProvider } from "@/context/ShellLayoutContext"
 import OnboardingModal from "@/components/app/OnboardingModal"
 import { fetchUserMemory, fetchUserStatus, updateUserMemory, type UpdateUserMemoryInput } from "@/lib/api"
 import { trackFrontendEvent } from "@/lib/frontendAnalytics"
-import { getSettingsCache, setSettingsCache } from "@/lib/settingsCache"
+import { setSettingsCache } from "@/lib/settingsCache"
 
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
@@ -25,78 +22,23 @@ function hasCompletedOnboarding(memory: Record<string, unknown>): boolean {
   return typeof completedAt === "string" && completedAt.trim().length > 0
 }
 
-function readCachedOnboardingSnapshot(): { required: boolean; memory: Record<string, unknown> } {
-  const cached = getSettingsCache()
-  const memory = cached?.memory ?? {}
-  return {
-    required: !hasCompletedOnboarding(memory),
-    memory,
-  }
-}
-
 function AuthGate({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { user, loading } = useAuth()
-  const [showUnauthOverlay, setShowUnauthOverlay] = useState(false)
-  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
-    if (loading || user) {
-      if (settleTimerRef.current) {
-        clearTimeout(settleTimerRef.current)
-        settleTimerRef.current = null
-      }
-      setShowUnauthOverlay(false)
-      return
-    }
-    settleTimerRef.current = setTimeout(() => {
-      settleTimerRef.current = null
-      setShowUnauthOverlay(true)
+    if (!loading && !user) {
       try { sessionStorage.setItem("fp-auth-redirect", window.location.pathname) } catch {}
       window.location.href = "/"
-    }, AUTH_SETTLE_MS)
-    return () => {
-      if (settleTimerRef.current) {
-        clearTimeout(settleTimerRef.current)
-        settleTimerRef.current = null
-      }
     }
   }, [loading, user])
 
-  const renderGateStatus = (message: string) => (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 60,
-        background: COLORS.bg,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <span
-        style={{
-          color: COLORS.textSecondary,
-          fontSize: "14px",
-          fontFamily: "var(--font-geist-sans), sans-serif",
-          letterSpacing: "0.01em",
-        }}
-      >
-        {message}
-      </span>
-    </div>
-  )
-
-  // Always render the shell (sidebar, main, topbar, input) so it stays visible and cached.
-  // Only show redirect overlay after auth has "settled" as unauthenticated (short delay
-  // so Firebase persistence can restore the session and we don't flash-hide the sidebar).
-  return (
-    <>
-      {children}
-      {showUnauthOverlay ? renderGateStatus("Redirecting to sign-in...") : null}
-    </>
-  )
+  if (user) return <>{children}</>
+  // First visit, auth loading
+  if (loading) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
+  // Not authenticated
+  if (!user) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
+  return <>{children}</>
 }
 
 function ShellInner({ children }: { children: React.ReactNode }) {
@@ -105,16 +47,17 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
   const pathname = usePathname()
   const { guideOpen, searchOpen } = state
-  const cachedOnboarding = useRef(readCachedOnboardingSnapshot())
   const prefetchedRef = useRef(false)
-  const [onboardingRequired, setOnboardingRequired] = useState(cachedOnboarding.current.required)
+  const [onboardingChecking, setOnboardingChecking] = useState(true)
+  const [onboardingRequired, setOnboardingRequired] = useState(false)
   const [onboardingSubmitting, setOnboardingSubmitting] = useState(false)
   const [onboardingError, setOnboardingError] = useState<string | null>(null)
-  const [memorySnapshot, setMemorySnapshot] = useState<Record<string, unknown>>(cachedOnboarding.current.memory)
+  const [memorySnapshot, setMemorySnapshot] = useState<Record<string, unknown>>({})
 
   useEffect(() => {
     if (user) return
     prefetchedRef.current = false
+    setOnboardingChecking(true)
     setOnboardingRequired(false)
     setOnboardingError(null)
     setOnboardingSubmitting(false)
@@ -125,6 +68,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     if (loading || !user) return
     if (prefetchedRef.current) return
     prefetchedRef.current = true
+    setOnboardingChecking(true)
     void Promise.all([fetchUserMemory(), fetchUserStatus()])
       .then(([memoryRes, statusRes]) => {
         setSettingsCache({
@@ -137,6 +81,9 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         setOnboardingRequired(!hasCompletedOnboarding(memoryRes.memory))
       })
       .catch(() => {})
+      .finally(() => {
+        setOnboardingChecking(false)
+      })
   }, [loading, user])
 
   const handleOnboardingSubmit = useCallback(async (payload: UpdateUserMemoryInput) => {
@@ -184,7 +131,18 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           <DeleteConfirmModal COLORS={COLORS} />
         </Suspense>
 
-        {!loading && user && onboardingRequired && (
+        {!loading && user && onboardingChecking && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 2400,
+              background: COLORS.bg,
+            }}
+          />
+        )}
+
+        {!loading && user && !onboardingChecking && onboardingRequired && (
           <OnboardingModal
             mode="onboarding"
             initialMemory={memorySnapshot}
