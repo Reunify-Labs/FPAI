@@ -132,7 +132,7 @@ def _emit_trace_event(trace_event: str, **fields) -> None:
 _DEFAULT_ALLOWED_ORIGINS = {
     "http://localhost:3000",
     "http://localhost:5173",
-    "https://d1gyb6wodlq2q2.cloudfront.net",
+    "https://d3qsqv0u3opa26.cloudfront.net",
     "https://fpai.reunifylabs.com",
 }
 
