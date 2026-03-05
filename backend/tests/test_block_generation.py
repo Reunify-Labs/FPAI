@@ -11,7 +11,7 @@ def test_run_agent_with_session_does_not_persist_root_block_when_disabled():
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
          patch("agent.run_orchestrator") as mock_orch, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
         mock_chat.side_effect = [{"content": "hello", "tool_calls": None}]
@@ -47,7 +47,7 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
     session.blocks = [Block(id="parent")]
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_chat.side_effect = [{
             "content": "hello",
@@ -75,7 +75,7 @@ def test_run_agent_with_session_marks_clarification_responses():
 
     session = Session()
 
-    with patch("agent.openai_chat") as mock_chat:
+    with patch("agent.llm_chat") as mock_chat:
         mock_chat.side_effect = [{"content": "Could you share your background and goal?", "tool_calls": None}]
         block = run_agent_with_session(
             session=session,
@@ -97,7 +97,7 @@ def test_run_agent_with_session_records_usage_in_session_and_block():
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
          patch("agent.run_orchestrator") as mock_orch, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
         mock_chat.side_effect = [
@@ -163,7 +163,7 @@ def test_run_agent_with_session_stream_callbacks_receive_deltas():
     from models import Block
     session.blocks = [Block(id="parent")]
 
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat_stream") as mock_stream:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.llm_chat_stream") as mock_stream:
         mock_preflight.return_value = (True, "")
         mock_stream.side_effect = fake_stream_call
         block = run_agent_with_session(
@@ -193,15 +193,13 @@ def test_run_agent_with_session_uses_create_main_block_tool_output():
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
          patch("agent.run_orchestrator") as mock_orch, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
-        with patch("agent.run_orchestrator") as mock_orch:
-            mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
-            mock_chat.side_effect = [
-                {
-                    "content": "",
-                    "tool_calls": [
+        mock_chat.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
                     {
                         "id": "call-1",
                         "type": "function",
@@ -236,7 +234,7 @@ def test_run_agent_with_session_blocks_main_block_until_goal_context_captured():
 
     session = Session(system_prompt="You are a tutor.", user_profile={"knowledge_level": "Beginner", "__context_slots__": "familiarity"})
 
-    with patch("agent.openai_chat") as mock_chat:
+    with patch("agent.llm_chat") as mock_chat:
         mock_chat.side_effect = [
             {"content": "What are you learning this for (exam, project, or curiosity)?", "tool_calls": None},
         ]
@@ -259,8 +257,10 @@ def test_run_agent_with_session_keeps_persisted_user_message_text_shape():
 
     session = Session()
 
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.llm_chat") as mock_chat, \
+         patch("agent.run_orchestrator") as mock_orch:
         mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
         mock_chat.return_value = {"content": "OK", "tool_calls": None}
         run_agent_with_session(
             session=session,
@@ -393,8 +393,11 @@ def test_run_agent_with_session_sanitizes_file_access_failure_when_search_enable
 
     session = Session(openai_vector_store_id="vs_existing")
 
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
         mock_chat.return_value = {
             "content": (
                 "Please paste the paper title and abstract. "
@@ -423,14 +426,15 @@ def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_b
 
     session = Session(openai_vector_store_id="vs_existing")
 
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
-        with patch("agent.run_orchestrator") as mock_orch:
-            mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
-            mock_chat.side_effect = [
-                {
-                    "content": "",
-                    "tool_calls": [
+        mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
+        mock_chat.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
                     {
                         "id": "call_1",
                         "function": {
@@ -447,10 +451,10 @@ def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_b
                         },
                     }
                 ],
-                },
-                {"content": "done", "tool_calls": None},
-            ]
-            block = run_agent_with_session(
+            },
+            {"content": "done", "tool_calls": None},
+        ]
+        block = run_agent_with_session(
             session=session,
             user_message="summary",
             model="gpt-5.2",
@@ -853,7 +857,7 @@ def test_process_async_job_component_edit_selection_patches_only_selected_text()
     with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
         "lambda_handler.session_store"
     ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run, patch(
-        "lambda_handler.openai_chat"
+        "lambda_handler.llm_chat"
     ) as mock_openai_chat:
         mock_table = MagicMock()
         mock_table.get_item.return_value = {
@@ -952,7 +956,7 @@ def test_create_main_block_with_structured_fields_stores_content_nodes():
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
          patch("agent.run_orchestrator") as mock_orch, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
         mock_chat.side_effect = [
