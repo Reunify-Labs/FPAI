@@ -1,22 +1,23 @@
 "use client"
 
-import { memo, useState, useRef, useEffect, useCallback } from "react"
+import { memo, useState, useRef, useEffect, useCallback, useMemo } from "react"
 import {
   CONTENT_TYPE_OPTIONS,
   CONTENT_TYPE_ICONS,
+  resolveContentType,
   type ContentTypeOption,
 } from "@/lib/contentTypes"
 import { FONTS } from "@/lib/constants"
 
 /* ═══════════════════════════════════════════════════════════
- *  ContentTypePicker — @ button + popup for selecting content types.
- *
- *  Props:
- *    selected   – currently selected content type IDs
- *    onChange   – callback when selection changes
- *    isDark     – theme mode
- *    COLORS     – theme colors object
+ *  ContentTypePicker — @ button + popup with sub-menus for
+ *  selecting content types. Supports keyboard navigation
+ *  when opened via @mention in textarea.
  * ═══════════════════════════════════════════════════════════ */
+
+export interface ContentTypePickerKeyHandler {
+  handleKeyDown: (key: string) => boolean
+}
 
 interface ContentTypePickerProps {
   selected: string[]
@@ -28,6 +29,8 @@ interface ContentTypePickerProps {
   triggerSearch?: string
   /** Called when the picker closes after a trigger (so parent can clear the @mention text) */
   onTriggerConsumed?: () => void
+  /** Ref for forwarding keyboard events from parent textarea */
+  keyHandlerRef?: React.MutableRefObject<ContentTypePickerKeyHandler | null>
 }
 
 const ContentTypePicker = memo(function ContentTypePicker({
@@ -37,70 +40,241 @@ const ContentTypePicker = memo(function ContentTypePicker({
   COLORS,
   triggerSearch,
   onTriggerConsumed,
+  keyHandlerRef,
 }: ContentTypePickerProps) {
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const [search, setSearch] = useState("")
+  const [highlightIdx, setHighlightIdx] = useState(0)
+  const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null)
+  const [subHighlightIdx, setSubHighlightIdx] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const triggeredRef = useRef(false)
+  const itemRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
+  const submenuTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const hasSelection = selected.length > 0
 
-  /* Auto-open when triggerSearch is provided (user typed @something in textarea) */
-  useEffect(() => {
-    if (triggerSearch && triggerSearch.length > 0) {
-      queueMicrotask(() => {
-        setOpen(true)
-        setSearch(triggerSearch)
-      })
-      triggeredRef.current = true
-    } else if (triggeredRef.current) {
-      triggeredRef.current = false
+  /* Filter options by search (matches parent labels, categories, and variant labels) */
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return CONTENT_TYPE_OPTIONS
+    return CONTENT_TYPE_OPTIONS.filter((t) => {
+      if (t.label.toLowerCase().includes(q)) return true
+      if (t.category.toLowerCase().includes(q)) return true
+      if (t.variants?.some((v) => v.label.toLowerCase().includes(q))) return true
+      return false
+    })
+  }, [search])
+
+  /* Get filtered variants for a given parent */
+  const getFilteredVariants = useCallback((parent: ContentTypeOption) => {
+    if (!parent.variants) return []
+    const q = search.trim().toLowerCase()
+    if (!q) return parent.variants
+    if (parent.label.toLowerCase().includes(q) || parent.category.toLowerCase().includes(q)) {
+      return parent.variants
     }
-  }, [triggerSearch])
+    return parent.variants.filter((v) => v.label.toLowerCase().includes(q))
+  }, [search])
 
-  /* Close on outside click */
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false)
-        setSearch("")
-        if (triggeredRef.current) {
-          triggeredRef.current = false
-          onTriggerConsumed?.()
-        }
-      }
-    }
-    document.addEventListener("mousedown", handler)
-    return () => document.removeEventListener("mousedown", handler)
-  }, [open, onTriggerConsumed])
+  /* Check if any variant of a parent is selected */
+  const getSelectedForParent = useCallback((parentId: string) => {
+    return selected.filter((s) => s === parentId || s.startsWith(parentId + ":"))
+  }, [selected])
 
-  /* Focus search when opened */
-  useEffect(() => {
-    if (open) searchRef.current?.focus()
-  }, [open])
-
+  /* Toggle a content type (plain id or parent:variant) */
   const toggle = useCallback((id: string) => {
+    const parentId = id.includes(":") ? id.slice(0, id.indexOf(":")) : id
+    // Remove any existing selection for this parent
+    const without = selected.filter((s) => s !== id && !(s === parentId) && !s.startsWith(parentId + ":"))
     if (selected.includes(id)) {
-      onChange(selected.filter((s) => s !== id))
+      onChange(without)
     } else {
-      onChange([...selected, id])
+      onChange([...without, id])
     }
-    /* If opened via trigger, consume the trigger after selection */
     if (triggeredRef.current) {
       triggeredRef.current = false
       onTriggerConsumed?.()
     }
   }, [selected, onChange, onTriggerConsumed])
 
-  const filtered = search.trim()
-    ? CONTENT_TYPE_OPTIONS.filter((t) =>
-        t.label.toLowerCase().includes(search.trim().toLowerCase()) ||
-        t.category.toLowerCase().includes(search.trim().toLowerCase())
-      )
-    : CONTENT_TYPE_OPTIONS
+  /* Close helper */
+  const closeAll = useCallback(() => {
+    setOpen(false)
+    setSearch("")
+    setHighlightIdx(0)
+    setActiveSubmenu(null)
+    setSubHighlightIdx(0)
+    if (triggeredRef.current) {
+      triggeredRef.current = false
+      onTriggerConsumed?.()
+    }
+  }, [onTriggerConsumed])
+
+  /* Auto-open when triggerSearch is provided (user typed @something in textarea) */
+  useEffect(() => {
+    if (triggerSearch != null && triggerSearch.length >= 0 && triggerSearch !== undefined) {
+      if (!open && triggerSearch.length > 0) {
+        queueMicrotask(() => {
+          setOpen(true)
+          setSearch(triggerSearch)
+          setHighlightIdx(0)
+          setActiveSubmenu(null)
+        })
+        triggeredRef.current = true
+      } else if (open && triggeredRef.current) {
+        setSearch(triggerSearch)
+        setHighlightIdx(0)
+        setActiveSubmenu(null)
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [triggerSearch])
+
+  /* Close when triggerSearch becomes undefined (user deleted @) */
+  useEffect(() => {
+    if (triggerSearch === undefined && triggeredRef.current) {
+      closeAll()
+    }
+  }, [triggerSearch, closeAll])
+
+  /* Close on outside click */
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        closeAll()
+      }
+    }
+    document.addEventListener("mousedown", handler)
+    return () => document.removeEventListener("mousedown", handler)
+  }, [open, closeAll])
+
+  /* Focus search when opened via button click (not trigger) */
+  useEffect(() => {
+    if (open && !triggeredRef.current) searchRef.current?.focus()
+  }, [open])
+
+  /* Scroll highlighted item into view */
+  useEffect(() => {
+    if (!open) return
+    const el = itemRefs.current.get(highlightIdx)
+    el?.scrollIntoView({ block: "nearest" })
+  }, [highlightIdx, open])
+
+  /* Keyboard handler exposed to parent */
+  useEffect(() => {
+    if (!keyHandlerRef) return
+    keyHandlerRef.current = {
+      handleKeyDown(key: string): boolean {
+        if (!open) return false
+
+        if (key === "Escape") {
+          closeAll()
+          return true
+        }
+
+        if (activeSubmenu) {
+          const parent = CONTENT_TYPE_OPTIONS.find((t) => t.id === activeSubmenu)
+          const variants = parent ? getFilteredVariants(parent) : []
+
+          if (key === "ArrowDown") {
+            setSubHighlightIdx((i) => Math.min(i + 1, variants.length - 1))
+            return true
+          }
+          if (key === "ArrowUp") {
+            setSubHighlightIdx((i) => Math.max(i - 1, 0))
+            return true
+          }
+          if (key === "ArrowLeft") {
+            setActiveSubmenu(null)
+            return true
+          }
+          if (key === "Enter" || key === "Tab") {
+            if (variants[subHighlightIdx]) {
+              toggle(`${activeSubmenu}:${variants[subHighlightIdx].id}`)
+              closeAll()
+            }
+            return true
+          }
+        } else {
+          if (key === "ArrowDown") {
+            setHighlightIdx((i) => Math.min(i + 1, filtered.length - 1))
+            return true
+          }
+          if (key === "ArrowUp") {
+            setHighlightIdx((i) => Math.max(i - 1, 0))
+            return true
+          }
+          if (key === "ArrowRight") {
+            const item = filtered[highlightIdx]
+            if (item?.variants && item.variants.length > 0) {
+              setActiveSubmenu(item.id)
+              setSubHighlightIdx(0)
+            }
+            return true
+          }
+          if (key === "Enter" || key === "Tab") {
+            const item = filtered[highlightIdx]
+            if (item) {
+              if (item.comingSoon) return true
+              if (item.variants && item.variants.length > 0) {
+                setActiveSubmenu(item.id)
+                setSubHighlightIdx(0)
+              } else {
+                toggle(item.id)
+                closeAll()
+              }
+            }
+            return true
+          }
+        }
+
+        return false
+      },
+    }
+    return () => {
+      if (keyHandlerRef) keyHandlerRef.current = null
+    }
+  }, [open, filtered, highlightIdx, activeSubmenu, subHighlightIdx, getFilteredVariants, toggle, closeAll, keyHandlerRef])
+
+  /* Also handle keyboard when search input is focused (button-click mode) */
+  const handleSearchKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === "Escape") { closeAll(); return }
+
+    if (activeSubmenu) {
+      const parent = CONTENT_TYPE_OPTIONS.find((t) => t.id === activeSubmenu)
+      const variants = parent ? getFilteredVariants(parent) : []
+      if (e.key === "ArrowDown") { e.preventDefault(); setSubHighlightIdx((i) => Math.min(i + 1, variants.length - 1)); return }
+      if (e.key === "ArrowUp") { e.preventDefault(); setSubHighlightIdx((i) => Math.max(i - 1, 0)); return }
+      if (e.key === "ArrowLeft") { e.preventDefault(); setActiveSubmenu(null); return }
+      if (e.key === "Enter") {
+        e.preventDefault()
+        if (variants[subHighlightIdx]) { toggle(`${activeSubmenu}:${variants[subHighlightIdx].id}`); closeAll() }
+        return
+      }
+    } else {
+      if (e.key === "ArrowDown") { e.preventDefault(); setHighlightIdx((i) => Math.min(i + 1, filtered.length - 1)); return }
+      if (e.key === "ArrowUp") { e.preventDefault(); setHighlightIdx((i) => Math.max(i - 1, 0)); return }
+      if (e.key === "ArrowRight") {
+        const item = filtered[highlightIdx]
+        if (item?.variants && item.variants.length > 0) { e.preventDefault(); setActiveSubmenu(item.id); setSubHighlightIdx(0) }
+        return
+      }
+      if (e.key === "Enter") {
+        e.preventDefault()
+        const item = filtered[highlightIdx]
+        if (item) {
+          if (item.comingSoon) return
+          if (item.variants && item.variants.length > 0) { setActiveSubmenu(item.id); setSubHighlightIdx(0) }
+          else { toggle(item.id); closeAll() }
+        }
+        return
+      }
+    }
+  }, [activeSubmenu, filtered, highlightIdx, subHighlightIdx, getFilteredVariants, toggle, closeAll])
 
   const popupBg = isDark ? "rgba(20,20,20,0.97)" : "rgba(255,255,255,0.98)"
   const popupBorder = isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"
@@ -110,7 +284,7 @@ const ContentTypePicker = memo(function ContentTypePicker({
     <div ref={containerRef} style={{ position: "relative", display: "inline-flex" }}>
       {/* @ button */}
       <button
-        onClick={() => { setOpen((p) => !p); setSearch("") }}
+        onClick={() => { if (open) closeAll(); else { setOpen(true); setSearch("") } }}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
         onMouseDown={(e) => e.preventDefault()}
@@ -156,9 +330,9 @@ const ContentTypePicker = memo(function ContentTypePicker({
             border: `1px solid ${popupBorder}`,
             borderRadius: "14px",
             padding: "8px",
-            minWidth: "240px",
-            maxWidth: "280px",
-            maxHeight: "360px",
+            minWidth: "260px",
+            maxWidth: "300px",
+            maxHeight: "400px",
             display: "flex",
             flexDirection: "column",
             boxShadow: isDark
@@ -172,7 +346,8 @@ const ContentTypePicker = memo(function ContentTypePicker({
             <input
               ref={searchRef}
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setHighlightIdx(0); setActiveSubmenu(null) }}
+              onKeyDown={handleSearchKeyDown}
               placeholder="Search content types..."
               style={{
                 width: "100%",
@@ -191,27 +366,135 @@ const ContentTypePicker = memo(function ContentTypePicker({
 
           {/* Options list */}
           <div style={{ overflowY: "auto", flex: 1 }}>
-            {filtered.map((t) => (
-              <ContentTypeItem
-                key={t.id}
-                item={t}
-                isSelected={selected.includes(t.id)}
-                onToggle={toggle}
-                isDark={isDark}
-                COLORS={COLORS}
-                itemHoverBg={itemHoverBg}
-              />
-            ))}
+            {filtered.map((t, idx) => {
+              const isHighlighted = idx === highlightIdx
+              const hasVariants = !!t.variants && t.variants.length > 0
+              const parentSelected = getSelectedForParent(t.id)
+              const isSelected = parentSelected.length > 0
+              const isComingSoon = !!t.comingSoon
+              const iconPath = CONTENT_TYPE_ICONS[t.id]
+
+              return (
+                <div
+                  key={t.id}
+                  style={{ position: "relative" }}
+                  onMouseEnter={() => {
+                    setHighlightIdx(idx)
+                    if (hasVariants) {
+                      if (submenuTimeoutRef.current) clearTimeout(submenuTimeoutRef.current)
+                      setActiveSubmenu(t.id)
+                      setSubHighlightIdx(0)
+                    }
+                  }}
+                  onMouseLeave={() => {
+                    if (hasVariants) {
+                      submenuTimeoutRef.current = setTimeout(() => {
+                        setActiveSubmenu((cur) => cur === t.id ? null : cur)
+                      }, 200)
+                    }
+                  }}
+                >
+                  <button
+                    ref={(el) => { if (el) itemRefs.current.set(idx, el); else itemRefs.current.delete(idx) }}
+                    onClick={() => {
+                      if (isComingSoon) return
+                      if (hasVariants) {
+                        setActiveSubmenu(t.id)
+                        setSubHighlightIdx(0)
+                      } else {
+                        toggle(t.id)
+                        closeAll()
+                      }
+                    }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    disabled={isComingSoon}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      width: "100%",
+                      textAlign: "left",
+                      fontFamily: FONTS.sans,
+                      fontSize: "13px",
+                      color: isComingSoon
+                        ? COLORS.textTertiary
+                        : isSelected
+                          ? t.color
+                          : COLORS.textSecondary,
+                      background: isHighlighted && !isComingSoon
+                        ? itemHoverBg
+                        : isSelected
+                          ? `${t.color}${isDark ? "18" : "12"}`
+                          : "transparent",
+                      border: "none",
+                      borderRadius: "8px",
+                      padding: "8px 10px",
+                      cursor: isComingSoon ? "not-allowed" : "pointer",
+                      transition: "background 0.1s",
+                      outline: "none",
+                      opacity: isComingSoon ? 0.5 : 1,
+                    }}
+                  >
+                    {iconPath && (
+                      <svg
+                        width="16" height="16" viewBox="0 0 24 24" fill="none"
+                        stroke={isComingSoon ? COLORS.textTertiary : isSelected ? t.color : COLORS.textSecondary}
+                        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+                        style={{ flexShrink: 0, transition: "stroke 0.15s" }}
+                      >
+                        <path d={iconPath} />
+                      </svg>
+                    )}
+                    <span style={{ flex: 1 }}>{t.label}</span>
+                    {isComingSoon && (
+                      <span style={{
+                        fontSize: "10px", fontWeight: 600, color: COLORS.textTertiary,
+                        background: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)",
+                        borderRadius: "4px", padding: "2px 6px",
+                      }}>Soon</span>
+                    )}
+                    {isSelected && !isComingSoon && !hasVariants && (
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                        stroke={t.color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    )}
+                    {hasVariants && !isComingSoon && (
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none"
+                        stroke={isSelected ? t.color : COLORS.textTertiary}
+                        strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+                        style={{ flexShrink: 0 }}>
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    )}
+                  </button>
+
+                  {/* Sub-menu for variants */}
+                  {hasVariants && activeSubmenu === t.id && (
+                    <VariantSubmenu
+                      parent={t}
+                      variants={getFilteredVariants(t)}
+                      selected={parentSelected}
+                      subHighlightIdx={subHighlightIdx}
+                      onSelect={(variantId) => { toggle(`${t.id}:${variantId}`); closeAll() }}
+                      onMouseEnter={() => { if (submenuTimeoutRef.current) clearTimeout(submenuTimeoutRef.current) }}
+                      onMouseLeave={() => { submenuTimeoutRef.current = setTimeout(() => setActiveSubmenu(null), 200) }}
+                      onHoverVariant={setSubHighlightIdx}
+                      isDark={isDark}
+                      COLORS={COLORS}
+                      popupBg={popupBg}
+                      popupBorder={popupBorder}
+                      itemHoverBg={itemHoverBg}
+                    />
+                  )}
+                </div>
+              )
+            })}
             {filtered.length === 0 && (
               <div style={{
-                padding: "12px",
-                fontFamily: FONTS.sans,
-                fontSize: "13px",
-                color: COLORS.textTertiary,
-                textAlign: "center",
-              }}>
-                No matches
-              </div>
+                padding: "12px", fontFamily: FONTS.sans, fontSize: "13px",
+                color: COLORS.textTertiary, textAlign: "center",
+              }}>No matches</div>
             )}
           </div>
         </div>
@@ -220,105 +503,130 @@ const ContentTypePicker = memo(function ContentTypePicker({
   )
 })
 
-/* Single item row */
-const ContentTypeItem = memo(function ContentTypeItem({
-  item,
-  isSelected,
-  onToggle,
+/* ── Variant Sub-menu ── */
+
+const VariantSubmenu = memo(function VariantSubmenu({
+  parent,
+  variants,
+  selected,
+  subHighlightIdx,
+  onSelect,
+  onMouseEnter,
+  onMouseLeave,
+  onHoverVariant,
   isDark,
   COLORS,
+  popupBg,
+  popupBorder,
   itemHoverBg,
 }: {
-  item: ContentTypeOption
-  isSelected: boolean
-  onToggle: (id: string) => void
+  parent: ContentTypeOption
+  variants: { id: string; label: string }[]
+  selected: string[]
+  subHighlightIdx: number
+  onSelect: (variantId: string) => void
+  onMouseEnter: () => void
+  onMouseLeave: () => void
+  onHoverVariant: (idx: number) => void
   isDark: boolean
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   COLORS: any
+  popupBg: string
+  popupBorder: string
   itemHoverBg: string
 }) {
-  const [hover, setHover] = useState(false)
-  const iconPath = CONTENT_TYPE_ICONS[item.id]
-  const isComingSoon = !!item.comingSoon
-
   return (
-    <button
-      onClick={() => { if (!isComingSoon) onToggle(item.id) }}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      onMouseDown={(e) => e.preventDefault()}
-      disabled={isComingSoon}
+    <div
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
       style={{
-        display: "flex",
-        alignItems: "center",
-        gap: "10px",
-        width: "100%",
-        textAlign: "left",
-        fontFamily: FONTS.sans,
-        fontSize: "13px",
-        color: isComingSoon
-          ? COLORS.textTertiary
-          : isSelected
-            ? item.color
-            : COLORS.textSecondary,
-        background: isSelected
-          ? `${item.color}${isDark ? "18" : "12"}`
-          : hover && !isComingSoon
-            ? itemHoverBg
-            : "transparent",
-        border: "none",
-        borderRadius: "8px",
-        padding: "8px 10px",
-        cursor: isComingSoon ? "not-allowed" : "pointer",
-        transition: "background 0.1s",
-        outline: "none",
-        opacity: isComingSoon ? 0.5 : 1,
+        position: "absolute",
+        left: "calc(100% + 4px)",
+        top: 0,
+        background: popupBg,
+        border: `1px solid ${popupBorder}`,
+        borderRadius: "12px",
+        padding: "6px",
+        minWidth: "200px",
+        maxWidth: "240px",
+        maxHeight: "320px",
+        overflowY: "auto",
+        boxShadow: isDark
+          ? "0 8px 30px rgba(0,0,0,0.5)"
+          : "0 6px 24px rgba(0,0,0,0.12)",
+        zIndex: 101,
       }}
     >
-      {/* Icon */}
-      {iconPath && (
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke={isComingSoon ? COLORS.textTertiary : isSelected ? item.color : COLORS.textSecondary}
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          style={{ flexShrink: 0, transition: "stroke 0.15s" }}
-        >
-          <path d={iconPath} />
-        </svg>
-      )}
-      <span style={{ flex: 1 }}>{item.label}</span>
-      {isComingSoon && (
-        <span style={{
-          fontSize: "10px",
-          fontWeight: 600,
-          color: COLORS.textTertiary,
-          background: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)",
-          borderRadius: "4px",
-          padding: "2px 6px",
-        }}>
-          Soon
-        </span>
-      )}
-      {isSelected && !isComingSoon && (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
-          stroke={item.color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="20 6 9 17 4 12" />
-        </svg>
-      )}
-    </button>
+      {/* Sub-menu header */}
+      <div style={{
+        padding: "4px 8px 6px",
+        fontFamily: FONTS.sans,
+        fontSize: "10px",
+        fontWeight: 700,
+        textTransform: "uppercase",
+        letterSpacing: "0.05em",
+        color: parent.color,
+        opacity: 0.8,
+      }}>
+        {parent.label}
+      </div>
+      {variants.map((v, vIdx) => {
+        const fullId = `${parent.id}:${v.id}`
+        const isVSelected = selected.includes(fullId)
+        const isVHighlighted = vIdx === subHighlightIdx
+
+        return (
+          <button
+            key={v.id}
+            onClick={() => onSelect(v.id)}
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseEnter={() => onHoverVariant(vIdx)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              width: "100%",
+              textAlign: "left",
+              fontFamily: FONTS.sans,
+              fontSize: "12px",
+              color: isVSelected ? parent.color : COLORS.textSecondary,
+              background: isVHighlighted
+                ? itemHoverBg
+                : isVSelected
+                  ? `${parent.color}${isDark ? "18" : "12"}`
+                  : "transparent",
+              border: "none",
+              borderRadius: "6px",
+              padding: "6px 8px",
+              cursor: "pointer",
+              transition: "background 0.1s",
+              outline: "none",
+            }}
+          >
+            <span style={{
+              width: "6px", height: "6px", borderRadius: "50%", flexShrink: 0,
+              background: isVSelected ? parent.color : isDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.12)",
+              transition: "background 0.15s",
+            }} />
+            <span style={{ flex: 1 }}>{v.label}</span>
+            {isVSelected && (
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none"
+                stroke={parent.color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            )}
+          </button>
+        )
+      })}
+    </div>
   )
 })
 
 export default ContentTypePicker
 
-/* ── ContentTypeChips — displays selected content types as small colored pills ── */
+/* ── InlineContentChips — colored pills displayed inline with textarea ── */
 
-export const ContentTypeChips = memo(function ContentTypeChips({
+export const InlineContentChips = memo(function InlineContentChips({
   selected,
   onRemove,
   isDark,
@@ -330,40 +638,38 @@ export const ContentTypeChips = memo(function ContentTypeChips({
   if (selected.length === 0) return null
 
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-      {selected.map((id) => {
-        const opt = CONTENT_TYPE_OPTIONS.find((o) => o.id === id)
-        if (!opt) return null
+    <>
+      {selected.map((storedId) => {
+        const info = resolveContentType(storedId)
+        if (!info) return null
         return (
           <span
-            key={id}
+            key={storedId}
             style={{
               display: "inline-flex",
               alignItems: "center",
               gap: "4px",
-              padding: "3px 8px",
+              padding: "2px 8px",
               borderRadius: "6px",
-              background: `${opt.color}${isDark ? "22" : "18"}`,
-              border: `1px solid ${opt.color}40`,
+              background: `${info.color}${isDark ? "22" : "18"}`,
+              border: `1px solid ${info.color}40`,
               fontFamily: FONTS.sans,
-              fontSize: "11px",
+              fontSize: "12px",
               fontWeight: 600,
-              color: opt.color,
-              lineHeight: 1,
+              color: info.color,
+              lineHeight: "20px",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+              userSelect: "none",
             }}
           >
-            {opt.label}
+            @{info.label}
             <button
-              onClick={() => onRemove(id)}
+              onClick={(e) => { e.stopPropagation(); onRemove(storedId) }}
               onMouseDown={(e) => e.preventDefault()}
               style={{
-                background: "none",
-                border: "none",
-                padding: 0,
-                cursor: "pointer",
-                display: "flex",
-                color: opt.color,
-                opacity: 0.7,
+                background: "none", border: "none", padding: 0,
+                cursor: "pointer", display: "flex", color: info.color, opacity: 0.7,
               }}
             >
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none"
@@ -375,6 +681,24 @@ export const ContentTypeChips = memo(function ContentTypeChips({
           </span>
         )
       })}
+    </>
+  )
+})
+
+/* ── Legacy ContentTypeChips export (backwards compat for any remaining usage) ── */
+export const ContentTypeChips = memo(function ContentTypeChips({
+  selected,
+  onRemove,
+  isDark,
+}: {
+  selected: string[]
+  onRemove: (id: string) => void
+  isDark: boolean
+}) {
+  if (selected.length === 0) return null
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+      <InlineContentChips selected={selected} onRemove={onRemove} isDark={isDark} />
     </div>
   )
 })

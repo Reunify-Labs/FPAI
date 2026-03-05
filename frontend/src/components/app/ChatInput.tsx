@@ -15,7 +15,7 @@ import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fil
 import { attachedToMessageFormat } from "@/lib/attachFiles"
 import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useAuth } from "@/context/AuthContext"
-import ContentTypePicker, { ContentTypeChips } from "@/components/ui/ContentTypePicker"
+import ContentTypePicker, { InlineContentChips, type ContentTypePickerKeyHandler } from "@/components/ui/ContentTypePicker"
 import { readStoredModel, writeStoredModel } from "@/lib/models"
 import { readStoredContentTypes, writeStoredContentTypes, buildContentTypeAutoPrompt } from "@/lib/contentTypes"
 
@@ -73,6 +73,7 @@ const ChatInput = memo(function ChatInput() {
   const [micHover, setMicHover] = useState(false)
   const [sendHover, setSendHover] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const pickerKeyRef = useRef<ContentTypePickerKeyHandler | null>(null)
   const localSendInFlightRef = useRef(false)
   const {
     attachments,
@@ -277,95 +278,96 @@ const ChatInput = memo(function ChatInput() {
         </div>
       )}
 
-      {/* Content type chips */}
-      <ContentTypeChips
-        selected={inputFeatures.requestedContentTypes ?? []}
-        onRemove={(id) => {
-          const next = (inputFeatures.requestedContentTypes ?? []).filter((t) => t !== id)
-          setInputFeatures({ requestedContentTypes: next })
-          writeStoredContentTypes(next)
-        }}
-        isDark={isDark}
-      />
-
-      {/* Row 1: Input area + typewriter placeholder — fixed width, text wraps within box */}
-      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px`, width: "100%", minWidth: 0, overflow: "hidden" }}>
-        <textarea
-          ref={textareaRef}
-          value={inputValue}
-          onChange={handleChange}
-          onPaste={handlePaste}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault()
-              void handleSend()
-            }
+      {/* Row 1: inline content chips + input area + typewriter placeholder */}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", minHeight: `${ROW_HEIGHT}px`, width: "100%", minWidth: 0 }}>
+        <InlineContentChips
+          selected={inputFeatures.requestedContentTypes ?? []}
+          onRemove={(id) => {
+            const next = (inputFeatures.requestedContentTypes ?? []).filter((t) => t !== id)
+            setInputFeatures({ requestedContentTypes: next })
+            writeStoredContentTypes(next)
           }}
-          onFocus={() => setInputFocused(true)}
-          onBlur={() => setInputFocused(false)}
-          rows={1}
-          aria-label="Message input"
-          style={{
-            width: "100%",
-            maxWidth: "100%",
-            boxSizing: "border-box",
-            background: "transparent",
-            border: "none",
-            outline: "none",
-            resize: "none",
-            fontFamily: FONTS.sans,
-            fontSize: "16px",
-            fontWeight: 400,
-            color: COLORS.textPrimary,
-            lineHeight: `${ROW_HEIGHT}px`,
-            padding: 0,
-            margin: 0,
-            height: `${inputHeight}px`,
-            maxHeight: `${ROW_HEIGHT * 2}px`,
-            overflowX: "hidden",
-            overflowY: "hidden",
-            overflowWrap: "break-word",
-            wordBreak: "break-word",
-            whiteSpace: "pre-wrap",
-            position: "relative",
-            zIndex: 2,
-          }}
+          isDark={isDark}
         />
-
-        {/* Typewriter placeholder */}
-        {!inputValue && !inputFocused && (
-          <span
-            aria-hidden="true"
+        <div style={{ position: "relative", flex: 1, minWidth: "100px", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px`, overflow: "hidden" }}>
+          <textarea
+            ref={textareaRef}
+            value={inputValue}
+            onChange={handleChange}
+            onPaste={handlePaste}
+            onKeyDown={(e) => {
+              if (atMention && pickerKeyRef.current?.handleKeyDown(e.key)) { e.preventDefault(); return }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault()
+                void handleSend()
+              }
+            }}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
+            rows={1}
+            aria-label="Message input"
             style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
+              width: "100%",
+              maxWidth: "100%",
+              boxSizing: "border-box",
+              background: "transparent",
+              border: "none",
+              outline: "none",
+              resize: "none",
               fontFamily: FONTS.sans,
               fontSize: "16px",
               fontWeight: 400,
-              color: COLORS.textDimmed,
+              color: COLORS.textPrimary,
               lineHeight: `${ROW_HEIGHT}px`,
-              height: `${ROW_HEIGHT}px`,
-              pointerEvents: "none",
-              zIndex: 1,
-              whiteSpace: "nowrap",
-              display: "flex",
-              alignItems: "center",
+              padding: 0,
+              margin: 0,
+              height: `${inputHeight}px`,
+              maxHeight: `${ROW_HEIGHT * 2}px`,
+              overflowX: "hidden",
+              overflowY: "hidden",
+              overflowWrap: "break-word",
+              wordBreak: "break-word",
+              whiteSpace: "pre-wrap",
+              position: "relative",
+              zIndex: 2,
             }}
-          >
-            {typedText}
+          />
+
+          {/* Typewriter placeholder */}
+          {!inputValue && !inputFocused && (inputFeatures.requestedContentTypes ?? []).length === 0 && (
             <span
+              aria-hidden="true"
               style={{
-                display: "inline-block",
-                width: "1.5px",
-                height: "22px",
-                background: COLORS.textDimmed,
-                marginLeft: "1px",
-                animation: "cursorBlink 0.8s step-end infinite",
+                position: "absolute",
+                left: 0,
+                top: 0,
+                fontFamily: FONTS.sans,
+                fontSize: "16px",
+                fontWeight: 400,
+                color: COLORS.textDimmed,
+                lineHeight: `${ROW_HEIGHT}px`,
+                height: `${ROW_HEIGHT}px`,
+                pointerEvents: "none",
+                zIndex: 1,
+                whiteSpace: "nowrap",
+                display: "flex",
+                alignItems: "center",
               }}
-            />
-          </span>
-        )}
+            >
+              {typedText}
+              <span
+                style={{
+                  display: "inline-block",
+                  width: "1.5px",
+                  height: "22px",
+                  background: COLORS.textDimmed,
+                  marginLeft: "1px",
+                  animation: "cursorBlink 0.8s step-end infinite",
+                }}
+              />
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Row 2: Action buttons — preventDefault keeps focus on textarea when tapping icons */}
@@ -401,6 +403,7 @@ const ChatInput = memo(function ChatInput() {
             COLORS={COLORS}
             triggerSearch={atMention?.search}
             onTriggerConsumed={handleTriggerConsumed}
+            keyHandlerRef={pickerKeyRef}
           />
           {/* Web search toggle */}
           <button

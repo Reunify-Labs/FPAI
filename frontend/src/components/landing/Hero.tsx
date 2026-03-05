@@ -14,7 +14,7 @@ import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useAuth } from "@/context/AuthContext"
 import { MODEL_OPTIONS, MODEL_ID_TO_API, DEFAULT_MODEL_ID, type ModelOptionId, readStoredModel, writeStoredModel } from "@/lib/models"
 import { startBackendSession, uploadLandingStashedFiles } from "@/lib/api"
-import ContentTypePicker, { ContentTypeChips } from "@/components/ui/ContentTypePicker"
+import ContentTypePicker, { InlineContentChips, type ContentTypePickerKeyHandler } from "@/components/ui/ContentTypePicker"
 import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 
 /* ——— Rotating placeholder questions ——— */
@@ -195,8 +195,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
   const [attachHover, setAttachHover] = useState(false)
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
-  // micActive replaced by mic.active
-  // recognitionRef replaced by mic hook internals
+  const pickerKeyRef = useRef<ContentTypePickerKeyHandler | null>(null)
   const [inputFocused, setInputFocused] = useState(false)
   const [webSearchOn, setWebSearchOn] = useState(true)
   const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
@@ -392,91 +391,92 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         </div>
       )}
 
-      {/* Content type chips */}
-      <ContentTypeChips
-        selected={contentTypes}
-        onRemove={(id) => { const next = contentTypes.filter((t) => t !== id); setContentTypes(next); writeStoredContentTypes(next) }}
-        isDark={true}
-      />
-
-      {/* Row 1: Input area — textarea + typewriter placeholder */}
-      <div style={{ position: "relative", height: `${ROW_H}px`, minHeight: `${ROW_H}px` }}>
-        <textarea
-          id="hero-chat-input"
-          ref={textareaRef}
-          value={inputValue}
-          onChange={handleInput}
-          onPaste={handlePaste}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault()
-              handleSend()
-            }
-          }}
-          onFocus={() => {
-            setInputFocused(true)
-            if (inputValue) onActiveChange(true)
-          }}
-          onBlur={() => {
-            setInputFocused(false)
-            onActiveChange(false)
-          }}
-          rows={1}
-          style={{
-            width: "100%",
-            background: "transparent",
-            border: "none",
-            outline: "none",
-            resize: "none",
-            fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-            fontSize: "18px",
-            fontWeight: 400,
-            color: "#FFFFFF",
-            lineHeight: `${ROW_H}px`,
-            padding: 0,
-            margin: 0,
-            height: `${ROW_H}px`,
-            maxHeight: `${ROW_H * 2}px`,
-            overflowY: "hidden",
-            position: "relative",
-            zIndex: 2,
-          }}
+      {/* Row 1: inline content chips + input area + typewriter placeholder */}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", minHeight: `${ROW_H}px` }}>
+        <InlineContentChips
+          selected={contentTypes}
+          onRemove={(id) => { const next = contentTypes.filter((t) => t !== id); setContentTypes(next); writeStoredContentTypes(next) }}
+          isDark={true}
         />
-
-        {/* Typewriter placeholder — hidden when textarea is focused or has text */}
-        {!inputValue && !inputFocused && (
-          <span
+        <div style={{ position: "relative", flex: 1, minWidth: "100px", height: `${ROW_H}px`, minHeight: `${ROW_H}px` }}>
+          <textarea
+            id="hero-chat-input"
+            ref={textareaRef}
+            value={inputValue}
+            onChange={handleInput}
+            onPaste={handlePaste}
+            onKeyDown={(e) => {
+              if (atMention && pickerKeyRef.current?.handleKeyDown(e.key)) { e.preventDefault(); return }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault()
+                handleSend()
+              }
+            }}
+            onFocus={() => {
+              setInputFocused(true)
+              if (inputValue) onActiveChange(true)
+            }}
+            onBlur={() => {
+              setInputFocused(false)
+              onActiveChange(false)
+            }}
+            rows={1}
             style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
+              width: "100%",
+              background: "transparent",
+              border: "none",
+              outline: "none",
+              resize: "none",
               fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
               fontSize: "18px",
               fontWeight: 400,
-              color: "rgba(255, 255, 255, 0.4)",
+              color: "#FFFFFF",
               lineHeight: `${ROW_H}px`,
+              padding: 0,
+              margin: 0,
               height: `${ROW_H}px`,
-              pointerEvents: "none",
-              zIndex: 1,
-              whiteSpace: "nowrap",
-              display: "flex",
-              alignItems: "center",
-              boxSizing: "border-box",
+              maxHeight: `${ROW_H * 2}px`,
+              overflowY: "hidden",
+              position: "relative",
+              zIndex: 2,
             }}
-          >
-            {typedText}
+          />
+
+          {/* Typewriter placeholder — hidden when textarea is focused or has text */}
+          {!inputValue && !inputFocused && contentTypes.length === 0 && (
             <span
               style={{
-                display: "inline-block",
-                width: "1.5px",
-                height: "26px",
-                background: "rgba(255,255,255,0.4)",
-                marginLeft: "1px",
-                animation: "cursorBlink 0.8s step-end infinite",
+                position: "absolute",
+                left: 0,
+                top: 0,
+                fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                fontSize: "18px",
+                fontWeight: 400,
+                color: "rgba(255, 255, 255, 0.4)",
+                lineHeight: `${ROW_H}px`,
+                height: `${ROW_H}px`,
+                pointerEvents: "none",
+                zIndex: 1,
+                whiteSpace: "nowrap",
+                display: "flex",
+                alignItems: "center",
+                boxSizing: "border-box",
               }}
-            />
-          </span>
-        )}
+            >
+              {typedText}
+              <span
+                style={{
+                  display: "inline-block",
+                  width: "1.5px",
+                  height: "26px",
+                  background: "rgba(255,255,255,0.4)",
+                  marginLeft: "1px",
+                  animation: "cursorBlink 0.8s step-end infinite",
+                }}
+              />
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Row 2: buttons — same row height as text lines */}
@@ -513,6 +513,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
             COLORS={DARK_COLORS}
             triggerSearch={atMention?.search}
             onTriggerConsumed={handleTriggerConsumed}
+            keyHandlerRef={pickerKeyRef}
           />
           {/* Web Search Toggle — pill button, toggles on/off */}
           <button

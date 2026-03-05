@@ -26,7 +26,6 @@ import {
   getVariantStyles,
 } from "@/components/block-types"
 import { parseGraphFromTable, type GraphType, type ParsedGraph } from "@/lib/graphFromTable"
-import { AsyncVideo } from "@/components/block-types/Video"
 import type { QuizQuestion } from "@/types/block"
 import type { BlockVariant, VariantStyle } from "@/types/block-types"
 import { resolveBlockActions } from "@/lib/blockActionRegistry"
@@ -292,15 +291,9 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
             continue
           }
           if (isVideoUrl(safeUrl)) {
-            nodes.push(
-              <div key={`vid-${key++}`} style={{ maxWidth: "100%", margin: "8px 0" }}>
-                <AsyncVideo src={safeUrl} controls style={{ borderRadius: "12px" }} />
-              </div>
-            )
+            nodes.push(<VideoBlock key={`media-${key++}`} src={safeUrl} variant={variant} />)
           } else if (isBrowserDisplayable(safeUrl)) {
-            nodes.push(
-              <img key={`img-${key++}`} src={safeUrl} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
-            )
+            nodes.push(<ImageBlock key={`media-${key++}`} src={safeUrl} alt={alt} caption={alt} variant={variant} COLORS={COLORS} />)
           } else {
             // Unsupported format — render as link, word-break to avoid overflow
             nodes.push(renderInlineLink({ keyId: `a-${key++}`, url: safeUrl, label: alt || safeUrl, COLORS }))

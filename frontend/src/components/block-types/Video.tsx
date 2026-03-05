@@ -104,14 +104,55 @@ export const AsyncVideo = React.memo(function AsyncVideo({ src, style, onError, 
   )
 })
 
-/** Video block — native video or animation (e.g. Manim). */
+/** Video block — card style matching MediaPlaceholder: video + title + "Open" link. */
 export const VideoBlock = React.memo(function VideoBlock({ src, variant = "view" }: VideoBlockProps) {
   const margin = variant === "card" ? "8px 0" : "16px 0"
+  const isAnimation = src.includes("animations/") || src.includes("_async")
+  const typeLabel = isAnimation ? "ANIMATION" : "VIDEO"
+  const label = isAnimation ? "Generated animation" : ""
+  /* Strip AWS query params from the "Open" link display URL */
+  const openUrl = src
+
   return (
-    <AsyncVideo
-      src={src}
-      controls
-      style={{ maxWidth: "100%", borderRadius: "12px", margin }}
-    />
+    <div style={{
+      margin,
+      borderRadius: "12px",
+      background: "rgba(255,255,255,0.02)",
+      border: "1px solid rgba(255,255,255,0.08)",
+      overflow: "hidden",
+    }}>
+      {/* Header */}
+      <div style={{
+        display: "flex", alignItems: "center", gap: "8px",
+        padding: "10px 12px",
+        borderBottom: "1px solid rgba(255,255,255,0.08)",
+        background: "rgba(255,255,255,0.02)",
+      }}>
+        <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: "10px", textTransform: "uppercase", letterSpacing: "0.05em", color: "rgba(255,255,255,0.4)" }}>
+          {typeLabel}
+        </span>
+        {label && (
+          <span style={{ fontFamily: "var(--font-sans, sans-serif)", fontSize: "12px", color: "rgba(255,255,255,0.6)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
+            {label}
+          </span>
+        )}
+        <a
+          href={openUrl}
+          target="_blank"
+          rel="noreferrer"
+          style={{ marginLeft: "auto", fontFamily: "var(--font-sans, sans-serif)", fontSize: "11px", color: "#C47500", textDecoration: "none", flexShrink: 0 }}
+        >
+          Open
+        </a>
+      </div>
+      {/* Video body */}
+      <div style={{ padding: "10px 12px" }}>
+        <AsyncVideo
+          src={src}
+          controls
+          style={{ width: "100%", maxHeight: "420px", borderRadius: "8px", background: "rgba(0,0,0,0.3)" }}
+        />
+      </div>
+    </div>
   )
 })

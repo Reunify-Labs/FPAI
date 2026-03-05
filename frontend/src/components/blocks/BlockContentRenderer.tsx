@@ -285,7 +285,7 @@ function ContentNodeView({
 
   if (node.type === "markdown") {
     const { text: cleanText, media: extractedMedia } = extractMediaFromText(node.content, { maxItems: 12 })
-    const showExtractedMedia = !blockHasMedia && extractedMedia.length > 0
+    const showExtractedMedia = extractedMedia.length > 0
 
     /* Compute highlight ranges: permanent (showChildHighlights) or temporary (2s window) */
     const childrenForHighlight = showChildHighlights

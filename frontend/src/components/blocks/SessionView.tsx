@@ -37,7 +37,7 @@ import {
   type ModelOptionId,
 } from "@/lib/models"
 import { EditIcon, TrashIcon } from "@/components/app/Icons"
-import ContentTypePicker, { ContentTypeChips } from "@/components/ui/ContentTypePicker"
+import ContentTypePicker, { InlineContentChips, type ContentTypePickerKeyHandler } from "@/components/ui/ContentTypePicker"
 import { readStoredContentTypes, writeStoredContentTypes, buildContentTypeAutoPrompt } from "@/lib/contentTypes"
 import type { BlockActionRequest } from "@/types/block-actions"
 
@@ -2885,6 +2885,7 @@ export function BlockChatInputBar({
   const [micHover, setMicHover] = useState(false)
   const [webSearch, setWebSearch] = useState(true)
   const contentTypes = contentTypesProp ?? []
+  const pickerKeyRef = useRef<ContentTypePickerKeyHandler | null>(null)
 
   /* Detect @mention trigger in input text (e.g. "@graph" → triggerSearch="graph") */
   const atMention = useMemo(() => {
@@ -3074,83 +3075,86 @@ export function BlockChatInputBar({
         </div>
       )}
 
-      {/* Content type chips */}
-      <ContentTypeChips
-        selected={contentTypes}
-        onRemove={(id) => { const next = contentTypes.filter((t) => t !== id); onContentTypesChange?.(next); writeStoredContentTypes(next) }}
-        isDark={isDark}
-      />
-
-      {/* Row 1: text input + typewriter placeholder — fixed width, text wraps within box */}
-      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${INPUT_ROW}px`, width: "100%", minWidth: 0, overflow: "hidden" }}>
-        <textarea
-          ref={textareaRef}
-          value={value}
-          onChange={handleInputChange}
-          onPaste={handlePaste}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void doSend() } }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          disabled={disabled}
-          rows={1}
-          aria-label="Message input"
-          style={{
-            width: "100%",
-            maxWidth: "100%",
-            boxSizing: "border-box",
-            background: "transparent",
-            border: "none",
-            outline: "none",
-            resize: "none",
-            fontFamily: FONTS.sans,
-            fontSize: "16px",
-            fontWeight: 400,
-            color: COLORS.textPrimary,
-            lineHeight: `${INPUT_ROW}px`,
-            height: `${inputHeight}px`,
-            maxHeight: `${INPUT_ROW * 2}px`,
-            overflowX: "hidden",
-            overflowY: "hidden",
-            overflowWrap: "break-word",
-            wordBreak: "break-word",
-            whiteSpace: "pre-wrap",
-            padding: 0,
-            margin: 0,
-            position: "relative",
-            zIndex: 1,
-          }}
+      {/* Row 1: inline content chips + text input + typewriter placeholder */}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", minHeight: `${INPUT_ROW}px`, width: "100%", minWidth: 0 }}>
+        <InlineContentChips
+          selected={contentTypes}
+          onRemove={(id) => { const next = contentTypes.filter((t) => t !== id); onContentTypesChange?.(next); writeStoredContentTypes(next) }}
+          isDark={isDark}
         />
-        {/* Typewriter placeholder overlay */}
-        {!value && !focused && typedText && (
-          <span
+        <div style={{ position: "relative", flex: 1, minWidth: "100px", height: `${inputHeight}px`, minHeight: `${INPUT_ROW}px`, overflow: "hidden" }}>
+          <textarea
+            ref={textareaRef}
+            value={value}
+            onChange={handleInputChange}
+            onPaste={handlePaste}
+            onKeyDown={(e) => {
+              if (atMention && pickerKeyRef.current?.handleKeyDown(e.key)) { e.preventDefault(); return }
+              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void doSend() }
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            disabled={disabled}
+            rows={1}
+            aria-label="Message input"
             style={{
-              position: "absolute",
-              left: 0, top: 0,
-              height: `${INPUT_ROW}px`,
-              lineHeight: `${INPUT_ROW}px`,
+              width: "100%",
+              maxWidth: "100%",
+              boxSizing: "border-box",
+              background: "transparent",
+              border: "none",
+              outline: "none",
+              resize: "none",
               fontFamily: FONTS.sans,
               fontSize: "16px",
               fontWeight: 400,
-              color: COLORS.textDimmed,
-              pointerEvents: "none",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
+              color: COLORS.textPrimary,
+              lineHeight: `${INPUT_ROW}px`,
+              height: `${inputHeight}px`,
+              maxHeight: `${INPUT_ROW * 2}px`,
+              overflowX: "hidden",
+              overflowY: "hidden",
+              overflowWrap: "break-word",
+              wordBreak: "break-word",
+              whiteSpace: "pre-wrap",
+              padding: 0,
+              margin: 0,
+              position: "relative",
+              zIndex: 1,
             }}
-          >
-            {typedText}
+          />
+          {/* Typewriter placeholder overlay */}
+          {!value && !focused && contentTypes.length === 0 && typedText && (
             <span
               style={{
-                display: "inline-block",
-                width: "2px",
-                height: "18px",
-                background: COLORS.textDimmed,
-                verticalAlign: "middle",
-                marginLeft: "1px",
-                animation: "cursorBlink 0.8s step-end infinite",
+                position: "absolute",
+                left: 0, top: 0,
+                height: `${INPUT_ROW}px`,
+                lineHeight: `${INPUT_ROW}px`,
+                fontFamily: FONTS.sans,
+                fontSize: "16px",
+                fontWeight: 400,
+                color: COLORS.textDimmed,
+                pointerEvents: "none",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
               }}
-            />
-          </span>
-        )}
+            >
+              {typedText}
+              <span
+                style={{
+                  display: "inline-block",
+                  width: "2px",
+                  height: "18px",
+                  background: COLORS.textDimmed,
+                  verticalAlign: "middle",
+                  marginLeft: "1px",
+                  animation: "cursorBlink 0.8s step-end infinite",
+                }}
+              />
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Row 2: action buttons — left/right flex:1 centers model selector */}
@@ -3181,6 +3185,7 @@ export function BlockChatInputBar({
             COLORS={COLORS}
             triggerSearch={atMention?.search}
             onTriggerConsumed={handleTriggerConsumed}
+            keyHandlerRef={pickerKeyRef}
           />
           {/* Web search toggle */}
           <button

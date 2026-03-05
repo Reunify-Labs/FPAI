@@ -1,7 +1,13 @@
 /* ═══════════════════════════════════════════════════════════
  *  Content type catalog — used by the @ picker in all input boxes.
  *  Each type can be requested by the user to force-include in generation.
+ *  Types with `variants` show a sub-menu for specific selection.
  * ═══════════════════════════════════════════════════════════ */
+
+export interface ContentTypeVariant {
+  id: string
+  label: string
+}
 
 export interface ContentTypeOption {
   id: string
@@ -11,25 +17,103 @@ export interface ContentTypeOption {
   /** Short category for grouping in search */
   category: "media" | "assessment" | "data" | "embed" | "text" | "interactive"
   comingSoon?: boolean
+  /** Sub-options shown in a cascading sub-menu */
+  variants?: ContentTypeVariant[]
 }
 
 export const CONTENT_TYPE_OPTIONS: ContentTypeOption[] = [
   // ── Assessment ──
-  { id: "quiz", label: "Quiz", color: "#7C4DFF", category: "assessment" },
-  { id: "flashcards", label: "Flashcards", color: "#6D4CF5", category: "assessment" },
+  {
+    id: "quiz", label: "Quiz", color: "#7C4DFF", category: "assessment",
+    variants: [
+      { id: "multiple-choice", label: "Multiple Choice" },
+      { id: "selection", label: "Selection (Multiple Answers)" },
+      { id: "true-false", label: "True / False" },
+      { id: "ordering", label: "Ordering / Sequencing" },
+      { id: "matching", label: "Matching / Categorizing" },
+      { id: "short-answer", label: "Short Answer" },
+      { id: "long-answer", label: "Long Answer" },
+    ],
+  },
+  {
+    id: "flashcards", label: "Flashcards", color: "#6D4CF5", category: "assessment",
+    variants: [
+      { id: "vocabulary", label: "Vocabulary" },
+      { id: "terminology", label: "Terminology" },
+      { id: "concept", label: "Concept" },
+      { id: "definition", label: "Definition" },
+      { id: "formula", label: "Formula" },
+      { id: "date-event", label: "Date / Event" },
+    ],
+  },
 
   // ── Media ──
   { id: "images", label: "Images", color: "#00BCD4", category: "media" },
-  { id: "animation", label: "Animation", color: "#FF5722", category: "media" },
+  { id: "animation", label: "Animation Engine", color: "#FF5722", category: "media" },
   { id: "youtube", label: "YouTube Embed", color: "#F44336", category: "embed" },
 
   // ── Data / Charts ──
   { id: "tables", label: "Tables", color: "#4CAF50", category: "data" },
-  { id: "graphs", label: "Graphs", color: "#2196F3", category: "data" },
+  {
+    id: "graphs", label: "Graphs", color: "#2196F3", category: "data",
+    variants: [
+      { id: "bar-chart", label: "Bar Chart" },
+      { id: "pie-chart", label: "Pie Chart" },
+      { id: "line-chart", label: "Line Chart" },
+      { id: "scatter-plot", label: "Scatter Plot" },
+      { id: "histogram", label: "Histogram" },
+      { id: "box-plot", label: "Box Plot" },
+      { id: "bubble-chart", label: "Bubble Chart" },
+      { id: "area-chart", label: "Area Chart" },
+      { id: "stacked-bar", label: "Stacked Bar Chart" },
+      { id: "stacked-area", label: "Stacked Area Chart" },
+      { id: "donut-chart", label: "Donut Chart" },
+      { id: "treemap", label: "Treemap" },
+      { id: "sunburst", label: "Sunburst Diagram" },
+      { id: "radar-chart", label: "Radar Chart" },
+      { id: "word-cloud", label: "Word Cloud" },
+      { id: "density-plot", label: "Density Plot" },
+      { id: "violin-plot", label: "Violin Plot" },
+      { id: "error-bars", label: "Error Bars" },
+      { id: "bullet-graph", label: "Bullet Graph" },
+      { id: "candlestick", label: "Candlestick Chart" },
+      { id: "ohlc", label: "OHLC Chart" },
+      { id: "population-pyramid", label: "Population Pyramid" },
+    ],
+  },
 
   // ── Code & Math ──
-  { id: "code", label: "Code", color: "#FF9800", category: "text" },
-  { id: "equations", label: "Equations", color: "#9C27B0", category: "text" },
+  {
+    id: "code", label: "Code", color: "#FF9800", category: "text",
+    variants: [
+      { id: "python", label: "Python" },
+      { id: "javascript", label: "JavaScript" },
+      { id: "typescript", label: "TypeScript" },
+      { id: "java", label: "Java" },
+      { id: "cpp", label: "C / C++" },
+      { id: "csharp", label: "C#" },
+      { id: "rust", label: "Rust" },
+      { id: "go", label: "Go" },
+      { id: "sql", label: "SQL" },
+      { id: "html-css", label: "HTML / CSS" },
+      { id: "shell", label: "Shell / Bash" },
+      { id: "r", label: "R" },
+      { id: "matlab", label: "MATLAB" },
+    ],
+  },
+  {
+    id: "equations", label: "Equations", color: "#9C27B0", category: "text",
+    variants: [
+      { id: "algebra", label: "Algebra" },
+      { id: "calculus", label: "Calculus" },
+      { id: "linear-algebra", label: "Linear Algebra" },
+      { id: "statistics", label: "Statistics" },
+      { id: "physics", label: "Physics" },
+      { id: "chemistry", label: "Chemistry" },
+      { id: "geometry", label: "Geometry" },
+      { id: "trigonometry", label: "Trigonometry" },
+    ],
+  },
 
   // ── Text blocks ──
   { id: "quote", label: "Quote", color: "#795548", category: "text" },
@@ -37,7 +121,7 @@ export const CONTENT_TYPE_OPTIONS: ContentTypeOption[] = [
   { id: "translation", label: "Translation", color: "#009688", category: "text" },
 
   // ── Embeds ──
-  { id: "social-embed", label: "Social Post Embed", color: "#1DA1F2", category: "embed" },
+  { id: "social-embed", label: "Social Post Embed (X)", color: "#1DA1F2", category: "embed" },
 
   // ── Coming soon ──
   { id: "diagram", label: "Diagram", color: "#8BC34A", category: "interactive", comingSoon: true },
@@ -84,6 +168,33 @@ export function buildContentTypeAutoPrompt(ids: string[], topicHint?: string): s
   return `Generate ${joined} based on what we've covered so far.`
 }
 
+/** Resolve a stored content type ID (plain or "parent:variant") to display info */
+export function resolveContentType(storedId: string): { id: string; label: string; color: string; parentId?: string } | null {
+  const colonIdx = storedId.indexOf(":")
+  if (colonIdx > 0) {
+    const parentId = storedId.slice(0, colonIdx)
+    const variantId = storedId.slice(colonIdx + 1)
+    const parent = CONTENT_TYPE_MAP[parentId]
+    if (!parent) return null
+    const variant = parent.variants?.find((v) => v.id === variantId)
+    return { id: storedId, label: variant ? variant.label : parent.label, color: parent.color, parentId }
+  }
+  const opt = CONTENT_TYPE_MAP[storedId]
+  if (!opt) return null
+  return { id: storedId, label: opt.label, color: opt.color }
+}
+
+function isValidContentTypeId(id: string): boolean {
+  if (CONTENT_TYPE_MAP[id]) return true
+  const colonIdx = id.indexOf(":")
+  if (colonIdx <= 0) return false
+  const parentId = id.slice(0, colonIdx)
+  const variantId = id.slice(colonIdx + 1)
+  const parent = CONTENT_TYPE_MAP[parentId]
+  if (!parent?.variants) return false
+  return parent.variants.some((v) => v.id === variantId)
+}
+
 const STORAGE_KEY = "fp-requested-content-types"
 
 export function readStoredContentTypes(): string[] {
@@ -92,7 +203,7 @@ export function readStoredContentTypes(): string[] {
     const stored = localStorage.getItem(STORAGE_KEY)
     if (!stored) return []
     const parsed = JSON.parse(stored)
-    return Array.isArray(parsed) ? parsed.filter((id: unknown) => typeof id === "string" && CONTENT_TYPE_MAP[id as string]) : []
+    return Array.isArray(parsed) ? parsed.filter((id: unknown) => typeof id === "string" && isValidContentTypeId(id as string)) : []
   } catch {
     return []
   }
