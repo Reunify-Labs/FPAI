@@ -6055,7 +6055,9 @@ def process_async_job(event):
     requested_content_types = event.get("requested_content_types") or []
     owner_user_id = str(event.get("owner_user_id") or "").strip()
 
-    # Prepend content-type requests with explicit format guidance per type.
+    # Build content-type requests as system-only guidance (never inject into
+    # user-visible/persisted user_message content).
+    content_type_system_message = None
     _CONTENT_TYPE_FORMAT_HINTS = {
         "quiz": "quiz -> use `create_main_block` with `quiz_questions` array (multiple_choice or true_false)",
         "flashcards": "flashcards -> use `create_main_block` with `flashcards` array ({front, back, variant})",
@@ -6083,12 +6085,13 @@ def process_async_job(event):
                 hints.append(f"  - {hint}")
         types_str = ", ".join(plain_names)
         format_block = "\n".join(hints) if hints else ""
-        instruction = (
-            f"[IMPORTANT — The user has specifically requested the following content types: {types_str}.\n"
-            f"You MUST include these in your answer. Format guidance:\n"
-            f"{format_block}]\n\n"
+        content_type_system_message = (
+            "The user has specifically requested the following content types: "
+            f"{types_str}.\n"
+            "You MUST include these in your answer.\n"
+            "Format guidance:\n"
+            f"{format_block}"
         )
-        user_message = instruction + user_message
     
     started_at = time.time()
     print(f"Processing job {job_id} for session {session_id}")
@@ -6437,6 +6440,12 @@ def process_async_job(event):
                 extra_system_message = f"{extra_system_message}\n\n{component_edit_prompt}"
             else:
                 extra_system_message = component_edit_prompt
+
+        if content_type_system_message:
+            if extra_system_message:
+                extra_system_message = f"{extra_system_message}\n\n{content_type_system_message}"
+            else:
+                extra_system_message = content_type_system_message
         
         # Run Agent
         stream_text_callback = None

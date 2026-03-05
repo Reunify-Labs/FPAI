@@ -4,7 +4,7 @@ const CALIBRATION_FALLBACK_MESSAGE =
   "Before we dive in, tell me your familiarity with this topic, why you are exploring it now, and what part feels most confusing."
 
 /** Content-type instruction prefix injected by the backend. Must be stripped before display. */
-const CONTENT_TYPE_PREFIX_RE = /^\[IMPORTANT\s*[—–-]\s*The user has specifically requested[\s\S]*?requested type\.\]\s*/i
+const CONTENT_TYPE_PREFIX_RE = /^\[IMPORTANT\s*[—–-]\s*The user has specifically requested[\s\S]*?\]\s*/i
 
 function extractCalibrationTopic(text: string): string {
   const match = text.match(/starting a new topic:\s*\*\*(.+?)\*\*/i)
