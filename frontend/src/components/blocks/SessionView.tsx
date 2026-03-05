@@ -124,6 +124,14 @@ function resolveActiveBlockId(blocks: Block[], preferredId?: string): string {
   return blocks[0]?.id || ""
 }
 
+function blockHasRenderableBody(block: Block | undefined): boolean {
+  if (!block) return false
+  if (typeof block.content === "string" && block.content.trim().length > 0) return true
+  if ((block.contentNodes?.length ?? 0) > 0) return true
+  if ((block.media?.length ?? 0) > 0) return true
+  return false
+}
+
 function mergeMessagesFromPrevious(previous: Session, incoming: Session): Session {
   const oldBlocks = new Map(previous.blocks.map((b) => [b.id, b]))
 
@@ -148,8 +156,19 @@ function mergeMessagesFromPrevious(previous: Session, incoming: Session): Sessio
         )
         if (match) attachments = match.attachments
       }
+      const shouldPreserveRenderableBody =
+        !blockHasRenderableBody(block) &&
+        blockHasRenderableBody(prev)
       return {
         ...block,
+        ...(shouldPreserveRenderableBody && prev
+          ? {
+              content: prev.content,
+              contentNodes: prev.contentNodes,
+              media: prev.media,
+              summary: prev.summary ?? block.summary,
+            }
+          : {}),
         messages: prev?.messages ?? block.messages,
         originAttachments: attachments,
       }
