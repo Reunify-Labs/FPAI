@@ -243,6 +243,7 @@ interface RequestAssistantReplyInput {
   preparedUploadIds?: string[]
   preparedBundleId?: string
   topicName?: string
+  requestedContentTypes?: string[]
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -434,6 +435,7 @@ interface StartBackendSessionInput {
   preparedUploadIds?: string[]
   preparedBundleId?: string
   topicName?: string
+  requestedContentTypes?: string[]
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -452,6 +454,7 @@ interface ContinueBackendSessionInput {
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   preparedUploadIds?: string[]
   topicName?: string
+  requestedContentTypes?: string[]
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -836,6 +839,7 @@ export async function requestAssistantReply({
   preparedUploadIds,
   preparedBundleId,
   topicName,
+  requestedContentTypes,
   stream,
   signal,
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
@@ -853,6 +857,7 @@ export async function requestAssistantReply({
   if (preparedUploadIds?.length) body.prepared_upload_ids = preparedUploadIds
   if (!sessionId && preparedBundleId) body.prepared_bundle_id = preparedBundleId
   if (topicName) body.topic_name = topicName
+  if (requestedContentTypes?.length) body.requested_content_types = requestedContentTypes
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
     body,
@@ -872,6 +877,7 @@ export async function startBackendSession({
   preparedUploadIds,
   preparedBundleId,
   topicName,
+  requestedContentTypes,
   stream,
   signal,
 }: StartBackendSessionInput): Promise<BackendRunResult> {
@@ -894,6 +900,7 @@ export async function startBackendSession({
   if (files?.length) payload.files = files
   if (preparedUploadIds?.length) payload.prepared_upload_ids = preparedUploadIds
   if (preparedBundleId) payload.prepared_bundle_id = preparedBundleId
+  if (requestedContentTypes?.length) payload.requested_content_types = requestedContentTypes
 
   const result = await requestJobResult("/chat", payload, stream, signal)
   if (!result.session_id) {
@@ -925,6 +932,7 @@ export async function continueBackendSession({
   files,
   preparedUploadIds,
   topicName,
+  requestedContentTypes,
   stream,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
@@ -943,6 +951,7 @@ export async function continueBackendSession({
 
   if (files?.length) payload.files = files
   if (preparedUploadIds?.length) payload.prepared_upload_ids = preparedUploadIds
+  if (requestedContentTypes?.length) payload.requested_content_types = requestedContentTypes
 
   const result = await requestJobResult("/continue", payload, stream, signal)
   if (!result.session_id) {

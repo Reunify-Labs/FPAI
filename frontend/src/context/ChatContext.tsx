@@ -844,6 +844,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           files: filesForApi?.length ? filesForApi : undefined,
           preparedUploadIds: preparedUploadIds.length ? preparedUploadIds : undefined,
           preparedBundleId,
+          requestedContentTypes: state.inputFeatures.requestedContentTypes?.length
+            ? state.inputFeatures.requestedContentTypes
+            : undefined,
           stream: {
             onAnswerDelta: (delta) => {
               if (!delta) return
@@ -936,7 +939,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "SET_IS_SENDING", isSending: false })
       }
     },
-    [state.conversations, state.inputFeatures.webSearch, state.inputFeatures.lengthPreset, openLoginModal],
+    [state.conversations, state.inputFeatures.webSearch, state.inputFeatures.lengthPreset, state.inputFeatures.selectedModel, state.inputFeatures.requestedContentTypes, openLoginModal],
   )
 
   const setInputValue = useCallback(

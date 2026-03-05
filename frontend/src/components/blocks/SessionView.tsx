@@ -36,6 +36,8 @@ import {
   type ModelOptionId,
 } from "@/lib/models"
 import { EditIcon, TrashIcon } from "@/components/app/Icons"
+import ContentTypePicker, { ContentTypeChips } from "@/components/ui/ContentTypePicker"
+import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -351,6 +353,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const [chatInput, setChatInput] = useState("")
   const [inputModel, setInputModel] = useState<ModelOptionId>(DEFAULT_MODEL_ID)
   const [inputLength, setInputLength] = useState<"short" | "medium" | "long">("medium")
+  const [inputContentTypes, setInputContentTypes] = useState<string[]>(() => readStoredContentTypes())
   const [isMutating, setIsMutating] = useState(false)
   const [isSendingMessage, setIsSendingMessage] = useState(false)
   const [backendError, setBackendError] = useState<string | null>(null)
@@ -1362,6 +1365,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           model: MODEL_ID_TO_API[inputModel],
           files: uploadedFiles,
           preparedUploadIds,
+          requestedContentTypes: inputContentTypes.length > 0 ? inputContentTypes : undefined,
           stream: {
             onAnswerDelta: (delta) => setSession((prev) => ({
               ...prev,
@@ -1485,7 +1489,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       durationMs: Date.now() - requestStartedAt,
     })
     return true
-  }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, uploadAttachedFiles, setFriendlyBackendError])
+  }, [readOnly, activeBlock, isSendingMessage, isBackendMode, backendId, session, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputLength, inputModel, inputContentTypes, uploadAttachedFiles, setFriendlyBackendError])
 
   /* When a highlightQuote is active, route sends through sub-block creation instead of normal thread send */
   const handleInputSend = useCallback(async (
@@ -2056,6 +2060,8 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             onLengthChange={isSubblockActive ? undefined : setInputLength}
             highlightQuote={highlightQuote}
             onDismissHighlightQuote={() => setHighlightQuote(null)}
+            contentTypes={inputContentTypes}
+            onContentTypesChange={setInputContentTypes}
           />
         </div>
       </div>
@@ -2705,6 +2711,9 @@ interface BlockChatInputBarProps {
   /** Highlight quote chip — shows quoted text attached from toolbar highlight */
   highlightQuote?: { text: string } | null
   onDismissHighlightQuote?: () => void
+  /** Content type picker */
+  contentTypes?: string[]
+  onContentTypesChange?: (ids: string[]) => void
 }
 
 export function BlockChatInputBar({
@@ -2722,6 +2731,8 @@ export function BlockChatInputBar({
   onConfirm,
   highlightQuote,
   onDismissHighlightQuote,
+  contentTypes: contentTypesProp,
+  onContentTypesChange,
 }: BlockChatInputBarProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -2731,6 +2742,7 @@ export function BlockChatInputBar({
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
   const [webSearch, setWebSearch] = useState(true)
+  const contentTypes = contentTypesProp ?? []
   const {
     attachments,
     addFiles,
@@ -2903,6 +2915,13 @@ export function BlockChatInputBar({
         </div>
       )}
 
+      {/* Content type chips */}
+      <ContentTypeChips
+        selected={contentTypes}
+        onRemove={(id) => { const next = contentTypes.filter((t) => t !== id); onContentTypesChange?.(next); writeStoredContentTypes(next) }}
+        isDark={isDark}
+      />
+
       {/* Row 1: text input + typewriter placeholder — fixed width, text wraps within box */}
       <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${INPUT_ROW}px`, width: "100%", minWidth: 0, overflow: "hidden" }}>
         <textarea
@@ -3013,6 +3032,13 @@ export function BlockChatInputBar({
               <circle cx="12" cy="12" r="10" /><line x1="2" y1="12" x2="22" y2="12" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
           </button>
+          {/* @ Content type picker */}
+          <ContentTypePicker
+            selected={contentTypes}
+            onChange={(ids) => { onContentTypesChange?.(ids); writeStoredContentTypes(ids) }}
+            isDark={isDark}
+            COLORS={COLORS}
+          />
         </div>
 
         {/* Center: Model selector — flex-shrink so it stays centered */}

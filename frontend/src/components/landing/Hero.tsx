@@ -12,8 +12,10 @@ import { filesToAttached } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useAuth } from "@/context/AuthContext"
-import { MODEL_OPTIONS, DEFAULT_MODEL_ID, type ModelOptionId } from "@/lib/models"
+import { MODEL_OPTIONS, MODEL_ID_TO_API, DEFAULT_MODEL_ID, type ModelOptionId, readStoredModel, writeStoredModel } from "@/lib/models"
 import { startBackendSession, uploadLandingStashedFiles } from "@/lib/api"
+import ContentTypePicker, { ContentTypeChips } from "@/components/ui/ContentTypePicker"
+import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -175,7 +177,8 @@ function HeroModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: 
 function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActiveChange: (v: boolean) => void; onSubmit: (text: string, files?: AttachedFile[]) => void }) {
   const [inputValue, setInputValue] = useState("")
   const [typedText, setTypedText] = useState("")
-  const [model, setModel] = useState<ModelOptionId>(DEFAULT_MODEL_ID)
+  const [model, setModel] = useState<ModelOptionId>(() => readStoredModel())
+  const [contentTypes, setContentTypes] = useState<string[]>(() => readStoredContentTypes())
   const [attachHover, setAttachHover] = useState(false)
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
@@ -376,6 +379,13 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         </div>
       )}
 
+      {/* Content type chips */}
+      <ContentTypeChips
+        selected={contentTypes}
+        onRemove={(id) => { const next = contentTypes.filter((t) => t !== id); setContentTypes(next); writeStoredContentTypes(next) }}
+        isDark={true}
+      />
+
       {/* Row 1: Input area — textarea + typewriter placeholder */}
       <div style={{ position: "relative", height: `${ROW_H}px`, minHeight: `${ROW_H}px` }}>
         <textarea
@@ -508,11 +518,18 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
               <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
           </button>
+          {/* @ Content type picker */}
+          <ContentTypePicker
+            selected={contentTypes}
+            onChange={(ids) => { setContentTypes(ids); writeStoredContentTypes(ids) }}
+            isDark={true}
+            COLORS={DARK_COLORS}
+          />
         </div>
 
         {/* Center: Model selector */}
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <HeroModelBadge value={model} onChange={setModel} />
+          <HeroModelBadge value={model} onChange={(v) => { setModel(v); writeStoredModel(v) }} />
         </div>
 
         {/* Right icons */}
@@ -636,12 +653,16 @@ export function Hero() {
     void (async () => {
       try {
         const filesForApi = await uploadLandingStashedFiles()
+        const heroModel = readStoredModel()
+        const heroContentTypes = readStoredContentTypes()
         const run = await startBackendSession({
           question: messageText,
           webSearch: true,
           explanationDepth: "Medium",
           topicName: messageText,
+          model: MODEL_ID_TO_API[heroModel],
           files: filesForApi ?? undefined,
+          requestedContentTypes: heroContentTypes.length > 0 ? heroContentTypes : undefined,
         })
         if (run.sessionId) {
           window.location.href = `/session?id=${encodeURIComponent(run.sessionId)}`

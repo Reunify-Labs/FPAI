@@ -15,6 +15,9 @@ import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fil
 import { attachedToMessageFormat } from "@/lib/attachFiles"
 import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useAuth } from "@/context/AuthContext"
+import ContentTypePicker, { ContentTypeChips } from "@/components/ui/ContentTypePicker"
+import { readStoredModel, writeStoredModel } from "@/lib/models"
+import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 
 /* ═══════════════════════════════════════════════════════════
  *  ChatInput — memoized input component with typewriter,
@@ -34,6 +37,23 @@ const ChatInput = memo(function ChatInput() {
   const borderHover = isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.24)"
   const bgHover = isDark ? "#0E0E0E" : COLORS.sidebarBg
   const { inputValue, inputFeatures, activeView, isSending } = state
+
+  /* Restore model + content types from localStorage on mount */
+  const initializedRef = useRef(false)
+  if (!initializedRef.current) {
+    initializedRef.current = true
+    if (typeof window !== "undefined") {
+      const storedModel = readStoredModel()
+      if (storedModel !== (inputFeatures.selectedModel ?? DEFAULT_MODEL_ID)) {
+        // defer to avoid dispatch during render
+        queueMicrotask(() => setInputFeatures({ selectedModel: storedModel }))
+      }
+      const storedTypes = readStoredContentTypes()
+      if (storedTypes.length > 0 && !inputFeatures.requestedContentTypes?.length) {
+        queueMicrotask(() => setInputFeatures({ requestedContentTypes: storedTypes }))
+      }
+    }
+  }
 
   const [inputFocused, setInputFocused] = useState(false)
   const [attachHover, setAttachHover] = useState(false)
@@ -242,6 +262,17 @@ const ChatInput = memo(function ChatInput() {
         </div>
       )}
 
+      {/* Content type chips */}
+      <ContentTypeChips
+        selected={inputFeatures.requestedContentTypes ?? []}
+        onRemove={(id) => {
+          const next = (inputFeatures.requestedContentTypes ?? []).filter((t) => t !== id)
+          setInputFeatures({ requestedContentTypes: next })
+          writeStoredContentTypes(next)
+        }}
+        isDark={isDark}
+      />
+
       {/* Row 1: Input area + typewriter placeholder — fixed width, text wraps within box */}
       <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px`, width: "100%", minWidth: 0, overflow: "hidden" }}>
         <textarea
@@ -374,12 +405,19 @@ const ChatInput = memo(function ChatInput() {
               <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
           </button>
+          {/* @ Content type picker */}
+          <ContentTypePicker
+            selected={inputFeatures.requestedContentTypes ?? []}
+            onChange={(ids) => { setInputFeatures({ requestedContentTypes: ids }); writeStoredContentTypes(ids) }}
+            isDark={isDark}
+            COLORS={COLORS}
+          />
         </div>
 
         {/* Right: Model + Length + Mic + Send */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           {/* Model selector */}
-          <ModelBadge value={(inputFeatures.selectedModel as ModelOptionId) ?? DEFAULT_MODEL_ID} onChange={(v) => setInputFeatures({ selectedModel: v })} />
+          <ModelBadge value={(inputFeatures.selectedModel as ModelOptionId) ?? DEFAULT_MODEL_ID} onChange={(v) => { setInputFeatures({ selectedModel: v }); writeStoredModel(v) }} />
           {/* Length preset */}
           <LengthBadge value={inputFeatures.lengthPreset ?? "medium"} onChange={(v) => setInputFeatures({ lengthPreset: v })} />
           {/* Mic */}

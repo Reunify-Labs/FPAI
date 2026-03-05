@@ -62,6 +62,8 @@ export interface InputFeatures {
   webSearch: boolean
   lengthPreset?: "short" | "medium" | "long"
   selectedModel?: string
+  /** Content types requested via @ picker (e.g. ["quiz", "animation"]) */
+  requestedContentTypes?: string[]
 }
 
 /* ——— Reducer action types ——— */

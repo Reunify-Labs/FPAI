@@ -143,7 +143,7 @@ _DEFAULT_ALLOWED_ORIGIN_SUFFIXES = (
 )
 
 # Allowed LLM models that users may select
-ALLOWED_MODELS = {"gpt-5.2", "claude-sonnet-4-6"}
+ALLOWED_MODELS = {"gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"}
 _ALLOWED_MODEL_PREFIXES = ()
 
 
@@ -3070,6 +3070,10 @@ def handle_chat(event):
         _consume_prepared_upload_rows(prepared_rows)
     
     web_search = bool(body.get("web_search"))
+    requested_content_types = body.get("requested_content_types") or []
+    if not isinstance(requested_content_types, list):
+        requested_content_types = []
+    requested_content_types = [str(t).strip() for t in requested_content_types[:20] if isinstance(t, str) and str(t).strip()]
 
     # Start async job
     job_id = create_async_job(
@@ -3083,6 +3087,7 @@ def handle_chat(event):
         web_search=web_search,
         owner_user_id=auth_user.user_id,
         topic_name=topic_name,
+        requested_content_types=requested_content_types,
     )
     _set_active_job(auth_user.user_id, job_id)
     
@@ -3279,6 +3284,11 @@ def handle_continue(event):
                 session_vector_store_id = row_vector_store_id
         _consume_prepared_upload_rows(prepared_rows)
 
+    requested_content_types = body.get("requested_content_types") or []
+    if not isinstance(requested_content_types, list):
+        requested_content_types = []
+    requested_content_types = [str(t).strip() for t in requested_content_types[:20] if isinstance(t, str) and str(t).strip()]
+
     # Start async job
     job_id = create_async_job(
         session_id=session.id,
@@ -3294,6 +3304,7 @@ def handle_continue(event):
         web_search=web_search,
         owner_user_id=auth_user.user_id,
         topic_name=topic_name,
+        requested_content_types=requested_content_types,
     )
     _set_active_job(auth_user.user_id, job_id)
     
@@ -5511,6 +5522,7 @@ def create_async_job(
     web_search=False,
     owner_user_id="",
     topic_name=None,
+    requested_content_types=None,
 ):
     """Create a job record and trigger async processing."""
     job_id = str(uuid.uuid4())
@@ -5566,6 +5578,8 @@ def create_async_job(
     payload["web_search"] = bool(web_search)
     if topic_name:
         payload["topic_name"] = topic_name
+    if requested_content_types:
+        payload["requested_content_types"] = requested_content_types
 
     if _local_sync_jobs_enabled():
         try:
@@ -5623,7 +5637,17 @@ def process_async_job(event):
     component_edit = _normalize_component_edit_request(event.get("component_edit"))
     web_search = bool(event.get("web_search"))
     topic_name = event.get("topic_name")
+    requested_content_types = event.get("requested_content_types") or []
     owner_user_id = str(event.get("owner_user_id") or "").strip()
+
+    # Prepend content-type requests to user message so the agent knows what to include.
+    if requested_content_types and isinstance(requested_content_types, list):
+        types_str = ", ".join(str(t) for t in requested_content_types)
+        user_message = (
+            f"[IMPORTANT — The user has specifically requested the following content types be included "
+            f"in your response: {types_str}. You MUST include these content types in your answer. "
+            f"Use the appropriate tools and formatting for each requested type.]\n\n{user_message}"
+        )
     
     started_at = time.time()
     print(f"Processing job {job_id} for session {session_id}")
