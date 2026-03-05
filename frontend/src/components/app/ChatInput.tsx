@@ -8,7 +8,8 @@ import { useAutoResize } from "@/hooks/useAutoResize"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { FONTS, ROW_HEIGHT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
-import { LengthBadge } from "@/components/blocks/SessionView"
+import { LengthBadge, ModelBadge } from "@/components/blocks/SessionView"
+import { DEFAULT_MODEL_ID, type ModelOptionId } from "@/lib/models"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
 import { attachedToMessageFormat } from "@/lib/attachFiles"
@@ -375,9 +376,11 @@ const ChatInput = memo(function ChatInput() {
           </button>
         </div>
 
-        {/* Right: Length + Mic + Send */}
+        {/* Right: Model + Length + Mic + Send */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          {/* Length preset — left of mic, same popup style as model selector */}
+          {/* Model selector */}
+          <ModelBadge value={(inputFeatures.selectedModel as ModelOptionId) ?? DEFAULT_MODEL_ID} onChange={(v) => setInputFeatures({ selectedModel: v })} />
+          {/* Length preset */}
           <LengthBadge value={inputFeatures.lengthPreset ?? "medium"} onChange={(v) => setInputFeatures({ lengthPreset: v })} />
           {/* Mic */}
           <button

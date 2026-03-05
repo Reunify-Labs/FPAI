@@ -87,6 +87,7 @@ Resources:
       Environment:
         Variables:
           OPENAI_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:OPENAI_API_KEY}}'
+          ANTHROPIC_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:ANTHROPIC_API_KEY}}'
           GEMINI_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:GEMINI_API_KEY}}'
           BRAVE_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:BRAVE_API_KEY}}'
           FIREBASE_SERVICE_ACCOUNT_JSON: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:FIREBASE_SERVICE_ACCOUNT_JSON}}'

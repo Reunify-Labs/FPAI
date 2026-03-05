@@ -834,6 +834,383 @@ def openai_chat_stream(
     }
 
 
+def is_claude_model(model: str) -> bool:
+    """Return True if the model name indicates an Anthropic Claude model."""
+    if not model:
+        return False
+    lowered = model.lower()
+    return "claude" in lowered
+
+
+def _convert_messages_for_claude(
+    messages: List[Dict[str, Any]],
+) -> tuple[str | None, List[Dict[str, Any]]]:
+    """
+    Convert chat-completions style messages into Anthropic Messages API format.
+    Returns (system_prompt, messages_list).
+    """
+    system_parts: List[str] = []
+    claude_messages: List[Dict[str, Any]] = []
+
+    for msg in messages or []:
+        role = msg.get("role")
+        content = _normalize_content(msg.get("content")).strip()
+
+        if role == "system":
+            if content:
+                system_parts.append(content)
+            continue
+
+        if role == "user":
+            claude_messages.append({"role": "user", "content": content or ""})
+            continue
+
+        if role == "assistant":
+            assistant_entry: Dict[str, Any] = {"role": "assistant", "content": content or ""}
+            claude_messages.append(assistant_entry)
+
+            # Include tool_use blocks for tool calls
+            tool_calls = msg.get("tool_calls") or []
+            if tool_calls:
+                tool_use_blocks: List[Dict[str, Any]] = []
+                if content:
+                    tool_use_blocks.append({"type": "text", "text": content})
+                for tc in tool_calls:
+                    fn = tc.get("function", {})
+                    name = fn.get("name")
+                    if not name:
+                        continue
+                    raw_args = fn.get("arguments", "{}")
+                    if isinstance(raw_args, str):
+                        try:
+                            parsed_args = json.loads(raw_args)
+                        except (json.JSONDecodeError, ValueError):
+                            parsed_args = {}
+                    else:
+                        parsed_args = raw_args
+                    call_id = tc.get("id") or tc.get("call_id")
+                    tool_use_blocks.append({
+                        "type": "tool_use",
+                        "id": call_id or name,
+                        "name": name,
+                        "input": parsed_args,
+                    })
+                assistant_entry["content"] = tool_use_blocks
+            continue
+
+        if role == "tool":
+            call_id = msg.get("tool_call_id")
+            tool_content = _normalize_content(msg.get("content"))
+            claude_messages.append({
+                "role": "user",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": call_id or "",
+                    "content": tool_content,
+                }],
+            })
+            continue
+
+    system_prompt = "\n\n".join(system_parts) if system_parts else None
+    return system_prompt, claude_messages
+
+
+def _convert_tools_for_claude(tools: List[Dict[str, Any]] | None) -> List[Dict[str, Any]] | None:
+    """Convert OpenAI-style tool definitions to Anthropic format."""
+    if not tools:
+        return None
+    converted: List[Dict[str, Any]] = []
+    for tool in tools:
+        if tool.get("type") != "function":
+            continue
+        fn = tool.get("function", {})
+        name = fn.get("name")
+        if not name:
+            continue
+        converted.append({
+            "name": name,
+            "description": fn.get("description", ""),
+            "input_schema": fn.get("parameters", {"type": "object", "properties": {}}),
+        })
+    return converted if converted else None
+
+
+def _extract_claude_tool_calls(response: Any) -> List[Dict[str, Any]] | None:
+    """Extract tool calls from Anthropic response, normalized to OpenAI shape."""
+    content_blocks = getattr(response, "content", None) or []
+    calls: List[Dict[str, Any]] = []
+    for block in content_blocks:
+        if getattr(block, "type", "") != "tool_use":
+            continue
+        name = getattr(block, "name", None)
+        if not name:
+            continue
+        tool_input = getattr(block, "input", {})
+        call_id = getattr(block, "id", None)
+        calls.append({
+            "id": call_id or name,
+            "type": "function",
+            "function": {
+                "name": name,
+                "arguments": json.dumps(tool_input) if not isinstance(tool_input, str) else tool_input,
+            },
+        })
+    return calls if calls else None
+
+
+def _extract_claude_text(response: Any) -> str | None:
+    """Extract text content from Anthropic response."""
+    content_blocks = getattr(response, "content", None) or []
+    text_parts: List[str] = []
+    for block in content_blocks:
+        if getattr(block, "type", "") == "text":
+            text = getattr(block, "text", None)
+            if isinstance(text, str) and text.strip():
+                text_parts.append(text)
+    return "\n".join(text_parts) if text_parts else None
+
+
+def _extract_claude_usage(response: Any) -> Dict[str, Any] | None:
+    """Extract usage info from Anthropic response, normalized to OpenAI shape."""
+    usage_obj = getattr(response, "usage", None)
+    if not usage_obj:
+        return None
+    input_tokens = _to_int(getattr(usage_obj, "input_tokens", 0))
+    output_tokens = _to_int(getattr(usage_obj, "output_tokens", 0))
+    cache_read = _to_int(getattr(usage_obj, "cache_read_input_tokens", 0))
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+        "input_tokens_details": {"cached_tokens": cache_read},
+        "output_tokens_details": {"reasoning_tokens": 0},
+    }
+
+
+def claude_chat(
+    messages,
+    model="claude-sonnet-4-6",
+    temperature=0.7,
+    max_tokens=22000,
+    timeout=120,
+    api_key=None,
+    tools=None,
+    tool_choice=None,
+    include_reasoning=False,
+    **_kwargs,
+):
+    """
+    Send a request using the Anthropic Messages API.
+
+    Returns a dict matching openai_chat() shape:
+      {content, tool_calls, reasoning, usage, model}
+    """
+    api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
+    if not api_key:
+        raise LLMError("Missing ANTHROPIC_API_KEY")
+
+    try:
+        import anthropic
+    except Exception as exc:
+        raise LLMError(f"Anthropic SDK import failed: {exc}") from exc
+
+    client = anthropic.Anthropic(api_key=api_key, timeout=timeout)
+
+    system_prompt, claude_messages = _convert_messages_for_claude(messages)
+
+    request_payload: Dict[str, Any] = {
+        "model": model,
+        "messages": claude_messages,
+        "max_tokens": max_tokens,
+    }
+    if temperature is not None:
+        request_payload["temperature"] = temperature
+    if system_prompt:
+        request_payload["system"] = system_prompt
+
+    converted_tools = _convert_tools_for_claude(tools)
+    if converted_tools:
+        request_payload["tools"] = converted_tools
+    if tool_choice:
+        if tool_choice == "auto":
+            request_payload["tool_choice"] = {"type": "auto"}
+        elif tool_choice == "none":
+            request_payload["tool_choice"] = {"type": "none"}
+        elif isinstance(tool_choice, str):
+            request_payload["tool_choice"] = {"type": "tool", "name": tool_choice}
+
+    try:
+        response = client.messages.create(**request_payload)
+    except Exception as exc:
+        raise LLMError(f"Anthropic Messages API error: {exc}") from exc
+
+    model_used = getattr(response, "model", None) or model
+
+    return {
+        "content": _extract_claude_text(response),
+        "tool_calls": _extract_claude_tool_calls(response),
+        "reasoning": None,
+        "usage": _extract_claude_usage(response),
+        "model": model_used,
+    }
+
+
+def claude_chat_stream(
+    messages,
+    model="claude-sonnet-4-6",
+    temperature=0.7,
+    max_tokens=22000,
+    timeout=120,
+    api_key=None,
+    tools=None,
+    tool_choice=None,
+    include_reasoning=False,
+    on_text_delta: Optional[Callable[[str], None]] = None,
+    on_reasoning_delta: Optional[Callable[[str], None]] = None,
+    **_kwargs,
+):
+    """
+    Send a streamed request using the Anthropic Messages API.
+    Returns a dict matching openai_chat_stream() shape.
+    """
+    api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
+    if not api_key:
+        raise LLMError("Missing ANTHROPIC_API_KEY")
+
+    try:
+        import anthropic
+    except Exception as exc:
+        raise LLMError(f"Anthropic SDK import failed: {exc}") from exc
+
+    client = anthropic.Anthropic(api_key=api_key, timeout=timeout)
+
+    system_prompt, claude_messages = _convert_messages_for_claude(messages)
+
+    request_payload: Dict[str, Any] = {
+        "model": model,
+        "messages": claude_messages,
+        "max_tokens": max_tokens,
+    }
+    if temperature is not None:
+        request_payload["temperature"] = temperature
+    if system_prompt:
+        request_payload["system"] = system_prompt
+
+    converted_tools = _convert_tools_for_claude(tools)
+    if converted_tools:
+        request_payload["tools"] = converted_tools
+    if tool_choice:
+        if tool_choice == "auto":
+            request_payload["tool_choice"] = {"type": "auto"}
+        elif tool_choice == "none":
+            request_payload["tool_choice"] = {"type": "none"}
+        elif isinstance(tool_choice, str):
+            request_payload["tool_choice"] = {"type": "tool", "name": tool_choice}
+
+    text_parts: List[str] = []
+    tool_calls: List[Dict[str, Any]] = []
+    current_tool_name: str | None = None
+    current_tool_id: str | None = None
+    current_tool_input_json = ""
+    usage_data: Dict[str, Any] | None = None
+    model_used = model
+
+    try:
+        with client.messages.stream(**request_payload) as stream:
+            for event in stream:
+                event_type = getattr(event, "type", "")
+
+                if event_type == "content_block_start":
+                    block = getattr(event, "content_block", None)
+                    if block and getattr(block, "type", "") == "tool_use":
+                        current_tool_name = getattr(block, "name", None)
+                        current_tool_id = getattr(block, "id", None)
+                        current_tool_input_json = ""
+
+                elif event_type == "content_block_delta":
+                    delta = getattr(event, "delta", None)
+                    delta_type = getattr(delta, "type", "")
+                    if delta_type == "text_delta":
+                        text = getattr(delta, "text", "")
+                        if text:
+                            text_parts.append(text)
+                            if callable(on_text_delta):
+                                try:
+                                    on_text_delta(text)
+                                except Exception:
+                                    pass
+                    elif delta_type == "input_json_delta":
+                        partial = getattr(delta, "partial_json", "")
+                        if partial:
+                            current_tool_input_json += partial
+
+                elif event_type == "content_block_stop":
+                    if current_tool_name:
+                        try:
+                            parsed_input = json.loads(current_tool_input_json) if current_tool_input_json else {}
+                        except (json.JSONDecodeError, ValueError):
+                            parsed_input = {}
+                        tool_calls.append({
+                            "id": current_tool_id or current_tool_name,
+                            "type": "function",
+                            "function": {
+                                "name": current_tool_name,
+                                "arguments": json.dumps(parsed_input),
+                            },
+                        })
+                        current_tool_name = None
+                        current_tool_id = None
+                        current_tool_input_json = ""
+
+                elif event_type == "message_start":
+                    msg = getattr(event, "message", None)
+                    if msg:
+                        model_used = getattr(msg, "model", model) or model
+
+                elif event_type == "message_delta":
+                    delta_usage = getattr(getattr(event, "usage", None), "__dict__", None)
+                    if delta_usage:
+                        pass  # final usage extracted from get_final_message
+
+            final_message = stream.get_final_message()
+
+    except Exception as exc:
+        raise LLMError(f"Anthropic streaming error: {exc}") from exc
+
+    content = _extract_claude_text(final_message) or ("".join(text_parts) if text_parts else None)
+    final_tool_calls = _extract_claude_tool_calls(final_message) or (tool_calls if tool_calls else None)
+    usage_data = _extract_claude_usage(final_message)
+    model_used = getattr(final_message, "model", None) or model_used
+
+    return {
+        "content": content,
+        "tool_calls": final_tool_calls,
+        "reasoning": None,
+        "usage": usage_data,
+        "model": model_used,
+    }
+
+
+def llm_chat(messages, model="gpt-5.2", **kwargs):
+    """
+    Route to the appropriate LLM provider based on model name.
+    Returns the same dict shape as openai_chat().
+    """
+    if is_claude_model(model):
+        return claude_chat(messages, model=model, **kwargs)
+    return openai_chat(messages, model=model, **kwargs)
+
+
+def llm_chat_stream(messages, model="gpt-5.2", **kwargs):
+    """
+    Route to the appropriate streaming LLM provider based on model name.
+    Returns the same dict shape as openai_chat_stream().
+    """
+    if is_claude_model(model):
+        return claude_chat_stream(messages, model=model, **kwargs)
+    return openai_chat_stream(messages, model=model, **kwargs)
+
+
 def generate_text(
     prompt,
     provider="hf",

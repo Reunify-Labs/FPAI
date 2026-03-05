@@ -30,6 +30,7 @@ import { trackFrontendEvent } from "@/lib/frontendAnalytics"
 import { AgentThinkingStatus, useAgentThinkingPhase } from "@/components/app/AgentThinkingStatus"
 import {
   MODEL_OPTIONS,
+  MODEL_ID_TO_API,
   DEFAULT_MODEL_ID,
   DEFAULT_MODEL_LABEL,
   type ModelOptionId,
@@ -994,6 +995,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         const startRun = await startBackendSession({
           question: parent?.title || parent?.originQuestion || `Exploring "${highlightedText}"`,
           explanationDepth: effectiveExplanationDepth,
+          model: MODEL_ID_TO_API[inputModel],
           stream: {
             onAnswerDelta: (delta) => setSession(prev => ({
               ...prev,
@@ -1023,6 +1025,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         parentBlockId: parentBlockIdForApi,
         highlightContext: highlightedText,
         explanationDepth: effectiveExplanationDepth,
+        model: MODEL_ID_TO_API[inputModel],
         files: uploadedFiles,
         preparedUploadIds: prepared?.preparedUploadIds,
         webSearch: webSearchEnabled,
@@ -1113,6 +1116,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           parentBlockId: parentBlock.id,
           highlightContext: "the table in this section",
           explanationDepth: effectiveExplanationDepth,
+          model: MODEL_ID_TO_API[inputModel],
           stream: {
             onAnswerDelta: (delta) =>
               setSession((prev) => ({
@@ -1355,6 +1359,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           contextBlockId,
           webSearch: webSearchEnabled,
           explanationDepth: effectiveExplanationDepth,
+          model: MODEL_ID_TO_API[inputModel],
           files: uploadedFiles,
           preparedUploadIds,
           stream: {
@@ -3219,15 +3224,24 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
   )
 }
 
-function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: (v: ModelOptionId) => void }) {
+export function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: (v: ModelOptionId) => void }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
   const selected = MODEL_OPTIONS.find((option) => option.id === value) ?? MODEL_OPTIONS[0]
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener("mousedown", handler)
+    return () => document.removeEventListener("mousedown", handler)
+  }, [open])
 
   return (
-    <div style={{ position: "relative" }}>
+    <div ref={ref} style={{ position: "relative" }}>
       <button
         onClick={() => setOpen((p) => !p)}
         onMouseEnter={() => setHover(true)}

@@ -17,6 +17,9 @@ from llm_client import (
     LLMError,
     openai_chat,
     openai_chat_stream,
+    llm_chat,
+    llm_chat_stream,
+    is_claude_model,
     openai_upload_file,
     openai_create_vector_store,
     openai_wait_for_vector_store_files,
@@ -826,7 +829,7 @@ def assess_context_or_answer_simple(
     else:
         messages.append({"role": "user", "content": user_message})
         
-    response = openai_chat(
+    response = llm_chat(
         messages,
         model=model,
         tools=tools,
@@ -879,7 +882,7 @@ def assess_context_or_answer_simple(
                 "tool_calls": tool_calls,
             })
             messages.extend(tool_result_messages)
-            followup = openai_chat(
+            followup = llm_chat(
                 messages,
                 model=model,
                 tools=tools,
@@ -1324,7 +1327,7 @@ def run_agent(
             print(f"\n--- Turn {turn + 1} ---")
         
         try:
-            response = openai_chat(
+            response = llm_chat(
                 messages,
                 model=model,
                 tools=active_tools,
@@ -1421,7 +1424,7 @@ def run_orchestrator(messages, model, max_tokens, timeout=120, enable_web_search
         "content": "You are the Orchestrator. Your ONLY job is to call the create_skeleton tool to break the user's request into 3-4 logical, comprehensive sections. Assign clear, detailed instructions to each section. Prioritize depth over quantity—do NOT add more sections just because you have more space; instead, instruct sub-agents to explore every nuance of the topic within these few core sections."
     })
     
-    response = openai_chat(
+    response = llm_chat(
         orch_messages,
         model=model,
         tools=tools,
@@ -1467,7 +1470,7 @@ def run_subagent(
     
     for turn in range(8):
         try:
-            response = openai_chat(
+            response = llm_chat(
                 sub_messages,
                 model=model,
                 tools=active_tools,
@@ -1976,7 +1979,7 @@ def run_agent_with_session(
         
         try:
             if should_stream:
-                response = openai_chat_stream(
+                response = llm_chat_stream(
                     messages,
                     model=model,
                     tools=active_tools,
@@ -1991,7 +1994,7 @@ def run_agent_with_session(
                     on_reasoning_delta=stream_reasoning_callback,
                 )
             else:
-                response = openai_chat(
+                response = llm_chat(
                     messages,
                     model=model,
                     tools=active_tools,

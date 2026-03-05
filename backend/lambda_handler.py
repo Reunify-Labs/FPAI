@@ -61,6 +61,7 @@ except ImportError:
 from agent import run_agent_with_session, execute_tool, TOOLS
 from llm_client import (
     LLMError,
+    llm_chat,
     openai_add_files_to_vector_store,
     openai_chat,
     openai_create_vector_store,
@@ -142,7 +143,7 @@ _DEFAULT_ALLOWED_ORIGIN_SUFFIXES = (
 )
 
 # Allowed LLM models that users may select
-ALLOWED_MODELS = {"gpt-5.2"}
+ALLOWED_MODELS = {"gpt-5.2", "claude-sonnet-4-6"}
 _ALLOWED_MODEL_PREFIXES = ()
 
 
@@ -3637,7 +3638,7 @@ def _apply_component_edit_selection_patch(
             ).strip(),
         },
     ]
-    replacement_response = openai_chat(
+    replacement_response = llm_chat(
         messages=prompt_messages,
         model=model,
         temperature=0.2,
@@ -6031,7 +6032,7 @@ def process_async_job(event):
                     {"role": "system", "content": "Generate a concise, descriptive title summarizing the intent of the user's message. Respond ONLY with the title, no quotes, no conversational filler, maximum 4 words."},
                     {"role": "user", "content": user_message[:2000]}  # limit text sent for title generation
                 ]
-                title_response = openai_chat(
+                title_response = llm_chat(
                     messages=title_prompt,
                     model=model,
                     max_tokens=15,

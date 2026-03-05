@@ -237,6 +237,7 @@ interface RequestAssistantReplyInput {
   sessionId?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
+  model?: string
   /** File references sent to backend for retrieval/indexing. */
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   preparedUploadIds?: string[]
@@ -427,6 +428,7 @@ interface StartBackendSessionInput {
   learnerContext?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
+  model?: string
   /** File references sent to backend for retrieval/indexing. */
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   preparedUploadIds?: string[]
@@ -445,6 +447,7 @@ interface ContinueBackendSessionInput {
   highlightContext?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
+  model?: string
   /** File references sent to backend for retrieval/indexing. */
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   preparedUploadIds?: string[]
@@ -828,6 +831,7 @@ export async function requestAssistantReply({
   sessionId,
   webSearch,
   explanationDepth,
+  model,
   files,
   preparedUploadIds,
   preparedBundleId,
@@ -837,6 +841,7 @@ export async function requestAssistantReply({
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
   const body: Record<string, unknown> = sessionId ? { session_id: sessionId, question } : { question }
   if (webSearch) body.web_search = true
+  if (model) body.model = model
   if (explanationDepth) {
     if (sessionId) {
       body.update_profile = { explanation_depth: explanationDepth }
@@ -862,6 +867,7 @@ export async function startBackendSession({
   learnerContext,
   webSearch,
   explanationDepth,
+  model,
   files,
   preparedUploadIds,
   preparedBundleId,
@@ -871,6 +877,7 @@ export async function startBackendSession({
 }: StartBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = { question }
   if (webSearch) payload.web_search = true
+  if (model) payload.model = model
   if (topicName) payload.topic_name = topicName
 
   const userProfile: Record<string, unknown> = {}
@@ -914,6 +921,7 @@ export async function continueBackendSession({
   highlightContext,
   webSearch,
   explanationDepth,
+  model,
   files,
   preparedUploadIds,
   topicName,
@@ -925,6 +933,7 @@ export async function continueBackendSession({
     question,
   }
   if (webSearch) payload.web_search = true
+  if (model) payload.model = model
   if (topicName) payload.topic_name = topicName
   if (parentBlockId) payload.parent_block_id = parentBlockId
   if (contextBlockId) payload.context_block_id = contextBlockId

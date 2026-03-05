@@ -61,6 +61,7 @@ export type SidebarView = "new" | "blocks" | "feedback" | string // string for "
 export interface InputFeatures {
   webSearch: boolean
   lengthPreset?: "short" | "medium" | "long"
+  selectedModel?: string
 }
 
 /* ——— Reducer action types ——— */
