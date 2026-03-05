@@ -1,7 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import { ChatProvider, useChat } from "@/context/ChatContext"
@@ -46,17 +46,27 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const { state } = useChat()
   const { user, loading } = useAuth()
   const pathname = usePathname()
+  const router = useRouter()
   const { guideOpen, searchOpen } = state
   const prefetchedRef = useRef(false)
+  const onboardingDoneRef = useRef(false)
   const [onboardingChecking, setOnboardingChecking] = useState(true)
   const [onboardingRequired, setOnboardingRequired] = useState(false)
   const [onboardingSubmitting, setOnboardingSubmitting] = useState(false)
   const [onboardingError, setOnboardingError] = useState<string | null>(null)
   const [memorySnapshot, setMemorySnapshot] = useState<Record<string, unknown>>({})
 
+  /* Prefetch all dashboard routes on mount so client-side navigation is instant
+     (no chunk loading delay = no flash). Like ChatGPT/Claude, pages load from cache. */
+  useEffect(() => {
+    const routes = ["/app", "/session", "/blocks", "/documents", "/feedback", "/settings", "/profile", "/block-lab"]
+    routes.forEach((r) => router.prefetch(r))
+  }, [router])
+
   useEffect(() => {
     if (user) return
     prefetchedRef.current = false
+    onboardingDoneRef.current = false
     setOnboardingChecking(true)
     setOnboardingRequired(false)
     setOnboardingError(null)
@@ -83,6 +93,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
       .catch(() => {})
       .finally(() => {
         setOnboardingChecking(false)
+        onboardingDoneRef.current = true
       })
   }, [loading, user])
 
@@ -131,7 +142,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           <DeleteConfirmModal COLORS={COLORS} />
         </Suspense>
 
-        {!loading && user && onboardingChecking && (
+        {!loading && user && onboardingChecking && !onboardingDoneRef.current && (
           <div
             style={{
               position: "fixed",

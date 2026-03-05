@@ -38,9 +38,8 @@ function SessionRouteContent() {
   const { user, loading } = useAuth()
   const searchParams = useSearchParams()
   const gateShellStyle = {
-    position: "fixed" as const,
-    inset: 0,
-    zIndex: 70,
+    flex: 1,
+    minHeight: 0,
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
