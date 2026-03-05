@@ -212,6 +212,18 @@ Resources:
             Path: /session
             Method: DELETE
             RestApiId: !Ref FPAIApi
+        AnalyzeSessionComponent:
+          Type: Api
+          Properties:
+            Path: /session/analysis
+            Method: POST
+            RestApiId: !Ref FPAIApi
+        ListSessionComponentAnalysis:
+          Type: Api
+          Properties:
+            Path: /session/analysis
+            Method: GET
+            RestApiId: !Ref FPAIApi
         CreateSessionShare:
           Type: Api
           Properties:

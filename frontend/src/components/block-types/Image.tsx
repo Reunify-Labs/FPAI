@@ -11,6 +11,7 @@ interface ImageBlockProps {
   caption?: string
   variant?: BlockVariant
   COLORS: ThemeColors
+  onAnalyze?: () => void
 }
 
 /** Image block — media + optional title/caption + popup/lightbox on click. */
@@ -20,6 +21,7 @@ export const ImageBlock = React.memo(function ImageBlock({
   caption,
   variant = "view",
   COLORS,
+  onAnalyze,
 }: ImageBlockProps) {
   const [failed, setFailed] = useState(false)
   const [popupOpen, setPopupOpen] = useState(false)
@@ -75,6 +77,27 @@ export const ImageBlock = React.memo(function ImageBlock({
   return (
     <>
       <figure style={{ margin }}>
+        {onAnalyze && variant !== "card" ? (
+          <div style={{ marginBottom: "8px", display: "flex", justifyContent: "flex-end" }}>
+            <button
+              type="button"
+              onClick={onAnalyze}
+              style={{
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                fontWeight: 500,
+                padding: "6px 12px",
+                borderRadius: "6px",
+                border: `1px solid ${COLORS.border}`,
+                background: "rgba(255,255,255,0.04)",
+                color: COLORS.accent,
+                cursor: "pointer",
+              }}
+            >
+              Analyze image
+            </button>
+          </div>
+        ) : null}
         <button
           type="button"
           onClick={() => setPopupOpen(true)}

@@ -78,10 +78,20 @@ export interface BackendBlockNode {
   created_at?: string
 }
 
+export interface BackendAnalysisRecord {
+  analysis_id: string
+  source_block_id: string
+  component_type: string
+  action: string
+  content: string
+  updated_at?: string
+}
+
 export interface BackendSession {
   id?: string
   blocks?: BackendBlockNode[]
   messages?: Record<string, unknown>[]
+  analysis_records?: BackendAnalysisRecord[]
   created_at?: string
   updated_at?: string
   title?: string
@@ -128,6 +138,9 @@ interface BackendResult {
   session_id?: string
   block?: BackendBlockNode
   parent_block_id?: string
+  update_mode?: "replace" | "append" | string
+  target_block_id?: string
+  strict_selection_applied?: boolean
   user_profile?: Record<string, unknown>
   error?: string
 }
@@ -455,6 +468,22 @@ interface ContinueBackendSessionInput {
   preparedUploadIds?: string[]
   topicName?: string
   requestedContentTypes?: string[]
+  componentEdit?: {
+    component_type: string
+    instruction: string
+    operation?: "update" | "replace" | "extend"
+    source_block_id?: string
+    target_path?: string
+    existing_data?: Record<string, unknown>
+    selection?: {
+      mode: "text_match" | "text_range" | "path"
+      selected_text?: string
+      start?: number
+      end?: number
+      occurrence?: number
+      path?: string
+    }
+  }
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -466,6 +495,10 @@ export interface BackendRunResult {
   blockThinking?: string
   blockModel?: string
   responseKind?: string
+  block?: BackendBlockNode
+  updateMode?: string
+  targetBlockId?: string
+  strictSelectionApplied?: boolean
 }
 
 function extractThinking(metadata?: BackendBlockNode["metadata"]): string | undefined {
@@ -933,6 +966,7 @@ export async function continueBackendSession({
   preparedUploadIds,
   topicName,
   requestedContentTypes,
+  componentEdit,
   stream,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
@@ -952,6 +986,7 @@ export async function continueBackendSession({
   if (files?.length) payload.files = files
   if (preparedUploadIds?.length) payload.prepared_upload_ids = preparedUploadIds
   if (requestedContentTypes?.length) payload.requested_content_types = requestedContentTypes
+  if (componentEdit) payload.component_edit = componentEdit
 
   const result = await requestJobResult("/continue", payload, stream, signal)
   if (!result.session_id) {
@@ -968,6 +1003,84 @@ export async function continueBackendSession({
       typeof result.block?.metadata?.response_kind === "string"
         ? result.block.metadata.response_kind
         : undefined,
+    block: result.block,
+    updateMode: result.update_mode,
+    targetBlockId: result.target_block_id,
+    strictSelectionApplied: result.strict_selection_applied,
+  }
+}
+
+interface SessionAnalysisResponse {
+  success?: boolean
+  analysis_id?: string
+  source_block_id?: string
+  component_type?: string
+  action?: string
+  content?: string
+  cached?: boolean
+  updated_at?: string
+  error?: string
+}
+
+export interface RequestSessionComponentAnalysisInput {
+  sessionId: string
+  sourceBlockId: string
+  componentType: "table" | "graph" | "image"
+  action: "analyze"
+  instruction: string
+  componentData?: Record<string, unknown>
+  signal?: AbortSignal
+}
+
+export interface SessionComponentAnalysisResult {
+  analysisId: string
+  sourceBlockId: string
+  componentType: string
+  action: string
+  content: string
+  cached: boolean
+  updatedAt?: string
+}
+
+export async function requestSessionComponentAnalysis({
+  sessionId,
+  sourceBlockId,
+  componentType,
+  action,
+  instruction,
+  componentData,
+  signal,
+}: RequestSessionComponentAnalysisInput): Promise<SessionComponentAnalysisResult> {
+  const data = await fetchJson<SessionAnalysisResponse>("/session/analysis", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      source_block_id: sourceBlockId,
+      component_type: componentType,
+      action,
+      instruction,
+      component_data: componentData,
+    }),
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to analyze component")
+  }
+
+  if (!data.analysis_id || !data.source_block_id || !data.component_type || !data.action) {
+    throw new Error("Component analysis payload missing required fields")
+  }
+
+  return {
+    analysisId: data.analysis_id,
+    sourceBlockId: data.source_block_id,
+    componentType: data.component_type,
+    action: data.action,
+    content: data.content || "",
+    cached: Boolean(data.cached),
+    updatedAt: data.updated_at,
   }
 }
 

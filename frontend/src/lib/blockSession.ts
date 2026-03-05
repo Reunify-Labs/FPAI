@@ -418,6 +418,21 @@ export function toUiSession(backend: BackendSession, options: ToUiSessionOptions
 
   const fallbackActive = blocks[0]?.id || ""
   const preBlockConversation = derivePreBlockConversation(backend, blocks)
+  const analysisRecords = Array.isArray(backend.analysis_records)
+    ? backend.analysis_records
+        .filter((record): record is NonNullable<BackendSession["analysis_records"]>[number] => Boolean(record))
+        .map((record) => ({
+          analysisId: String(record.analysis_id || ""),
+          sourceBlockId: String(record.source_block_id || ""),
+          componentType: String(record.component_type || ""),
+          action: String(record.action || ""),
+          content: String(record.content || ""),
+          ...(typeof record.updated_at === "string" && record.updated_at
+            ? { updatedAt: record.updated_at }
+            : {}),
+        }))
+        .filter((record) => record.analysisId && record.sourceBlockId && record.componentType && record.action)
+    : undefined
   return {
     id: toText(backend.id) || `session-${Date.now().toString(36)}`,
     question: deriveSessionQuestion(backend, blocks, options.questionFallback),
@@ -425,5 +440,6 @@ export function toUiSession(backend: BackendSession, options: ToUiSessionOptions
     blocks,
     activeBlockId: options.activeBlockId || fallbackActive,
     ...(preBlockConversation ? { preBlockConversation } : {}),
+    ...(analysisRecords && analysisRecords.length > 0 ? { analysisRecords } : {}),
   }
 }

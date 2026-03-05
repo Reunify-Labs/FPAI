@@ -1645,6 +1645,99 @@ def test_continue_component_edit_selection_is_forwarded_to_async_job():
     assert selection["selected_text"] == "Old question?"
 
 
+def test_session_component_analysis_creates_and_caches_record():
+    from models import Block, Session
+
+    session = Session()
+    session.id = "session-1"
+    session.user_id = "auth-bypass-user"
+    session.is_hidden = False
+    source = Block(id="block-1", content="| Metric | Value |\n|---|---|\n| Accuracy | 94 |")
+    session.blocks = [source]
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/session/analysis",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "source_block_id": "block-1",
+                "component_type": "table",
+                "action": "analyze",
+                "instruction": "Analyze this table.",
+                "component_data": {"headers": ["Metric", "Value"], "body": [["Accuracy", "94"]]},
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch("lambda_handler.llm_chat") as mock_llm_chat:
+        mock_session_store.get.return_value = session
+        mock_llm_chat.return_value = {"content": "The table shows strong model performance.", "tool_calls": None}
+
+        first = handler(event, None)
+        first_body = json.loads(first["body"])
+        assert first["statusCode"] == 200
+        assert first_body["cached"] is False
+        assert "strong model performance" in first_body["content"]
+        assert len(session.analysis_records) == 1
+        assert session.analysis_records[0]["source_block_id"] == "block-1"
+
+        second = handler(event, None)
+        second_body = json.loads(second["body"])
+        assert second["statusCode"] == 200
+        assert second_body["cached"] is True
+        assert second_body["analysis_id"] == first_body["analysis_id"]
+
+    assert mock_llm_chat.call_count == 1
+    assert mock_session_store.save.call_count == 1
+
+
+def test_session_component_analysis_list_filters_by_source_block():
+    from models import Session
+
+    session = Session()
+    session.id = "session-1"
+    session.user_id = "auth-bypass-user"
+    session.is_hidden = False
+    session.analysis_records = [
+        {
+            "analysis_id": "analysis_a",
+            "source_block_id": "block-1",
+            "component_type": "table",
+            "action": "analyze",
+            "content": "A",
+            "updated_at": "2026-03-05T00:00:00Z",
+        },
+        {
+            "analysis_id": "analysis_b",
+            "source_block_id": "block-2",
+            "component_type": "image",
+            "action": "analyze",
+            "content": "B",
+            "updated_at": "2026-03-05T00:00:01Z",
+        },
+    ]
+
+    event = {
+        "httpMethod": "GET",
+        "path": "/session/analysis",
+        "queryStringParameters": {
+            "id": "session-1",
+            "source_block_id": "block-1",
+        },
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store:
+        mock_session_store.get.return_value = session
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert len(body["analysis_records"]) == 1
+    assert body["analysis_records"][0]["analysis_id"] == "analysis_a"
+
+
 def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {

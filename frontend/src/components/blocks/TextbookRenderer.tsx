@@ -8,6 +8,8 @@ import { MarkdownWithChildLinks } from "./BlockContentRenderer"
 import { MediaPlaceholder } from "./MediaPlaceholder"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { FONTS } from "@/lib/constants"
+import { resolveBlockActions } from "@/lib/blockActionRegistry"
+import type { BlockActionRequest } from "@/types/block-actions"
 
 /* ═══════════════════════════════════════════════════════════
  *  TextbookRenderer — "Digital Textbook" layout for main blocks
@@ -39,6 +41,7 @@ interface TextbookRendererProps {
     block: Block
     childBlocks?: Block[]
     onNavigateToChild?: (blockId: string) => void
+    onBlockAction?: (request: BlockActionRequest) => void
     /** When true, permanently highlight all child-linked text spans with clickable navigation */
     showChildHighlights?: boolean
     /** When set, show temporary highlight for this child only (e.g. when returning from child via Parent button) */
@@ -809,6 +812,7 @@ function SectionBlock({
     blockId,
     childBlocks = [],
     onNavigateToChild,
+    onBlockAction,
     showChildHighlights = false,
     temporaryHighlightChildId,
     temporaryHighlightFading = false,
@@ -820,6 +824,7 @@ function SectionBlock({
     blockId?: string
     childBlocks?: Block[]
     onNavigateToChild?: (blockId: string) => void
+    onBlockAction?: (request: BlockActionRequest) => void
     showChildHighlights?: boolean
     temporaryHighlightChildId?: string
     temporaryHighlightFading?: boolean
@@ -885,8 +890,8 @@ function SectionBlock({
                     const subs = section.subsections ?? []
                     if (subs.length === 0) {
                         return hlProps
-                            ? <MarkdownWithChildLinks content={section.content} variant="textbook" {...hlProps} />
-                            : <Markdownish content={section.content} variant="textbook" />
+                            ? <MarkdownWithChildLinks content={section.content} variant="textbook" onBlockAction={onBlockAction} sourceBlockId={blockId} {...hlProps} />
+                            : <Markdownish content={section.content} variant="textbook" onBlockAction={onBlockAction} sourceBlockId={blockId} />
                     }
                     const parts = section.content.split(/(?=^###\s)/m)
                     const intro = parts[0]?.trim()
@@ -894,8 +899,8 @@ function SectionBlock({
                     if (intro) {
                         elements.push(
                             hlProps
-                                ? <MarkdownWithChildLinks key="intro" content={intro} variant="textbook" {...hlProps} />
-                                : <Markdownish key="intro" content={intro} variant="textbook" />,
+                                ? <MarkdownWithChildLinks key="intro" content={intro} variant="textbook" onBlockAction={onBlockAction} sourceBlockId={blockId} {...hlProps} />
+                                : <Markdownish key="intro" content={intro} variant="textbook" onBlockAction={onBlockAction} sourceBlockId={blockId} />,
                         )
                     }
                     for (let i = 0; i < subs.length; i++) {
@@ -905,8 +910,8 @@ function SectionBlock({
                         elements.push(
                             <div key={sub.id} id={subScopeId} style={{ scrollMarginTop: "24px" }}>
                                 {hlProps
-                                    ? <MarkdownWithChildLinks content={subContent} variant="textbook" {...hlProps} />
-                                    : <Markdownish content={subContent} variant="textbook" />}
+                                    ? <MarkdownWithChildLinks content={subContent} variant="textbook" onBlockAction={onBlockAction} sourceBlockId={blockId} {...hlProps} />
+                                    : <Markdownish content={subContent} variant="textbook" onBlockAction={onBlockAction} sourceBlockId={blockId} />}
                             </div>,
                         )
                     }
@@ -916,7 +921,21 @@ function SectionBlock({
                     <div style={{ marginTop: "20px", display: "flex", flexDirection: media.length === 2 ? "row" : "column", gap: "16px", flexWrap: "wrap" }}>
                         {media.map((item) => (
                             <div key={item.id} style={media.length === 2 ? { flex: "1 1 0%", minWidth: 0 } : undefined}>
-                                <MediaPlaceholder item={item} />
+                                <MediaPlaceholder
+                                    item={item}
+                                    onAnalyze={
+                                        onBlockAction && blockId && item.type === "image"
+                                            ? () => {
+                                                const action = resolveBlockActions("image", { sourceBlockId: blockId }, {
+                                                    src: item.source,
+                                                    caption: item.label,
+                                                }).find((descriptor) => descriptor.request.actionType === "analyze")
+                                                if (!action) return
+                                                onBlockAction({ ...action.request, sourceBlockId: blockId })
+                                            }
+                                            : undefined
+                                    }
+                                />
                             </div>
                         ))}
                     </div>
@@ -960,6 +979,7 @@ function ConclusionBlock({
     blockId,
     childBlocks = [],
     onNavigateToChild,
+    onBlockAction,
     showChildHighlights = false,
     temporaryHighlightChildId,
     temporaryHighlightFading = false,
@@ -969,6 +989,7 @@ function ConclusionBlock({
     blockId?: string
     childBlocks?: Block[]
     onNavigateToChild?: (blockId: string) => void
+    onBlockAction?: (request: BlockActionRequest) => void
     showChildHighlights?: boolean
     temporaryHighlightChildId?: string
     temporaryHighlightFading?: boolean
@@ -1021,14 +1042,31 @@ function ConclusionBlock({
                 {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
                     ? <MarkdownWithChildLinks
                         content={section.content} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"
+                        onBlockAction={onBlockAction}
+                        sourceBlockId={blockId}
                         temporaryHighlightChildId={showChildHighlights ? undefined : temporaryHighlightChildId}
                         temporaryHighlightFading={showChildHighlights ? false : temporaryHighlightFading}
                       />
-                    : <Markdownish content={section.content} variant="textbook" />}
+                    : <Markdownish content={section.content} variant="textbook" onBlockAction={onBlockAction} sourceBlockId={blockId} />}
                 {media.length > 0 && (
                     <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                         {media.map((item) => (
-                            <MediaPlaceholder key={item.id} item={item} />
+                            <MediaPlaceholder
+                                key={item.id}
+                                item={item}
+                                onAnalyze={
+                                    onBlockAction && blockId && item.type === "image"
+                                        ? () => {
+                                            const action = resolveBlockActions("image", { sourceBlockId: blockId }, {
+                                                src: item.source,
+                                                caption: item.label,
+                                            }).find((descriptor) => descriptor.request.actionType === "analyze")
+                                            if (!action) return
+                                            onBlockAction({ ...action.request, sourceBlockId: blockId })
+                                        }
+                                        : undefined
+                                }
+                            />
                         ))}
                     </div>
                 )}
@@ -1041,7 +1079,7 @@ function ConclusionBlock({
  *  Main TextbookRenderer
  * ═══════════════════════════════════════════════════════════ */
 
-export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, showChildHighlights = false, temporaryHighlightChildId, temporaryHighlightFading = false, isStreaming = false }: TextbookRendererProps) {
+export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, onBlockAction, showChildHighlights = false, temporaryHighlightChildId, temporaryHighlightFading = false, isStreaming = false }: TextbookRendererProps) {
     const COLORS = useThemeColors()
 
     const parsed = useMemo(() => parseTextbookContent(block.content?.trim() || ""), [block.content])
@@ -1173,14 +1211,31 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
                     {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
                         ? <MarkdownWithChildLinks
                             content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"
+                            onBlockAction={onBlockAction}
+                            sourceBlockId={block.id}
                             temporaryHighlightChildId={showChildHighlights ? undefined : temporaryHighlightChildId}
                             temporaryHighlightFading={showChildHighlights ? false : temporaryHighlightFading}
                           />
-                        : <Markdownish content={parsed.abstract} variant="textbook" />}
+                        : <Markdownish content={parsed.abstract} variant="textbook" onBlockAction={onBlockAction} sourceBlockId={block.id} />}
                     {abstractMedia.length > 0 && (
                         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                             {abstractMedia.map((item) => (
-                                <MediaPlaceholder key={item.id} item={item} />
+                                <MediaPlaceholder
+                                    key={item.id}
+                                    item={item}
+                                    onAnalyze={
+                                        onBlockAction && item.type === "image"
+                                            ? () => {
+                                                const action = resolveBlockActions("image", { sourceBlockId: block.id }, {
+                                                    src: item.source,
+                                                    caption: item.label,
+                                                }).find((descriptor) => descriptor.request.actionType === "analyze")
+                                                if (!action) return
+                                                onBlockAction({ ...action.request, sourceBlockId: block.id })
+                                            }
+                                            : undefined
+                                    }
+                                />
                             ))}
                         </div>
                     )}
@@ -1204,6 +1259,7 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
                         blockId={block.id}
                         childBlocks={childBlocks}
                         onNavigateToChild={onNavigateToChild}
+                        onBlockAction={onBlockAction}
                         showChildHighlights={showChildHighlights}
                         temporaryHighlightChildId={temporaryHighlightChildId}
                         temporaryHighlightFading={temporaryHighlightFading}
@@ -1215,14 +1271,31 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
                     {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
                         ? <MarkdownWithChildLinks
                             content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"
+                            onBlockAction={onBlockAction}
+                            sourceBlockId={block.id}
                             temporaryHighlightChildId={showChildHighlights ? undefined : temporaryHighlightChildId}
                             temporaryHighlightFading={showChildHighlights ? false : temporaryHighlightFading}
                           />
-                        : <Markdownish content={parsed.abstract} variant="textbook" />}
+                        : <Markdownish content={parsed.abstract} variant="textbook" onBlockAction={onBlockAction} sourceBlockId={block.id} />}
                     {abstractMedia.length > 0 && (
                         <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
                             {abstractMedia.map((item) => (
-                                <MediaPlaceholder key={item.id} item={item} />
+                                <MediaPlaceholder
+                                    key={item.id}
+                                    item={item}
+                                    onAnalyze={
+                                        onBlockAction && item.type === "image"
+                                            ? () => {
+                                                const action = resolveBlockActions("image", { sourceBlockId: block.id }, {
+                                                    src: item.source,
+                                                    caption: item.label,
+                                                }).find((descriptor) => descriptor.request.actionType === "analyze")
+                                                if (!action) return
+                                                onBlockAction({ ...action.request, sourceBlockId: block.id })
+                                            }
+                                            : undefined
+                                    }
+                                />
                             ))}
                         </div>
                     )}
@@ -1237,6 +1310,7 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, s
                     blockId={block.id}
                     childBlocks={childBlocks}
                     onNavigateToChild={onNavigateToChild}
+                    onBlockAction={onBlockAction}
                     showChildHighlights={showChildHighlights}
                     temporaryHighlightChildId={temporaryHighlightChildId}
                     temporaryHighlightFading={temporaryHighlightFading}

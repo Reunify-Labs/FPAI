@@ -5,13 +5,14 @@ import { FONTS } from "@/lib/constants"
 import { getVariantStyles } from "./variantStyles"
 import type { BlockVariant } from "@/types/block-types"
 import type { ThemeColors } from "@/context/ThemeContext"
-import type { ParsedGraph } from "@/lib/graphFromTable"
+import type { GraphType, ParsedGraph } from "@/lib/graphFromTable"
 
 type GraphBlockProps = {
   chart: ParsedGraph
   variant?: BlockVariant
   COLORS: ThemeColors
   onAnalyze?: () => void
+  onConvertType?: (targetType: GraphType) => void
 }
 
 type PlotBounds = { left: number; top: number; width: number; height: number }
@@ -92,6 +93,7 @@ export const GraphBlock = React.memo(function GraphBlock({
   variant = "view",
   COLORS,
   onAnalyze,
+  onConvertType,
 }: GraphBlockProps) {
   const styles = getVariantStyles(COLORS)[variant]
   const width = 720
@@ -839,25 +841,53 @@ export const GraphBlock = React.memo(function GraphBlock({
 
   return (
     <div style={{ overflowX: "auto", margin: variant === "card" ? "8px 0" : "10px 0" }}>
-      {onAnalyze && variant !== "card" ? (
-        <div style={{ marginBottom: "8px", display: "flex", justifyContent: "flex-end" }}>
-          <button
-            type="button"
-            onClick={onAnalyze}
-            style={{
-              fontFamily: FONTS.sans,
-              fontSize: "12px",
-              fontWeight: 500,
-              padding: "6px 12px",
-              borderRadius: "6px",
-              border: `1px solid ${COLORS.border}`,
-              background: "rgba(255,255,255,0.04)",
-              color: COLORS.accent,
-              cursor: "pointer",
-            }}
-          >
-            Analyze table
-          </button>
+      {(onAnalyze || onConvertType) && variant !== "card" ? (
+        <div style={{ marginBottom: "8px", display: "flex", justifyContent: "flex-end", gap: "8px", flexWrap: "wrap" }}>
+          {onAnalyze ? (
+            <button
+              type="button"
+              onClick={onAnalyze}
+              style={{
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                fontWeight: 500,
+                padding: "6px 12px",
+                borderRadius: "6px",
+                border: `1px solid ${COLORS.border}`,
+                background: "rgba(255,255,255,0.04)",
+                color: COLORS.accent,
+                cursor: "pointer",
+              }}
+            >
+              Analyze graph
+            </button>
+          ) : null}
+          {onConvertType ? (
+            <>
+              {(["bar", "line", "pie"] as GraphType[])
+                .filter((target) => target !== chart.type)
+                .map((target) => (
+                  <button
+                    key={`to-${target}`}
+                    type="button"
+                    onClick={() => onConvertType(target)}
+                    style={{
+                      fontFamily: FONTS.sans,
+                      fontSize: "12px",
+                      fontWeight: 500,
+                      padding: "6px 12px",
+                      borderRadius: "6px",
+                      border: `1px solid ${COLORS.border}`,
+                      background: "rgba(255,255,255,0.04)",
+                      color: COLORS.textSecondary,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {`To ${target}`}
+                  </button>
+                ))}
+            </>
+          ) : null}
         </div>
       ) : null}
       <svg

@@ -9,7 +9,7 @@ import { buildSubBlockContent } from "./GuidedSessionView"
 import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useChat } from "@/context/ChatContext"
-import { continueBackendSession, createSessionShareLink, fetchBackendSession, getPresignedUrl, startBackendSession } from "@/lib/api"
+import { continueBackendSession, createSessionShareLink, fetchBackendSession, getPresignedUrl, requestSessionComponentAnalysis, startBackendSession } from "@/lib/api"
 import { toUiSession } from "@/lib/blockSession"
 import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNavigation"
 import { Markdownish } from "@/components/ui/RichText"
@@ -19,6 +19,7 @@ import { FILE_INPUT_ACCEPT } from "@/lib/fileUtils"
 import type { AttachedFile } from "@/types/file"
 import { BlockContentRenderer } from "./BlockContentRenderer"
 import { TextbookRenderer, parseTextbookContent, buildTocEntries, SessionFloatingTOC, resolveEntryElement } from "./TextbookRenderer"
+import { ComponentAnalysisPanel } from "./ComponentAnalysisPanel"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
@@ -38,6 +39,7 @@ import {
 import { EditIcon, TrashIcon } from "@/components/app/Icons"
 import ContentTypePicker, { ContentTypeChips } from "@/components/ui/ContentTypePicker"
 import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
+import type { BlockActionRequest } from "@/types/block-actions"
 
 /* ═══════════════════════════════════════════════════════════
  *  SessionView — Single-Block Focus Layout
@@ -357,6 +359,15 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const [isMutating, setIsMutating] = useState(false)
   const [isSendingMessage, setIsSendingMessage] = useState(false)
   const [backendError, setBackendError] = useState<string | null>(null)
+  const [analysisPanelOpen, setAnalysisPanelOpen] = useState(false)
+  const [analysisLoading, setAnalysisLoading] = useState(false)
+  const [analysisError, setAnalysisError] = useState<string | null>(null)
+  const [analysisContent, setAnalysisContent] = useState<string>("")
+  const [analysisMeta, setAnalysisMeta] = useState<{
+    sourceBlockId?: string
+    componentType?: string
+    action?: string
+  }>({})
   const scrollRef = useRef<HTMLDivElement>(null)
   useScrollbarOnScroll(scrollRef)
   const chatEndRef = useRef<HTMLDivElement>(null)
@@ -1079,71 +1090,185 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     return false
   }, [readOnly, session, session.blocks, session.activeBlockId, backendId, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError])
 
-  const handleAnalyzeTable = useCallback(
-    async (blockId: string) => {
-      if (!backendId || !isBackendMode) return
-      const parentBlock = session.blocks.find((b) => b.id === blockId)
-      if (!parentBlock) return
+  const executeBlockAction = useCallback(async (request: BlockActionRequest) => {
+    if (!backendId || !isBackendMode) return
 
-      const tempBlockId = nextId("temp-analyze")
-      const question = "Analyze and explain this table in detail."
-      const newBlock: Block = {
-        id: tempBlockId,
-        title: question,
-        depth: parentBlock.depth + 1,
-        parentId: parentBlock.id,
-        threadId: `thread-${parentBlock.id}`,
-        status: "learning",
-        originQuestion: question,
-        highlightContext: "the table",
-        sourceBlockId: parentBlock.id,
-        model: MODEL_OPTIONS.find((o) => o.id === inputModel)?.label ?? DEFAULT_MODEL_LABEL,
-        isEditable: false,
-        summary: "Analyzing table…",
-        content: "",
-        thinking: "",
-        media: [],
-        messages: [],
-      }
-      setSession((prev) => ({ ...prev, blocks: [...prev.blocks, newBlock], activeBlockId: tempBlockId }))
-      shouldScrollToBlockRef.current = true
-      if (onSessionRefreshed) {
-        onSessionRefreshed(session, { updated_at: new Date().toISOString() })
-      }
-      setIsMutating(true)
-      setBackendError(null)
+    const startedAt = Date.now()
+    trackFrontendEvent({
+      name: "component_action.started",
+      surface: "session_view",
+      pagePath: "/app",
+      sessionId: backendId,
+      props: {
+        component_type: request.componentType,
+        action_type: request.actionType,
+        source_block_id: request.sourceBlockId,
+      },
+    })
+
+    if (request.actionType === "analyze") {
+      setAnalysisPanelOpen(true)
+      setAnalysisLoading(true)
+      setAnalysisError(null)
+      setAnalysisContent("")
+      setAnalysisMeta({
+        sourceBlockId: request.sourceBlockId,
+        componentType: request.componentType,
+        action: "analyze",
+      })
+      trackFrontendEvent({
+        name: "component_action.opened",
+        surface: "session_view",
+        pagePath: "/app",
+        sessionId: backendId,
+        props: {
+          component_type: request.componentType,
+          source_block_id: request.sourceBlockId,
+        },
+      })
       try {
-        const run = await continueBackendSession({
+        const analysis = await requestSessionComponentAnalysis({
           sessionId: backendId,
-          question,
-          parentBlockId: parentBlock.id,
-          highlightContext: "the table in this section",
-          explanationDepth: effectiveExplanationDepth,
-          model: MODEL_ID_TO_API[inputModel],
-          stream: {
-            onAnswerDelta: (delta) =>
-              setSession((prev) => ({
-                ...prev,
-                blocks: prev.blocks.map((b) => (b.id === tempBlockId ? { ...b, content: (b.content || "") + delta } : b)),
-              })),
-            onReasoningDelta: (delta) =>
-              setSession((prev) => ({
-                ...prev,
-                blocks: prev.blocks.map((b) => (b.id === tempBlockId ? { ...b, thinking: (b.thinking || "") + delta } : b)),
-              })),
+          sourceBlockId: request.sourceBlockId,
+          componentType: request.componentType === "graph" ? "graph" : request.componentType === "image" ? "image" : "table",
+          action: "analyze",
+          instruction: request.instruction,
+          componentData:
+            request.existingData && typeof request.existingData === "object"
+              ? (request.existingData as Record<string, unknown>)
+              : undefined,
+        })
+        setAnalysisContent(analysis.content || "No analysis generated.")
+        setAnalysisMeta({
+          sourceBlockId: analysis.sourceBlockId,
+          componentType: analysis.componentType,
+          action: analysis.action,
+        })
+        trackFrontendEvent({
+          name: "component_action.succeeded",
+          surface: "session_view",
+          pagePath: "/app",
+          sessionId: backendId,
+          outcome: "success",
+          durationMs: Date.now() - startedAt,
+          props: {
+            component_type: analysis.componentType,
+            action_type: analysis.action,
+            source_block_id: analysis.sourceBlockId,
+            cached: analysis.cached,
           },
         })
-        if (run.sessionId !== backendId) setBackendId(run.sessionId)
-        programmaticScrollRef.current = true
-        await refreshFromBackend(run.sessionId, run.blockId ?? tempBlockId, undefined, { optimisticUpdatedAt: new Date().toISOString() })
       } catch (error) {
-        setFriendlyBackendError(error, "session.analyze_table")
+        const mapped = toUserFacingError(error, {
+          context: "chat_send",
+          fallback: "Could not analyze this component right now.",
+        })
+        setAnalysisError(mapped.message)
+        trackFrontendEvent({
+          name: "component_action.failed",
+          surface: "session_view",
+          pagePath: "/app",
+          sessionId: backendId,
+          outcome: "failed",
+          durationMs: Date.now() - startedAt,
+          props: {
+            component_type: request.componentType,
+            action_type: request.actionType,
+            source_block_id: request.sourceBlockId,
+          },
+        })
       } finally {
-        setIsMutating(false)
+        setAnalysisLoading(false)
       }
-    },
-    [backendId, isBackendMode, session, session.blocks, onSessionRefreshed, refreshFromBackend, effectiveExplanationDepth, inputModel, setFriendlyBackendError],
-  )
+      return
+    }
+
+    setIsMutating(true)
+    setBackendError(null)
+    try {
+      const run = await continueBackendSession({
+        sessionId: backendId,
+        question: request.instruction,
+        parentBlockId: request.sourceBlockId,
+        explanationDepth: effectiveExplanationDepth,
+        model: MODEL_ID_TO_API[inputModel],
+        componentEdit: {
+          component_type: request.componentType === "graph" ? "chart" : request.componentType,
+          instruction: request.instruction,
+          operation: request.operation || "replace",
+          source_block_id: request.sourceBlockId,
+          target_path: request.targetPath,
+          existing_data:
+            request.existingData && typeof request.existingData === "object"
+              ? (request.existingData as Record<string, unknown>)
+              : undefined,
+          selection: request.selection
+            ? {
+                mode: request.selection.mode,
+                selected_text: request.selection.selectedText,
+                start: request.selection.start,
+                end: request.selection.end,
+                occurrence: request.selection.occurrence,
+                path: request.selection.path,
+              }
+            : undefined,
+        },
+      })
+      if (run.sessionId !== backendId) setBackendId(run.sessionId)
+
+      if (run.updateMode === "replace" && run.targetBlockId && run.block) {
+        setSession((prev) => ({
+          ...prev,
+          blocks: prev.blocks.map((b) =>
+            b.id === run.targetBlockId
+              ? {
+                  ...b,
+                  content: run.block?.content ?? b.content,
+                  summary: run.block?.content ? run.block.content.trim().slice(0, 150) : b.summary,
+                }
+              : b,
+          ),
+        }))
+      }
+
+      await refreshFromBackend(run.sessionId, run.targetBlockId ?? run.blockId, undefined, {
+        optimisticUpdatedAt: new Date().toISOString(),
+      })
+
+      trackFrontendEvent({
+        name: "component_action.succeeded",
+        surface: "session_view",
+        pagePath: "/app",
+        sessionId: run.sessionId,
+        outcome: "success",
+        durationMs: Date.now() - startedAt,
+        props: {
+          component_type: request.componentType,
+          action_type: request.actionType,
+          source_block_id: request.sourceBlockId,
+          target_block_id: run.targetBlockId || run.blockId || "",
+          update_mode: run.updateMode || "",
+        },
+      })
+    } catch (error) {
+      setFriendlyBackendError(error, "session.component_action")
+      trackFrontendEvent({
+        name: "component_action.failed",
+        surface: "session_view",
+        pagePath: "/app",
+        sessionId: backendId,
+        outcome: "failed",
+        durationMs: Date.now() - startedAt,
+        props: {
+          component_type: request.componentType,
+          action_type: request.actionType,
+          source_block_id: request.sourceBlockId,
+        },
+      })
+    } finally {
+      setIsMutating(false)
+    }
+  }, [backendId, isBackendMode, effectiveExplanationDepth, inputModel, refreshFromBackend, setFriendlyBackendError])
 
   /* Keep popup ref in sync so handleTextSelection (stable callback) can read it */
   useEffect(() => { selectionPopupRef.current = !!selectionPopup }, [selectionPopup])
@@ -1902,6 +2027,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                             block={block.id === activeBlock.id ? { ...block, content: streamingDisplayContent } : block}
                             childBlocks={getHighlightChildren(session.blocks, block)}
                             onNavigateToChild={navigate}
+                            onBlockAction={isBackendMode && backendId ? executeBlockAction : undefined}
                             showChildHighlights={showChildHighlights}
                             temporaryHighlightChildId={
                               temporaryHighlightChildId &&
@@ -1924,7 +2050,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                                   variant="view"
                                   childBlocks={getHighlightChildren(session.blocks, block)}
                                   onNavigateToChild={navigate}
-                                  onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
+                                  onBlockAction={isBackendMode && backendId ? executeBlockAction : undefined}
                                   temporaryHighlightChildId={
                                     temporaryHighlightChildId &&
                                       getHighlightChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
@@ -1944,7 +2070,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                           variant="view"
                           childBlocks={getHighlightChildren(session.blocks, block)}
                           onNavigateToChild={navigate}
-                          onAnalyzeTable={isBackendMode && backendId ? handleAnalyzeTable : undefined}
+                          onBlockAction={isBackendMode && backendId ? executeBlockAction : undefined}
                           temporaryHighlightChildId={
                             temporaryHighlightChildId &&
                               getHighlightChildren(session.blocks, block).some((c) => c.id === temporaryHighlightChildId)
@@ -2027,6 +2153,18 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           contentScrollRef={scrollRef}
         />
       )}
+
+      <ComponentAnalysisPanel
+        isOpen={analysisPanelOpen}
+        loading={analysisLoading}
+        error={analysisError}
+        content={analysisContent}
+        componentType={analysisMeta.componentType}
+        sourceBlockId={analysisMeta.sourceBlockId}
+        action={analysisMeta.action}
+        onClose={() => setAnalysisPanelOpen(false)}
+        COLORS={COLORS}
+      />
 
       {/* ══════════ Chat input — anchored at bottom ══════════ */}
       {!readOnly && (

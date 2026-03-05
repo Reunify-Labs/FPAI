@@ -215,4 +215,13 @@ export interface Session {
   activeBlockId: string // which block the user is currently focused on
   /** Conversation before first block (shown above block after confirmation) */
   preBlockConversation?: PreBlockMessage[]
+  /** Cached component analyses stored in session dataset (non-block records) */
+  analysisRecords?: {
+    analysisId: string
+    sourceBlockId: string
+    componentType: string
+    action: string
+    content: string
+    updatedAt?: string
+  }[]
 }

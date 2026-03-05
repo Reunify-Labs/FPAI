@@ -29,6 +29,8 @@ import { parseGraphFromTable, type GraphType } from "@/lib/graphFromTable"
 import { AsyncVideo } from "@/components/block-types/Video"
 import type { QuizQuestion } from "@/types/block"
 import type { BlockVariant, VariantStyle } from "@/types/block-types"
+import { resolveBlockActions } from "@/lib/blockActionRegistry"
+import type { BlockActionRequest } from "@/types/block-actions"
 
 type Variant = BlockVariant
 const GRAPH_TAG_RE = /^<<\s*(bar|horizontal_bar|pie|donut|line|scatter|area|histogram|box_plot|bubble|stacked_bar|stacked_area|treemap|sunburst|radar|word_cloud|density_plot|violin_plot|error_bars|bullet_graph|candlestick|ohlc|population_pyramid)\s*>>$/i
@@ -695,15 +697,16 @@ function renderLineWithHighlights(
 export function Markdownish({
   content,
   variant = "view",
-  onAnalyzeTable,
+  onBlockAction,
+  sourceBlockId,
   highlightRanges,
   onNavigateToChild,
   highlightFading,
 }: {
   content: string
   variant?: Variant
-  /** Optional: called when user clicks "Analyze table" — wire to backend for table explanation */
-  onAnalyzeTable?: () => void
+  onBlockAction?: (request: BlockActionRequest) => void
+  sourceBlockId?: string
   /** Optional: ranges to render as temporary highlight (e.g. when returning from child) */
   highlightRanges?: HighlightRange[]
   onNavigateToChild?: (blockId: string) => void
@@ -715,6 +718,7 @@ export function Markdownish({
   const styles = VARIANT_STYLES[variant]
   const lines = content.split("\n")
   const elements: React.ReactNode[] = []
+  const effectiveSourceBlockId = sourceBlockId || ""
 
   const lineStarts = useMemo(() => {
     const starts: number[] = [0]
@@ -794,18 +798,46 @@ export function Markdownish({
       )
     }
 
+    const tableSnippet = tableRowLineIndices.map((lineIdx) => lines[lineIdx]).join("\n")
     const graphDirective = findGraphTagAfter(lookaheadFromLine)
     if (graphDirective.graphType && graphDirective.tagLineIndex != null) {
       consumedControlLines.add(graphDirective.tagLineIndex)
       const parsedGraph = parseGraphFromTable(graphDirective.graphType, headers, body)
       if (parsedGraph) {
+        const graphSnippet = `${tableSnippet}\n${lines[graphDirective.tagLineIndex]}`
+        const graphActions = effectiveSourceBlockId
+          ? resolveBlockActions("graph", { sourceBlockId: effectiveSourceBlockId }, {
+              chart: parsedGraph,
+              markdownSnippet: graphSnippet,
+            })
+          : []
+        const graphAnalyze = graphActions.find((action) => action.request.actionType === "analyze")
+        const graphConvertActions = graphActions.filter((action) => action.request.actionType === "convert")
         elements.push(
           <GraphBlock
             key={`graph-${elements.length}`}
             chart={parsedGraph}
             variant={variant}
             COLORS={COLORS}
-            onAnalyze={onAnalyzeTable}
+            onAnalyze={
+              graphAnalyze && onBlockAction
+                ? () => onBlockAction({ ...graphAnalyze.request, sourceBlockId: effectiveSourceBlockId })
+                : undefined
+            }
+            onConvertType={
+              graphConvertActions.length > 0 && onBlockAction
+                ? (targetType) =>
+                    (() => {
+                      const matched =
+                        graphConvertActions.find((action) => action.request.targetGraphType === targetType) ||
+                        graphConvertActions[0]
+                      onBlockAction({
+                        ...matched.request,
+                        sourceBlockId: effectiveSourceBlockId,
+                      })
+                    })()
+                : undefined
+            }
           />,
         )
         tableRows = []
@@ -816,6 +848,15 @@ export function Markdownish({
       }
     }
 
+    const tableActions = effectiveSourceBlockId
+      ? resolveBlockActions("table", { sourceBlockId: effectiveSourceBlockId }, {
+          headers,
+          body,
+          markdownSnippet: tableSnippet,
+        })
+      : []
+    const tableAnalyze = tableActions.find((action) => action.request.actionType === "analyze")
+    const tableConvertActions = tableActions.filter((action) => action.request.actionType === "convert")
     elements.push(
       <TableBlock
         key={`tbl-${elements.length}`}
@@ -824,7 +865,25 @@ export function Markdownish({
         variant={variant}
         COLORS={COLORS}
         renderCell={renderCellHighlight}
-        onAnalyze={onAnalyzeTable}
+        onAnalyze={
+          tableAnalyze && onBlockAction
+            ? () => onBlockAction({ ...tableAnalyze.request, sourceBlockId: effectiveSourceBlockId })
+            : undefined
+        }
+        onConvertToGraph={
+          tableConvertActions.length > 0 && onBlockAction
+            ? (targetType) =>
+                (() => {
+                  const matched =
+                    tableConvertActions.find((action) => action.request.targetGraphType === targetType) ||
+                    tableConvertActions[0]
+                  onBlockAction({
+                    ...matched.request,
+                    sourceBlockId: effectiveSourceBlockId,
+                  })
+                })()
+            : undefined
+        }
       />,
     )
     tableRows = []
@@ -869,8 +928,25 @@ export function Markdownish({
       } else if (isVideoUrl(safeUrl)) {
         elements.push(<VideoBlock key={`media-${i}`} src={safeUrl} variant={variant} />)
       } else if (isBrowserDisplayable(safeUrl)) {
+        const imageAnalyzeAction =
+          effectiveSourceBlockId && onBlockAction
+            ? resolveBlockActions("image", { sourceBlockId: effectiveSourceBlockId }, { src: safeUrl, alt, caption: alt })
+                .find((action) => action.request.actionType === "analyze")
+            : undefined
         elements.push(
-          <ImageBlock key={`media-${i}`} src={safeUrl} alt={alt} caption={alt} variant={variant} COLORS={COLORS} />,
+          <ImageBlock
+            key={`media-${i}`}
+            src={safeUrl}
+            alt={alt}
+            caption={alt}
+            variant={variant}
+            COLORS={COLORS}
+            onAnalyze={
+              imageAnalyzeAction
+                ? () => onBlockAction?.({ ...imageAnalyzeAction.request, sourceBlockId: effectiveSourceBlockId })
+                : undefined
+            }
+          />,
         )
       } else {
         const fallbackUrl = sanitizeExternalUrl(safeUrl)
@@ -891,8 +967,23 @@ export function Markdownish({
       if (rawMedia.type === "video") {
         elements.push(<VideoBlock key={`media-${i}`} src={rawMedia.url} variant={variant} />)
       } else {
+        const imageAnalyzeAction =
+          effectiveSourceBlockId && onBlockAction
+            ? resolveBlockActions("image", { sourceBlockId: effectiveSourceBlockId }, { src: rawMedia.url })
+                .find((action) => action.request.actionType === "analyze")
+            : undefined
         elements.push(
-          <ImageBlock key={`media-${i}`} src={rawMedia.url} variant={variant} COLORS={COLORS} />,
+          <ImageBlock
+            key={`media-${i}`}
+            src={rawMedia.url}
+            variant={variant}
+            COLORS={COLORS}
+            onAnalyze={
+              imageAnalyzeAction
+                ? () => onBlockAction?.({ ...imageAnalyzeAction.request, sourceBlockId: effectiveSourceBlockId })
+                : undefined
+            }
+          />,
         )
       }
       continue
