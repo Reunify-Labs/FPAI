@@ -212,12 +212,13 @@ function parseLooseMermaidChartBlock(lines: string[], startLine: number): { grap
   const maybeChartStart = isXyStart || isPieStart || isSimpleStart
   if (!maybeChartStart) return null
   const mode: "xy" | "pie" | "simple" = isXyStart ? "xy" : isPieStart ? "pie" : "simple"
+  const simpleDataLineRe = /^(?:"[^"]+"|'[^']+'|[^:]+)\s*:\s*(?:[-+]?\s*[$%]?\s*\d[\d,]*(?:\.\d+)?\s*%?|\(\s*[$%]?\s*\d[\d,]*(?:\.\d+)?\s*%?\s*\))$/i
 
   const isChartLine = (t: string) => {
     if (!t) return true
     if (mode === "xy") return /^(title|x-axis|y-axis|line|bar)\b/i.test(t)
-    if (mode === "simple") return /^(title\b|(?:"[^"]+"|'[^']+'|[^:]+)\s*:\s*-?\d+(?:\.\d+)?)$/i.test(t)
-    return /^(title\b|(?:"[^"]+"|'[^']+'|[^:]+)\s*:\s*-?\d+(?:\.\d+)?)$/i.test(t)
+    if (mode === "simple") return /^title\b/i.test(t) || simpleDataLineRe.test(t)
+    return /^title\b/i.test(t) || simpleDataLineRe.test(t)
   }
 
   const collected: string[] = [lines[startLine]]
