@@ -15,6 +15,13 @@ type ActionResolver<TSnapshot = Record<string, unknown>> = (
 
 export const getTableActions: ActionResolver<TableComponentSnapshot> = (_ctx, snapshot) => {
   const snippet = snapshot?.markdownSnippet || ""
+  const selection = snapshot?.selection || (snippet
+    ? {
+        mode: "text_match" as const,
+        selectedText: snippet,
+        occurrence: 0,
+      }
+    : undefined)
   return [
     {
       id: "table-analyze",
@@ -23,13 +30,7 @@ export const getTableActions: ActionResolver<TableComponentSnapshot> = (_ctx, sn
         actionType: "analyze",
         componentType: "table",
         instruction: "Analyze and explain this table in detail.",
-        selection: snippet
-          ? {
-              mode: "text_match",
-              selectedText: snippet,
-              occurrence: 0,
-            }
-          : undefined,
+        selection,
         existingData: snapshot,
       },
     },
@@ -42,57 +43,50 @@ export const getTableActions: ActionResolver<TableComponentSnapshot> = (_ctx, sn
         instruction: `Convert this table into a ${targetType} chart. The final chart type must be ${targetType}; do not keep the current chart type or substitute a different one. Keep data accurate and add a short interpretation.`,
         operation: "replace" as const,
         targetGraphType: targetType,
-        selection: snippet
-          ? {
-              mode: "text_match" as const,
-              selectedText: snippet,
-              occurrence: 0,
-            }
-          : undefined,
+        selection,
         existingData: snapshot,
       },
     })),
   ]
 }
 
-export const getGraphActions: ActionResolver<GraphComponentSnapshot> = (_ctx, snapshot) => [
-  {
-    id: "graph-analyze",
-    label: "Analyze graph",
-    request: {
-      actionType: "analyze",
-      componentType: "graph",
-      instruction: "Analyze this graph and explain the key insights clearly.",
-      selection: snapshot?.markdownSnippet
-        ? {
-            mode: "text_match",
-            selectedText: snapshot.markdownSnippet,
-            occurrence: 0,
-          }
-        : undefined,
-      existingData: snapshot,
+export const getGraphActions: ActionResolver<GraphComponentSnapshot> = (_ctx, snapshot) => {
+  const snippet = snapshot?.markdownSnippet || ""
+  const selection = snapshot?.selection || (snippet
+    ? {
+        mode: "text_match" as const,
+        selectedText: snippet,
+        occurrence: 0,
+      }
+    : undefined)
+
+  return [
+    {
+      id: "graph-analyze",
+      label: "Analyze graph",
+      request: {
+        actionType: "analyze",
+        componentType: "graph",
+        instruction: "Analyze this graph and explain the key insights clearly.",
+        selection,
+        existingData: snapshot,
+      },
     },
-  },
-  ...(["bar", "line", "pie"] as GraphType[]).map((targetType) => ({
-    id: `graph-convert-${targetType}`,
-    label: `Convert to ${targetType}`,
-    request: {
-      actionType: "convert" as const,
-      componentType: "graph" as const,
-      instruction: `Convert this graph into a ${targetType} chart while preserving the underlying data. The final chart type must be ${targetType}; do not keep the current chart type or return a different graph type.`,
-      operation: "replace" as const,
-      targetGraphType: targetType,
-      selection: snapshot?.markdownSnippet
-        ? {
-            mode: "text_match" as const,
-            selectedText: snapshot.markdownSnippet,
-            occurrence: 0,
-          }
-        : undefined,
-      existingData: snapshot,
-    },
-  })),
-]
+    ...(["bar", "line", "pie"] as GraphType[]).map((targetType) => ({
+      id: `graph-convert-${targetType}`,
+      label: `Convert to ${targetType}`,
+      request: {
+        actionType: "convert" as const,
+        componentType: "graph" as const,
+        instruction: `Convert this graph into a ${targetType} chart while preserving the underlying data. The final chart type must be ${targetType}; do not keep the current chart type or return a different graph type.`,
+        operation: "replace" as const,
+        targetGraphType: targetType,
+        selection,
+        existingData: snapshot,
+      },
+    })),
+  ]
+}
 
 export const getImageActions: ActionResolver<ImageComponentSnapshot> = (_ctx, snapshot) => [
   {

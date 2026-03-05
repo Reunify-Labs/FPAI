@@ -44,11 +44,13 @@ export interface TableComponentSnapshot {
   headers: string[]
   body: string[][]
   markdownSnippet?: string
+  selection?: BlockActionSelection
 }
 
 export interface GraphComponentSnapshot {
   chart: ParsedGraph
   markdownSnippet?: string
+  selection?: BlockActionSelection
 }
 
 export interface ImageComponentSnapshot {

@@ -1124,10 +1124,17 @@ export function Markdownish({
       const parsedGraph = parseGraphFromTable(graphDirective.graphType, headers, body)
       if (parsedGraph) {
         const graphSnippet = `${tableSnippet}\n${lines[graphDirective.tagLineIndex]}`
+        const graphSelection = {
+          mode: "text_range" as const,
+          selectedText: graphSnippet,
+          start: lineStarts[tableRowLineIndices[0]],
+          end: lineStarts[graphDirective.tagLineIndex] + lines[graphDirective.tagLineIndex].length,
+        }
         const graphActions = effectiveSourceBlockId
           ? resolveBlockActions("graph", { sourceBlockId: effectiveSourceBlockId }, {
               chart: parsedGraph,
               markdownSnippet: graphSnippet,
+              selection: graphSelection,
             })
           : []
         const graphAnalyze = graphActions.find((action) => action.request.actionType === "analyze")
@@ -1174,6 +1181,13 @@ export function Markdownish({
           headers,
           body,
           markdownSnippet: tableSnippet,
+          selection: {
+            mode: "text_range",
+            selectedText: tableSnippet,
+            start: lineStarts[tableRowLineIndices[0]],
+            end: lineStarts[tableRowLineIndices[tableRowLineIndices.length - 1]]
+              + lines[tableRowLineIndices[tableRowLineIndices.length - 1]].length,
+          },
         })
       : []
     const tableAnalyze = tableActions.find((action) => action.request.actionType === "analyze")
@@ -1236,11 +1250,18 @@ export function Markdownish({
 
     const looseMermaid = parseLooseMermaidChartBlock(lines, i)
     if (looseMermaid) {
+      const graphSelection = {
+        mode: "text_range" as const,
+        selectedText: looseMermaid.snippet,
+        start: lineStarts[i],
+        end: lineStarts[looseMermaid.endLine] + lines[looseMermaid.endLine].length,
+      }
       i = looseMermaid.endLine
       const graphActions = effectiveSourceBlockId
         ? resolveBlockActions("graph", { sourceBlockId: effectiveSourceBlockId }, {
             chart: looseMermaid.graph,
             markdownSnippet: looseMermaid.snippet,
+            selection: graphSelection,
           })
         : []
       const graphAnalyze = graphActions.find((action) => action.request.actionType === "analyze")
@@ -1418,10 +1439,17 @@ export function Markdownish({
           const mermaidGraph = parseMermaidGraph(code)
           if (mermaidGraph) {
             const graphSnippet = `\`\`\`mermaid\n${code}\n\`\`\``
+            const graphSelection = {
+              mode: "text_range" as const,
+              selectedText: graphSnippet,
+              start: lineStarts[i],
+              end: lineStarts[endIndex] + lines[endIndex].length,
+            }
             const graphActions = effectiveSourceBlockId
               ? resolveBlockActions("graph", { sourceBlockId: effectiveSourceBlockId }, {
                   chart: mermaidGraph,
                   markdownSnippet: graphSnippet,
+                  selection: graphSelection,
                 })
               : []
             const graphAnalyze = graphActions.find((action) => action.request.actionType === "analyze")
