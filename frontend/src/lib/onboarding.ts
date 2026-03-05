@@ -88,9 +88,9 @@ export const ONBOARDING_TUTORIAL_SLIDES: OnboardingTutorialSlide[] = [
     id: "explore",
     title: "Ask anything, learn everything",
     description: "Type a question and get a structured, first-principles explanation — complete with visuals, quizzes, and code.",
-    mediaType: "image",
-    src: "/onboarding/slide-2-chat.png",
-    alt: "Asking a question and receiving a structured block explanation",
+    mediaType: "video",
+    src: "/onboarding/tutorial-1.mp4",
+    alt: "Onboarding tutorial video for asking questions and receiving structured explanations",
   },
   {
     id: "dive-deeper",
