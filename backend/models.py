@@ -100,6 +100,8 @@ class Session:
     openai_vector_store_id: Optional[str] = None
     # Non-block component analyses (panel data)
     analysis_records: List[Dict[str, Any]] = field(default_factory=list)
+    # Item-level change records (component edits, analysis writes, etc.)
+    item_change_records: List[Dict[str, Any]] = field(default_factory=list)
     
     def add_user_message(self, content: str, attachments: Optional[List[Dict[str, Any]]] = None) -> None:
         msg: Dict[str, Any] = {"role": "user", "content": content}
@@ -203,6 +205,7 @@ class Session:
             "is_hidden": self.is_hidden,
             "openai_vector_store_id": self.openai_vector_store_id,
             "analysis_records": self.analysis_records if isinstance(self.analysis_records, list) else [],
+            "item_change_records": self.item_change_records if isinstance(self.item_change_records, list) else [],
         }
     
     @classmethod
@@ -248,6 +251,14 @@ class Session:
                 analysis_records = []
         if not isinstance(analysis_records, list):
             analysis_records = []
+        item_change_records = data.get("item_change_records", [])
+        if isinstance(item_change_records, str):
+            try:
+                item_change_records = json.loads(item_change_records)
+            except Exception:
+                item_change_records = []
+        if not isinstance(item_change_records, list):
+            item_change_records = []
 
         return cls(
             id=data.get("id", str(uuid.uuid4())),
@@ -262,6 +273,7 @@ class Session:
             is_hidden=bool(data.get("is_hidden", False)),
             openai_vector_store_id=data.get("openai_vector_store_id"),
             analysis_records=analysis_records,
+            item_change_records=item_change_records,
         )
 
 
@@ -544,6 +556,9 @@ class SessionStore:
                 analysis_records_payload = self._json_loads_or_default(item.get("analysis_records"), [])
                 if not isinstance(analysis_records_payload, list):
                     analysis_records_payload = []
+                item_change_records_payload = self._json_loads_or_default(item.get("item_change_records"), [])
+                if not isinstance(item_change_records_payload, list):
+                    item_change_records_payload = []
                 session = Session(
                     id=item.get("id", session_id),
                     messages=[],
@@ -558,6 +573,7 @@ class SessionStore:
                     is_hidden=item.get("is_hidden", False),
                     openai_vector_store_id=(item.get("openai_vector_store_id") or None),
                     analysis_records=analysis_records_payload,
+                    item_change_records=item_change_records_payload,
                 )
 
                 # Re-hydrate system prompt as first system message (if present).
@@ -645,6 +661,9 @@ class SessionStore:
                     "is_hidden": session.is_hidden,
                     "openai_vector_store_id": session.openai_vector_store_id or "",
                     "analysis_records": json.dumps(session.analysis_records if isinstance(session.analysis_records, list) else []),
+                    "item_change_records": json.dumps(
+                        session.item_change_records if isinstance(session.item_change_records, list) else []
+                    ),
                 }
 
                 self.table.put_item(Item=db_item)

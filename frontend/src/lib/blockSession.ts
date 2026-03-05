@@ -433,6 +433,43 @@ export function toUiSession(backend: BackendSession, options: ToUiSessionOptions
         }))
         .filter((record) => record.analysisId && record.sourceBlockId && record.componentType && record.action)
     : undefined
+  const itemChangeRecords = Array.isArray(backend.item_change_records)
+    ? backend.item_change_records
+        .filter((record): record is NonNullable<BackendSession["item_change_records"]>[number] => Boolean(record))
+        .map((record) => ({
+          changeId: String(record.change_id || ""),
+          eventType: String(record.event_type || ""),
+          action: String(record.action || ""),
+          ...(typeof record.source_block_id === "string" && record.source_block_id
+            ? { sourceBlockId: record.source_block_id }
+            : {}),
+          ...(typeof record.target_block_id === "string" && record.target_block_id
+            ? { targetBlockId: record.target_block_id }
+            : {}),
+          ...(typeof record.component_type === "string" && record.component_type
+            ? { componentType: record.component_type }
+            : {}),
+          ...(typeof record.update_mode === "string" && record.update_mode
+            ? { updateMode: record.update_mode }
+            : {}),
+          ...(typeof record.instruction === "string" && record.instruction
+            ? { instruction: record.instruction }
+            : {}),
+          ...(typeof record.session_id === "string" && record.session_id
+            ? { sessionId: record.session_id }
+            : {}),
+          ...(typeof record.job_id === "string" && record.job_id
+            ? { jobId: record.job_id }
+            : {}),
+          ...(record.metadata && typeof record.metadata === "object"
+            ? { metadata: record.metadata }
+            : {}),
+          ...(typeof record.updated_at === "string" && record.updated_at
+            ? { updatedAt: record.updated_at }
+            : {}),
+        }))
+        .filter((record) => record.changeId && record.eventType && record.action)
+    : undefined
   return {
     id: toText(backend.id) || `session-${Date.now().toString(36)}`,
     question: deriveSessionQuestion(backend, blocks, options.questionFallback),
@@ -441,5 +478,6 @@ export function toUiSession(backend: BackendSession, options: ToUiSessionOptions
     activeBlockId: options.activeBlockId || fallbackActive,
     ...(preBlockConversation ? { preBlockConversation } : {}),
     ...(analysisRecords && analysisRecords.length > 0 ? { analysisRecords } : {}),
+    ...(itemChangeRecords && itemChangeRecords.length > 0 ? { itemChangeRecords } : {}),
   }
 }

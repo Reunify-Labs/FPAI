@@ -224,6 +224,12 @@ Resources:
             Path: /session/analysis
             Method: GET
             RestApiId: !Ref FPAIApi
+        ListSessionItemChanges:
+          Type: Api
+          Properties:
+            Path: /session/changes
+            Method: GET
+            RestApiId: !Ref FPAIApi
         CreateSessionShare:
           Type: Api
           Properties:

@@ -126,6 +126,29 @@ def test_session_analysis_records_roundtrip():
     assert restored.analysis_records[0]["component_type"] == "table"
 
 
+def test_session_item_change_records_roundtrip():
+    session = Session()
+    session.item_change_records = [
+        {
+            "change_id": "change_1",
+            "event_type": "component_edit",
+            "action": "replace",
+            "source_block_id": "block_1",
+            "target_block_id": "block_1",
+            "component_type": "table",
+            "update_mode": "replace",
+            "instruction": "Convert to bar chart",
+            "updated_at": "2026-03-05T00:00:00Z",
+        }
+    ]
+
+    restored = Session.from_dict(session.to_dict())
+    assert len(restored.item_change_records) == 1
+    assert restored.item_change_records[0]["change_id"] == "change_1"
+    assert restored.item_change_records[0]["event_type"] == "component_edit"
+    assert restored.item_change_records[0]["action"] == "replace"
+
+
 def test_session_store(monkeypatch):
     """Test session store operations."""
     monkeypatch.delenv("SESSIONS_TABLE", raising=False)

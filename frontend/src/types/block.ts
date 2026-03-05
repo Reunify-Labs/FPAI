@@ -224,4 +224,19 @@ export interface Session {
     content: string
     updatedAt?: string
   }[]
+  /** Item-level mutation log for component edits/analysis writes */
+  itemChangeRecords?: {
+    changeId: string
+    eventType: string
+    action: string
+    sourceBlockId?: string
+    targetBlockId?: string
+    componentType?: string
+    updateMode?: string
+    instruction?: string
+    sessionId?: string
+    jobId?: string
+    metadata?: Record<string, unknown>
+    updatedAt?: string
+  }[]
 }

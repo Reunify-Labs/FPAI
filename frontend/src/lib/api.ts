@@ -87,11 +87,27 @@ export interface BackendAnalysisRecord {
   updated_at?: string
 }
 
+export interface BackendItemChangeRecord {
+  change_id: string
+  event_type: string
+  action: string
+  source_block_id?: string
+  target_block_id?: string
+  component_type?: string
+  update_mode?: string
+  instruction?: string
+  session_id?: string
+  job_id?: string
+  metadata?: Record<string, unknown>
+  updated_at?: string
+}
+
 export interface BackendSession {
   id?: string
   blocks?: BackendBlockNode[]
   messages?: Record<string, unknown>[]
   analysis_records?: BackendAnalysisRecord[]
+  item_change_records?: BackendItemChangeRecord[]
   created_at?: string
   updated_at?: string
   title?: string
@@ -1022,6 +1038,13 @@ interface SessionAnalysisResponse {
   error?: string
 }
 
+interface SessionItemChangesResponse {
+  success?: boolean
+  session_id?: string
+  item_change_records?: BackendItemChangeRecord[]
+  error?: string
+}
+
 export interface RequestSessionComponentAnalysisInput {
   sessionId: string
   sourceBlockId: string
@@ -1040,6 +1063,45 @@ export interface SessionComponentAnalysisResult {
   content: string
   cached: boolean
   updatedAt?: string
+}
+
+export interface FetchSessionItemChangesInput {
+  sessionId: string
+  sourceBlockId?: string
+  targetBlockId?: string
+  componentType?: string
+  eventType?: string
+  action?: string
+  limit?: number
+  signal?: AbortSignal
+}
+
+export async function fetchSessionItemChanges({
+  sessionId,
+  sourceBlockId,
+  targetBlockId,
+  componentType,
+  eventType,
+  action,
+  limit,
+  signal,
+}: FetchSessionItemChangesInput): Promise<BackendItemChangeRecord[]> {
+  const params = new URLSearchParams({ id: sessionId })
+  if (sourceBlockId) params.set("source_block_id", sourceBlockId)
+  if (targetBlockId) params.set("target_block_id", targetBlockId)
+  if (componentType) params.set("component_type", componentType)
+  if (eventType) params.set("event_type", eventType)
+  if (action) params.set("action", action)
+  if (typeof limit === "number" && Number.isFinite(limit)) params.set("limit", String(Math.max(1, Math.floor(limit))))
+
+  const data = await fetchJson<SessionItemChangesResponse>(`/session/changes?${params.toString()}`, {
+    method: "GET",
+    signal,
+  })
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to fetch session item changes")
+  }
+  return Array.isArray(data.item_change_records) ? data.item_change_records : []
 }
 
 export async function requestSessionComponentAnalysis({

@@ -173,6 +173,7 @@ _MAX_COMPONENT_EDIT_FULL_BLOCK_STRUCTURED_CHARS = 12000
 _MAX_COMPONENT_EDIT_LOCAL_CONTEXT_CHARS = 600
 _MAX_COMPONENT_ANALYSIS_INSTRUCTION_CHARS = 2000
 _MAX_COMPONENT_ANALYSIS_DATA_CHARS = 12000
+_MAX_ITEM_CHANGE_RECORDS = 1000
 
 # Module-level CORS origin for the current request (safe: Lambda = 1 request per instance)
 _current_cors_origin = ""
@@ -4905,6 +4906,51 @@ def _build_component_analysis_id(
     return f"analysis_{digest[:20]}"
 
 
+def _append_item_change_record(session: Any, record: Dict[str, Any]) -> None:
+    if not session or not isinstance(record, dict):
+        return
+    existing = getattr(session, "item_change_records", None)
+    if not isinstance(existing, list):
+        existing = []
+    existing.append(record)
+    if len(existing) > _MAX_ITEM_CHANGE_RECORDS:
+        existing = existing[-_MAX_ITEM_CHANGE_RECORDS:]
+    session.item_change_records = existing
+
+
+def _build_item_change_record(
+    *,
+    event_type: str,
+    action: str,
+    source_block_id: str = "",
+    target_block_id: str = "",
+    component_type: str = "",
+    update_mode: str = "",
+    instruction: str = "",
+    session_id: str = "",
+    job_id: str = "",
+    metadata: Optional[Dict[str, Any]] = None,
+    changed_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    ts = (changed_at or datetime.utcnow().isoformat()).strip() or datetime.utcnow().isoformat()
+    record: Dict[str, Any] = {
+        "change_id": f"change_{uuid.uuid4().hex[:20]}",
+        "event_type": str(event_type or "").strip(),
+        "action": str(action or "").strip(),
+        "source_block_id": str(source_block_id or "").strip(),
+        "target_block_id": str(target_block_id or "").strip(),
+        "component_type": str(component_type or "").strip(),
+        "update_mode": str(update_mode or "").strip(),
+        "instruction": _trim_to_word_boundary(str(instruction or "").strip(), 600),
+        "session_id": str(session_id or "").strip(),
+        "job_id": str(job_id or "").strip(),
+        "updated_at": ts,
+    }
+    if isinstance(metadata, dict) and metadata:
+        record["metadata"] = metadata
+    return record
+
+
 def _normalize_component_analysis_payload(raw_body: Any) -> Dict[str, Any]:
     if not isinstance(raw_body, dict):
         return {}
@@ -5075,6 +5121,21 @@ def handle_session_component_analysis(event):
     session.analysis_records.append(analysis_record)
     if len(session.analysis_records) > 500:
         session.analysis_records = session.analysis_records[-500:]
+    _append_item_change_record(
+        session,
+        _build_item_change_record(
+            event_type="component_analysis",
+            action=action,
+            source_block_id=source_block_id,
+            target_block_id=source_block_id,
+            component_type=component_type,
+            update_mode="upsert",
+            instruction=instruction,
+            session_id=session_id,
+            metadata={"analysis_id": analysis_id, "cached": False},
+            changed_at=updated_at,
+        ),
+    )
     session.updated_at = updated_at
     session_store.save(session)
 
@@ -5136,6 +5197,67 @@ def handle_list_session_component_analysis(event):
             "success": True,
             "session_id": session_id,
             "analysis_records": filtered,
+        },
+    )
+
+
+def handle_list_session_item_changes(event):
+    """
+    List stored item change records from session metadata.
+
+    GET /session/changes?id=<session_id>&source_block_id=...&target_block_id=...&event_type=...&action=...
+    """
+    session_id = _resolve_session_id(event)
+    if not session_id:
+        return create_response(400, {"error": "Missing session id. Provide query parameter 'id' or body field 'session_id'."})
+
+    auth_user = _get_authenticated_user(event)
+    session = session_store.get(session_id)
+    if not session or session.is_hidden:
+        return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
+
+    params = event.get("queryStringParameters") or {}
+    source_block_id = _normalize_text((params or {}).get("source_block_id"), _MAX_COMPONENT_EDIT_FIELD_CHARS)
+    target_block_id = _normalize_text((params or {}).get("target_block_id"), _MAX_COMPONENT_EDIT_FIELD_CHARS)
+    component_type = _normalize_text((params or {}).get("component_type"), _MAX_COMPONENT_EDIT_FIELD_CHARS).lower()
+    event_type = _normalize_text((params or {}).get("event_type"), 40).lower()
+    action = _normalize_text((params or {}).get("action"), 40).lower()
+    limit_raw = _normalize_text((params or {}).get("limit"), 10)
+    try:
+        limit = int(limit_raw) if limit_raw else 200
+    except Exception:
+        limit = 200
+    limit = max(1, min(1000, limit))
+
+    records = session.item_change_records if isinstance(getattr(session, "item_change_records", None), list) else []
+    filtered: List[Dict[str, Any]] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        if source_block_id and str(record.get("source_block_id") or "") != source_block_id:
+            continue
+        if target_block_id and str(record.get("target_block_id") or "") != target_block_id:
+            continue
+        if component_type and str(record.get("component_type") or "").lower() != component_type:
+            continue
+        if event_type and str(record.get("event_type") or "").lower() != event_type:
+            continue
+        if action and str(record.get("action") or "").lower() != action:
+            continue
+        filtered.append(record)
+    if len(filtered) > limit:
+        filtered = filtered[-limit:]
+
+    return create_response(
+        200,
+        {
+            "success": True,
+            "session_id": session_id,
+            "item_change_records": filtered,
         },
     )
 
@@ -6387,6 +6509,30 @@ def process_async_job(event):
             tree_parent_id = component_edit_tree_parent_id
         if tree_parent_id == block.id:
             tree_parent_id = None
+        if component_edit:
+            source_block_id = str(component_edit.get("source_block_id") or "").strip() or str(block.id)
+            target_block_id = str(component_edit_target_block_id or block.id).strip()
+            edit_operation = str(component_edit.get("operation") or "").strip() or (
+                "replace" if is_component_edit_replace else "append"
+            )
+            _append_item_change_record(
+                session,
+                _build_item_change_record(
+                    event_type="component_edit",
+                    action=edit_operation,
+                    source_block_id=source_block_id,
+                    target_block_id=target_block_id,
+                    component_type=str(component_edit.get("component_type") or "").strip(),
+                    update_mode="replace" if is_component_edit_replace else "append",
+                    instruction=str(component_edit.get("instruction") or user_message),
+                    session_id=session.id,
+                    job_id=job_id,
+                    metadata={
+                        "strict_selection_applied": bool(strict_selection_patch_applied),
+                        "target_path": str(component_edit.get("target_path") or "").strip(),
+                    },
+                ),
+            )
         new_messages = session.messages[base_message_count:]
         session_store.append_event(
             session_id=session.id,
@@ -7051,6 +7197,8 @@ def handler(event, context):
         return handle_session_component_analysis(event)
     elif path == "/session/analysis" and method == "GET":
         return handle_list_session_component_analysis(event)
+    elif path == "/session/changes" and method == "GET":
+        return handle_list_session_item_changes(event)
     elif path == "/session" and method == "PUT":
         return handle_update_session(event)
     elif path == "/session" and method == "DELETE":

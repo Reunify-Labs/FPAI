@@ -1681,6 +1681,10 @@ def test_session_component_analysis_creates_and_caches_record():
         assert "strong model performance" in first_body["content"]
         assert len(session.analysis_records) == 1
         assert session.analysis_records[0]["source_block_id"] == "block-1"
+        assert len(session.item_change_records) == 1
+        assert session.item_change_records[0]["event_type"] == "component_analysis"
+        assert session.item_change_records[0]["action"] == "analyze"
+        assert session.item_change_records[0]["source_block_id"] == "block-1"
 
         second = handler(event, None)
         second_body = json.loads(second["body"])
@@ -1736,6 +1740,55 @@ def test_session_component_analysis_list_filters_by_source_block():
     assert body["success"] is True
     assert len(body["analysis_records"]) == 1
     assert body["analysis_records"][0]["analysis_id"] == "analysis_a"
+
+
+def test_session_item_changes_list_filters_by_event_type():
+    from models import Session
+
+    session = Session()
+    session.id = "session-1"
+    session.user_id = "auth-bypass-user"
+    session.is_hidden = False
+    session.item_change_records = [
+        {
+            "change_id": "change_1",
+            "event_type": "component_edit",
+            "action": "replace",
+            "source_block_id": "block-1",
+            "target_block_id": "block-1",
+            "component_type": "table",
+            "updated_at": "2026-03-05T00:00:00Z",
+        },
+        {
+            "change_id": "change_2",
+            "event_type": "component_analysis",
+            "action": "analyze",
+            "source_block_id": "block-2",
+            "target_block_id": "block-2",
+            "component_type": "image",
+            "updated_at": "2026-03-05T00:01:00Z",
+        },
+    ]
+
+    event = {
+        "httpMethod": "GET",
+        "path": "/session/changes",
+        "queryStringParameters": {
+            "id": "session-1",
+            "event_type": "component_edit",
+        },
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store:
+        mock_session_store.get.return_value = session
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert len(body["item_change_records"]) == 1
+    assert body["item_change_records"][0]["change_id"] == "change_1"
+    assert body["item_change_records"][0]["event_type"] == "component_edit"
 
 
 def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
