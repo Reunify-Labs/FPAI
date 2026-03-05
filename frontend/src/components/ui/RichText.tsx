@@ -121,6 +121,40 @@ function parseMermaidGraph(code: string): ParsedGraph | null {
   return parseMermaidXyChart(code) ?? parseMermaidPieChart(code)
 }
 
+function parseSimpleKeyValueChart(code: string): ParsedGraph | null {
+  const rawLines = code.split("\n").map((line) => line.trim()).filter(Boolean)
+  if (rawLines.length < 2) return null
+
+  const first = rawLines[0].toLowerCase()
+  if (!["bar", "line", "pie", "donut"].includes(first)) return null
+  const type = first as "bar" | "line" | "pie" | "donut"
+
+  const dataLineRe = /^\s*(?:"([^"]+)"|'([^']+)'|([^:]+?))\s*:\s*(-?\d+(?:\.\d+)?)\s*$/
+  const labels: string[] = []
+  const values: number[] = []
+
+  for (const line of rawLines.slice(1)) {
+    if (/^title\b/i.test(line)) continue
+    const match = line.match(dataLineRe)
+    if (!match) continue
+    const label = (match[1] ?? match[2] ?? match[3] ?? "").trim()
+    const value = Number(match[4])
+    if (!label || !Number.isFinite(value)) continue
+    if ((type === "pie" || type === "donut") && value < 0) continue
+    labels.push(label)
+    values.push(value)
+  }
+
+  if (labels.length === 0) return null
+  if ((type === "pie" || type === "donut") && values.every((value) => value === 0)) return null
+
+  return {
+    type,
+    labels,
+    series: [{ name: "Value", values }],
+  }
+}
+
 const OPENAI_CITATION_OPEN = "\uE200cite\uE202"
 const OPENAI_CITATION_CLOSE = "\uE201"
 const OPENAI_CITATION_OPEN_ALT = "\u{F0000}cite\u{F0002}"
@@ -129,12 +163,15 @@ const OPENAI_CITATION_CLOSE_ALT = "\u{F0001}"
 function parseOpenAICitationToken(text: string, from: number): { length: number; ids: number[] } | null {
   let payloadStart = -1
   let end = -1
+  let closeTokenLength = 0
   if (text.startsWith(OPENAI_CITATION_OPEN, from)) {
     payloadStart = from + OPENAI_CITATION_OPEN.length
     end = text.indexOf(OPENAI_CITATION_CLOSE, payloadStart)
+    closeTokenLength = OPENAI_CITATION_CLOSE.length
   } else if (text.startsWith(OPENAI_CITATION_OPEN_ALT, from)) {
     payloadStart = from + OPENAI_CITATION_OPEN_ALT.length
     end = text.indexOf(OPENAI_CITATION_CLOSE_ALT, payloadStart)
+    closeTokenLength = OPENAI_CITATION_CLOSE_ALT.length
   } else {
     return null
   }
@@ -153,20 +190,22 @@ function parseOpenAICitationToken(text: string, from: number): { length: number;
     ids.push(oneBased)
   }
 
-  return { length: end + OPENAI_CITATION_CLOSE.length - from, ids }
+  return { length: end + closeTokenLength - from, ids }
 }
 
 function parseLooseMermaidChartBlock(lines: string[], startLine: number): { graph: ParsedGraph; endLine: number; snippet: string } | null {
   const start = lines[startLine]?.trim() ?? ""
   const isXyStart = /^xychart-beta\b/i.test(start)
   const isPieStart = /^pie(?:\s+showData)?$/i.test(start)
-  const maybeMermaidStart = isXyStart || isPieStart
-  if (!maybeMermaidStart) return null
-  const mode: "xy" | "pie" = isXyStart ? "xy" : "pie"
+  const isSimpleStart = /^(bar|line|pie|donut)$/i.test(start)
+  const maybeChartStart = isXyStart || isPieStart || isSimpleStart
+  if (!maybeChartStart) return null
+  const mode: "xy" | "pie" | "simple" = isXyStart ? "xy" : isPieStart ? "pie" : "simple"
 
   const isChartLine = (t: string) => {
     if (!t) return true
     if (mode === "xy") return /^(title|x-axis|y-axis|line|bar)\b/i.test(t)
+    if (mode === "simple") return /^(title\b|(?:"[^"]+"|'[^']+'|[^:]+)\s*:\s*-?\d+(?:\.\d+)?)$/i.test(t)
     return /^(title\b|(?:"[^"]+"|'[^']+'|[^:]+)\s*:\s*-?\d+(?:\.\d+)?)$/i.test(t)
   }
 
@@ -191,7 +230,7 @@ function parseLooseMermaidChartBlock(lines: string[], startLine: number): { grap
   }
 
   const snippet = collected.join("\n")
-  const graph = parseMermaidGraph(snippet)
+  const graph = parseMermaidGraph(snippet) ?? parseSimpleKeyValueChart(snippet)
   if (!graph) return null
   return { graph, endLine, snippet }
 }
