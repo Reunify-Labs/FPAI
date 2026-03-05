@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, useCallback } from "react"
 import { useIsDark, useThemeColors } from "@/context/ThemeContext"
 import { FONTS } from "@/lib/constants"
 import type { UpdateUserMemoryInput } from "@/lib/api"
@@ -16,6 +16,17 @@ import {
   type OnboardingRole,
   type OnboardingSource,
 } from "@/lib/onboarding"
+
+/* ═══════════════════════════════════════════════════════════
+ *  OnboardingModal — 3-step immersive onboarding
+ *
+ *  Step 0: Welcome + Identity (name, nickname)
+ *  Step 1: Personalize (goals, role, source, background)
+ *  Step 2: Discover (3 video tutorial slides)
+ *
+ *  Design: Apple/Ive-inspired — generous whitespace, smooth
+ *  crossfades, single CTA per step, accent color sparingly.
+ * ═══════════════════════════════════════════════════════════ */
 
 type OnboardingModalMode = "onboarding" | "tutorial"
 
@@ -34,7 +45,7 @@ function readString(memory: Record<string, unknown>, key: string): string {
   return typeof value === "string" ? value : ""
 }
 
-function readOnboardingGoals(memory: Record<string, unknown>): OnboardingGoal[] {
+function readGoals(memory: Record<string, unknown>): OnboardingGoal[] {
   const raw = memory.onboarding_goals
   if (!Array.isArray(raw)) return []
   return raw
@@ -42,17 +53,18 @@ function readOnboardingGoals(memory: Record<string, unknown>): OnboardingGoal[] 
     .filter((item): item is OnboardingGoal => ONBOARDING_GOALS.includes(item as OnboardingGoal))
 }
 
-function readOnboardingSource(memory: Record<string, unknown>): OnboardingSource | "" {
+function readSource(memory: Record<string, unknown>): OnboardingSource | "" {
   const raw = readString(memory, "discovery_source").toLowerCase()
   return ONBOARDING_SOURCES.includes(raw as OnboardingSource) ? (raw as OnboardingSource) : ""
 }
 
-function readOnboardingRole(memory: Record<string, unknown>): OnboardingRole | "" {
+function readRole(memory: Record<string, unknown>): OnboardingRole | "" {
   const raw = readString(memory, "user_role").toLowerCase()
   return ONBOARDING_ROLES.includes(raw as OnboardingRole) ? (raw as OnboardingRole) : ""
 }
 
-const ONBOARDING_STEPS = ["Welcome", "Identity", "Personalize", "Tutorial"]
+const TOTAL_STEPS = 3
+const TOTAL_SLIDES = ONBOARDING_TUTORIAL_SLIDES.length
 
 export default function OnboardingModal({
   initialMemory = {},
@@ -67,21 +79,18 @@ export default function OnboardingModal({
   const isDark = useIsDark()
   const panelRef = useRef<HTMLDivElement | null>(null)
 
-  const isOnboardingMode = mode === "onboarding"
+  const isOnboarding = mode === "onboarding"
 
-  const initial = useMemo(
-    () => ({
-      firstName: readString(initialMemory, "first_name"),
-      lastName: readString(initialMemory, "last_name"),
-      nickname: readString(initialMemory, "nickname"),
-      goals: readOnboardingGoals(initialMemory),
-      source: readOnboardingSource(initialMemory),
-      sourceOther: readString(initialMemory, "discovery_source_other"),
-      role: readOnboardingRole(initialMemory),
-      background: readString(initialMemory, "background_level"),
-    }),
-    [initialMemory],
-  )
+  const initial = useMemo(() => ({
+    firstName: readString(initialMemory, "first_name"),
+    lastName: readString(initialMemory, "last_name"),
+    nickname: readString(initialMemory, "nickname"),
+    goals: readGoals(initialMemory),
+    source: readSource(initialMemory),
+    sourceOther: readString(initialMemory, "discovery_source_other"),
+    role: readRole(initialMemory),
+    background: readString(initialMemory, "background_level"),
+  }), [initialMemory])
 
   const [firstName, setFirstName] = useState(initial.firstName)
   const [lastName, setLastName] = useState(initial.lastName)
@@ -92,749 +101,577 @@ export default function OnboardingModal({
   const [role, setRole] = useState<OnboardingRole | "">(initial.role)
   const [background, setBackground] = useState(initial.background)
   const [fieldError, setFieldError] = useState<string | null>(null)
-  const [currentStep, setCurrentStep] = useState(isOnboardingMode ? 0 : 3)
-  const [currentTutorialSlide, setCurrentTutorialSlide] = useState(0)
+  const [step, setStep] = useState(isOnboarding ? 0 : 2)
+  const [slide, setSlide] = useState(0)
+  const [transitioning, setTransitioning] = useState(false)
 
+  /* Focus trap */
   useEffect(() => {
     if (!open) return
-    const previousActiveElement = document.activeElement as HTMLElement | null
     const panel = panelRef.current
     panel?.focus()
-
-    const trapFocus = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return
-      const root = panelRef.current
-      if (!root) return
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !panel) return
       const focusables = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        panel.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
         ),
       )
       if (!focusables.length) return
-
       const first = focusables[0]
       const last = focusables[focusables.length - 1]
-      const target = document.activeElement as HTMLElement | null
-
-      if (!event.shiftKey && target === last) {
-        event.preventDefault()
-        first.focus()
-      } else if (event.shiftKey && target === first) {
-        event.preventDefault()
-        last.focus()
-      }
+      if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
     }
-
-    document.addEventListener("keydown", trapFocus)
-    return () => {
-      document.removeEventListener("keydown", trapFocus)
-      previousActiveElement?.focus?.()
-    }
+    document.addEventListener("keydown", trap)
+    return () => document.removeEventListener("keydown", trap)
   }, [open])
+
+  const clearError = useCallback(() => setFieldError(null), [])
+
+  const animateStep = useCallback((next: number) => {
+    setTransitioning(true)
+    setTimeout(() => { setStep(next); setTransitioning(false) }, 200)
+  }, [])
+
+  const goNext = useCallback(() => {
+    if (submitting) return
+    if (isOnboarding && step === 0) {
+      if (!firstName.trim()) { setFieldError("First name is required."); return }
+      if (!lastName.trim()) { setFieldError("Last name is required."); return }
+      clearError()
+      animateStep(1)
+    } else if (isOnboarding && step === 1) {
+      if (!role) { setFieldError("Please select your role."); return }
+      if (!goals.length) { setFieldError("Please select at least one goal."); return }
+      if (!source) { setFieldError("Please tell us how you found us."); return }
+      if (source === "others" && !sourceOther.trim()) { setFieldError("Please specify."); return }
+      clearError()
+      animateStep(2)
+    }
+  }, [submitting, isOnboarding, step, firstName, lastName, role, goals, source, sourceOther, clearError, animateStep])
+
+  const goBack = useCallback(() => {
+    if (submitting || step === 0) return
+    clearError()
+    animateStep(step - 1)
+  }, [submitting, step, clearError, animateStep])
+
+  const finish = useCallback(async () => {
+    if (!onSubmit || submitting) return
+    clearError()
+    await onSubmit({
+      first_name: firstName.trim(),
+      last_name: lastName.trim(),
+      nickname: nickname.trim(),
+      preferred_name: nickname.trim() || firstName.trim(),
+      onboarding_goals: goals,
+      discovery_source: source,
+      discovery_source_other: source === "others" ? sourceOther.trim() : "",
+      user_role: role,
+      background_level: background.trim(),
+      complete_onboarding: true,
+    })
+  }, [onSubmit, submitting, firstName, lastName, nickname, goals, source, sourceOther, role, background, clearError])
+
+  const handleKey = useCallback(async (e: React.KeyboardEvent) => {
+    const tag = (e.target as HTMLElement).tagName.toLowerCase()
+    if (e.key === "Escape" && !isOnboarding) { onClose?.(); return }
+    if (step === 2 || !isOnboarding) {
+      if (e.key === "ArrowLeft" && tag !== "input" && tag !== "textarea") { e.preventDefault(); setSlide((p) => Math.max(0, p - 1)) }
+      if (e.key === "ArrowRight" && tag !== "input" && tag !== "textarea") { e.preventDefault(); setSlide((p) => Math.min(TOTAL_SLIDES - 1, p + 1)) }
+    }
+    if (e.key === "Enter" && !e.shiftKey && tag !== "textarea") {
+      e.preventDefault()
+      if (step < 2) goNext()
+      else await finish()
+    }
+  }, [isOnboarding, step, goNext, finish, onClose])
 
   if (!open) return null
 
-  const totalSlides = ONBOARDING_TUTORIAL_SLIDES.length
-  const tutorialSlide = ONBOARDING_TUTORIAL_SLIDES[currentTutorialSlide]
-
-  const fieldStyle: React.CSSProperties = {
-    width: "100%",
-    borderRadius: "10px",
-    border: `1px solid ${COLORS.border}`,
-    background: isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)",
-    color: COLORS.textPrimary,
-    fontSize: "14px",
-    fontFamily: FONTS.sans,
-    padding: "10px 12px",
-    outline: "none",
-    boxSizing: "border-box",
-  }
-
-  const labelStyle: React.CSSProperties = {
-    margin: "0 0 6px",
-    fontFamily: FONTS.sans,
-    fontSize: "12px",
-    fontWeight: 600,
-    color: COLORS.textTertiary,
-    textTransform: "uppercase",
-    letterSpacing: "0.04em",
-  }
+  const accent = "#C47500"
+  const accentBg = isDark ? "rgba(196,117,0,0.12)" : "rgba(196,117,0,0.08)"
 
   const chipStyle = (active: boolean): React.CSSProperties => ({
     borderRadius: "999px",
-    border: `1px solid ${active ? COLORS.accent : COLORS.border}`,
-    background: active
-      ? (isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)")
-      : "transparent",
-    color: active ? COLORS.textPrimary : COLORS.textSecondary,
+    border: active ? `1.5px solid ${accent}` : `1px solid ${isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)"}`,
+    background: active ? accentBg : "transparent",
+    color: active ? (isDark ? "#fff" : "#000") : COLORS.textSecondary,
     fontFamily: FONTS.sans,
     fontSize: "13px",
-    padding: "8px 12px",
+    fontWeight: active ? 600 : 400,
+    padding: "8px 16px",
     cursor: submitting ? "not-allowed" : "pointer",
-    opacity: submitting ? 0.6 : 1,
-    transition: "all 180ms ease",
+    transition: "all 250ms cubic-bezier(0.4, 0, 0.2, 1)",
+    outline: "none",
   })
 
-  const stepDotStyle = (index: number): React.CSSProperties => {
-    const active = index === currentStep
-    const complete = index < currentStep
-    return {
-      width: "8px",
-      height: "8px",
-      borderRadius: "999px",
-      background: active || complete ? COLORS.textPrimary : COLORS.border,
-      opacity: active ? 1 : complete ? 0.8 : 0.45,
-      transition: "all 200ms ease",
-    }
-  }
+  const currentSlide = ONBOARDING_TUTORIAL_SLIDES[slide]
 
-  const clearFieldError = () => setFieldError(null)
+  /* ── Step renderers ── */
 
-  const toggleGoal = (goal: OnboardingGoal) => {
-    if (submitting) return
-    clearFieldError()
-    setGoals((prev) => (prev.includes(goal) ? prev.filter((item) => item !== goal) : [...prev, goal]))
-  }
-
-  const validateIdentityStep = (): string | null => {
-    if (!firstName.trim()) return "First name is required."
-    if (!lastName.trim()) return "Last name is required."
-    return null
-  }
-
-  const validatePersonalizationStep = (): string | null => {
-    if (!background.trim()) return "Background and level is required."
-    if (!role) return "Please select your role."
-    if (!source) return "Please select how you heard about us."
-    if (!goals.length) return "Please select at least one goal."
-    if (source === "others" && !sourceOther.trim()) return "Please provide where you heard about us."
-    return null
-  }
-
-  const validateCurrentStep = (): string | null => {
-    if (!isOnboardingMode) return null
-    if (currentStep === 1) return validateIdentityStep()
-    if (currentStep === 2) return validatePersonalizationStep()
-    return null
-  }
-
-  const goToNextStep = () => {
-    if (!isOnboardingMode || submitting) return
-    const error = validateCurrentStep()
-    if (error) {
-      setFieldError(error)
-      return
-    }
-    clearFieldError()
-    setCurrentStep((prev) => Math.min(3, prev + 1))
-  }
-
-  const goToPreviousStep = () => {
-    if (!isOnboardingMode || submitting) return
-    clearFieldError()
-    setCurrentStep((prev) => Math.max(0, prev - 1))
-  }
-
-  const submitOnboarding = async () => {
-    if (!isOnboardingMode || submitting || !onSubmit) return
-
-    const identityError = validateIdentityStep()
-    if (identityError) {
-      setFieldError(identityError)
-      setCurrentStep(1)
-      return
-    }
-
-    const personalizationError = validatePersonalizationStep()
-    if (personalizationError) {
-      setFieldError(personalizationError)
-      setCurrentStep(2)
-      return
-    }
-
-    clearFieldError()
-
-    const firstNameValue = firstName.trim()
-    const lastNameValue = lastName.trim()
-    const nicknameValue = nickname.trim()
-    const sourceOtherValue = sourceOther.trim()
-    const backgroundValue = background.trim()
-
-    await onSubmit({
-      first_name: firstNameValue,
-      last_name: lastNameValue,
-      nickname: nicknameValue,
-      preferred_name: nicknameValue || firstNameValue,
-      onboarding_goals: goals,
-      discovery_source: source,
-      discovery_source_other: source === "others" ? sourceOtherValue : "",
-      user_role: role,
-      background_level: backgroundValue,
-      complete_onboarding: true,
-    })
-  }
-
-  const handleTutorialBack = () => {
-    if (submitting) return
-    setCurrentTutorialSlide((prev) => Math.max(0, prev - 1))
-  }
-
-  const handleTutorialNext = () => {
-    if (submitting) return
-    setCurrentTutorialSlide((prev) => Math.min(totalSlides - 1, prev + 1))
-  }
-
-  const handleModalKeyDown = async (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement
-    const tagName = target.tagName.toLowerCase()
-    const tutorialActive = !isOnboardingMode || currentStep === 3
-
-    if (event.key === "Escape" && !isOnboardingMode) {
-      event.preventDefault()
-      onClose?.()
-      return
-    }
-
-    if (tutorialActive && event.key === "ArrowLeft" && tagName !== "input" && tagName !== "textarea") {
-      event.preventDefault()
-      handleTutorialBack()
-      return
-    }
-
-    if (tutorialActive && event.key === "ArrowRight" && tagName !== "input" && tagName !== "textarea") {
-      event.preventDefault()
-      handleTutorialNext()
-      return
-    }
-
-    if (event.key === "Enter" && isOnboardingMode && !event.shiftKey) {
-      if (tagName === "textarea") return
-
-      event.preventDefault()
-      if (currentStep < 3) {
-        goToNextStep()
-      } else {
-        await submitOnboarding()
-      }
-    }
-  }
-
-  const renderWelcomeStep = () => (
-    <div key="step-welcome" style={{ animation: "fpOnboardingStepIn 220ms ease-out" }}>
-      <h2 style={{ margin: "0 0 10px", fontFamily: FONTS.sans, fontSize: "34px", fontWeight: 700, color: COLORS.textPrimary, lineHeight: 1.05 }}>
-        Welcome to First Principle
-      </h2>
-      <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textSecondary, lineHeight: 1.65, maxWidth: "70ch" }}>
-        We will personalize your learning setup in a few quick steps, then show you how to get the most out of the platform.
-      </p>
-    </div>
-  )
-
-  const renderIdentityStep = () => (
-    <div key="step-identity" style={{ animation: "fpOnboardingStepIn 220ms ease-out" }}>
-      <h3 style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "22px", fontWeight: 700, color: COLORS.textPrimary }}>
-        Tell us about you
-      </h3>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "14px", marginBottom: "16px" }}>
-        <div>
-          <p style={labelStyle}>First Name</p>
-          <input
-            aria-label="First name"
-            value={firstName}
-            onChange={(e) => {
-              setFirstName(e.target.value)
-              clearFieldError()
-            }}
-            style={fieldStyle}
-            placeholder="First name"
-          />
-        </div>
-        <div>
-          <p style={labelStyle}>Last Name</p>
-          <input
-            aria-label="Last name"
-            value={lastName}
-            onChange={(e) => {
-              setLastName(e.target.value)
-              clearFieldError()
-            }}
-            style={fieldStyle}
-            placeholder="Last name"
-          />
-        </div>
+  const renderStep0 = () => (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "36px", maxWidth: "420px", margin: "0 auto" }}>
+      {/* Logo / brand mark */}
+      <div style={{
+        width: "64px", height: "64px", borderRadius: "18px",
+        background: `linear-gradient(135deg, ${accent}, #E8A020)`,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        boxShadow: `0 8px 32px ${accent}40`,
+      }}>
+        <span style={{ fontSize: "28px", fontWeight: 800, color: "#fff", fontFamily: FONTS.mono }}>FP</span>
       </div>
 
-      <div style={{ marginBottom: "12px" }}>
-        <p style={labelStyle}>Nickname (Optional)</p>
+      <div style={{ textAlign: "center" }}>
+        <h1 style={{
+          margin: "0 0 12px", fontFamily: FONTS.sans, fontSize: "32px", fontWeight: 700,
+          color: COLORS.textPrimary, lineHeight: 1.15, letterSpacing: "-0.02em",
+        }}>
+          Welcome to First Principle
+        </h1>
+        <p style={{
+          margin: 0, fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 400,
+          color: COLORS.textSecondary, lineHeight: 1.6, maxWidth: "38ch", marginInline: "auto",
+        }}>
+          Learn anything from the ground up. We just need a few details to personalize your experience.
+        </p>
+      </div>
+
+      {/* Name fields */}
+      <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "14px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+          <input
+            value={firstName}
+            onChange={(e) => { setFirstName(e.target.value); clearError() }}
+            placeholder="First name"
+            aria-label="First name"
+            style={inputStyle(COLORS, isDark)}
+          />
+          <input
+            value={lastName}
+            onChange={(e) => { setLastName(e.target.value); clearError() }}
+            placeholder="Last name"
+            aria-label="Last name"
+            style={inputStyle(COLORS, isDark)}
+          />
+        </div>
         <input
-          aria-label="Nickname"
           value={nickname}
-          onChange={(e) => {
-            setNickname(e.target.value)
-            clearFieldError()
-          }}
-          style={fieldStyle}
-          placeholder="What should AAI call you?"
+          onChange={(e) => { setNickname(e.target.value); clearError() }}
+          placeholder="Nickname (optional) — what should we call you?"
+          aria-label="Nickname"
+          style={inputStyle(COLORS, isDark)}
         />
       </div>
     </div>
   )
 
-  const renderPersonalizationStep = () => (
-    <div key="step-personalization" style={{ animation: "fpOnboardingStepIn 220ms ease-out" }}>
-      <h3 style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "22px", fontWeight: 700, color: COLORS.textPrimary }}>
-        Personalize your experience
-      </h3>
+  const renderStep1 = () => (
+    <div style={{ display: "flex", flexDirection: "column", gap: "28px", maxWidth: "520px", margin: "0 auto" }}>
+      <div style={{ textAlign: "center" }}>
+        <h2 style={{
+          margin: "0 0 8px", fontFamily: FONTS.sans, fontSize: "26px", fontWeight: 700,
+          color: COLORS.textPrimary, letterSpacing: "-0.01em",
+        }}>
+          Make it yours
+        </h2>
+        <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textSecondary, lineHeight: 1.6 }}>
+          This helps us tailor explanations to your world.
+        </p>
+      </div>
 
-      <div style={{ marginBottom: "20px" }}>
-        <p style={labelStyle}>Goals (Select one or more)</p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "9px" }}>
-          {ONBOARDING_GOALS.map((goal) => (
-            <button key={goal} type="button" onClick={() => toggleGoal(goal)} style={chipStyle(goals.includes(goal))} aria-pressed={goals.includes(goal)}>
-              {ONBOARDING_GOAL_LABELS[goal]}
+      {/* Role */}
+      <div>
+        <p style={sectionLabel(COLORS)}>I am a...</p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "center" }}>
+          {ONBOARDING_ROLES.map((r) => (
+            <button key={r} type="button" onClick={() => { if (!submitting) { setRole(r); clearError() } }} style={chipStyle(role === r)}>
+              {ONBOARDING_ROLE_LABELS[r]}
             </button>
           ))}
         </div>
       </div>
 
-      <div style={{ marginBottom: "20px" }}>
-        <p style={labelStyle}>How Did You Hear About Us? (Select one)</p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "9px" }}>
-          {ONBOARDING_SOURCES.map((item) => (
-            <button
-              key={item}
-              type="button"
-              onClick={() => {
-                if (submitting) return
-                setSource(item)
-                if (item !== "others") setSourceOther("")
-                clearFieldError()
-              }}
-              style={chipStyle(source === item)}
-              aria-pressed={source === item}
-            >
-              {ONBOARDING_SOURCE_LABELS[item]}
+      {/* Goals */}
+      <div>
+        <p style={sectionLabel(COLORS)}>I want to...</p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "center" }}>
+          {ONBOARDING_GOALS.map((g) => (
+            <button key={g} type="button" onClick={() => {
+              if (submitting) return
+              clearError()
+              setGoals((prev) => prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g])
+            }} style={chipStyle(goals.includes(g))}>
+              {ONBOARDING_GOAL_LABELS[g]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* How did you find us */}
+      <div>
+        <p style={sectionLabel(COLORS)}>How did you find us?</p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "center" }}>
+          {ONBOARDING_SOURCES.map((s) => (
+            <button key={s} type="button" onClick={() => {
+              if (submitting) return
+              setSource(s)
+              if (s !== "others") setSourceOther("")
+              clearError()
+            }} style={chipStyle(source === s)}>
+              {ONBOARDING_SOURCE_LABELS[s]}
             </button>
           ))}
         </div>
         {source === "others" && (
-          <div style={{ marginTop: "10px" }}>
-            <input
-              aria-label="Other discovery source"
-              value={sourceOther}
-              onChange={(e) => {
-                setSourceOther(e.target.value)
-                clearFieldError()
-              }}
-              style={fieldStyle}
-              placeholder="Please specify"
-            />
-          </div>
+          <input
+            value={sourceOther}
+            onChange={(e) => { setSourceOther(e.target.value); clearError() }}
+            placeholder="Please specify..."
+            style={{ ...inputStyle(COLORS, isDark), marginTop: "10px", maxWidth: "320px", marginInline: "auto", display: "block" }}
+          />
         )}
       </div>
 
-      <div style={{ marginBottom: "20px" }}>
-        <p style={labelStyle}>Role (Select one)</p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "9px" }}>
-          {ONBOARDING_ROLES.map((item) => (
-            <button
-              key={item}
-              type="button"
-              onClick={() => {
-                if (submitting) return
-                setRole(item)
-                clearFieldError()
-              }}
-              style={chipStyle(role === item)}
-              aria-pressed={role === item}
-            >
-              {ONBOARDING_ROLE_LABELS[item]}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div>
-        <p style={labelStyle}>Background and Level</p>
+      {/* Background */}
+      <div style={{ textAlign: "center" }}>
+        <p style={sectionLabel(COLORS)}>Background (optional)</p>
         <textarea
-          aria-label="Background and level"
           value={background}
-          onChange={(e) => {
-            setBackground(e.target.value)
-            clearFieldError()
+          onChange={(e) => { setBackground(e.target.value); clearError() }}
+          placeholder="Briefly share your experience level — this becomes your learning baseline."
+          style={{
+            ...inputStyle(COLORS, isDark),
+            minHeight: "80px",
+            resize: "vertical" as const,
+            maxWidth: "100%",
           }}
-          style={{ ...fieldStyle, minHeight: "118px", resize: "vertical" as const }}
-          placeholder="Share your background and current level. This becomes baseline memory."
         />
       </div>
     </div>
   )
 
-  const renderTutorialContent = (showOnboardingHint: boolean) => (
-    <div key="step-tutorial" style={{ animation: "fpOnboardingStepIn 220ms ease-out" }}>
-      <h3 style={{ margin: "0 0 8px", fontFamily: FONTS.sans, fontSize: "28px", fontWeight: 700, color: COLORS.textPrimary }}>
-        {tutorialSlide.title}
-      </h3>
-      <p style={{ margin: "0 0 18px", fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textSecondary, lineHeight: 1.6 }}>
-        {tutorialSlide.description}
-      </p>
-
-      <div
-        style={{
-          border: `1px solid ${COLORS.border}`,
-          borderRadius: "16px",
-          background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)",
-          padding: "12px",
-          boxSizing: "border-box",
-          overflow: "hidden",
-        }}
-      >
-        <div
-          style={{
-            borderRadius: "12px",
-            overflow: "hidden",
-            border: `1px solid ${COLORS.border}`,
-            background: isDark ? "rgba(0,0,0,0.35)" : "rgba(255,255,255,0.92)",
-            minHeight: "250px",
-          }}
-        >
-          {tutorialSlide.mediaType === "video" ? (
-            <video controls style={{ width: "100%", display: "block" }}>
-              <source src={tutorialSlide.src} />
-            </video>
-          ) : (
-            <img src={tutorialSlide.src} alt={tutorialSlide.alt} style={{ width: "100%", display: "block", objectFit: "cover" }} />
-          )}
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "12px", gap: "10px", flexWrap: "wrap" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            {ONBOARDING_TUTORIAL_SLIDES.map((slide, index) => (
-              <button
-                key={slide.id}
-                type="button"
-                aria-label={`Go to tutorial slide ${index + 1}`}
-                aria-current={index === currentTutorialSlide ? "true" : undefined}
-                onClick={() => {
-                  if (submitting) return
-                  setCurrentTutorialSlide(index)
-                }}
-                style={{
-                  width: index === currentTutorialSlide ? "18px" : "8px",
-                  height: "8px",
-                  border: "none",
-                  borderRadius: "999px",
-                  cursor: submitting ? "not-allowed" : "pointer",
-                  background: index === currentTutorialSlide ? COLORS.textPrimary : COLORS.border,
-                  opacity: index === currentTutorialSlide ? 1 : 0.7,
-                  transition: "all 180ms ease",
-                }}
-              />
-            ))}
-          </div>
-
-          <div style={{ display: "flex", gap: "8px" }}>
-            <button
-              type="button"
-              onClick={handleTutorialBack}
-              disabled={currentTutorialSlide === 0 || submitting}
-              style={{
-                borderRadius: "10px",
-                border: `1px solid ${COLORS.border}`,
-                background: "transparent",
-                color: COLORS.textPrimary,
-                fontFamily: FONTS.sans,
-                fontWeight: 600,
-                fontSize: "14px",
-                padding: "8px 14px",
-                cursor: currentTutorialSlide === 0 || submitting ? "not-allowed" : "pointer",
-                opacity: currentTutorialSlide === 0 || submitting ? 0.5 : 1,
-              }}
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              onClick={handleTutorialNext}
-              disabled={currentTutorialSlide >= totalSlides - 1 || submitting}
-              style={{
-                borderRadius: "10px",
-                border: "none",
-                background: COLORS.textPrimary,
-                color: COLORS.bg,
-                fontFamily: FONTS.sans,
-                fontWeight: 700,
-                fontSize: "14px",
-                padding: "8px 14px",
-                cursor: currentTutorialSlide >= totalSlides - 1 || submitting ? "not-allowed" : "pointer",
-                opacity: currentTutorialSlide >= totalSlides - 1 || submitting ? 0.5 : 1,
-              }}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+  const renderStep2 = () => (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "24px", maxWidth: "600px", margin: "0 auto", width: "100%" }}>
+      {/* Video area */}
+      <div style={{
+        width: "100%",
+        borderRadius: "16px",
+        overflow: "hidden",
+        background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.03)",
+        border: `1px solid ${isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)"}`,
+        aspectRatio: "16 / 9",
+        position: "relative",
+      }}>
+        {currentSlide.mediaType === "video" ? (
+          <video
+            key={currentSlide.id}
+            autoPlay
+            muted
+            loop
+            playsInline
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              display: "block",
+              animation: "fpOnboardFadeIn 400ms ease-out",
+            }}
+          >
+            <source src={currentSlide.src} />
+          </video>
+        ) : (
+          <img
+            key={currentSlide.id}
+            src={currentSlide.src}
+            alt={currentSlide.alt}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              display: "block",
+              animation: "fpOnboardFadeIn 400ms ease-out",
+            }}
+          />
+        )}
       </div>
 
-      {showOnboardingHint && (
-        <p style={{ margin: "14px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary }}>
-          You can finish now or skip this tutorial and revisit it anytime from Profile.
+      {/* Text */}
+      <div key={currentSlide.id} style={{ textAlign: "center", animation: "fpOnboardFadeUp 400ms ease-out" }}>
+        <h2 style={{
+          margin: "0 0 8px", fontFamily: FONTS.sans, fontSize: "22px", fontWeight: 700,
+          color: COLORS.textPrimary, letterSpacing: "-0.01em",
+        }}>
+          {currentSlide.title}
+        </h2>
+        <p style={{
+          margin: 0, fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textSecondary,
+          lineHeight: 1.6, maxWidth: "44ch", marginInline: "auto",
+        }}>
+          {currentSlide.description}
         </p>
-      )}
+      </div>
+
+      {/* Slide dots */}
+      <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+        {ONBOARDING_TUTORIAL_SLIDES.map((s, i) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => setSlide(i)}
+            aria-label={`Tutorial ${i + 1}`}
+            style={{
+              width: i === slide ? "24px" : "8px",
+              height: "8px",
+              borderRadius: "999px",
+              border: "none",
+              background: i === slide ? accent : (isDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.12)"),
+              cursor: "pointer",
+              transition: "all 300ms cubic-bezier(0.4, 0, 0.2, 1)",
+              padding: 0,
+            }}
+          />
+        ))}
+      </div>
     </div>
   )
 
-  const renderOnboardingStep = () => {
-    if (currentStep === 0) return renderWelcomeStep()
-    if (currentStep === 1) return renderIdentityStep()
-    if (currentStep === 2) return renderPersonalizationStep()
-    return renderTutorialContent(true)
-  }
+  /* ── Tutorial-only mode (reopened from Profile) ── */
+  const renderTutorialOnly = () => (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", alignItems: "center", justifyContent: "center", padding: "32px 24px" }}>
+        {renderStep2()}
+      </div>
+      <div style={{ padding: "16px 28px", display: "flex", justifyContent: "flex-end" }}>
+        <button type="button" onClick={() => onClose?.()} style={primaryBtnStyle(accent)}>
+          {slide >= TOTAL_SLIDES - 1 ? "Done" : "Close"}
+        </button>
+      </div>
+    </div>
+  )
 
-  const isTutorialReplayDone = currentTutorialSlide >= totalSlides - 1
-
+  /* ── Main return ── */
   return (
     <>
       <style>{`
-        @keyframes fpOnboardingStepIn {
-          from {
-            opacity: 0;
-            transform: translateY(8px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
+        @keyframes fpOnboardFadeIn {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        @keyframes fpOnboardFadeUp {
+          from { opacity: 0; transform: translateY(12px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes fpOnboardScaleIn {
+          from { opacity: 0; transform: scale(0.97); }
+          to { opacity: 1; transform: scale(1); }
         }
       `}</style>
       <div
         style={{
           position: "fixed",
           inset: 0,
-          zIndex: isOnboardingMode ? 2500 : 2300,
-          background: isDark ? "rgba(0,0,0,0.72)" : "rgba(255,255,255,0.72)",
-          backdropFilter: "blur(10px)",
-          WebkitBackdropFilter: "blur(10px)",
+          zIndex: isOnboarding ? 2500 : 2300,
+          background: isDark ? "rgba(0,0,0,0.8)" : "rgba(255,255,255,0.8)",
+          backdropFilter: "blur(24px)",
+          WebkitBackdropFilter: "blur(24px)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          padding: "12px",
+          padding: "16px",
+          animation: "fpOnboardFadeIn 300ms ease-out",
         }}
         onMouseDown={(e) => {
-          if (isOnboardingMode) return
-          if (e.currentTarget === e.target) onClose?.()
+          if (!isOnboarding && e.currentTarget === e.target) onClose?.()
         }}
       >
         <div
           ref={panelRef}
           tabIndex={-1}
-          onKeyDown={(e) => {
-            void handleModalKeyDown(e)
-          }}
+          onKeyDown={(e) => void handleKey(e)}
           role="dialog"
           aria-modal="true"
-          aria-label={isOnboardingMode ? "Onboarding wizard" : "Platform tutorial"}
+          aria-label={isOnboarding ? "Onboarding" : "Tutorial"}
           style={{
-            width: "min(840px, 96vw)",
-            height: "min(94vh, 840px)",
-            borderRadius: "20px",
-            border: `1px solid ${COLORS.border}`,
-            background: COLORS.modalBg,
-            boxShadow: "0 24px 72px rgba(0,0,0,0.35)",
-            boxSizing: "border-box",
+            width: "min(680px, 94vw)",
+            maxHeight: "min(92vh, 780px)",
+            borderRadius: "24px",
+            border: `1px solid ${isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)"}`,
+            background: isDark ? "rgba(14,14,14,0.98)" : "rgba(255,255,255,0.98)",
+            boxShadow: isDark
+              ? "0 32px 80px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.04)"
+              : "0 32px 80px rgba(0,0,0,0.12), 0 0 0 1px rgba(0,0,0,0.04)",
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
             outline: "none",
+            animation: "fpOnboardScaleIn 400ms cubic-bezier(0.16, 1, 0.3, 1)",
           }}
         >
-          <div style={{ padding: "18px 22px 14px", borderBottom: `1px solid ${COLORS.border}` }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
-              <div>
-                <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", textTransform: "uppercase", letterSpacing: "0.06em", color: COLORS.textTertiary }}>
-                  {isOnboardingMode ? `Step ${currentStep + 1} of ${ONBOARDING_STEPS.length}` : "Product Tutorial"}
-                </p>
-                <p style={{ margin: "4px 0 0", fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600, color: COLORS.textPrimary }}>
-                  {isOnboardingMode ? ONBOARDING_STEPS[currentStep] : `${currentTutorialSlide + 1} / ${totalSlides}`}
-                </p>
+          {!isOnboarding ? (
+            renderTutorialOnly()
+          ) : (
+            <>
+              {/* Content */}
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: "auto",
+                  padding: step === 2 ? "32px 28px 20px" : "48px 36px 24px",
+                  display: "flex",
+                  alignItems: step === 2 ? "flex-start" : "center",
+                  justifyContent: "center",
+                  opacity: transitioning ? 0 : 1,
+                  transform: transitioning ? "translateY(6px)" : "translateY(0)",
+                  transition: "opacity 200ms ease-out, transform 200ms ease-out",
+                }}
+              >
+                {step === 0 && renderStep0()}
+                {step === 1 && renderStep1()}
+                {step === 2 && renderStep2()}
               </div>
-              {!isOnboardingMode && (
-                <button
-                  type="button"
-                  onClick={() => onClose?.()}
-                  style={{
-                    border: `1px solid ${COLORS.border}`,
-                    borderRadius: "10px",
-                    background: "transparent",
-                    color: COLORS.textPrimary,
-                    fontFamily: FONTS.sans,
-                    fontSize: "13px",
-                    fontWeight: 600,
-                    padding: "8px 12px",
-                    cursor: "pointer",
-                  }}
-                >
-                  Close
-                </button>
-              )}
-            </div>
-            {isOnboardingMode && (
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "12px" }}>
-                {ONBOARDING_STEPS.map((label, index) => (
-                  <div key={label} style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <span style={stepDotStyle(index)} aria-current={index === currentStep ? "step" : undefined} />
-                    <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: index === currentStep ? COLORS.textPrimary : COLORS.textTertiary }}>
-                      {label}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
 
-          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "24px 22px" }}>
-            {isOnboardingMode ? renderOnboardingStep() : renderTutorialContent(false)}
-          </div>
+              {/* Footer */}
+              <div style={{
+                padding: "16px 28px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+                borderTop: `1px solid ${isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)"}`,
+              }}>
+                {/* Left: dots */}
+                <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                  {Array.from({ length: TOTAL_STEPS }).map((_, i) => (
+                    <div
+                      key={i}
+                      style={{
+                        width: i === step ? "20px" : "6px",
+                        height: "6px",
+                        borderRadius: "999px",
+                        background: i === step ? accent : (isDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.12)"),
+                        transition: "all 300ms cubic-bezier(0.4, 0, 0.2, 1)",
+                      }}
+                    />
+                  ))}
+                </div>
 
-          <div
-            style={{
-              borderTop: `1px solid ${COLORS.border}`,
-              padding: "14px 22px",
-              position: "sticky",
-              bottom: 0,
-              background: COLORS.modalBg,
-            }}
-          >
-            {(fieldError || errorMessage) && isOnboardingMode && (
-              <p aria-live="polite" style={{ margin: "0 0 10px", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.danger }}>
-                {fieldError || errorMessage}
-              </p>
-            )}
+                {/* Center: error */}
+                {(fieldError || errorMessage) && (
+                  <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.danger, flex: 1, textAlign: "center" }}>
+                    {fieldError || errorMessage}
+                  </p>
+                )}
 
-            {isOnboardingMode ? (
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                <div>
-                  {currentStep > 0 ? (
+                {/* Right: buttons */}
+                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                  {step > 0 && (
                     <button
                       type="button"
-                      onClick={goToPreviousStep}
+                      onClick={goBack}
                       disabled={submitting}
-                      style={{
-                        borderRadius: "10px",
-                        border: `1px solid ${COLORS.border}`,
-                        background: "transparent",
-                        color: COLORS.textPrimary,
-                        fontFamily: FONTS.sans,
-                        fontSize: "14px",
-                        fontWeight: 600,
-                        padding: "9px 14px",
-                        cursor: submitting ? "not-allowed" : "pointer",
-                        opacity: submitting ? 0.6 : 1,
-                      }}
+                      style={ghostBtnStyle(COLORS, isDark, submitting)}
                     >
                       Back
                     </button>
-                  ) : null}
-                </div>
+                  )}
 
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
-                  {currentStep < 3 && (
+                  {step < 2 && (
                     <button
                       type="button"
-                      onClick={goToNextStep}
+                      onClick={goNext}
                       disabled={submitting}
-                      style={{
-                        border: "none",
-                        borderRadius: "10px",
-                        background: COLORS.textPrimary,
-                        color: COLORS.bg,
-                        fontFamily: FONTS.sans,
-                        fontSize: "14px",
-                        fontWeight: 700,
-                        padding: "10px 16px",
-                        cursor: submitting ? "not-allowed" : "pointer",
-                        opacity: submitting ? 0.65 : 1,
-                      }}
+                      style={primaryBtnStyle(accent)}
                     >
-                      {currentStep === 0 ? "Get Started" : "Next"}
+                      {step === 0 ? "Continue" : "Next"}
                     </button>
                   )}
 
-                  {currentStep === 3 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void submitOnboarding()
-                        }}
-                        disabled={submitting}
-                        style={{
-                          borderRadius: "10px",
-                          border: `1px solid ${COLORS.border}`,
-                          background: "transparent",
-                          color: COLORS.textPrimary,
-                          fontFamily: FONTS.sans,
-                          fontSize: "14px",
-                          fontWeight: 600,
-                          padding: "10px 16px",
-                          cursor: submitting ? "not-allowed" : "pointer",
-                          opacity: submitting ? 0.65 : 1,
-                        }}
-                      >
-                        {submitting ? "Saving..." : "Skip for now"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void submitOnboarding()
-                        }}
-                        disabled={submitting}
-                        style={{
-                          border: "none",
-                          borderRadius: "10px",
-                          background: COLORS.textPrimary,
-                          color: COLORS.bg,
-                          fontFamily: FONTS.sans,
-                          fontSize: "14px",
-                          fontWeight: 700,
-                          padding: "10px 16px",
-                          cursor: submitting ? "not-allowed" : "pointer",
-                          opacity: submitting ? 0.65 : 1,
-                        }}
-                      >
-                        {submitting ? "Saving..." : "Finish onboarding"}
-                      </button>
-                    </>
+                  {step === 2 && (
+                    <button
+                      type="button"
+                      onClick={() => void finish()}
+                      disabled={submitting}
+                      style={primaryBtnStyle(accent)}
+                    >
+                      {submitting ? "Saving..." : "Get started"}
+                    </button>
                   )}
                 </div>
               </div>
-            ) : (
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary }}>
-                  {isTutorialReplayDone ? "You reached the end of the tutorial." : "Use Back/Next or arrow keys to navigate."}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onClose?.()}
-                  style={{
-                    border: "none",
-                    borderRadius: "10px",
-                    background: COLORS.textPrimary,
-                    color: COLORS.bg,
-                    fontFamily: FONTS.sans,
-                    fontSize: "14px",
-                    fontWeight: 700,
-                    padding: "10px 16px",
-                    cursor: "pointer",
-                  }}
-                >
-                  {isTutorialReplayDone ? "Done" : "Close tutorial"}
-                </button>
-              </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
       </div>
     </>
   )
+}
+
+/* ── Shared style helpers ── */
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function inputStyle(COLORS: any, isDark: boolean): React.CSSProperties {
+  return {
+    width: "100%",
+    boxSizing: "border-box",
+    borderRadius: "12px",
+    border: `1px solid ${isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)"}`,
+    background: isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.03)",
+    color: COLORS.textPrimary,
+    fontSize: "15px",
+    fontFamily: FONTS.sans,
+    padding: "12px 16px",
+    outline: "none",
+    transition: "border-color 200ms ease",
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function sectionLabel(COLORS: any): React.CSSProperties {
+  return {
+    margin: "0 0 10px",
+    fontFamily: FONTS.sans,
+    fontSize: "13px",
+    fontWeight: 600,
+    color: COLORS.textTertiary,
+    textTransform: "uppercase" as const,
+    letterSpacing: "0.06em",
+    textAlign: "center" as const,
+  }
+}
+
+function primaryBtnStyle(accent: string): React.CSSProperties {
+  return {
+    border: "none",
+    borderRadius: "12px",
+    background: accent,
+    color: "#fff",
+    fontFamily: FONTS.sans,
+    fontSize: "14px",
+    fontWeight: 600,
+    padding: "10px 22px",
+    cursor: "pointer",
+    transition: "all 200ms ease",
+    outline: "none",
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function ghostBtnStyle(COLORS: any, isDark: boolean, disabled: boolean): React.CSSProperties {
+  return {
+    borderRadius: "12px",
+    border: `1px solid ${isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)"}`,
+    background: "transparent",
+    color: COLORS.textSecondary,
+    fontFamily: FONTS.sans,
+    fontSize: "14px",
+    fontWeight: 500,
+    padding: "10px 18px",
+    cursor: disabled ? "not-allowed" : "pointer",
+    opacity: disabled ? 0.5 : 1,
+    transition: "all 200ms ease",
+    outline: "none",
+  }
 }

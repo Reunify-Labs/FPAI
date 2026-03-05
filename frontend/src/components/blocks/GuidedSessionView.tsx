@@ -18,6 +18,8 @@ import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { useAuth } from "@/context/AuthContext"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 import { AgentThinkingStatus, useAgentThinkingPhase } from "@/components/app/AgentThinkingStatus"
+import { readStoredModel, writeStoredModel, MODEL_ID_TO_API, type ModelOptionId } from "@/lib/models"
+import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 
 /* pre-block state machine:
    idle → (optional clarification) → generating_block → navigate to SessionView
@@ -165,6 +167,8 @@ export function GuidedSessionView({
   const [userObjective, setUserObjective] = useState("")
   const [userConstraints, setUserConstraints] = useState("")
   const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
+  const [model, setModel] = useState<ModelOptionId>(() => readStoredModel())
+  const [contentTypes, setContentTypes] = useState<string[]>(() => readStoredContentTypes())
   const [backendSessionId, setBackendSessionId] = useState<string | null>(resumeSessionId ?? null)
   const [apiError, setApiError] = useState<string | null>(null)
   const [liveAnswer, setLiveAnswer] = useState("")
@@ -321,6 +325,9 @@ export function GuidedSessionView({
           }
           setStashedFiles([])
 
+          const apiModel = MODEL_ID_TO_API[model]
+          const apiContentTypes = contentTypes.length > 0 ? contentTypes : undefined
+
           const run = existingSessionId
             ? await continueBackendSession({
               sessionId: existingSessionId,
@@ -328,8 +335,10 @@ export function GuidedSessionView({
               webSearch: webSearchEnabled,
               topicName: topicForBlock,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
+              model: apiModel,
               files: filesForApi,
               preparedUploadIds,
+              requestedContentTypes: apiContentTypes,
               stream: {
                 onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
               },
@@ -340,9 +349,11 @@ export function GuidedSessionView({
               webSearch: webSearchEnabled,
               topicName: topicForBlock || question,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
+              model: apiModel,
               files: filesForApi,
               preparedUploadIds,
               preparedBundleId,
+              requestedContentTypes: apiContentTypes,
               stream: {
                 onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
               },
@@ -380,7 +391,7 @@ export function GuidedSessionView({
         }
       })()
     },
-    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, uploadLandingStashedFiles, openLoginModal, pathname],
+    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, model, contentTypes, uploadLandingStashedFiles, openLoginModal, pathname],
   )
 
 
@@ -564,6 +575,10 @@ export function GuidedSessionView({
             disabled={isInputDisabled}
             lengthPreset={lengthPreset}
             onLengthChange={setLengthPreset}
+            model={model}
+            onModelChange={(v) => { setModel(v); writeStoredModel(v) }}
+            contentTypes={contentTypes}
+            onContentTypesChange={(ids) => { setContentTypes(ids); writeStoredContentTypes(ids) }}
             placeholder={
               step === "idle" || step === "clarification"
                 ? 'Type your topic, e.g. "How does machine learning work?"'

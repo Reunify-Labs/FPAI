@@ -24,6 +24,10 @@ interface ContentTypePickerProps {
   isDark: boolean
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   COLORS: any
+  /** When set, auto-opens the picker with this search text (from @mention in input) */
+  triggerSearch?: string
+  /** Called when the picker closes after a trigger (so parent can clear the @mention text) */
+  onTriggerConsumed?: () => void
 }
 
 const ContentTypePicker = memo(function ContentTypePicker({
@@ -31,14 +35,30 @@ const ContentTypePicker = memo(function ContentTypePicker({
   onChange,
   isDark,
   COLORS,
+  triggerSearch,
+  onTriggerConsumed,
 }: ContentTypePickerProps) {
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const [search, setSearch] = useState("")
   const containerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const triggeredRef = useRef(false)
 
   const hasSelection = selected.length > 0
+
+  /* Auto-open when triggerSearch is provided (user typed @something in textarea) */
+  useEffect(() => {
+    if (triggerSearch && triggerSearch.length > 0) {
+      queueMicrotask(() => {
+        setOpen(true)
+        setSearch(triggerSearch)
+      })
+      triggeredRef.current = true
+    } else if (triggeredRef.current) {
+      triggeredRef.current = false
+    }
+  }, [triggerSearch])
 
   /* Close on outside click */
   useEffect(() => {
@@ -47,11 +67,15 @@ const ContentTypePicker = memo(function ContentTypePicker({
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false)
         setSearch("")
+        if (triggeredRef.current) {
+          triggeredRef.current = false
+          onTriggerConsumed?.()
+        }
       }
     }
     document.addEventListener("mousedown", handler)
     return () => document.removeEventListener("mousedown", handler)
-  }, [open])
+  }, [open, onTriggerConsumed])
 
   /* Focus search when opened */
   useEffect(() => {
@@ -64,7 +88,12 @@ const ContentTypePicker = memo(function ContentTypePicker({
     } else {
       onChange([...selected, id])
     }
-  }, [selected, onChange])
+    /* If opened via trigger, consume the trigger after selection */
+    if (triggeredRef.current) {
+      triggeredRef.current = false
+      onTriggerConsumed?.()
+    }
+  }, [selected, onChange, onTriggerConsumed])
 
   const filtered = search.trim()
     ? CONTENT_TYPE_OPTIONS.filter((t) =>

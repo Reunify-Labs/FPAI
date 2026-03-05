@@ -3,6 +3,9 @@ const CALIBRATION_QUESTION_MARKER = "User's question:"
 const CALIBRATION_FALLBACK_MESSAGE =
   "Before we dive in, tell me your familiarity with this topic, why you are exploring it now, and what part feels most confusing."
 
+/** Content-type instruction prefix injected by the backend. Must be stripped before display. */
+const CONTENT_TYPE_PREFIX_RE = /^\[IMPORTANT\s*[—–-]\s*The user has specifically requested[\s\S]*?requested type\.\]\s*/i
+
 function extractCalibrationTopic(text: string): string {
   const match = text.match(/starting a new topic:\s*\*\*(.+?)\*\*/i)
   if (!match) return ""
@@ -27,6 +30,11 @@ function isCalibrationLeak(text: string): boolean {
   return text.startsWith(CALIBRATION_HEADER)
 }
 
+/** Strip backend-injected content-type instruction prefix from user messages. */
+function stripContentTypeInstruction(text: string): string {
+  return text.replace(CONTENT_TYPE_PREFIX_RE, "").trim()
+}
+
 export function normalizeSessionFacingText(value: unknown): string {
   if (typeof value !== "string") return ""
   const trimmed = value.trim()
@@ -38,14 +46,14 @@ export function normalizeSessionFacingText(value: unknown): string {
     return extractCalibrationTopic(trimmed)
   }
 
-  return trimmed
+  return stripContentTypeInstruction(trimmed)
 }
 
 export function sanitizeCalibrationLeakForDisplay(value: unknown): string {
   if (typeof value !== "string") return ""
   const trimmed = value.trim()
   if (!trimmed) return ""
-  if (!isCalibrationLeak(trimmed)) return trimmed
+  if (!isCalibrationLeak(trimmed)) return stripContentTypeInstruction(trimmed)
 
   const question = extractCalibrationQuestion(trimmed)
   if (question) {

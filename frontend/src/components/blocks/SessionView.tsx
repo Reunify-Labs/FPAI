@@ -2743,6 +2743,19 @@ export function BlockChatInputBar({
   const [micHover, setMicHover] = useState(false)
   const [webSearch, setWebSearch] = useState(true)
   const contentTypes = contentTypesProp ?? []
+
+  /* Detect @mention trigger in input text (e.g. "@graph" → triggerSearch="graph") */
+  const atMention = useMemo(() => {
+    const match = value.match(/@(\w*)$/)
+    return match ? { search: match[1], fullMatch: match[0] } : null
+  }, [value])
+
+  const handleTriggerConsumed = useCallback(() => {
+    if (atMention) {
+      onChange(value.slice(0, value.length - atMention.fullMatch.length).trimEnd())
+    }
+  }, [atMention, value, onChange])
+
   const {
     attachments,
     addFiles,
@@ -3000,7 +3013,7 @@ export function BlockChatInputBar({
         onMouseDown={(e) => e.preventDefault()}
         style={{ display: "flex", alignItems: "center", height: `${INPUT_ROW}px`, flexShrink: 0 }}
       >
-        {/* Left: Attach + Web search */}
+        {/* Left: Attach + @ + Web search */}
         <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
           {/* Attach */}
           <button
@@ -3014,6 +3027,15 @@ export function BlockChatInputBar({
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
           </button>
+          {/* @ Content type picker */}
+          <ContentTypePicker
+            selected={contentTypes}
+            onChange={(ids) => { onContentTypesChange?.(ids); writeStoredContentTypes(ids) }}
+            isDark={isDark}
+            COLORS={COLORS}
+            triggerSearch={atMention?.search}
+            onTriggerConsumed={handleTriggerConsumed}
+          />
           {/* Web search toggle */}
           <button
             onClick={() => setWebSearch((p) => !p)}
@@ -3032,13 +3054,6 @@ export function BlockChatInputBar({
               <circle cx="12" cy="12" r="10" /><line x1="2" y1="12" x2="22" y2="12" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
           </button>
-          {/* @ Content type picker */}
-          <ContentTypePicker
-            selected={contentTypes}
-            onChange={(ids) => { onContentTypesChange?.(ids); writeStoredContentTypes(ids) }}
-            isDark={isDark}
-            COLORS={COLORS}
-          />
         </div>
 
         {/* Center: Model selector — flex-shrink so it stays centered */}

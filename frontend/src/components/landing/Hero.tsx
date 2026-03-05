@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { LengthBadge } from "@/components/blocks/SessionView"
 import { UniverseBackground } from "./UniverseBackground"
@@ -179,6 +179,19 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
   const [typedText, setTypedText] = useState("")
   const [model, setModel] = useState<ModelOptionId>(() => readStoredModel())
   const [contentTypes, setContentTypes] = useState<string[]>(() => readStoredContentTypes())
+
+  /* Detect @mention trigger in input text */
+  const atMention = useMemo(() => {
+    const match = inputValue.match(/@(\w*)$/)
+    return match ? { search: match[1], fullMatch: match[0] } : null
+  }, [inputValue])
+
+  const handleTriggerConsumed = useCallback(() => {
+    if (atMention) {
+      setInputValue(inputValue.slice(0, inputValue.length - atMention.fullMatch.length).trimEnd())
+    }
+  }, [atMention, inputValue])
+
   const [attachHover, setAttachHover] = useState(false)
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
@@ -492,6 +505,15 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
           </button>
+          {/* @ Content type picker */}
+          <ContentTypePicker
+            selected={contentTypes}
+            onChange={(ids) => { setContentTypes(ids); writeStoredContentTypes(ids) }}
+            isDark={true}
+            COLORS={DARK_COLORS}
+            triggerSearch={atMention?.search}
+            onTriggerConsumed={handleTriggerConsumed}
+          />
           {/* Web Search Toggle — pill button, toggles on/off */}
           <button
             onClick={() => setWebSearchOn((prev) => !prev)}
@@ -518,13 +540,6 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
               <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
           </button>
-          {/* @ Content type picker */}
-          <ContentTypePicker
-            selected={contentTypes}
-            onChange={(ids) => { setContentTypes(ids); writeStoredContentTypes(ids) }}
-            isDark={true}
-            COLORS={DARK_COLORS}
-          />
         </div>
 
         {/* Center: Model selector */}

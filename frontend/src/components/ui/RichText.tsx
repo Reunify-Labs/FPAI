@@ -126,9 +126,12 @@ function renderInlineLink({
     )
   }
 
-  const citationLike = isCitationLikeLink(label, safeUrl)
+  /* Strip AWS signed URL params from labels that are raw URLs (avoid exposing credentials) */
+  const displayLabel = (label === url || label === safeUrl) ? stripAwsSignedParams(label) : label
+
+  const citationLike = isCitationLikeLink(displayLabel, safeUrl)
   const host = safeHostname(safeUrl)
-  const chipLabel = cleanCitationText(label) || host || label
+  const chipLabel = cleanCitationText(displayLabel) || host || displayLabel
 
   if (citationLike) {
     return (
@@ -175,7 +178,7 @@ function renderInlineLink({
         overflowWrap: "anywhere",
       }}
     >
-      {label}
+      {displayLabel}
     </a>
   )
 }
@@ -491,8 +494,8 @@ function isBrowserDisplayable(url: string): boolean {
 
 function isRawMediaUrl(line: string): { type: "image" | "video"; url: string } | null {
   const trimmed = line.trim()
-  // Standalone URL lines (with or without "Video:" / "Image:" prefix)
-  const prefixMatch = trimmed.match(/^(?:Video|Image|Animation):\s*(https?:\/\/.+)$/i)
+  // Standalone URL lines (with or without "Video:" / "Image:" / "Animation:" prefix, including bold-formatted)
+  const prefixMatch = trimmed.match(/^(?:\*{0,2})(?:Video|Image|Animation)(?:\s*\([^)]*\))?:?(?:\*{0,2})\s*:?\s*(https?:\/\/.+)$/i)
   const candidateUrl = prefixMatch ? prefixMatch[1] : (trimmed.startsWith("http") ? trimmed : null)
   if (!candidateUrl) return null
   const safeUrl = sanitizeExternalUrl(candidateUrl)
@@ -500,6 +503,20 @@ function isRawMediaUrl(line: string): { type: "image" | "video"; url: string } |
   if (isVideoUrl(safeUrl)) return { type: "video", url: safeUrl }
   if (isImageUrl(safeUrl)) return { type: "image", url: safeUrl }
   return null
+}
+
+/** Strip AWS signed URL query params (credentials/tokens) from S3 URLs for safe display. */
+function stripAwsSignedParams(url: string): string {
+  try {
+    const parsed = new URL(url)
+    const sensitiveParams = ["AWSAccessKeyId", "Signature", "x-amz-security-token", "X-Amz-Credential", "X-Amz-Signature", "X-Amz-Security-Token"]
+    for (const param of sensitiveParams) {
+      parsed.searchParams.delete(param)
+    }
+    return parsed.toString()
+  } catch {
+    return url
+  }
 }
 
 function isTableLine(line: string): boolean {
