@@ -356,7 +356,7 @@ DETERMINE IF A CHART IS APPROPRIATE (THE ESCAPE HATCH):
 Only append a chart tag if the data contains quantitative, plottable numerical values. If the table is purely informational, qualitative, or text-based (e.g., comparing definitions, features, or Yes/No states), generate the Markdown table normally but DO NOT append any chart tag
 
 A.DETERMINE THE BEST CHART TYPE:
-Analyze the data you are about to present and decide the most effective way to visualize it. Choose from: Bar, Stacked Bar, Pie, Donut, Line, Area, Stacked Area, Scatter, Bubble, Histogram, Box Plot, Radar, Density Plot, Violin Plot, or Candlestick.
+Analyze the data you are about to present and decide the most effective way to visualize it. You are strongly encouraged to use a WIDE VARIETY of chart types —  from basic bar and pie charts to creative ones. Match the visualization to the data story you are telling. Your goal is to make the learning experience richer and more engaging. Choose from: Bar, Stacked Bar, Pie, Donut, Line, Area, Stacked Area, Scatter, Bubble, Histogram, Box Plot, Radar, Density Plot, Violin Plot, or Candlestick.
 
 B. STRUCTURE THE TABLE FOR THE CHOSEN CHART:
 Format the columns and rows of your Markdown table to match the requirements of the chosen chart type. You are encouraged to use multiple columns for multi-series data, following these rules:
