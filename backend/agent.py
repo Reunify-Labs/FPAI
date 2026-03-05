@@ -1338,20 +1338,40 @@ def _build_content_nodes(created_main_block, tool_results=None):
             nodes.append({"type": "keyTerms", "terms": terms})
 
     refs = created_main_block.get("references")
+    items = []
     if isinstance(refs, list) and refs:
-        items = []
         for i, r in enumerate(refs):
             if isinstance(r, dict) and r.get("text"):
                 item = {
-                    "id": f"ref-{i}",
+                    "id": f"ref-{i + 1}",
                     "label": str(i + 1),
                     "text": str(r["text"]),
                 }
                 if r.get("url"):
                     item["url"] = str(r["url"])
                 items.append(item)
-        if items:
-            nodes.append({"type": "references", "items": items})
+
+    # Fallback: when OpenAI-style citation tokens are present in content but
+    # structured references were not returned, still generate placeholder
+    # entries so inline chips can scroll somewhere meaningful.
+    if not items:
+        seen_refs = set()
+        for m in _re.finditer(r"turn\d+search(\d+)", content, flags=_re.IGNORECASE):
+            try:
+                one_based = int(m.group(1)) + 1
+            except Exception:
+                continue
+            if one_based <= 0 or one_based in seen_refs:
+                continue
+            seen_refs.add(one_based)
+            items.append({
+                "id": f"ref-{one_based}",
+                "label": str(one_based),
+                "text": f"Web source #{one_based} (details unavailable in this response metadata).",
+            })
+
+    if items:
+        nodes.append({"type": "references", "items": items})
 
     quiz = created_main_block.get("quiz_questions")
     if isinstance(quiz, list) and quiz:

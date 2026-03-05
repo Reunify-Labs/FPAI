@@ -236,7 +236,7 @@ function buildContentNodesFromMetadata(
           const items = (node.items as Record<string, unknown>[])
             .filter((r) => typeof r.text === "string")
             .map((r, i) => ({
-              id: String(r.id ?? `ref-${i}`),
+              id: String(r.id ?? `ref-${i + 1}`),
               label: String(r.label ?? i + 1),
               text: String(r.text),
               ...(typeof r.url === "string" && r.url ? { url: r.url } : {}),

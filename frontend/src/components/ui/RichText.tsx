@@ -383,6 +383,38 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
   const nodes: React.ReactNode[] = []
   const codeFontSize = VS[variant].code.fontSize
 
+  const scrollToCitationTarget = (ids: number[]): boolean => {
+    if (typeof document === "undefined") return false
+
+    const candidates: string[] = []
+    if (ids.length > 1) candidates.push("references")
+    for (const id of ids) {
+      if (Number.isFinite(id) && id > 0) {
+        candidates.push(`ref-${id}`)
+        if (id - 1 >= 0) candidates.push(`ref-${id - 1}`) // backward-compat for old ref-0 IDs
+      }
+    }
+    candidates.push("references")
+
+    const seen = new Set<string>()
+    for (const c of candidates) {
+      if (!c || seen.has(c)) continue
+      seen.add(c)
+      const el = document.getElementById(c)
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" })
+        return true
+      }
+    }
+
+    const byAria = document.querySelector('nav[aria-label="References"]') as HTMLElement | null
+    if (byAria) {
+      byAria.scrollIntoView({ behavior: "smooth", block: "start" })
+      return true
+    }
+    return false
+  }
+
   let cursor = 0
   let key = 0
 
@@ -429,8 +461,6 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
       const token = parseOpenAICitationToken(text, cursor)
       if (token) {
         const citationText = token.ids.length ? `[${token.ids.join(",")}]` : "[source]"
-        const isSingle = token.ids.length === 1
-        const targetId = isSingle ? `ref-${token.ids[0]}` : "references"
         const canScroll = token.ids.length > 0
 
         if (canScroll) {
@@ -438,7 +468,12 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
             <button
               key={`cite-openai-${key++}`}
               type="button"
-              onClick={() => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              onClick={() => {
+                const ok = scrollToCitationTarget(token.ids)
+                if (!ok && typeof window !== "undefined") {
+                  window.alert("No reference details are attached to this response.")
+                }
+              }}
               style={{
                 font: "inherit",
                 fontSize: "0.7em",
@@ -526,13 +561,20 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         const isCitation = /^\d+([,\-\s]\d+)*$/.test(inner.trim()) && text[labelEnd + 1] !== "("
         if (isCitation) {
           const trimmed = inner.trim()
-          const isSingle = /^\d+$/.test(trimmed)
-          const targetId = isSingle ? `ref-${trimmed}` : "references"
+          const ids = trimmed
+            .split(/[,\-\s]+/)
+            .map((v) => Number(v))
+            .filter((v) => Number.isFinite(v) && v > 0)
           nodes.push(
             <button
               key={`cite-${key++}`}
               type="button"
-              onClick={() => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              onClick={() => {
+                const ok = scrollToCitationTarget(ids)
+                if (!ok && typeof window !== "undefined") {
+                  window.alert("No reference details are attached to this response.")
+                }
+              }}
               style={{
                 font: "inherit",
                 fontSize: "0.7em",
