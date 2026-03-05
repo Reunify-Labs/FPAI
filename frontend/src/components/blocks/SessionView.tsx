@@ -589,9 +589,23 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     if (isSendingMessage || isMutating) return
     setSession((prev) => {
       if (prev.id === initialSession.id) {
+        const incoming = mergeMessagesFromPrevious(prev, initialSession)
+        const incomingHasPrevActive =
+          Boolean(prev.activeBlockId) && incoming.blocks.some((b) => b.id === prev.activeBlockId)
+        const incomingLooksStale =
+          incoming.blocks.length < prev.blocks.length && !incomingHasPrevActive
+        const nextBase = incomingLooksStale
+          ? {
+              ...incoming,
+              blocks: prev.blocks,
+            }
+          : incoming
         return {
-          ...initialSession,
-          activeBlockId: resolveActiveBlockId(initialSession.blocks, prev.activeBlockId || initialSession.activeBlockId),
+          ...nextBase,
+          activeBlockId: resolveActiveBlockId(
+            nextBase.blocks,
+            prev.activeBlockId || initialSession.activeBlockId,
+          ),
         }
       }
       return {
@@ -759,10 +773,21 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
            This prevents content from "disappearing" after streaming due to
            eventual consistency in the data store. */
         if (preferredActiveBlockId && !merged.blocks.some((b) => b.id === preferredActiveBlockId)) {
-          const tempBlock = previous.blocks.find(
-            (b) => b.id === previous.activeBlockId && b.content && b.content.trim().length > 0,
-          )
-          if (tempBlock) {
+          const tempBlock = previous.blocks.find((b) => b.id === previous.activeBlockId)
+          const shouldRescueTemp =
+            Boolean(tempBlock) &&
+            Boolean(tempBlock?.id?.startsWith("temp-")) &&
+            !merged.blocks.some((b) => b.id === tempBlock?.id)
+          const shouldRescueRenderable =
+            Boolean(tempBlock) &&
+            !merged.blocks.some((b) => b.id === tempBlock?.id) &&
+            (
+              Boolean(tempBlock?.content?.trim()) ||
+              Boolean(tempBlock?.thinking?.trim()) ||
+              Boolean(tempBlock?.originQuestion?.trim()) ||
+              (tempBlock?.media?.length ?? 0) > 0
+            )
+          if (tempBlock && (shouldRescueTemp || shouldRescueRenderable)) {
             merged = { ...merged, blocks: [...merged.blocks, tempBlock] }
           }
         }
@@ -1217,14 +1242,24 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       if (run.sessionId !== backendId) setBackendId(run.sessionId)
 
       if (run.updateMode === "replace" && run.targetBlockId && run.block) {
+        const nextContent = typeof run.block.content === "string" ? run.block.content : undefined
+        const hasRenderableStructuredContent =
+          Array.isArray((run.block.metadata as { content_nodes?: unknown[] } | undefined)?.content_nodes) &&
+          (((run.block.metadata as { content_nodes?: unknown[] }).content_nodes?.length ?? 0) > 0)
         setSession((prev) => ({
           ...prev,
           blocks: prev.blocks.map((b) =>
             b.id === run.targetBlockId
               ? {
                   ...b,
-                  content: run.block?.content ?? b.content,
-                  summary: run.block?.content ? run.block.content.trim().slice(0, 150) : b.summary,
+                  content:
+                    nextContent != null
+                      ? (nextContent.trim().length > 0 || hasRenderableStructuredContent ? nextContent : b.content)
+                      : b.content,
+                  summary:
+                    nextContent != null && nextContent.trim().length > 0
+                      ? nextContent.trim().slice(0, 150)
+                      : b.summary,
                 }
               : b,
           ),

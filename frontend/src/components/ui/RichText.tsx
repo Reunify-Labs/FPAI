@@ -58,8 +58,19 @@ function parseMermaidNumbers(raw: string): number[] {
   if (!inner) return []
   return inner
     .split(",")
-    .map((part) => Number(part.trim()))
+    .map((part) => parseLooseNumericValue(part))
     .filter((value) => Number.isFinite(value))
+}
+
+function parseLooseNumericValue(raw: string): number {
+  const value = raw.trim()
+  if (!value) return Number.NaN
+  let normalized = value.replace(/,/g, "").replace(/[$%]/g, "").replace(/\s+/g, "")
+  if (/^\(.*\)$/.test(normalized)) {
+    normalized = `-${normalized.slice(1, -1)}`
+  }
+  const parsed = Number(normalized)
+  return Number.isFinite(parsed) ? parsed : Number.NaN
 }
 
 function parseMermaidXyChart(code: string): ParsedGraph | null {
@@ -97,13 +108,13 @@ function parseMermaidPieChart(code: string): ParsedGraph | null {
 
   const labels: string[] = []
   const values: number[] = []
-  const dataLineRe = /^\s*(?:"([^"]+)"|'([^']+)'|([^:]+?))\s*:\s*(-?\d+(?:\.\d+)?)\s*$/
+  const dataLineRe = /^\s*(?:"([^"]+)"|'([^']+)'|([^:]+?))\s*:\s*(.+?)\s*$/
 
   for (const line of code.split("\n")) {
     const match = line.match(dataLineRe)
     if (!match) continue
     const label = (match[1] ?? match[2] ?? match[3] ?? "").trim()
-    const value = Number(match[4])
+    const value = parseLooseNumericValue(match[4])
     if (!label || !Number.isFinite(value) || value < 0) continue
     labels.push(label)
     values.push(value)
@@ -129,7 +140,7 @@ function parseSimpleKeyValueChart(code: string): ParsedGraph | null {
   if (!["bar", "line", "pie", "donut"].includes(first)) return null
   const type = first as "bar" | "line" | "pie" | "donut"
 
-  const dataLineRe = /^\s*(?:"([^"]+)"|'([^']+)'|([^:]+?))\s*:\s*(-?\d+(?:\.\d+)?)\s*$/
+  const dataLineRe = /^\s*(?:"([^"]+)"|'([^']+)'|([^:]+?))\s*:\s*(.+?)\s*$/
   const labels: string[] = []
   const values: number[] = []
 
@@ -138,7 +149,7 @@ function parseSimpleKeyValueChart(code: string): ParsedGraph | null {
     const match = line.match(dataLineRe)
     if (!match) continue
     const label = (match[1] ?? match[2] ?? match[3] ?? "").trim()
-    const value = Number(match[4])
+    const value = parseLooseNumericValue(match[4])
     if (!label || !Number.isFinite(value)) continue
     if ((type === "pie" || type === "donut") && value < 0) continue
     labels.push(label)
