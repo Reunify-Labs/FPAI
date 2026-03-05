@@ -1284,6 +1284,17 @@ def test_chat_web_search_flag_forwarded_to_async_job():
     assert mock_create_async_job.call_args.kwargs["web_search"] is True
 
 
+def test_is_allowed_model_accepts_gemini_models():
+    assert lambda_handler._is_allowed_model("gemini-3.1-pro-preview") is True
+    assert lambda_handler._is_allowed_model("gemini-3-flash-preview") is True
+
+
+def test_allowed_model_hints_include_gemini_prefix():
+    hints = lambda_handler._allowed_model_hints()
+    assert "gemini-3.1-pro-preview" in hints
+    assert "gemini-*" in hints
+
+
 def test_prepare_uploads_requires_uploads_array(monkeypatch):
     monkeypatch.setenv("UPLOAD_PREP_TABLE", "fpai-upload-prep-test")
     event = {
@@ -1722,6 +1733,28 @@ def test_chat_async_success():
     assert "job_id" in body
     assert body["status"] == "pending"
 
+
+def test_chat_accepts_gemini_model():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps({"question": "hello", "model": "gemini-3.1-pro-preview"}),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.id = "new-session-id"
+        mock_session_store.create.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    assert mock_create_async_job.call_args.kwargs["model"] == "gemini-3.1-pro-preview"
+
 def test_continue_async_success():
     """Test successful async continue."""
     event = {
@@ -1750,6 +1783,36 @@ def test_continue_async_success():
     assert response["statusCode"] == 202
     body = json.loads(response["body"])
     assert "job_id" in body
+
+
+def test_continue_accepts_gemini_model():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "test-session",
+                "question": "tell me more",
+                "model": "gemini-3.1-pro-preview",
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.id = "test-session-id"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    assert mock_create_async_job.call_args.kwargs["model"] == "gemini-3.1-pro-preview"
 
 
 def test_get_access_returns_enabled_for_authenticated_user(monkeypatch):

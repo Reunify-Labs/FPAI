@@ -419,6 +419,34 @@ def test_run_agent_with_session_sanitizes_file_access_failure_when_search_enable
     assert "uploaded file directly" in block.content.lower()
 
 
+def test_run_agent_with_session_enables_uploaded_doc_tool_for_gemini_with_vector_store():
+    import agent
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session(openai_vector_store_id="vs_existing")
+
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.llm_chat") as mock_chat, \
+         patch("agent._tools_for_request", wraps=agent._tools_for_request) as mock_tools:
+        mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
+        mock_chat.return_value = {"content": "OK", "tool_calls": None}
+
+        run_agent_with_session(
+            session=session,
+            user_message="Summarize my uploaded paper",
+            model="gemini-3.1-pro-preview",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert mock_tools.call_count >= 1
+    assert mock_tools.call_args.kwargs.get("include_uploaded_documents_search") is True
+
+
 def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_block():
     import json
     from agent import run_agent_with_session

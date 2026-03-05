@@ -143,8 +143,8 @@ _DEFAULT_ALLOWED_ORIGIN_SUFFIXES = (
 )
 
 # Allowed LLM models that users may select
-ALLOWED_MODELS = {"gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"}
-_ALLOWED_MODEL_PREFIXES = ()
+ALLOWED_MODELS = {"gpt-5.2", "claude-sonnet-4-6", "gemini-3.1-pro-preview"}
+_ALLOWED_MODEL_PREFIXES = ("gemini-",)
 
 
 def _is_allowed_model(model_name: str) -> bool:

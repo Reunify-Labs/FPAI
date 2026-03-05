@@ -4,7 +4,7 @@
 
 export const MODEL_OPTIONS = [
   { id: "gpt" as const, label: "GPT 5.2", enabled: true },
-  { id: "gemini" as const, label: "Gemini 2.5 Pro", enabled: true },
+  { id: "gemini" as const, label: "Gemini 3.1 Pro", enabled: true },
   { id: "claude" as const, label: "Claude Sonnet 4.6", enabled: true },
   { id: "polaris" as const, label: "Polaris Union", enabled: false },
   { id: "grok" as const, label: "Grok 4.1 Fast", enabled: false },
@@ -18,7 +18,7 @@ export const DEFAULT_MODEL_LABEL = "GPT 5.2"
 /** Map frontend model selector IDs to backend API model names. */
 export const MODEL_ID_TO_API: Record<ModelOptionId, string> = {
   gpt: "gpt-5.2",
-  gemini: "gemini-2.5-pro",
+  gemini: "gemini-3.1-pro-preview",
   claude: "claude-sonnet-4-6",
   polaris: "gpt-5.2",
   grok: "gpt-5.2",

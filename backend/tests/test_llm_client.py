@@ -8,10 +8,13 @@ from llm_client import (
     _convert_messages_to_responses_input,
     _extract_reasoning_summary,
     gemini_chat,
+    llm_chat,
+    llm_chat_stream,
     openai_add_files_to_vector_store,
     openai_chat,
     openai_chat_stream,
     openai_create_vector_store,
+    openai_search_vector_store,
     openai_wait_for_vector_store_files,
 )
 
@@ -261,6 +264,208 @@ def test_gemini_chat_uses_google_genai_sdk(monkeypatch):
     payload = FakeClient.instances[-1].models.payload
     assert payload["model"] == "gemini-3-flash-preview"
     assert payload["config"]["max_output_tokens"] == 123
+
+
+def test_llm_chat_routes_gemini_models(monkeypatch):
+    observed = {}
+
+    def fake_gemini(messages, model="gemini-3.1-pro-preview", **kwargs):
+        observed["messages"] = messages
+        observed["model"] = model
+        observed["kwargs"] = kwargs
+        return {"content": "gemini ok", "tool_calls": None, "reasoning": None}
+
+    monkeypatch.setattr(llm_client, "gemini_chat", fake_gemini)
+
+    result = llm_chat(
+        messages=[{"role": "user", "content": "hello"}],
+        model="gemini-3.1-pro-preview",
+        max_tokens=42,
+    )
+
+    assert result["content"] == "gemini ok"
+    assert observed["model"] == "gemini-3.1-pro-preview"
+    assert observed["kwargs"]["max_tokens"] == 42
+
+
+def test_llm_chat_stream_routes_gemini_models(monkeypatch):
+    observed = {}
+
+    def fake_gemini_stream(messages, model="gemini-3.1-pro-preview", **kwargs):
+        observed["messages"] = messages
+        observed["model"] = model
+        observed["kwargs"] = kwargs
+        return {"content": "stream ok", "tool_calls": None, "reasoning": None}
+
+    monkeypatch.setattr(llm_client, "gemini_chat_stream", fake_gemini_stream)
+
+    result = llm_chat_stream(
+        messages=[{"role": "user", "content": "hello"}],
+        model="gemini-3.1-pro-preview",
+        max_tokens=77,
+    )
+
+    assert result["content"] == "stream ok"
+    assert observed["model"] == "gemini-3.1-pro-preview"
+    assert observed["kwargs"]["max_tokens"] == 77
+
+
+def test_gemini_chat_converts_tools_and_extracts_function_calls(monkeypatch):
+    class FakeFunctionCall:
+        def __init__(self):
+            self.name = "search_uploaded_documents"
+            self.args = {"query": "vector database"}
+            self.id = "call_1"
+
+    class FakeModels:
+        def __init__(self):
+            self.payload = None
+
+        def generate_content(self, **kwargs):
+            self.payload = kwargs
+            return SimpleNamespace(
+                text=None,
+                function_calls=[FakeFunctionCall()],
+                candidates=[],
+            )
+
+    class FakeClient:
+        instances = []
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.models = FakeModels()
+            FakeClient.instances.append(self)
+
+    fake_genai_module = types.SimpleNamespace(
+        Client=FakeClient,
+        types=types.SimpleNamespace(
+            GenerateContentConfig=lambda **kwargs: kwargs,
+        ),
+    )
+    fake_google_module = types.SimpleNamespace(genai=fake_genai_module)
+
+    monkeypatch.setitem(sys.modules, "google", fake_google_module)
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai_module)
+
+    result = gemini_chat(
+        messages=[{"role": "user", "content": "search my docs"}],
+        model="gemini-3.1-pro-preview",
+        api_key="test-key",
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "search_uploaded_documents",
+                    "description": "Search docs",
+                    "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+                },
+            }
+        ],
+        tool_choice={"type": "function", "function": {"name": "search_uploaded_documents"}},
+        enable_web_search=True,
+    )
+
+    payload = FakeClient.instances[-1].models.payload
+    assert payload["model"] == "gemini-3.1-pro-preview"
+    config = payload["config"]
+    assert isinstance(config.get("tools"), list)
+    assert config["tools"][0]["function_declarations"][0]["name"] == "search_uploaded_documents"
+    assert any("google_search" in tool for tool in config["tools"])
+    assert config["tool_config"]["function_calling_config"]["allowed_function_names"] == ["search_uploaded_documents"]
+    assert result["tool_calls"][0]["function"]["name"] == "search_uploaded_documents"
+
+
+def test_gemini_chat_stream_emits_deltas_and_collects_tool_calls(monkeypatch):
+    class FakeFunctionCall:
+        def __init__(self, name, args, call_id):
+            self.name = name
+            self.args = args
+            self.id = call_id
+
+    class FakeModels:
+        def __init__(self):
+            self.payload = None
+
+        def generate_content_stream(self, **kwargs):
+            self.payload = kwargs
+            return [
+                SimpleNamespace(text="Hello ", candidates=[]),
+                SimpleNamespace(text="world", candidates=[]),
+                SimpleNamespace(
+                    text=None,
+                    function_calls=[FakeFunctionCall("search_uploaded_documents", {"query": "paper"}, "call_2")],
+                    candidates=[],
+                ),
+            ]
+
+    class FakeClient:
+        instances = []
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.models = FakeModels()
+            FakeClient.instances.append(self)
+
+    fake_genai_module = types.SimpleNamespace(
+        Client=FakeClient,
+        types=types.SimpleNamespace(
+            GenerateContentConfig=lambda **kwargs: kwargs,
+        ),
+    )
+    fake_google_module = types.SimpleNamespace(genai=fake_genai_module)
+    monkeypatch.setitem(sys.modules, "google", fake_google_module)
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai_module)
+
+    text_chunks = []
+    result = llm_client.gemini_chat_stream(
+        messages=[{"role": "user", "content": "hello"}],
+        model="gemini-3.1-pro-preview",
+        api_key="test-key",
+        on_text_delta=text_chunks.append,
+    )
+
+    assert result["content"] == "Hello world"
+    assert "".join(text_chunks) == "Hello world"
+    assert result["tool_calls"][0]["id"] == "call_2"
+    assert result["tool_calls"][0]["function"]["name"] == "search_uploaded_documents"
+
+
+def test_openai_search_vector_store_normalizes_chunks(monkeypatch):
+    class FakeContent:
+        def __init__(self, text):
+            self.text = text
+
+    class FakeSearchResult:
+        def __init__(self):
+            self.file_id = "file_1"
+            self.filename = "paper.pdf"
+            self.score = 0.93
+            self.content = [FakeContent("Chunk A"), FakeContent("Chunk B")]
+
+    class FakeVectorStores:
+        def search(self, **_kwargs):
+            return [FakeSearchResult()]
+
+    class FakeOpenAI:
+        def __init__(self, **_kwargs):
+            self.vector_stores = FakeVectorStores()
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    payload = openai_search_vector_store(
+        vector_store_id="vs_123",
+        query="summarize",
+        max_results=4,
+        api_key="test-key",
+    )
+
+    assert payload["vector_store_id"] == "vs_123"
+    assert payload["query"] == "summarize"
+    assert len(payload["results"]) == 2
+    assert payload["results"][0]["filename"] == "paper.pdf"
+    assert payload["results"][0]["text"] == "Chunk A"
 
 
 def test_openai_chat_stream_emits_text_and_reasoning_deltas(monkeypatch):

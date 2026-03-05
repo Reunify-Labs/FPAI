@@ -536,6 +536,191 @@ def _extract_gemini_content(response: Any) -> str | None:
     return None
 
 
+def _convert_tools_for_gemini(tools: List[Dict[str, Any]] | None) -> List[Dict[str, Any]]:
+    if not tools:
+        return []
+
+    declarations: List[Dict[str, Any]] = []
+    for tool in tools:
+        if not isinstance(tool, dict) or tool.get("type") != "function":
+            continue
+        fn = tool.get("function", {})
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        declarations.append(
+            {
+                "name": name,
+                "description": str(fn.get("description") or ""),
+                "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
+            }
+        )
+
+    if not declarations:
+        return []
+    return [{"function_declarations": declarations}]
+
+
+def _extract_named_tool_choice(tool_choice: Any) -> str | None:
+    if isinstance(tool_choice, str):
+        normalized = tool_choice.strip()
+        if normalized and normalized.lower() not in {"auto", "none"}:
+            return normalized
+        return None
+
+    if not isinstance(tool_choice, dict):
+        return None
+
+    choice_type = str(tool_choice.get("type") or "").strip().lower()
+    if choice_type == "function":
+        fn = tool_choice.get("function", {})
+        if isinstance(fn, dict):
+            name = str(fn.get("name") or "").strip()
+            return name or None
+    if choice_type == "tool":
+        name = str(tool_choice.get("name") or "").strip()
+        return name or None
+    return None
+
+
+def _convert_tool_choice_for_gemini(tool_choice: Any) -> Dict[str, Any] | None:
+    if tool_choice is None:
+        return None
+
+    if isinstance(tool_choice, str):
+        normalized = tool_choice.strip().lower()
+        if normalized in {"", "auto"}:
+            return None
+        if normalized == "none":
+            return {"function_calling_config": {"mode": "NONE"}}
+
+    forced_name = _extract_named_tool_choice(tool_choice)
+    if forced_name:
+        return {
+            "function_calling_config": {
+                "mode": "ANY",
+                "allowed_function_names": [forced_name],
+            }
+        }
+    return None
+
+
+def _normalize_gemini_call_id(name: str, raw_id: Any, idx: int) -> str:
+    raw = str(raw_id or "").strip()
+    if raw:
+        return raw
+    return f"gemini_call_{name or 'tool'}_{idx}"
+
+
+def _extract_gemini_tool_calls(response: Any) -> List[Dict[str, Any]] | None:
+    calls: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    function_calls = getattr(response, "function_calls", None) or []
+    for idx, call in enumerate(function_calls):
+        name = str(getattr(call, "name", "") or "").strip()
+        if not name:
+            continue
+        args = getattr(call, "args", None)
+        if not isinstance(args, dict):
+            args = args or {}
+        call_id = _normalize_gemini_call_id(name, getattr(call, "id", None), idx)
+        if call_id in seen_ids:
+            continue
+        seen_ids.add(call_id)
+        calls.append(
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": json.dumps(args),
+                },
+            }
+        )
+
+    if calls:
+        return calls
+
+    candidates = getattr(response, "candidates", None) or []
+    dynamic_idx = 0
+    for candidate in candidates:
+        content = getattr(candidate, "content", None)
+        parts = getattr(content, "parts", None) if content else None
+        if not parts:
+            continue
+        for part in parts:
+            fn_call = getattr(part, "function_call", None)
+            if not fn_call and isinstance(part, dict):
+                fn_call = part.get("function_call")
+            if not fn_call:
+                continue
+
+            name = str(getattr(fn_call, "name", "") or "")
+            if not name and isinstance(fn_call, dict):
+                name = str(fn_call.get("name") or "")
+            name = name.strip()
+            if not name:
+                continue
+
+            args = getattr(fn_call, "args", None)
+            if args is None and isinstance(fn_call, dict):
+                args = fn_call.get("args")
+            if not isinstance(args, dict):
+                args = args or {}
+            call_id = _normalize_gemini_call_id(name, getattr(fn_call, "id", None), dynamic_idx)
+            dynamic_idx += 1
+            if call_id in seen_ids:
+                continue
+            seen_ids.add(call_id)
+            calls.append(
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": json.dumps(args),
+                    },
+                }
+            )
+
+    return calls or None
+
+
+def _build_gemini_config(
+    genai_types: Any,
+    *,
+    temperature: float | None,
+    max_tokens: int,
+    system_instruction: str | None,
+    tools: List[Dict[str, Any]] | None,
+    tool_choice: Any,
+    enable_web_search: bool,
+) -> tuple[Any, bool]:
+    config_kwargs: Dict[str, Any] = {"max_output_tokens": max_tokens}
+    if temperature is not None:
+        config_kwargs["temperature"] = temperature
+    if system_instruction:
+        config_kwargs["system_instruction"] = system_instruction
+
+    gemini_tools = _convert_tools_for_gemini(tools)
+    if gemini_tools:
+        config_kwargs["tools"] = gemini_tools
+
+    if enable_web_search:
+        config_kwargs.setdefault("tools", []).append({"google_search": {}})
+
+    tool_config = _convert_tool_choice_for_gemini(tool_choice)
+    if tool_config:
+        config_kwargs["tool_config"] = tool_config
+
+    try:
+        config = genai_types.GenerateContentConfig(**config_kwargs)
+    except Exception:
+        config = config_kwargs
+    return config, bool(enable_web_search)
+
+
 def gemini_chat(
     messages,
     model="gemini-3-flash-preview",
@@ -543,6 +728,11 @@ def gemini_chat(
     max_tokens=16192,
     timeout=30,
     api_key=None,
+    tools=None,
+    tool_choice=None,
+    enable_web_search=False,
+    include_reasoning=False,
+    **_kwargs,
 ):
     """
     Send a request using the Google GenAI SDK (Gemini API).
@@ -558,21 +748,17 @@ def gemini_chat(
         raise LLMError(f"Google GenAI SDK import failed: {exc}") from exc
 
     system_instruction, prompt = _convert_messages_for_gemini(messages)
+    config, has_google_search = _build_gemini_config(
+        genai_types,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        system_instruction=system_instruction,
+        tools=tools,
+        tool_choice=tool_choice,
+        enable_web_search=enable_web_search,
+    )
 
-    config_kwargs: Dict[str, Any] = {
-        "temperature": temperature,
-        "max_output_tokens": max_tokens,
-    }
-    if system_instruction:
-        config_kwargs["system_instruction"] = system_instruction
-
-    try:
-        config = genai_types.GenerateContentConfig(**config_kwargs)
-    except Exception:
-        # Keep compatibility if SDK config classes change.
-        config = config_kwargs
-
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options={"timeout": timeout * 1000})
     try:
         response = client.models.generate_content(
             model=model,
@@ -580,16 +766,154 @@ def gemini_chat(
             config=config,
         )
     except Exception as exc:
-        raise LLMError(f"Gemini API error: {exc}") from exc
+        if has_google_search:
+            message = str(exc).lower()
+            if "google_search" in message or "grounding" in message:
+                retry_config, _ = _build_gemini_config(
+                    genai_types,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    system_instruction=system_instruction,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                    enable_web_search=False,
+                )
+                try:
+                    response = client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                        config=retry_config,
+                    )
+                except Exception as retry_exc:
+                    raise LLMError(f"Gemini API error: {retry_exc}") from retry_exc
+            else:
+                raise LLMError(f"Gemini API error: {exc}") from exc
+        else:
+            raise LLMError(f"Gemini API error: {exc}") from exc
 
     content = _extract_gemini_content(response)
-    if not content:
+    tool_calls = _extract_gemini_tool_calls(response)
+    if not content and not tool_calls:
         raise LLMError("Unexpected Gemini response format")
 
     return {
         "content": content,
-        "tool_calls": None,
+        "tool_calls": tool_calls,
+        "reasoning": None if include_reasoning else None,
+        "usage": None,
+        "model": model,
+    }
+
+
+def gemini_chat_stream(
+    messages,
+    model="gemini-3-flash-preview",
+    temperature=0.7,
+    max_tokens=16192,
+    timeout=30,
+    api_key=None,
+    tools=None,
+    tool_choice=None,
+    enable_web_search=False,
+    include_reasoning=False,
+    on_text_delta: Optional[Callable[[str], None]] = None,
+    on_reasoning_delta: Optional[Callable[[str], None]] = None,
+    **_kwargs,
+):
+    """
+    Send a streamed request using the Google GenAI SDK and return a
+    normalized final payload compatible with openai_chat_stream().
+    """
+    del include_reasoning
+    del on_reasoning_delta
+
+    api_key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        raise LLMError("Missing GEMINI_API_KEY (or GOOGLE_API_KEY)")
+
+    try:
+        from google import genai
+        from google.genai import types as genai_types
+    except Exception as exc:
+        raise LLMError(f"Google GenAI SDK import failed: {exc}") from exc
+
+    system_instruction, prompt = _convert_messages_for_gemini(messages)
+    config, has_google_search = _build_gemini_config(
+        genai_types,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        system_instruction=system_instruction,
+        tools=tools,
+        tool_choice=tool_choice,
+        enable_web_search=enable_web_search,
+    )
+
+    client = genai.Client(api_key=api_key, http_options={"timeout": timeout * 1000})
+
+    def _run_stream(current_config):
+        text_parts: List[str] = []
+        collected_calls: List[Dict[str, Any]] = []
+        seen_call_ids: set[str] = set()
+
+        stream = client.models.generate_content_stream(
+            model=model,
+            contents=prompt,
+            config=current_config,
+        )
+        for chunk in stream:
+            delta = _extract_gemini_content(chunk) or ""
+            if delta:
+                text_parts.append(delta)
+                if callable(on_text_delta):
+                    try:
+                        on_text_delta(delta)
+                    except Exception:
+                        pass
+
+            chunk_calls = _extract_gemini_tool_calls(chunk) or []
+            for call in chunk_calls:
+                call_id = str(call.get("id") or "").strip()
+                if not call_id or call_id in seen_call_ids:
+                    continue
+                seen_call_ids.add(call_id)
+                collected_calls.append(call)
+
+        content = "".join(text_parts).strip() or None
+        return content, (collected_calls or None)
+
+    try:
+        content, tool_calls = _run_stream(config)
+    except Exception as exc:
+        if has_google_search:
+            message = str(exc).lower()
+            if "google_search" in message or "grounding" in message:
+                retry_config, _ = _build_gemini_config(
+                    genai_types,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    system_instruction=system_instruction,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                    enable_web_search=False,
+                )
+                try:
+                    content, tool_calls = _run_stream(retry_config)
+                except Exception as retry_exc:
+                    raise LLMError(f"Gemini streaming error: {retry_exc}") from retry_exc
+            else:
+                raise LLMError(f"Gemini streaming error: {exc}") from exc
+        else:
+            raise LLMError(f"Gemini streaming error: {exc}") from exc
+
+    if not content and not tool_calls:
+        raise LLMError("Unexpected Gemini response format")
+
+    return {
+        "content": content,
+        "tool_calls": tool_calls,
         "reasoning": None,
+        "usage": None,
+        "model": model,
     }
 
 
@@ -840,6 +1164,13 @@ def is_claude_model(model: str) -> bool:
         return False
     lowered = model.lower()
     return "claude" in lowered
+
+
+def is_gemini_model(model: str) -> bool:
+    """Return True if the model name indicates a Gemini model."""
+    if not model:
+        return False
+    return str(model).strip().lower().startswith("gemini")
 
 
 def _convert_messages_for_claude(
@@ -1198,6 +1529,8 @@ def llm_chat(messages, model="gpt-5.2", **kwargs):
     """
     if is_claude_model(model):
         return claude_chat(messages, model=model, **kwargs)
+    if is_gemini_model(model):
+        return gemini_chat(messages, model=model, **kwargs)
     return openai_chat(messages, model=model, **kwargs)
 
 
@@ -1208,6 +1541,8 @@ def llm_chat_stream(messages, model="gpt-5.2", **kwargs):
     """
     if is_claude_model(model):
         return claude_chat_stream(messages, model=model, **kwargs)
+    if is_gemini_model(model):
+        return gemini_chat_stream(messages, model=model, **kwargs)
     return openai_chat_stream(messages, model=model, **kwargs)
 
 
@@ -1426,3 +1761,82 @@ def openai_add_files_to_vector_store(vector_store_id: str, file_ids: List[str], 
         )
     except Exception as exc:
         raise LLMError(f"OpenAI vector store update failed: {exc}") from exc
+
+
+def openai_search_vector_store(
+    vector_store_id: str,
+    query: str,
+    max_results: int = 6,
+    api_key: str | None = None,
+) -> Dict[str, Any]:
+    """
+    Search an existing OpenAI Vector Store and return normalized chunk payloads.
+    """
+    normalized_vs = str(vector_store_id or "").strip()
+    normalized_query = str(query or "").strip()
+    if not normalized_vs:
+        raise LLMError("OpenAI vector store search failed: missing vector_store_id")
+    if not normalized_query:
+        raise LLMError("OpenAI vector store search failed: missing query")
+
+    api_key = api_key or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise LLMError("Missing OPENAI_API_KEY")
+
+    try:
+        from openai import OpenAI
+    except Exception as exc:
+        raise LLMError(f"OpenAI SDK import failed: {exc}") from exc
+
+    client = OpenAI(api_key=api_key)
+    try:
+        results_page = client.vector_stores.search(
+            vector_store_id=normalized_vs,
+            query=normalized_query,
+            max_num_results=max(1, min(int(max_results or 6), 20)),
+        )
+    except Exception as exc:
+        raise LLMError(f"OpenAI vector store search failed: {exc}") from exc
+
+    normalized_results: List[Dict[str, Any]] = []
+    for item in (results_page or []):
+        filename = str(getattr(item, "filename", "") or "")
+        file_id = str(getattr(item, "file_id", "") or "")
+        score_raw = getattr(item, "score", None)
+        try:
+            score = float(score_raw) if score_raw is not None else None
+        except Exception:
+            score = None
+
+        content_entries = getattr(item, "content", None) or []
+        chunks: List[str] = []
+        for entry in content_entries:
+            text = getattr(entry, "text", None)
+            if isinstance(text, str) and text.strip():
+                chunks.append(text.strip())
+
+        if chunks:
+            for text in chunks:
+                normalized_results.append(
+                    {
+                        "file_id": file_id,
+                        "filename": filename,
+                        "score": score,
+                        "text": text,
+                    }
+                )
+        else:
+            normalized_results.append(
+                {
+                    "file_id": file_id,
+                    "filename": filename,
+                    "score": score,
+                    "text": "",
+                }
+            )
+
+    return {
+        "vector_store_id": normalized_vs,
+        "query": normalized_query,
+        "results": normalized_results,
+    }
