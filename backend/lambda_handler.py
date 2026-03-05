@@ -143,7 +143,7 @@ _DEFAULT_ALLOWED_ORIGIN_SUFFIXES = (
 )
 
 # Allowed LLM models that users may select
-ALLOWED_MODELS = {"gpt-5.2", "claude-sonnet-4-6", "gemini-3.1-pro-preview"}
+ALLOWED_MODELS = {"gpt-5.2", "gemini-3.1-pro-preview"}
 _ALLOWED_MODEL_PREFIXES = ("gemini-",)
 
 
@@ -4402,16 +4402,57 @@ def _hash_share_token(token: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def _normalize_share_token(token: Any) -> str:
+    normalized = unquote(str(token or "").strip())
+    if not normalized:
+        return ""
+    normalized = normalized.split("?", 1)[0].split("#", 1)[0].strip().strip("/")
+    return normalized
+
+
 def _share_token_from_event(event: Dict[str, Any]) -> str:
     path_params = event.get("pathParameters") or {}
     if isinstance(path_params, dict):
-        token = str(path_params.get("token") or "").strip()
-        if token:
-            return token
-    path = str(event.get("path") or "").strip()
+        direct = _normalize_share_token(path_params.get("token"))
+        if direct:
+            return direct
+
+        for proxy_key in ("proxy", "proxy+"):
+            proxy_value = _normalize_share_token(path_params.get(proxy_key))
+            if not proxy_value:
+                continue
+            for marker in ("session/shares/", "/session/shares/"):
+                if marker in proxy_value:
+                    extracted = _normalize_share_token(proxy_value.split(marker, 1)[1].split("/", 1)[0])
+                    if extracted:
+                        return extracted
+            if "/" not in proxy_value:
+                return proxy_value
+
+    params = event.get("queryStringParameters") or {}
+    if isinstance(params, dict):
+        query_token = _normalize_share_token(params.get("token"))
+        if query_token:
+            return query_token
+
     marker = "/session/shares/"
-    if marker in path:
-        return path.split(marker, 1)[1].strip().split("/", 1)[0]
+    path_candidates: List[str] = []
+    for candidate in (
+        event.get("path"),
+        event.get("rawPath"),
+        ((event.get("requestContext") or {}).get("path") if isinstance(event.get("requestContext"), dict) else None),
+        ((((event.get("requestContext") or {}).get("http") or {}).get("path")) if isinstance((event.get("requestContext") or {}), dict) else None),
+    ):
+        value = str(candidate or "").strip()
+        if value:
+            path_candidates.append(value)
+
+    for path in path_candidates:
+        if marker not in path:
+            continue
+        extracted = _normalize_share_token(path.split(marker, 1)[1].split("/", 1)[0])
+        if extracted:
+            return extracted
     return ""
 
 
@@ -4420,9 +4461,14 @@ def _is_public_share_get_request(event: Dict[str, Any], method: str, resource: s
         return False
     if resource == "/session/shares/{token}":
         return True
-    if "/session/shares/" not in str(path or ""):
+    token = _share_token_from_event(event)
+    if not token:
         return False
-    return bool(_share_token_from_event(event))
+    params = event.get("queryStringParameters") or {}
+    has_query_token = isinstance(params, dict) and bool(str(params.get("token") or "").strip())
+    if has_query_token:
+        return True
+    return "/session/shares/" in str(path or "")
 
 
 def _session_message_text(content: Any) -> str:

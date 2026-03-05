@@ -1293,6 +1293,7 @@ def test_allowed_model_hints_include_gemini_prefix():
     hints = lambda_handler._allowed_model_hints()
     assert "gemini-3.1-pro-preview" in hints
     assert "gemini-*" in hints
+    assert "claude-sonnet-4-6" not in hints
 
 
 def test_prepare_uploads_requires_uploads_array(monkeypatch):
@@ -1755,6 +1756,27 @@ def test_chat_accepts_gemini_model():
     assert response["statusCode"] == 202
     assert mock_create_async_job.call_args.kwargs["model"] == "gemini-3.1-pro-preview"
 
+
+def test_chat_rejects_claude_model():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps({"question": "hello", "model": "claude-sonnet-4-6"}),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "not allowed" in body["error"]
+    assert "claude-sonnet-4-6" not in body.get("allowed_models", [])
+    mock_session_store.create.assert_not_called()
+    mock_create_async_job.assert_not_called()
+
+
 def test_continue_async_success():
     """Test successful async continue."""
     event = {
@@ -1813,6 +1835,32 @@ def test_continue_accepts_gemini_model():
 
     assert response["statusCode"] == 202
     assert mock_create_async_job.call_args.kwargs["model"] == "gemini-3.1-pro-preview"
+
+
+def test_continue_rejects_claude_model():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "test-session",
+                "question": "tell me more",
+                "model": "claude-sonnet-4-6",
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "not allowed" in body["error"]
+    assert "claude-sonnet-4-6" not in body.get("allowed_models", [])
+    mock_session_store.get.assert_not_called()
+    mock_create_async_job.assert_not_called()
 
 
 def test_get_access_returns_enabled_for_authenticated_user(monkeypatch):

@@ -3202,7 +3202,11 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
   }, [open])
   const label = LENGTH_OPTIONS.find((o) => o.id === value)?.label ?? "Medium"
   return (
-    <div ref={ref} style={{ position: "relative" }}>
+    <div
+      ref={ref}
+      style={{ position: "relative" }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
       <button
         onClick={() => setOpen((p) => !p)}
         onMouseEnter={() => setHover(true)}
@@ -3267,7 +3271,11 @@ export function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange
   }, [open])
 
   return (
-    <div ref={ref} style={{ position: "relative" }}>
+    <div
+      ref={ref}
+      style={{ position: "relative" }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
       <button
         onClick={() => setOpen((p) => !p)}
         onMouseEnter={() => setHover(true)}

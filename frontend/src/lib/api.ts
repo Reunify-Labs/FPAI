@@ -1288,10 +1288,23 @@ export async function revokeSessionShareLink(token: string, signal?: AbortSignal
 }
 
 export async function fetchSharedSession(token: string, signal?: AbortSignal): Promise<SharedSessionResult> {
-  const data = await fetchJson<SharedSessionFetchResponse>(`/session/shares/${encodeURIComponent(token)}`, {
-    method: "GET",
-    signal,
-  })
+  let data: SharedSessionFetchResponse
+  try {
+    // Prefer query-form endpoint so share reads still work when `{token}` path routes are not deployed.
+    data = await fetchJson<SharedSessionFetchResponse>(`/session/shares?token=${encodeURIComponent(token)}`, {
+      method: "GET",
+      signal,
+    })
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
+      data = await fetchJson<SharedSessionFetchResponse>(`/session/shares/${encodeURIComponent(token)}`, {
+        method: "GET",
+        signal,
+      })
+    } else {
+      throw error
+    }
+  }
   if (data.success === false) {
     throw new Error(data.error || "Failed to load shared session")
   }
