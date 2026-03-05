@@ -179,6 +179,56 @@ def test_put_memory_rejects_missing_required_field_when_complete_onboarding(monk
     mock_persist.assert_not_called()
 
 
+def test_put_memory_allows_missing_background_when_complete_onboarding(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "J",
+                "onboarding_goals": ["curiosity"],
+                "discovery_source": "search",
+                "user_role": "engineer",
+                "complete_onboarding": True,
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.side_effect = [
+            {},
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "J",
+                "preferred_name": "J",
+                "onboarding_goals": ["curiosity"],
+                "discovery_source": "search",
+                "user_role": "engineer",
+                "onboarding_version": "v1",
+                "onboarding_completed_at": "2026-03-05T12:00:00",
+            },
+        ]
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["memory"]["onboarding_version"] == "v1"
+    assert "onboarding_completed_at" in body["memory"]
+
+    mock_persist.assert_called_once()
+    persisted_payload = mock_persist.call_args.args[1]
+    assert "background_level" not in persisted_payload
+
+
 def test_put_memory_rejects_invalid_discovery_source(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {

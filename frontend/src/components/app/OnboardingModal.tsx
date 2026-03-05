@@ -160,6 +160,7 @@ export default function OnboardingModal({
   const finish = useCallback(async () => {
     if (!onSubmit || submitting) return
     clearError()
+    const trimmedBackground = background.trim()
     await onSubmit({
       first_name: firstName.trim(),
       last_name: lastName.trim(),
@@ -169,7 +170,7 @@ export default function OnboardingModal({
       discovery_source: source,
       discovery_source_other: source === "others" ? sourceOther.trim() : "",
       user_role: role,
-      background_level: background.trim(),
+      ...(trimmedBackground ? { background_level: trimmedBackground } : {}),
       complete_onboarding: true,
     })
   }, [onSubmit, submitting, firstName, lastName, nickname, goals, source, sourceOther, role, background, clearError])
@@ -277,7 +278,7 @@ export default function OnboardingModal({
           Make it yours
         </h2>
         <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textSecondary, lineHeight: 1.6 }}>
-          This helps us tailor explanations to your world.
+          This helps us tailor explanations to your world. The model will keep learning from your chats over time.
         </p>
       </div>
 
@@ -340,7 +341,7 @@ export default function OnboardingModal({
         <textarea
           value={background}
           onChange={(e) => { setBackground(e.target.value); clearError() }}
-          placeholder="Briefly share your experience level — this becomes your learning baseline."
+          placeholder="Optional: share your experience level. The model will also learn from your chats."
           style={{
             ...inputStyle(COLORS, isDark),
             minHeight: "80px",

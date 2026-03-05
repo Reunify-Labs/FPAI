@@ -5150,7 +5150,6 @@ def handle_update_memory(event):
             merged = {**existing_memory, **payload}
             first_name = _normalize_text(merged.get("first_name"), 120)
             last_name = _normalize_text(merged.get("last_name"), 120)
-            background_level = _normalize_text(merged.get("background_level"), 2000)
             user_role = _normalize_text(merged.get("user_role"), 120).lower()
             discovery_source = _normalize_text(merged.get("discovery_source"), 120).lower()
             discovery_source_other = _normalize_text(merged.get("discovery_source_other"), 200)
@@ -5160,8 +5159,6 @@ def handle_update_memory(event):
                 return create_response(400, {"success": False, "error": "Missing required field: first_name"})
             if not last_name:
                 return create_response(400, {"success": False, "error": "Missing required field: last_name"})
-            if not background_level:
-                return create_response(400, {"success": False, "error": "Missing required field: background_level"})
             if not user_role:
                 return create_response(400, {"success": False, "error": "Missing required field: user_role"})
             if user_role not in _ONBOARDING_ROLE_VALUES:

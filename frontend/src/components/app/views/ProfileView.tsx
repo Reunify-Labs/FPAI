@@ -211,7 +211,7 @@ export function ProfileView() {
           <input
             value={nickname}
             onChange={(e) => { setNickname(e.target.value); setSavedMessage(null) }}
-            placeholder="What should AAI call you?"
+            placeholder="What should AI call you?"
             style={fieldStyle}
           />
         </div>
