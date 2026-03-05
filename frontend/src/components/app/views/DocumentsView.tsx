@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type SetStateAction } from "r
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
-import { fetchUserDocuments, type UserDocument } from "@/lib/api"
+import { deleteUserDocument, fetchUserDocuments, fetchUserStatus, type UserDocument, type UserStorageUsage } from "@/lib/api"
 import { RefreshIcon } from "@/components/app/Icons"
 import { getFileTypeLabel, SUPPORTED_EXTENSIONS } from "@/lib/fileUtils"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
@@ -95,8 +95,12 @@ export function DocumentsView() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [documents, setDocuments] = useState<UserDocument[]>([])
+  const [storageUsage, setStorageUsage] = useState<UserStorageUsage | null>(null)
+  const [storageLoading, setStorageLoading] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [deletingKey, setDeletingKey] = useState<string | null>(null)
   const [viewerDoc, setViewerDoc] = useState<AttachedFile | null>(null)
   const loggedDocumentErrorsRef = useRef<Set<string>>(new Set())
   const listScrollRef = useRef<HTMLDivElement>(null)
@@ -140,6 +144,63 @@ export function DocumentsView() {
     }
   }, [])
 
+  const loadStorageUsage = useCallback(async (silent = false) => {
+    if (!silent) setStorageLoading(true)
+    try {
+      const status = await fetchUserStatus()
+      setStorageUsage(status.storage)
+    } catch (err) {
+      logHiddenError("documents.storage.load", err)
+    } finally {
+      if (!silent) setStorageLoading(false)
+    }
+  }, [])
+
+  const handleDelete = useCallback(async (doc: UserDocument) => {
+    const s3Key = String(doc.s3_key || "").trim()
+    if (!s3Key) return
+    if (typeof window !== "undefined") {
+      const confirmed = window.confirm(`Delete "${doc.name}"? This cannot be undone.`)
+      if (!confirmed) return
+    }
+
+    const rowKey = doc.s3_bucket && doc.s3_key ? `${doc.s3_bucket}/${doc.s3_key}` : `${doc.name}-${doc.session_id || ""}`
+    setDeletingKey(rowKey)
+    setActionError(null)
+    try {
+      const result = await deleteUserDocument({
+        s3_key: s3Key,
+        s3_bucket: doc.s3_bucket || undefined,
+        session_id: doc.session_id || undefined,
+      })
+      setDocuments((prev) => {
+        const next = prev.filter((item) => {
+          const itemKey = String(item.s3_key || "").trim()
+          const itemBucket = String(item.s3_bucket || "").trim()
+          return !(itemKey === s3Key && itemBucket === String(doc.s3_bucket || "").trim())
+        })
+        writeDocumentsCache(next)
+        return next
+      })
+      setStorageUsage(result.storage)
+      if (viewerDoc?.s3_key && viewerDoc.s3_key === s3Key) {
+        setViewerDoc(null)
+      }
+    } catch (err) {
+      const mapped = toUserFacingError(err, {
+        context: "documents_delete",
+        fallback: "We could not delete this document right now. Please try again.",
+      })
+      logHiddenError("documents.delete", err, {
+        template_id: mapped.templateId,
+        raw_message: mapped.rawMessage,
+      })
+      setActionError(mapped.message)
+    } finally {
+      setDeletingKey(null)
+    }
+  }, [viewerDoc])
+
   useEffect(() => {
     const controller = new AbortController()
     const cached = readDocumentsCache()
@@ -148,11 +209,19 @@ export function DocumentsView() {
       setLoading(false)
       // Background refresh — don't show spinner
       void loadDocuments(controller.signal, () => {})
+      void loadStorageUsage(true)
     } else {
       void loadDocuments(controller.signal)
+      void loadStorageUsage()
     }
     return () => controller.abort()
-  }, [loadDocuments])
+  }, [loadDocuments, loadStorageUsage])
+
+  const usedBytes = storageUsage?.used_bytes ?? 0
+  const reservedBytes = storageUsage?.reserved_bytes ?? 0
+  const limitBytes = storageUsage?.limit_bytes ?? 0
+  const strictAvailableBytes = Math.max(0, limitBytes - usedBytes - reservedBytes)
+  const storagePercent = limitBytes > 0 ? Math.min(100, ((usedBytes + reservedBytes) / limitBytes) * 100) : 0
 
   return (
     <div style={{ padding: "40px", maxWidth: "960px", margin: "0 auto", width: "100%", height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -161,7 +230,10 @@ export function DocumentsView() {
           My documents
         </h2>
         <button
-          onClick={() => void loadDocuments()}
+          onClick={() => {
+            void loadDocuments()
+            void loadStorageUsage()
+          }}
           disabled={loading}
           aria-label={loading ? "Refreshing" : "Refresh"}
           style={{
@@ -184,9 +256,50 @@ export function DocumentsView() {
         Uploaded non-image files with indexing status and preview.
       </p>
 
+      {storageUsage && (
+        <section
+          style={{
+            border: `1px solid ${COLORS.border}`,
+            borderRadius: "12px",
+            background: COLORS.hover,
+            padding: "12px 14px",
+            marginBottom: "12px",
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "6px", flexWrap: "wrap" }}>
+            <strong style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textPrimary }}>
+              Storage
+            </strong>
+            <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+              {storageLoading ? "Refreshing…" : `${formatBytes(strictAvailableBytes)} available`}
+            </span>
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textSecondary, marginBottom: "6px" }}>
+            <span>{formatBytes(usedBytes)} used + {formatBytes(reservedBytes)} reserved</span>
+            <span>{formatBytes(limitBytes)} limit</span>
+          </div>
+          <div style={{ height: "6px", width: "100%", background: COLORS.bg, borderRadius: "3px", overflow: "hidden" }}>
+            <div
+              style={{
+                height: "100%",
+                background: usedBytes + reservedBytes >= limitBytes ? COLORS.danger : COLORS.accent,
+                width: `${storagePercent}%`,
+                transition: "width 0.3s ease-out",
+              }}
+            />
+          </div>
+        </section>
+      )}
+
       {error && (
         <p style={{ margin: "0 0 12px", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.danger, flexShrink: 0 }}>
           {error}
+        </p>
+      )}
+      {actionError && (
+        <p style={{ margin: "0 0 12px", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.danger, flexShrink: 0 }}>
+          {actionError}
         </p>
       )}
 
@@ -290,27 +403,53 @@ export function DocumentsView() {
               </span>
 
               {/* Open button */}
-              <button
-                onClick={() => setViewerDoc(docToAttachedFile(doc))}
-                style={{
-                  fontFamily: FONTS.sans,
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  color: isDark ? "#000" : "#fff",
-                  background: COLORS.accent,
-                  border: "none",
-                  borderRadius: "8px",
-                  padding: "7px 16px",
-                  cursor: "pointer",
-                  flexShrink: 0,
-                  whiteSpace: "nowrap",
-                  transition: "opacity 0.15s",
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.opacity = "0.85" }}
-                onMouseLeave={(e) => { e.currentTarget.style.opacity = "1" }}
-              >
-                Open
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+                <button
+                  onClick={() => setViewerDoc(docToAttachedFile(doc))}
+                  disabled={deletingKey === key}
+                  style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    color: isDark ? "#000" : "#fff",
+                    background: COLORS.accent,
+                    border: "none",
+                    borderRadius: "8px",
+                    padding: "7px 16px",
+                    cursor: deletingKey === key ? "not-allowed" : "pointer",
+                    opacity: deletingKey === key ? 0.6 : 1,
+                    flexShrink: 0,
+                    whiteSpace: "nowrap",
+                    transition: "opacity 0.15s",
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.opacity = deletingKey === key ? "0.6" : "0.85" }}
+                  onMouseLeave={(e) => { e.currentTarget.style.opacity = deletingKey === key ? "0.6" : "1" }}
+                >
+                  Open
+                </button>
+                {doc.s3_key && (
+                  <button
+                    onClick={() => void handleDelete(doc)}
+                    disabled={deletingKey === key}
+                    style={{
+                      fontFamily: FONTS.sans,
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      color: COLORS.danger,
+                      background: "transparent",
+                      border: `1px solid ${COLORS.danger}`,
+                      borderRadius: "8px",
+                      padding: "7px 12px",
+                      cursor: deletingKey === key ? "not-allowed" : "pointer",
+                      opacity: deletingKey === key ? 0.6 : 1,
+                      flexShrink: 0,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {deletingKey === key ? "Deleting…" : "Delete"}
+                  </button>
+                )}
+              </div>
             </article>
           )
         })}

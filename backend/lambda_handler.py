@@ -99,6 +99,7 @@ _waitlist_table = None
 _session_shares_table = None
 _upload_prep_table = None
 _frontend_events_table = None
+_users_table = None
 
 logger = logging.getLogger(__name__)
 if not logger.handlers:
@@ -239,6 +240,7 @@ _MAX_ATTACHMENT_CHARS = 12000
 _MAX_TOTAL_ATTACHMENT_CHARS = 50000
 _MAX_IMAGE_BYTES = 50 * 1024 * 1024
 _MAX_FILE_BYTES = 500 * 1024 * 1024
+_DEFAULT_MAX_USER_STORAGE_BYTES = 5 * 1024 * 1024 * 1024
 _DOC_PREVIEW_MAX_CHARS = 1200
 _DOC_PREVIEW_DOWNLOAD_BYTES = 2 * 1024 * 1024
 _MAX_DOCUMENTS_LIST_LIMIT = 200
@@ -251,6 +253,13 @@ _SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
 _UPLOAD_PREP_TTL_SECONDS = 24 * 60 * 60
 _UPLOAD_PREP_MAX_FILES = 12
 _UPLOAD_PREP_CLEANUP_BATCH_LIMIT = 100
+_STORAGE_RESERVATION_STATUS_RESERVED = "reserved"
+_STORAGE_RESERVATION_STATUS_COMMITTED = "committed"
+_STORAGE_RESERVATION_STATUS_RELEASED = "released"
+_DOCUMENT_TOMBSTONE_KIND = "document_tombstone"
+_DOCUMENT_TOMBSTONE_STATUS_DELETING = "deleting"
+_DOCUMENT_TOMBSTONE_STATUS_DELETED = "deleted"
+_DOCUMENT_TOMBSTONE_STATUS_DELETE_FAILED = "delete_failed"
 _FRONTEND_EVENTS_MAX_BATCH = 50
 _FRONTEND_EVENTS_MAX_BODY_BYTES = 256 * 1024
 _FRONTEND_EVENTS_RETENTION_SECONDS = 30 * 24 * 60 * 60
@@ -502,6 +511,19 @@ def get_frontend_events_table():
             except Exception as e:
                 print(f"Warning: Failed to initialize frontend events table: {e}")
     return _frontend_events_table
+
+
+def get_users_table():
+    global _users_table
+    if _users_table is None:
+        table_name = os.getenv("USERS_TABLE")
+        if table_name:
+            try:
+                _dynamodb = get_aws_resource("dynamodb")
+                _users_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize users table: {e}")
+    return _users_table
 
 
 @dataclass
@@ -820,6 +842,589 @@ def _check_and_reset_token_usage(user) -> int:
         # Note: the caller should save `user` if they want the reset to persist immediately
         
     return tokens_used
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except Exception:
+        return int(default)
+
+
+def _storage_limit_bytes() -> int:
+    raw = os.environ.get("MAX_USER_STORAGE_BYTES", str(_DEFAULT_MAX_USER_STORAGE_BYTES))
+    limit = _safe_int(raw, _DEFAULT_MAX_USER_STORAGE_BYTES)
+    return max(0, limit)
+
+
+def _storage_usage_payload(*, used_bytes: int, reserved_bytes: int, limit_bytes: int) -> Dict[str, int]:
+    used = max(0, _safe_int(used_bytes, 0))
+    reserved = max(0, _safe_int(reserved_bytes, 0))
+    limit = max(0, _safe_int(limit_bytes, 0))
+    available = max(0, limit - used - reserved) if limit > 0 else 0
+    return {
+        "used_bytes": used,
+        "reserved_bytes": reserved,
+        "limit_bytes": limit,
+        "available_bytes": available,
+    }
+
+
+def _storage_reservation_upload_id(user_id: str, *, s3_bucket: str, s3_key: str) -> str:
+    raw = "|".join(
+        [
+            str(user_id or "").strip(),
+            str(s3_bucket or "").strip(),
+            str(s3_key or "").strip(),
+        ]
+    )
+    return "resv_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _document_tombstone_upload_id(user_id: str, *, s3_bucket: str, s3_key: str) -> str:
+    raw = "|".join(
+        [
+            str(user_id or "").strip(),
+            str(s3_bucket or "").strip(),
+            str(s3_key or "").strip(),
+        ]
+    )
+    return "docdel_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _get_document_tombstone(user_id: str, *, s3_bucket: str, s3_key: str) -> Dict[str, Any]:
+    normalized_user = str(user_id or "").strip()
+    normalized_bucket = str(s3_bucket or "").strip()
+    normalized_key = str(s3_key or "").strip()
+    if not normalized_user or not normalized_bucket or not normalized_key:
+        return {}
+
+    table = get_upload_prep_table()
+    if not table:
+        return {}
+
+    upload_id = _document_tombstone_upload_id(
+        normalized_user,
+        s3_bucket=normalized_bucket,
+        s3_key=normalized_key,
+    )
+    try:
+        item = table.get_item(Key={"upload_id": upload_id}).get("Item") or {}
+    except Exception:
+        return {}
+    if not isinstance(item, dict) or not item:
+        return {}
+    if str(item.get("kind") or "").strip().lower() != _DOCUMENT_TOMBSTONE_KIND:
+        return {}
+    if str(item.get("owner_user_id") or "").strip() != normalized_user:
+        return {}
+    return item
+
+
+def _is_document_tombstoned(user_id: str, *, s3_bucket: str, s3_key: str) -> bool:
+    item = _get_document_tombstone(user_id, s3_bucket=s3_bucket, s3_key=s3_key)
+    status = str(item.get("status") or "").strip().lower()
+    return status == _DOCUMENT_TOMBSTONE_STATUS_DELETED
+
+
+def _sum_user_upload_bytes(user_id: str) -> int:
+    bucket_name = os.getenv("ASSETS_BUCKET")
+    normalized_user = str(user_id or "").strip()
+    if not bucket_name or not normalized_user:
+        return 0
+
+    prefix = f"uploads/{normalized_user}/"
+    s3_client = get_aws_client("s3")
+    continuation_token = None
+    total_bytes = 0
+
+    while True:
+        kwargs: Dict[str, Any] = {
+            "Bucket": bucket_name,
+            "Prefix": prefix,
+            "MaxKeys": 1000,
+        }
+        if continuation_token:
+            kwargs["ContinuationToken"] = continuation_token
+        try:
+            response = s3_client.list_objects_v2(**kwargs)
+        except Exception:
+            break
+        if not isinstance(response, dict):
+            break
+
+        contents = response.get("Contents")
+        if isinstance(contents, list):
+            for item in contents:
+                if isinstance(item, dict):
+                    total_bytes += max(0, _safe_int(item.get("Size"), 0))
+
+        if not response.get("IsTruncated"):
+            break
+        continuation_token = response.get("NextContinuationToken")
+        if not continuation_token:
+            break
+
+    return max(0, total_bytes)
+
+
+def _load_user_storage_snapshot(user_id: str) -> Dict[str, int]:
+    normalized_user = str(user_id or "").strip()
+    if not normalized_user:
+        return _storage_usage_payload(used_bytes=0, reserved_bytes=0, limit_bytes=_storage_limit_bytes())
+
+    try:
+        user = user_store.get(normalized_user)
+    except Exception:
+        user = None
+    used = _safe_int(getattr(user, "storage_bytes_used", 0), 0) if user else 0
+    reserved = _safe_int(getattr(user, "storage_bytes_reserved", 0), 0) if user else 0
+    return _storage_usage_payload(
+        used_bytes=used,
+        reserved_bytes=reserved,
+        limit_bytes=_storage_limit_bytes(),
+    )
+
+
+def _ensure_user_storage_backfilled(user_id: str) -> Dict[str, int]:
+    normalized_user = str(user_id or "").strip()
+    if not normalized_user:
+        return _storage_usage_payload(used_bytes=0, reserved_bytes=0, limit_bytes=_storage_limit_bytes())
+
+    now_iso = datetime.utcnow().isoformat()
+
+    try:
+        existing_user = user_store.get(normalized_user)
+    except Exception:
+        existing_user = None
+
+    if not existing_user:
+        try:
+            existing_user = user_store.create(user_id=normalized_user, metadata={})
+        except Exception:
+            existing_user = None
+
+    if existing_user and str(getattr(existing_user, "storage_backfilled_at", "") or "").strip():
+        return _load_user_storage_snapshot(normalized_user)
+
+    scanned_bytes = _sum_user_upload_bytes(normalized_user)
+
+    users_table = get_users_table()
+    if users_table:
+        try:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression=(
+                    "SET #used = :used, "
+                    "#reserved = if_not_exists(#reserved, :zero), "
+                    "#backfilled = :backfilled, "
+                    "#updated = :updated"
+                ),
+                ConditionExpression="attribute_not_exists(#backfilled)",
+                ExpressionAttributeNames={
+                    "#used": "storage_bytes_used",
+                    "#reserved": "storage_bytes_reserved",
+                    "#backfilled": "storage_backfilled_at",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":used": scanned_bytes,
+                    ":zero": 0,
+                    ":backfilled": now_iso,
+                    ":updated": now_iso,
+                },
+            )
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code") or "")
+            if code != "ConditionalCheckFailedException":
+                logger.warning("Storage backfill update failed for user %s: %s", normalized_user, exc)
+    elif existing_user:
+        existing_user.storage_bytes_used = scanned_bytes
+        existing_user.storage_bytes_reserved = max(0, _safe_int(getattr(existing_user, "storage_bytes_reserved", 0), 0))
+        existing_user.storage_backfilled_at = now_iso
+        try:
+            user_store.save(existing_user)
+        except Exception:
+            pass
+
+    return _load_user_storage_snapshot(normalized_user)
+
+
+def _reserve_storage_quota_atomic(
+    user_id: str,
+    *,
+    requested_bytes: int,
+    _retry_init: bool = True,
+) -> Tuple[bool, Dict[str, int]]:
+    normalized_user = str(user_id or "").strip()
+    reserve_bytes = max(0, _safe_int(requested_bytes, 0))
+    if not normalized_user or reserve_bytes <= 0:
+        snapshot = _load_user_storage_snapshot(normalized_user)
+        return False, snapshot
+
+    _ensure_user_storage_backfilled(normalized_user)
+    limit = _storage_limit_bytes()
+    users_table = get_users_table()
+    now_iso = datetime.utcnow().isoformat()
+
+    if users_table:
+        try:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression=(
+                    "SET #reserved = #reserved + :reserve, "
+                    "#updated = :updated"
+                ),
+                ConditionExpression="#used + #reserved + :reserve <= :limit",
+                ExpressionAttributeNames={
+                    "#used": "storage_bytes_used",
+                    "#reserved": "storage_bytes_reserved",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":reserve": reserve_bytes,
+                    ":limit": limit,
+                    ":updated": now_iso,
+                },
+            )
+            return True, _load_user_storage_snapshot(normalized_user)
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code") or "")
+            if code == "ValidationException" and _retry_init:
+                try:
+                    users_table.update_item(
+                        Key={"id": normalized_user},
+                        UpdateExpression=(
+                            "SET #used = if_not_exists(#used, :zero), "
+                            "#reserved = if_not_exists(#reserved, :zero), "
+                            "#updated = :updated"
+                        ),
+                        ExpressionAttributeNames={
+                            "#used": "storage_bytes_used",
+                            "#reserved": "storage_bytes_reserved",
+                            "#updated": "updated_at",
+                        },
+                        ExpressionAttributeValues={
+                            ":zero": 0,
+                            ":updated": now_iso,
+                        },
+                    )
+                except Exception:
+                    pass
+                return _reserve_storage_quota_atomic(
+                    normalized_user,
+                    requested_bytes=reserve_bytes,
+                    _retry_init=False,
+                )
+            if code == "ConditionalCheckFailedException":
+                return False, _load_user_storage_snapshot(normalized_user)
+            logger.warning("Storage reserve failed for user %s: %s", normalized_user, exc)
+            return False, _load_user_storage_snapshot(normalized_user)
+        except Exception:
+            return False, _load_user_storage_snapshot(normalized_user)
+
+    try:
+        user = user_store.get(normalized_user)
+        if not user:
+            user = user_store.create(user_id=normalized_user, metadata={})
+        used = max(0, _safe_int(getattr(user, "storage_bytes_used", 0), 0))
+        reserved = max(0, _safe_int(getattr(user, "storage_bytes_reserved", 0), 0))
+        if used + reserved + reserve_bytes > limit:
+            return False, _load_user_storage_snapshot(normalized_user)
+        user.storage_bytes_reserved = reserved + reserve_bytes
+        user.storage_backfilled_at = str(getattr(user, "storage_backfilled_at", "") or "").strip() or now_iso
+        user_store.save(user)
+        return True, _load_user_storage_snapshot(normalized_user)
+    except Exception:
+        return False, _load_user_storage_snapshot(normalized_user)
+
+
+def _record_storage_reservation(
+    user_id: str,
+    *,
+    s3_bucket: str,
+    s3_key: str,
+    reserved_bytes: int,
+) -> str:
+    normalized_user = str(user_id or "").strip()
+    if not normalized_user or not s3_bucket or not s3_key:
+        return ""
+
+    reservation_id = _storage_reservation_upload_id(
+        normalized_user,
+        s3_bucket=s3_bucket,
+        s3_key=s3_key,
+    )
+    table = get_upload_prep_table()
+    if not table:
+        return reservation_id
+
+    now_iso = datetime.utcnow().isoformat()
+    expires_at = int(time.time()) + _UPLOAD_PREP_TTL_SECONDS
+    item = {
+        "upload_id": reservation_id,
+        "kind": "storage_reservation",
+        "owner_user_id": normalized_user,
+        "s3_bucket": str(s3_bucket).strip(),
+        "s3_key": str(s3_key).strip(),
+        "status": _STORAGE_RESERVATION_STATUS_RESERVED,
+        "reserved_size_bytes": max(0, _safe_int(reserved_bytes, 0)),
+        "committed_size_bytes": 0,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+        "expires_at": expires_at,
+    }
+    try:
+        table.put_item(Item=item)
+    except Exception:
+        pass
+    return reservation_id
+
+
+def _commit_reserved_storage_to_used(
+    user_id: str,
+    *,
+    reservation_id: str,
+    actual_size_bytes: int,
+) -> bool:
+    normalized_user = str(user_id or "").strip()
+    normalized_reservation = str(reservation_id or "").strip()
+    if not normalized_user or not normalized_reservation:
+        return False
+
+    table = get_upload_prep_table()
+    if not table:
+        return False
+
+    row = table.get_item(Key={"upload_id": normalized_reservation}).get("Item") or {}
+    status = str(row.get("status") or "").strip().lower()
+    if status == _STORAGE_RESERVATION_STATUS_COMMITTED:
+        return True
+    if status != _STORAGE_RESERVATION_STATUS_RESERVED:
+        return False
+
+    reserved_bytes = max(0, _safe_int(row.get("reserved_size_bytes") or row.get("size_bytes"), 0))
+    commit_bytes = max(0, _safe_int(actual_size_bytes, 0))
+    if reserved_bytes <= 0:
+        return False
+
+    now_iso = datetime.utcnow().isoformat()
+    expires_at = int(time.time()) + _UPLOAD_PREP_TTL_SECONDS
+
+    try:
+        table.update_item(
+            Key={"upload_id": normalized_reservation},
+            UpdateExpression="SET #status = :committing, #updated_at = :updated",
+            ConditionExpression="#status = :reserved",
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#updated_at": "updated_at",
+            },
+            ExpressionAttributeValues={
+                ":reserved": _STORAGE_RESERVATION_STATUS_RESERVED,
+                ":committing": "committing",
+                ":updated": now_iso,
+            },
+        )
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code") or "")
+        if code == "ConditionalCheckFailedException":
+            current = table.get_item(Key={"upload_id": normalized_reservation}).get("Item") or {}
+            return str(current.get("status") or "").strip().lower() == _STORAGE_RESERVATION_STATUS_COMMITTED
+        return False
+
+    users_table = get_users_table()
+    try:
+        if users_table:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression=(
+                    "SET #used = #used + :used_inc, "
+                    "#reserved = #reserved - :reserved_dec, "
+                    "#updated = :updated"
+                ),
+                ConditionExpression="#reserved >= :reserved_dec",
+                ExpressionAttributeNames={
+                    "#used": "storage_bytes_used",
+                    "#reserved": "storage_bytes_reserved",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":used_inc": commit_bytes,
+                    ":reserved_dec": reserved_bytes,
+                    ":updated": now_iso,
+                },
+            )
+        else:
+            user = user_store.get(normalized_user)
+            if user:
+                current_used = max(0, _safe_int(getattr(user, "storage_bytes_used", 0), 0))
+                current_reserved = max(0, _safe_int(getattr(user, "storage_bytes_reserved", 0), 0))
+                user.storage_bytes_used = current_used + commit_bytes
+                user.storage_bytes_reserved = max(0, current_reserved - reserved_bytes)
+                user_store.save(user)
+    except Exception:
+        try:
+            table.update_item(
+                Key={"upload_id": normalized_reservation},
+                UpdateExpression="SET #status = :reserved, #updated_at = :updated",
+                ExpressionAttributeNames={"#status": "status", "#updated_at": "updated_at"},
+                ExpressionAttributeValues={":reserved": _STORAGE_RESERVATION_STATUS_RESERVED, ":updated": now_iso},
+            )
+        except Exception:
+            pass
+        return False
+
+    try:
+        table.update_item(
+            Key={"upload_id": normalized_reservation},
+            UpdateExpression=(
+                "SET #status = :committed_status, "
+                "#committed = :committed, "
+                "#updated_at = :updated, "
+                "#expires_at = :expires"
+            ),
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#committed": "committed_size_bytes",
+                "#updated_at": "updated_at",
+                "#expires_at": "expires_at",
+            },
+            ExpressionAttributeValues={
+                ":committed_status": _STORAGE_RESERVATION_STATUS_COMMITTED,
+                ":committed": commit_bytes,
+                ":updated": now_iso,
+                ":expires": expires_at,
+            },
+        )
+    except Exception:
+        # Counters are already updated; best effort to finalize reservation state.
+        pass
+    return True
+
+
+def _release_reserved_storage(
+    user_id: str,
+    *,
+    reservation_id: str,
+    reserved_size_bytes: int,
+) -> bool:
+    normalized_user = str(user_id or "").strip()
+    normalized_reservation = str(reservation_id or "").strip()
+    release_bytes = max(0, _safe_int(reserved_size_bytes, 0))
+    if not normalized_user or not normalized_reservation or release_bytes <= 0:
+        return False
+
+    table = get_upload_prep_table()
+    if not table:
+        return False
+
+    now_iso = datetime.utcnow().isoformat()
+    try:
+        table.update_item(
+            Key={"upload_id": normalized_reservation},
+            UpdateExpression="SET #status = :releasing, #updated_at = :updated",
+            ConditionExpression="#status = :reserved",
+            ExpressionAttributeNames={"#status": "status", "#updated_at": "updated_at"},
+            ExpressionAttributeValues={
+                ":reserved": _STORAGE_RESERVATION_STATUS_RESERVED,
+                ":releasing": "releasing",
+                ":updated": now_iso,
+            },
+        )
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code") or "")
+        if code == "ConditionalCheckFailedException":
+            return False
+        return False
+
+    users_table = get_users_table()
+    try:
+        if users_table:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression="SET #reserved = #reserved - :release, #updated = :updated",
+                ConditionExpression="#reserved >= :release",
+                ExpressionAttributeNames={
+                    "#reserved": "storage_bytes_reserved",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":release": release_bytes,
+                    ":updated": now_iso,
+                },
+            )
+        else:
+            user = user_store.get(normalized_user)
+            if user:
+                current_reserved = max(0, _safe_int(getattr(user, "storage_bytes_reserved", 0), 0))
+                user.storage_bytes_reserved = max(0, current_reserved - release_bytes)
+                user_store.save(user)
+    except Exception:
+        try:
+            table.update_item(
+                Key={"upload_id": normalized_reservation},
+                UpdateExpression="SET #status = :reserved, #updated_at = :updated",
+                ExpressionAttributeNames={"#status": "status", "#updated_at": "updated_at"},
+                ExpressionAttributeValues={":reserved": _STORAGE_RESERVATION_STATUS_RESERVED, ":updated": now_iso},
+            )
+        except Exception:
+            pass
+        return False
+
+    try:
+        table.update_item(
+            Key={"upload_id": normalized_reservation},
+            UpdateExpression="SET #status = :released, #updated_at = :updated",
+            ExpressionAttributeNames={"#status": "status", "#updated_at": "updated_at"},
+            ExpressionAttributeValues={
+                ":released": _STORAGE_RESERVATION_STATUS_RELEASED,
+                ":updated": now_iso,
+            },
+        )
+    except Exception:
+        pass
+    return True
+
+
+def _decrement_used_storage(user_id: str, *, used_size_bytes: int) -> bool:
+    normalized_user = str(user_id or "").strip()
+    decrement_bytes = max(0, _safe_int(used_size_bytes, 0))
+    if not normalized_user or decrement_bytes <= 0:
+        return False
+
+    now_iso = datetime.utcnow().isoformat()
+    users_table = get_users_table()
+    if users_table:
+        try:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression="SET #used = #used - :dec, #updated = :updated",
+                ConditionExpression="#used >= :dec",
+                ExpressionAttributeNames={
+                    "#used": "storage_bytes_used",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":dec": decrement_bytes,
+                    ":updated": now_iso,
+                },
+            )
+            return True
+        except Exception:
+            return False
+
+    try:
+        user = user_store.get(normalized_user)
+        if not user:
+            return False
+        current_used = max(0, _safe_int(getattr(user, "storage_bytes_used", 0), 0))
+        user.storage_bytes_used = max(0, current_used - decrement_bytes)
+        user_store.save(user)
+        return True
+    except Exception:
+        return False
+
 
 def _enforce_token_quota(event: Dict[str, Any], auth_user: AuthenticatedUser):
     path = event.get("path", "/")
@@ -1428,7 +2033,7 @@ def _cleanup_stale_upload_preps(event: Dict[str, Any]) -> Dict[str, Any]:
     stale_items: List[Dict[str, Any]] = []
 
     if Key is not None:
-        for status in ("preparing", "ready", "failed"):
+        for status in ("preparing", "ready", "failed", "reserved", "committed", "released", "releasing", "committing"):
             try:
                 response = table.query(
                     IndexName="status-created_at-index",
@@ -1456,11 +2061,63 @@ def _cleanup_stale_upload_preps(event: Dict[str, Any]) -> Dict[str, Any]:
     deleted = 0
     for item in stale_items:
         status = str(item.get("status") or "").strip().lower()
-        if status == "consumed":
-            continue
+        item_kind = str(item.get("kind") or "prepared_upload").strip().lower()
         upload_id = str(item.get("upload_id") or "").strip()
+        owner_user_id = str(item.get("owner_user_id") or "").strip()
         s3_bucket = str(item.get("s3_bucket") or "").strip()
         s3_key = str(item.get("s3_key") or "").strip()
+
+        if item_kind == _DOCUMENT_TOMBSTONE_KIND:
+            continue
+
+        if item_kind == "storage_reservation":
+            if status in {"committing", "releasing"}:
+                continue
+            reserved_size_bytes = max(0, _safe_int(item.get("reserved_size_bytes"), 0))
+            if status == _STORAGE_RESERVATION_STATUS_RESERVED:
+                released = _release_reserved_storage(
+                    owner_user_id,
+                    reservation_id=upload_id,
+                    reserved_size_bytes=reserved_size_bytes,
+                )
+                if not released:
+                    continue
+            if s3_bucket and s3_key and status in {_STORAGE_RESERVATION_STATUS_RESERVED, "releasing"}:
+                try:
+                    s3_client.delete_object(Bucket=s3_bucket, Key=s3_key)
+                except Exception:
+                    pass
+            if upload_id:
+                try:
+                    table.delete_item(Key={"upload_id": upload_id})
+                    deleted += 1
+                except Exception:
+                    pass
+            continue
+
+        if status == "consumed":
+            continue
+
+        storage_committed = bool(item.get("storage_committed"))
+        storage_committed_bytes = max(
+            0,
+            _safe_int(item.get("storage_committed_bytes") or item.get("size_bytes"), 0),
+        )
+        if storage_committed and owner_user_id and storage_committed_bytes > 0 and upload_id:
+            should_decrement = False
+            try:
+                table.update_item(
+                    Key={"upload_id": upload_id},
+                    UpdateExpression="SET storage_released_at = :released_at",
+                    ConditionExpression="attribute_not_exists(storage_released_at)",
+                    ExpressionAttributeValues={":released_at": datetime.utcnow().isoformat()},
+                )
+                should_decrement = True
+            except Exception:
+                should_decrement = False
+            if should_decrement:
+                _decrement_used_storage(owner_user_id, used_size_bytes=storage_committed_bytes)
+
         openai_file_id = str(item.get("openai_file_id") or "").strip()
         vector_store_id = str(item.get("vector_store_id") or "").strip()
 
@@ -1928,6 +2585,29 @@ def handle_get_presigned_url(event):
     safe_filename = _sanitize_filename_for_key(filename)
     s3_key = f"uploads/{user_id}/{file_id}/{safe_filename}"
 
+    _ensure_user_storage_backfilled(user_id)
+    reserved_ok, storage_snapshot = _reserve_storage_quota_atomic(
+        user_id,
+        requested_bytes=size_bytes,
+    )
+    if not reserved_ok:
+        return create_response(
+            413,
+            {
+                "success": False,
+                "error": "Storage limit exceeded",
+                "message": "You have reached your storage quota for uploads.",
+                "storage": storage_snapshot,
+            },
+        )
+
+    reservation_id = _record_storage_reservation(
+        user_id,
+        s3_bucket=bucket_name,
+        s3_key=s3_key,
+        reserved_bytes=size_bytes,
+    )
+
     s3 = get_aws_client("s3")
     try:
         presigned_url = s3.generate_presigned_url(
@@ -1947,6 +2627,18 @@ def handle_get_presigned_url(event):
             "s3_bucket": bucket_name,
         })
     except Exception as e:
+        if reservation_id:
+            _release_reserved_storage(
+                user_id,
+                reservation_id=reservation_id,
+                reserved_size_bytes=size_bytes,
+            )
+            table = get_upload_prep_table()
+            if table:
+                try:
+                    table.delete_item(Key={"upload_id": reservation_id})
+                except Exception:
+                    pass
         logger.error(f"Error generating presigned URL: {e}")
         return create_response(500, {"error": str(e)})
 
@@ -2129,14 +2821,22 @@ def handle_prepare_uploads(event):
         s3_bucket = upload["s3_bucket"]
         size_bytes = upload["size_bytes"]
         is_image = _is_image_attachment(name, file_type)
+        storage_reservation_id = _storage_reservation_upload_id(
+            auth_user.user_id,
+            s3_bucket=s3_bucket,
+            s3_key=s3_key,
+        )
 
         openai_file_id = ""
         file_search_file_id = ""
         status = "ready"
         index_error = ""
+        storage_committed = False
+        storage_committed_bytes = 0
 
         preparing_item = {
             "upload_id": upload_id,
+            "kind": "prepared_upload",
             "owner_user_id": auth_user.user_id,
             "bundle_id": bundle_id,
             "session_id": session_id,
@@ -2150,15 +2850,31 @@ def handle_prepare_uploads(event):
             "expires_at": expires_at,
             "vector_store_id": vector_store_id,
             "index_error": "",
+            "storage_reservation_id": storage_reservation_id,
+            "storage_committed": False,
+            "storage_committed_bytes": 0,
         }
         table.put_item(Item=preparing_item)
 
         try:
+            content_bytes = b""
             if is_image:
                 # Validate object exists and keep image as ready for multimodal use at send time.
-                _download_upload_from_s3(s3_client, s3_bucket=s3_bucket, s3_key=s3_key)
+                content_bytes = _download_upload_from_s3(s3_client, s3_bucket=s3_bucket, s3_key=s3_key)
             else:
                 content_bytes = _download_upload_from_s3(s3_client, s3_bucket=s3_bucket, s3_key=s3_key)
+
+            actual_size_bytes = len(content_bytes)
+            if actual_size_bytes > 0:
+                size_bytes = actual_size_bytes
+                storage_committed = _commit_reserved_storage_to_used(
+                    auth_user.user_id,
+                    reservation_id=storage_reservation_id,
+                    actual_size_bytes=actual_size_bytes,
+                )
+                storage_committed_bytes = actual_size_bytes if storage_committed else 0
+
+            if not is_image:
                 openai_file_id = openai_upload_file(content_bytes, filename=name)
                 if not openai_file_id:
                     raise LLMError("Missing OpenAI file id after upload")
@@ -2191,6 +2907,9 @@ def handle_prepare_uploads(event):
             "index_error": index_error,
             "created_at": existing.get("created_at") or now_iso,
             "expires_at": expires_at,
+            "storage_reservation_id": storage_reservation_id,
+            "storage_committed": bool(storage_committed),
+            "storage_committed_bytes": int(storage_committed_bytes or 0),
         }
         table.put_item(Item=final_item)
         prepared_rows.append(final_item)
@@ -3124,6 +3843,12 @@ def handle_list_documents(event):
 
                         s3_key = str(attachment.get("s3_key") or "").strip()
                         s3_bucket = str(attachment.get("s3_bucket") or "").strip()
+                        if s3_key and s3_bucket and _is_document_tombstoned(
+                            auth_user.user_id,
+                            s3_bucket=s3_bucket,
+                            s3_key=s3_key,
+                        ):
+                            continue
                         if s3_key and s3_bucket:
                             dedupe_key = f"s3::{s3_bucket}/{s3_key}"
                         else:
@@ -3304,6 +4029,214 @@ def _find_attachment_location(session: Any, requested_key: str) -> Tuple[str, st
     return "", ""
 
 
+def handle_delete_document(event):
+    """
+    Delete a user's uploaded document and mark it tombstoned.
+
+    DELETE /documents?s3_key=...&s3_bucket=...&session_id=...
+    """
+    params = event.get("queryStringParameters") or {}
+    s3_key = str(params.get("s3_key") or "").strip()
+    s3_bucket = str(params.get("s3_bucket") or "").strip()
+    session_id = str(params.get("session_id") or "").strip()
+    s3_key, s3_bucket = _normalize_s3_location(s3_key, s3_bucket)
+
+    auth_user = _get_authenticated_user(event)
+    user_id = auth_user.user_id
+
+    if not s3_key:
+        return create_response(400, {"success": False, "error": "Missing s3_key"})
+    env_assets_bucket = str(os.getenv("ASSETS_BUCKET") or "").strip()
+    if not s3_bucket:
+        s3_bucket = env_assets_bucket
+
+    # Primary ownership check: modern uploads namespace
+    key_owned = _upload_key_belongs_to_user(user_id, s3_key)
+    key_in_owned_session = False
+
+    # Legacy ownership fallback: allow delete when the key is attached to an owned session.
+    if session_id:
+        session = session_store.get(session_id)
+        if not session:
+            return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
+        ownership_error = _enforce_session_owner(session, auth_user)
+        if ownership_error:
+            return ownership_error
+        matched_key, matched_bucket = _find_attachment_location(session, s3_key)
+        if matched_key:
+            key_in_owned_session = True
+            s3_key = matched_key
+            if matched_bucket:
+                s3_bucket = matched_bucket
+        elif not key_owned:
+            return create_response(403, {"success": False, "error": "Forbidden: attachment not found in session"})
+    elif not key_owned:
+        return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+
+    if not key_owned and not key_in_owned_session:
+        return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+    if not s3_bucket:
+        return create_response(500, {"success": False, "error": "ASSETS_BUCKET not configured"})
+
+    _ensure_user_storage_backfilled(user_id)
+    existing_tombstone = _get_document_tombstone(user_id, s3_bucket=s3_bucket, s3_key=s3_key)
+    existing_status = str(existing_tombstone.get("status") or "").strip().lower()
+    if existing_status in {_DOCUMENT_TOMBSTONE_STATUS_DELETED, _DOCUMENT_TOMBSTONE_STATUS_DELETING}:
+        return create_response(
+            200,
+            {
+                "success": True,
+                "deleted": False,
+                "storage": _load_user_storage_snapshot(user_id),
+            },
+        )
+
+    table = get_upload_prep_table()
+    if not table:
+        return create_response(500, {"success": False, "error": "UPLOAD_PREP_TABLE not configured"})
+
+    now_iso = datetime.utcnow().isoformat()
+    tombstone_upload_id = _document_tombstone_upload_id(user_id, s3_bucket=s3_bucket, s3_key=s3_key)
+    try:
+        table.put_item(
+            Item={
+                "upload_id": tombstone_upload_id,
+                "kind": _DOCUMENT_TOMBSTONE_KIND,
+                "status": _DOCUMENT_TOMBSTONE_STATUS_DELETING,
+                "owner_user_id": user_id,
+                "s3_bucket": s3_bucket,
+                "s3_key": s3_key,
+                "size_bytes": max(0, _safe_int(existing_tombstone.get("size_bytes"), 0)),
+                "created_at": str(existing_tombstone.get("created_at") or now_iso),
+                "updated_at": now_iso,
+            },
+            ConditionExpression="attribute_not_exists(upload_id)",
+        )
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code") or "")
+        if code != "ConditionalCheckFailedException":
+            logger.error(
+                "handle_delete_document: failed to create tombstone for user=%s key=%s bucket=%s: %s",
+                user_id,
+                s3_key,
+                s3_bucket,
+                exc,
+                exc_info=True,
+            )
+            return create_response(500, {"success": False, "error": "Failed to delete document"})
+
+        current = _get_document_tombstone(user_id, s3_bucket=s3_bucket, s3_key=s3_key)
+        current_status = str(current.get("status") or "").strip().lower()
+        if current_status in {_DOCUMENT_TOMBSTONE_STATUS_DELETED, _DOCUMENT_TOMBSTONE_STATUS_DELETING}:
+            return create_response(
+                200,
+                {
+                    "success": True,
+                    "deleted": False,
+                    "storage": _load_user_storage_snapshot(user_id),
+                },
+            )
+        if current_status == _DOCUMENT_TOMBSTONE_STATUS_DELETE_FAILED:
+            try:
+                table.update_item(
+                    Key={"upload_id": tombstone_upload_id},
+                    UpdateExpression="SET #status = :deleting, #updated_at = :updated",
+                    ConditionExpression="#status = :failed",
+                    ExpressionAttributeNames={
+                        "#status": "status",
+                        "#updated_at": "updated_at",
+                    },
+                    ExpressionAttributeValues={
+                        ":failed": _DOCUMENT_TOMBSTONE_STATUS_DELETE_FAILED,
+                        ":deleting": _DOCUMENT_TOMBSTONE_STATUS_DELETING,
+                        ":updated": now_iso,
+                    },
+                )
+            except Exception:
+                return create_response(500, {"success": False, "error": "Failed to delete document"})
+        else:
+            return create_response(500, {"success": False, "error": "Failed to delete document"})
+    except Exception:
+        return create_response(500, {"success": False, "error": "Failed to delete document"})
+
+    s3 = get_aws_client("s3")
+    size_bytes = 0
+    try:
+        try:
+            head = s3.head_object(Bucket=s3_bucket, Key=s3_key)
+            size_bytes = max(0, _safe_int(head.get("ContentLength"), 0))
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code") or "")
+            if code not in {"404", "NoSuchKey", "NotFound"}:
+                raise
+
+        try:
+            s3.delete_object(Bucket=s3_bucket, Key=s3_key)
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code") or "")
+            if code not in {"404", "NoSuchKey", "NotFound"}:
+                raise
+
+        if size_bytes > 0:
+            _decrement_used_storage(user_id, used_size_bytes=size_bytes)
+
+        table.update_item(
+            Key={"upload_id": tombstone_upload_id},
+            UpdateExpression=(
+                "SET #status = :deleted, "
+                "#size = :size, "
+                "#deleted_at = :deleted_at, "
+                "#updated_at = :updated"
+            ),
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#size": "size_bytes",
+                "#deleted_at": "deleted_at",
+                "#updated_at": "updated_at",
+            },
+            ExpressionAttributeValues={
+                ":deleted": _DOCUMENT_TOMBSTONE_STATUS_DELETED,
+                ":size": size_bytes,
+                ":deleted_at": datetime.utcnow().isoformat(),
+                ":updated": datetime.utcnow().isoformat(),
+            },
+        )
+
+        return create_response(
+            200,
+            {
+                "success": True,
+                "deleted": True,
+                "storage": _load_user_storage_snapshot(user_id),
+            },
+        )
+    except Exception as exc:
+        logger.error(
+            "handle_delete_document: failed delete for user=%s key=%s bucket=%s: %s",
+            user_id,
+            s3_key,
+            s3_bucket,
+            exc,
+            exc_info=True,
+        )
+        try:
+            table.update_item(
+                Key={"upload_id": tombstone_upload_id},
+                UpdateExpression="SET #status = :failed, #updated_at = :updated",
+                ExpressionAttributeNames={
+                    "#status": "status",
+                    "#updated_at": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":failed": _DOCUMENT_TOMBSTONE_STATUS_DELETE_FAILED,
+                    ":updated": datetime.utcnow().isoformat(),
+                },
+            )
+        except Exception:
+            pass
+        return create_response(500, {"success": False, "error": "Failed to delete document"})
+
+
 def handle_get_document_download_url(event):
     """
     Generate a presigned download URL for a user's uploaded document.
@@ -3362,6 +4295,8 @@ def handle_get_document_download_url(event):
         return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
     if not s3_bucket:
         return create_response(500, {"success": False, "error": "ASSETS_BUCKET not configured"})
+    if _is_document_tombstoned(auth_user.user_id, s3_bucket=s3_bucket, s3_key=s3_key):
+        return create_response(410, {"success": False, "error": "Document has been deleted"})
 
     try:
         s3 = get_aws_client("s3")
@@ -4528,6 +5463,7 @@ def handle_get_status(event):
     GET /status
     """
     auth_user = _get_authenticated_user(event)
+    storage = _ensure_user_storage_backfilled(auth_user.user_id)
     try:
         user = user_store.get(auth_user.user_id)
     except Exception:
@@ -4541,7 +5477,8 @@ def handle_get_status(event):
                 "total_tokens_used": 0,
                 "limit": limit,
                 "reset_date": _now_us_eastern().strftime("%Y-%m-%d")
-            }
+            },
+            "storage": storage,
         })
         
     # Apply time-based reset checks before returning the total
@@ -4553,7 +5490,8 @@ def handle_get_status(event):
             "total_tokens_used": tokens_used,
             "limit": limit,
             "reset_date": user.metadata.get("token_reset_date", "")
-        }
+        },
+        "storage": storage,
     })
 
 
@@ -5785,6 +6723,8 @@ def handler(event, context):
         return handle_list_sessions(event)
     elif path == "/documents" and method == "GET":
         return handle_list_documents(event)
+    elif path == "/documents" and method == "DELETE":
+        return handle_delete_document(event)
     elif path == "/documents/download" and method == "GET":
         return handle_get_document_download_url(event)
     elif path == "/session" and method == "GET":

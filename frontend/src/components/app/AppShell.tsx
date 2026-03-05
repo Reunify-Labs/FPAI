@@ -75,6 +75,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           memory: memoryRes.memory,
           hasMemory: memoryRes.hasMemory,
           tokenUsage: statusRes.usage,
+          storageUsage: statusRes.storage,
         })
         setMemorySnapshot(memoryRes.memory)
         setOnboardingRequired(!hasCompletedOnboarding(memoryRes.memory))

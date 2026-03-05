@@ -108,6 +108,7 @@ Resources:
           FRONTEND_EVENTS_TABLE: !Ref FrontendEventsTable
           WAITLIST_TABLE: !Ref WaitlistTable
           ASSETS_BUCKET: !Ref AssetsBucket
+          MAX_USER_STORAGE_BYTES: "5368709120"
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SessionsTable
@@ -179,6 +180,12 @@ Resources:
           Properties:
             Path: /documents
             Method: GET
+            RestApiId: !Ref FPAIApi
+        DeleteDocument:
+          Type: Api
+          Properties:
+            Path: /documents
+            Method: DELETE
             RestApiId: !Ref FPAIApi
         DocumentDownload:
           Type: Api

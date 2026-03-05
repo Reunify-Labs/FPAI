@@ -1025,6 +1025,13 @@ interface DocumentDownloadResponse {
   error?: string
 }
 
+interface DeleteDocumentResponse {
+  success?: boolean
+  deleted?: boolean
+  storage?: UserStorageUsage
+  error?: string
+}
+
 export interface FetchUserDocumentsOptions {
   limit?: number
   includePreview?: boolean
@@ -1075,6 +1082,31 @@ export async function fetchDocumentDownloadUrl(params: {
     throw new Error(data.error || "Failed to generate document download link")
   }
   return data.download_url
+}
+
+export async function deleteUserDocument(params: {
+  s3_key: string
+  s3_bucket?: string
+  session_id?: string
+}): Promise<{ deleted: boolean; storage: UserStorageUsage }> {
+  const query = new URLSearchParams({
+    s3_key: params.s3_key,
+  })
+  if (params.s3_bucket) query.set("s3_bucket", params.s3_bucket)
+  if (params.session_id) query.set("session_id", params.session_id)
+
+  const data = await fetchJson<DeleteDocumentResponse>(`/documents?${query.toString()}`, {
+    method: "DELETE",
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to delete document")
+  }
+
+  return {
+    deleted: Boolean(data.deleted),
+    storage: normalizeStorageUsage(data.storage),
+  }
 }
 
 export async function fetchBackendSession(sessionId: string, signal?: AbortSignal): Promise<BackendSession> {
@@ -1299,12 +1331,37 @@ export interface UserStatus {
     limit: number
     reset_date: string
   }
+  storage: UserStorageUsage
+}
+
+export interface UserStorageUsage {
+  used_bytes: number
+  reserved_bytes: number
+  limit_bytes: number
+  available_bytes: number
 }
 
 interface StatusResponse {
   success: boolean
   usage?: UserStatus["usage"]
+  storage?: UserStorageUsage
   error?: string
+}
+
+function normalizeStorageUsage(storage?: Partial<UserStorageUsage> | null): UserStorageUsage {
+  const usedBytes = Number(storage?.used_bytes ?? 0)
+  const reservedBytes = Number(storage?.reserved_bytes ?? 0)
+  const limitBytes = Number(storage?.limit_bytes ?? 0)
+  const availableFromServer = Number(storage?.available_bytes)
+  const availableBytes = Number.isFinite(availableFromServer)
+    ? availableFromServer
+    : Math.max(0, limitBytes - usedBytes - reservedBytes)
+  return {
+    used_bytes: Number.isFinite(usedBytes) ? Math.max(0, usedBytes) : 0,
+    reserved_bytes: Number.isFinite(reservedBytes) ? Math.max(0, reservedBytes) : 0,
+    limit_bytes: Number.isFinite(limitBytes) ? Math.max(0, limitBytes) : 0,
+    available_bytes: Number.isFinite(availableBytes) ? Math.max(0, availableBytes) : 0,
+  }
 }
 
 export async function fetchUserStatus(signal?: AbortSignal): Promise<UserStatus> {
@@ -1323,6 +1380,7 @@ export async function fetchUserStatus(signal?: AbortSignal): Promise<UserStatus>
       limit: 5000000,
       reset_date: "",
     },
+    storage: normalizeStorageUsage(data.storage),
   }
 }
 
