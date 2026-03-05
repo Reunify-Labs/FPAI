@@ -11,7 +11,7 @@ import { ShellLayoutProvider } from "@/context/ShellLayoutContext"
 import OnboardingModal from "@/components/app/OnboardingModal"
 import { fetchUserMemory, fetchUserStatus, updateUserMemory, type UpdateUserMemoryInput } from "@/lib/api"
 import { trackFrontendEvent } from "@/lib/frontendAnalytics"
-import { setSettingsCache } from "@/lib/settingsCache"
+import { getSettingsCache, setSettingsCache } from "@/lib/settingsCache"
 
 const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
@@ -20,6 +20,15 @@ const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModa
 function hasCompletedOnboarding(memory: Record<string, unknown>): boolean {
   const completedAt = memory.onboarding_completed_at
   return typeof completedAt === "string" && completedAt.trim().length > 0
+}
+
+function readCachedOnboardingSnapshot(): { required: boolean; memory: Record<string, unknown> } {
+  const cached = getSettingsCache()
+  const memory = cached?.memory ?? {}
+  return {
+    required: !hasCompletedOnboarding(memory),
+    memory,
+  }
 }
 
 function AuthGate({ children }: { children: React.ReactNode }) {
@@ -33,11 +42,36 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user])
 
+  const renderGateStatus = (message: string) => (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 60,
+        background: COLORS.bg,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <span
+        style={{
+          color: COLORS.textSecondary,
+          fontSize: "14px",
+          fontFamily: "var(--font-geist-sans), sans-serif",
+          letterSpacing: "0.01em",
+        }}
+      >
+        {message}
+      </span>
+    </div>
+  )
+
   if (user) return <>{children}</>
-  // First visit, auth loading
-  if (loading) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
-  // Not authenticated
-  if (!user) return <div style={{ position: "fixed", inset: 0, zIndex: 60, background: COLORS.bg }} />
+  // First visit auth loading.
+  if (loading) return renderGateStatus("Checking your session...")
+  // Not authenticated, redirecting away from dashboard.
+  if (!user) return renderGateStatus("Redirecting to sign-in...")
   return <>{children}</>
 }
 
@@ -47,17 +81,16 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
   const pathname = usePathname()
   const { guideOpen, searchOpen } = state
+  const cachedOnboarding = useRef(readCachedOnboardingSnapshot())
   const prefetchedRef = useRef(false)
-  const [onboardingChecking, setOnboardingChecking] = useState(true)
-  const [onboardingRequired, setOnboardingRequired] = useState(false)
+  const [onboardingRequired, setOnboardingRequired] = useState(cachedOnboarding.current.required)
   const [onboardingSubmitting, setOnboardingSubmitting] = useState(false)
   const [onboardingError, setOnboardingError] = useState<string | null>(null)
-  const [memorySnapshot, setMemorySnapshot] = useState<Record<string, unknown>>({})
+  const [memorySnapshot, setMemorySnapshot] = useState<Record<string, unknown>>(cachedOnboarding.current.memory)
 
   useEffect(() => {
     if (user) return
     prefetchedRef.current = false
-    setOnboardingChecking(true)
     setOnboardingRequired(false)
     setOnboardingError(null)
     setOnboardingSubmitting(false)
@@ -68,7 +101,6 @@ function ShellInner({ children }: { children: React.ReactNode }) {
     if (loading || !user) return
     if (prefetchedRef.current) return
     prefetchedRef.current = true
-    setOnboardingChecking(true)
     void Promise.all([fetchUserMemory(), fetchUserStatus()])
       .then(([memoryRes, statusRes]) => {
         setSettingsCache({
@@ -81,9 +113,6 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         setOnboardingRequired(!hasCompletedOnboarding(memoryRes.memory))
       })
       .catch(() => {})
-      .finally(() => {
-        setOnboardingChecking(false)
-      })
   }, [loading, user])
 
   const handleOnboardingSubmit = useCallback(async (payload: UpdateUserMemoryInput) => {
@@ -131,18 +160,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           <DeleteConfirmModal COLORS={COLORS} />
         </Suspense>
 
-        {!loading && user && onboardingChecking && (
-          <div
-            style={{
-              position: "fixed",
-              inset: 0,
-              zIndex: 2400,
-              background: COLORS.bg,
-            }}
-          />
-        )}
-
-        {!loading && user && !onboardingChecking && onboardingRequired && (
+        {!loading && user && onboardingRequired && (
           <OnboardingModal
             mode="onboarding"
             initialMemory={memorySnapshot}
