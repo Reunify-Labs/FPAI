@@ -30,6 +30,7 @@ import type { QuizQuestion } from "@/types/block"
 import type { BlockVariant, VariantStyle } from "@/types/block-types"
 import { resolveBlockActions } from "@/lib/blockActionRegistry"
 import type { BlockActionRequest } from "@/types/block-actions"
+import { usePendingGraphConversion } from "@/components/blocks/BlockActionPendingContext"
 
 type Variant = BlockVariant
 const GRAPH_TAG_RE = /^<<\s*(bar|horizontal_bar|pie|donut|line|scatter|area|histogram|box_plot|bubble|stacked_bar|stacked_area|treemap|sunburst|radar|word_cloud|density_plot|violin_plot|error_bars|bullet_graph|candlestick|ohlc|population_pyramid)\s*>>$/i
@@ -1028,6 +1029,15 @@ export function Markdownish({
   const lines = content.split("\n")
   const elements: React.ReactNode[] = []
   const effectiveSourceBlockId = sourceBlockId || ""
+  const pendingGraphConversion = usePendingGraphConversion()
+
+  const isPendingGraphSnippet = (snippet: string): boolean =>
+    Boolean(
+      snippet &&
+      pendingGraphConversion &&
+      pendingGraphConversion.sourceBlockId === effectiveSourceBlockId &&
+      pendingGraphConversion.selectedText === snippet,
+    )
 
   const lineStarts = useMemo(() => {
     const starts: number[] = [0]
@@ -1128,6 +1138,8 @@ export function Markdownish({
             chart={parsedGraph}
             variant={variant}
             COLORS={COLORS}
+            isPendingConversion={isPendingGraphSnippet(graphSnippet)}
+            pendingTargetType={isPendingGraphSnippet(graphSnippet) ? pendingGraphConversion?.targetGraphType : undefined}
             onAnalyze={
               graphAnalyze && onBlockAction
                 ? () => onBlockAction({ ...graphAnalyze.request, sourceBlockId: effectiveSourceBlockId })
@@ -1239,6 +1251,8 @@ export function Markdownish({
           chart={looseMermaid.graph}
           variant={variant}
           COLORS={COLORS}
+          isPendingConversion={isPendingGraphSnippet(looseMermaid.snippet)}
+          pendingTargetType={isPendingGraphSnippet(looseMermaid.snippet) ? pendingGraphConversion?.targetGraphType : undefined}
           onAnalyze={
             graphAnalyze && onBlockAction
               ? () => onBlockAction({ ...graphAnalyze.request, sourceBlockId: effectiveSourceBlockId })
@@ -1418,6 +1432,8 @@ export function Markdownish({
                 chart={mermaidGraph}
                 variant={variant}
                 COLORS={COLORS}
+                isPendingConversion={isPendingGraphSnippet(graphSnippet)}
+                pendingTargetType={isPendingGraphSnippet(graphSnippet) ? pendingGraphConversion?.targetGraphType : undefined}
                 onAnalyze={
                   graphAnalyze && onBlockAction
                     ? () => onBlockAction({ ...graphAnalyze.request, sourceBlockId: effectiveSourceBlockId })

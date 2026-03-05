@@ -29,6 +29,7 @@ import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
 import { logHiddenError, toUserFacingError } from "@/lib/userFacingErrors"
 import { trackFrontendEvent } from "@/lib/frontendAnalytics"
 import { AgentThinkingStatus, useAgentThinkingPhase } from "@/components/app/AgentThinkingStatus"
+import { PendingGraphConversionProvider, type PendingGraphConversion } from "./BlockActionPendingContext"
 import {
   MODEL_OPTIONS,
   MODEL_ID_TO_API,
@@ -377,6 +378,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   const [inputContentTypes, setInputContentTypes] = useState<string[]>(() => readStoredContentTypes())
   const [isMutating, setIsMutating] = useState(false)
   const [isSendingMessage, setIsSendingMessage] = useState(false)
+  const [pendingGraphConversion, setPendingGraphConversion] = useState<PendingGraphConversion | null>(null)
   const [backendError, setBackendError] = useState<string | null>(null)
   const [analysisPanelOpen, setAnalysisPanelOpen] = useState(false)
   const [analysisLoading, setAnalysisLoading] = useState(false)
@@ -1229,6 +1231,15 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
 
     setIsMutating(true)
     setBackendError(null)
+    setPendingGraphConversion(
+      request.actionType === "convert" && request.targetGraphType
+        ? {
+            sourceBlockId: request.sourceBlockId,
+            selectedText: request.selection?.selectedText,
+            targetGraphType: request.targetGraphType,
+          }
+        : null,
+    )
     try {
       const run = await continueBackendSession({
         sessionId: backendId,
@@ -1320,6 +1331,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
         },
       })
     } finally {
+      setPendingGraphConversion(null)
       setIsMutating(false)
     }
   }, [backendId, isBackendMode, effectiveExplanationDepth, inputModel, refreshFromBackend, setFriendlyBackendError])
@@ -2072,6 +2084,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                       data-block-content={block.id}
                       style={{ marginBottom: "16px", minWidth: 0, overflow: "hidden" }}
                     >
+                      <PendingGraphConversionProvider value={pendingGraphConversion}>
                       {showThinkingCard && (
                         <AgentThinkingStatus phase={activeThinkingPhase} />
                       )}
@@ -2139,6 +2152,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
                       {block.content && (
                         <MessageActionsBar textToCopy={block.content} showThumbs align="left" sessionId={backendId} blockId={block.id} />
                       )}
+                      </PendingGraphConversionProvider>
                     </div>
 
                     {/* ── 6. Confirm/Edit bar for draft/editable blocks ── */}

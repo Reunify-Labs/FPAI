@@ -4,7 +4,7 @@ import React from "react"
 import { FONTS } from "@/lib/constants"
 import { getVariantStyles } from "./variantStyles"
 import type { BlockVariant } from "@/types/block-types"
-import type { ThemeColors } from "@/context/ThemeContext"
+import { useIsDark, type ThemeColors } from "@/context/ThemeContext"
 import type { GraphType, ParsedGraph } from "@/lib/graphFromTable"
 
 type GraphBlockProps = {
@@ -13,6 +13,8 @@ type GraphBlockProps = {
   COLORS: ThemeColors
   onAnalyze?: () => void
   onConvertType?: (targetType: GraphType) => void
+  isPendingConversion?: boolean
+  pendingTargetType?: GraphType
 }
 
 type PlotBounds = { left: number; top: number; width: number; height: number }
@@ -94,7 +96,10 @@ export const GraphBlock = React.memo(function GraphBlock({
   COLORS,
   onAnalyze,
   onConvertType,
+  isPendingConversion = false,
+  pendingTargetType,
 }: GraphBlockProps) {
+  const isDark = useIsDark()
   const styles = getVariantStyles(COLORS)[variant]
   const width = 720
   const height = getGraphHeight(variant)
@@ -103,6 +108,7 @@ export const GraphBlock = React.memo(function GraphBlock({
   const seriesNames = chart.series.map((s) => s.name || "Series")
   const colors = buildPalette(COLORS.accent, chart.series.length)
   const pieColors = buildPalette(COLORS.accent, chart.labels?.length ?? 0)
+  const pendingLabel = pendingTargetType ? `Converting to ${formatGraphLabel(pendingTargetType)}` : "Converting graph"
 
   const graphSvg = (() => {
     if (chart.type === "pie" || chart.type === "donut") {
@@ -843,10 +849,42 @@ export const GraphBlock = React.memo(function GraphBlock({
     <div style={{ overflowX: "auto", margin: variant === "card" ? "8px 0" : "10px 0" }}>
       {(onAnalyze || onConvertType) && variant !== "card" ? (
         <div style={{ marginBottom: "8px", display: "flex", justifyContent: "flex-end", gap: "8px", flexWrap: "wrap" }}>
+          {isPendingConversion ? (
+            <span
+              style={{
+                marginRight: "auto",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "6px 10px",
+                borderRadius: "999px",
+                border: `1px solid ${COLORS.border}`,
+                background: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.04)",
+                color: COLORS.textSecondary,
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                fontWeight: 500,
+              }}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: "12px",
+                  height: "12px",
+                  borderRadius: "999px",
+                  border: `2px solid ${COLORS.border}`,
+                  borderTopColor: COLORS.accent,
+                  animation: "spin 0.9s linear infinite",
+                }}
+              />
+              {pendingLabel}
+            </span>
+          ) : null}
           {onAnalyze ? (
             <button
               type="button"
               onClick={onAnalyze}
+              disabled={isPendingConversion}
               style={{
                 fontFamily: FONTS.sans,
                 fontSize: "12px",
@@ -856,7 +894,8 @@ export const GraphBlock = React.memo(function GraphBlock({
                 border: `1px solid ${COLORS.border}`,
                 background: "rgba(255,255,255,0.04)",
                 color: COLORS.accent,
-                cursor: "pointer",
+                cursor: isPendingConversion ? "not-allowed" : "pointer",
+                opacity: isPendingConversion ? 0.55 : 1,
               }}
             >
               Analyze graph
@@ -871,6 +910,7 @@ export const GraphBlock = React.memo(function GraphBlock({
                     key={`to-${target}`}
                     type="button"
                     onClick={() => onConvertType(target)}
+                    disabled={isPendingConversion}
                     style={{
                       fontFamily: FONTS.sans,
                       fontSize: "12px",
@@ -880,7 +920,8 @@ export const GraphBlock = React.memo(function GraphBlock({
                       border: `1px solid ${COLORS.border}`,
                       background: "rgba(255,255,255,0.04)",
                       color: COLORS.textSecondary,
-                      cursor: "pointer",
+                      cursor: isPendingConversion ? "not-allowed" : "pointer",
+                      opacity: isPendingConversion ? 0.55 : 1,
                     }}
                   >
                     {`To ${target}`}
@@ -890,19 +931,54 @@ export const GraphBlock = React.memo(function GraphBlock({
           ) : null}
         </div>
       ) : null}
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        style={{
-          width: "100%",
-          height: `${height}px`,
-          display: "block",
-          border: `1px solid ${COLORS.border}`,
-          borderRadius: "10px",
-          background: COLORS.hover,
-        }}
-      >
-        {graphSvg}
-      </svg>
+      <div style={{ position: "relative" }}>
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          style={{
+            width: "100%",
+            height: `${height}px`,
+            display: "block",
+            border: `1px solid ${COLORS.border}`,
+            borderRadius: "10px",
+            background: COLORS.hover,
+            opacity: isPendingConversion ? 0.72 : 1,
+            transition: "opacity 0.18s ease",
+          }}
+        >
+          {graphSvg}
+        </svg>
+        {isPendingConversion ? (
+          <div
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              inset: 0,
+              borderRadius: "10px",
+              background: isDark ? "rgba(12,14,18,0.22)" : "rgba(255,255,255,0.28)",
+              backdropFilter: "blur(1.5px)",
+              display: "flex",
+              alignItems: "flex-start",
+              justifyContent: "flex-start",
+              padding: "12px",
+              pointerEvents: "none",
+            }}
+          >
+            <div
+              style={{
+                width: "180px",
+                height: "10px",
+                borderRadius: "999px",
+                background: isDark
+                  ? "linear-gradient(90deg, rgba(255,255,255,0.08) 18%, rgba(255,255,255,0.2) 50%, rgba(255,255,255,0.08) 82%)"
+                  : "linear-gradient(90deg, rgba(0,0,0,0.05) 18%, rgba(0,0,0,0.14) 50%, rgba(0,0,0,0.05) 82%)",
+                backgroundSize: "220% 100%",
+                animation: "fpSkeletonShimmer 1.2s linear infinite",
+                border: `1px solid ${COLORS.border}`,
+              }}
+            />
+          </div>
+        ) : null}
+      </div>
       {legend({
         COLORS,
         labels: chart.type === "pie" || chart.type === "donut" ? (chart.labels ?? []) : seriesNames,
