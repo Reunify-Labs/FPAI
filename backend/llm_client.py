@@ -605,6 +605,30 @@ def _convert_tool_choice_for_gemini(tool_choice: Any) -> Dict[str, Any] | None:
     return None
 
 
+def _convert_tool_choice_for_responses(tool_choice: Any) -> Dict[str, Any] | None:
+    if tool_choice is None:
+        return None
+
+    if isinstance(tool_choice, str):
+        normalized = tool_choice.strip().lower()
+        if normalized in {"", "auto"}:
+            return {"type": "auto"}
+        if normalized == "none":
+            return {"type": "none"}
+        return {"type": "tool", "name": tool_choice.strip()}
+
+    forced_name = _extract_named_tool_choice(tool_choice)
+    if forced_name:
+        return {"type": "tool", "name": forced_name}
+
+    if isinstance(tool_choice, dict):
+        choice_type = str(tool_choice.get("type") or "").strip().lower()
+        if choice_type in {"auto", "none"}:
+            return {"type": choice_type}
+
+    return None
+
+
 def _normalize_gemini_call_id(name: str, raw_id: Any, idx: int) -> str:
     raw = str(raw_id or "").strip()
     if raw:
@@ -989,8 +1013,9 @@ def openai_chat(
     )
     if converted_tools:
         request_payload["tools"] = converted_tools
-    if tool_choice:
-        request_payload["tool_choice"] = tool_choice
+    converted_tool_choice = _convert_tool_choice_for_responses(tool_choice)
+    if converted_tool_choice:
+        request_payload["tool_choice"] = converted_tool_choice
 
     try:
         response = client.responses.create(**request_payload)
@@ -1084,8 +1109,9 @@ def openai_chat_stream(
     )
     if converted_tools:
         request_payload["tools"] = converted_tools
-    if tool_choice:
-        request_payload["tool_choice"] = tool_choice
+    converted_tool_choice = _convert_tool_choice_for_responses(tool_choice)
+    if converted_tool_choice:
+        request_payload["tool_choice"] = converted_tool_choice
 
     def _run_stream(openai_client):
         text_deltas: List[str] = []

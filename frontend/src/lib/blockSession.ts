@@ -481,3 +481,12 @@ export function toUiSession(backend: BackendSession, options: ToUiSessionOptions
     ...(itemChangeRecords && itemChangeRecords.length > 0 ? { itemChangeRecords } : {}),
   }
 }
+
+export function toUiBlockNode(
+  node: BackendBlockNode,
+  options: { depth?: number; parentId?: string | null } = {},
+): Block | null {
+  const blocks: Block[] = []
+  flattenBackendBlocks([node], options.depth ?? 0, options.parentId ?? null, blocks, new Set())
+  return blocks[0] ?? null
+}

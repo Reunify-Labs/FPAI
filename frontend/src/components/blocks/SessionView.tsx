@@ -10,7 +10,7 @@ import { FONTS, EASE_OUT } from "@/lib/constants"
 import { useThemeColors, useIsDark } from "@/context/ThemeContext"
 import { useChat } from "@/context/ChatContext"
 import { continueBackendSession, createSessionShareLink, fetchBackendSession, getPresignedUrl, requestSessionComponentAnalysis, startBackendSession } from "@/lib/api"
-import { toUiSession } from "@/lib/blockSession"
+import { toUiBlockNode, toUiSession } from "@/lib/blockSession"
 import { getSiblings, getChildren, buildBreadcrumbPath } from "@/lib/blockNavigation"
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
@@ -1271,34 +1271,45 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
       })
       if (run.sessionId !== backendId) setBackendId(run.sessionId)
 
+      const shouldDelayRefresh =
+        request.actionType === "convert" &&
+        run.updateMode === "replace" &&
+        Boolean(run.targetBlockId && run.block)
+
       if (run.updateMode === "replace" && run.targetBlockId && run.block) {
-        const nextContent = typeof run.block.content === "string" ? run.block.content : undefined
-        const hasRenderableStructuredContent =
-          Array.isArray((run.block.metadata as { content_nodes?: unknown[] } | undefined)?.content_nodes) &&
-          (((run.block.metadata as { content_nodes?: unknown[] }).content_nodes?.length ?? 0) > 0)
         setSession((prev) => ({
           ...prev,
-          blocks: prev.blocks.map((b) =>
-            b.id === run.targetBlockId
-              ? {
-                  ...b,
-                  content:
-                    nextContent != null
-                      ? (nextContent.trim().length > 0 || hasRenderableStructuredContent ? nextContent : b.content)
-                      : b.content,
-                  summary:
-                    nextContent != null && nextContent.trim().length > 0
-                      ? nextContent.trim().slice(0, 150)
-                      : b.summary,
-                }
-              : b,
-          ),
+          blocks: prev.blocks.map((b) => {
+            if (b.id !== run.targetBlockId) return b
+            const mapped = toUiBlockNode(run.block!, { depth: b.depth, parentId: b.parentId ?? null })
+            if (!mapped) return b
+            return {
+              ...b,
+              ...mapped,
+              id: b.id,
+              depth: b.depth,
+              parentId: b.parentId,
+              threadId: b.threadId,
+              sourceBlockId: b.sourceBlockId ?? mapped.sourceBlockId,
+              messages: b.messages,
+              originAttachments: b.originAttachments,
+            }
+          }),
         }))
       }
 
-      await refreshFromBackend(run.sessionId, run.targetBlockId ?? run.blockId, undefined, {
-        optimisticUpdatedAt: new Date().toISOString(),
-      })
+      if (shouldDelayRefresh) {
+        for (const delayMs of [1200, 1200]) {
+          await new Promise((resolve) => window.setTimeout(resolve, delayMs))
+          await refreshFromBackend(run.sessionId, run.targetBlockId ?? run.blockId, undefined, {
+            optimisticUpdatedAt: new Date().toISOString(),
+          })
+        }
+      } else {
+        await refreshFromBackend(run.sessionId, run.targetBlockId ?? run.blockId, undefined, {
+          optimisticUpdatedAt: new Date().toISOString(),
+        })
+      }
 
       trackFrontendEvent({
         name: "component_action.succeeded",
