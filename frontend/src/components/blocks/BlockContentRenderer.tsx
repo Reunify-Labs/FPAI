@@ -171,6 +171,7 @@ export function BlockContentRenderer({
   showChildHighlights = false,
   isStreaming = false,
 }: BlockContentRendererProps) {
+  const COLORS = useThemeColors()
   const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
   const handleAnalyzeMediaImage = useMemo(() => {
     if (!onBlockAction) return undefined
@@ -211,6 +212,7 @@ export function BlockContentRenderer({
       <div
         style={{
           ...style,
+          color: style?.color ?? COLORS.textPrimary,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
           overflowWrap: "break-word",
