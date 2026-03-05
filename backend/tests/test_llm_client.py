@@ -262,7 +262,47 @@ def test_openai_chat_normalizes_named_tool_choice_for_responses(monkeypatch):
     )
 
     payload = FakeOpenAI.instances[-1].responses.payload
-    assert payload["tool_choice"] == {"type": "tool", "name": "search_uploaded_documents"}
+    assert payload["tool_choice"] == {"type": "function", "name": "search_uploaded_documents"}
+
+
+def test_openai_chat_preserves_auto_tool_choice_for_responses(monkeypatch):
+    class FakeResponses:
+        def __init__(self):
+            self.payload = None
+
+        def create(self, **kwargs):
+            self.payload = kwargs
+            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.2", usage={})
+
+    class FakeOpenAI:
+        instances = []
+
+        def __init__(self, **_kwargs):
+            self.responses = FakeResponses()
+            FakeOpenAI.instances.append(self)
+
+    fake_module = types.SimpleNamespace(OpenAI=FakeOpenAI)
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    openai_chat(
+        messages=[{"role": "user", "content": "search my docs"}],
+        model="gpt-5.2",
+        api_key="test-key",
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "search_uploaded_documents",
+                    "description": "Search docs",
+                    "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+                },
+            }
+        ],
+        tool_choice="auto",
+    )
+
+    payload = FakeOpenAI.instances[-1].responses.payload
+    assert payload["tool_choice"] == "auto"
 
 
 def test_gemini_chat_uses_google_genai_sdk(monkeypatch):

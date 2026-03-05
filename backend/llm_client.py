@@ -605,25 +605,34 @@ def _convert_tool_choice_for_gemini(tool_choice: Any) -> Dict[str, Any] | None:
     return None
 
 
-def _convert_tool_choice_for_responses(tool_choice: Any) -> Dict[str, Any] | None:
+def _convert_tool_choice_for_responses(tool_choice: Any) -> Any:
     if tool_choice is None:
         return None
 
     if isinstance(tool_choice, str):
         normalized = tool_choice.strip().lower()
         if normalized in {"", "auto"}:
-            return {"type": "auto"}
-        if normalized == "none":
-            return {"type": "none"}
-        return {"type": "tool", "name": tool_choice.strip()}
+            return "auto"
+        if normalized in {"none", "required"}:
+            return normalized
+        return {"type": "function", "name": tool_choice.strip()}
 
     forced_name = _extract_named_tool_choice(tool_choice)
     if forced_name:
-        return {"type": "tool", "name": forced_name}
+        return {"type": "function", "name": forced_name}
 
     if isinstance(tool_choice, dict):
         choice_type = str(tool_choice.get("type") or "").strip().lower()
-        if choice_type in {"auto", "none"}:
+        if choice_type in {"auto", "none", "required"}:
+            return choice_type
+        if choice_type in {
+            "file_search",
+            "web_search_preview",
+            "web_search_preview_2025_03_11",
+            "computer_use_preview",
+            "image_generation",
+            "code_interpreter",
+        }:
             return {"type": choice_type}
 
     return None
