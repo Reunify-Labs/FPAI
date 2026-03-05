@@ -15,7 +15,7 @@ import concurrent.futures
 
 from llm_client import (
     LLMError,
-    openai_chat,
+    openai_chat as _openai_chat,
     llm_chat,
     llm_chat_stream,
     is_gemini_model,
@@ -28,6 +28,8 @@ from llm_client import (
 from tutor_prompts import DEFAULT_USER_PROFILE
 from brave_images import BraveImageError, search_brave_images, verify_image_url
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url as wiki_verify_image_url
+
+openai_chat = _openai_chat
 
 
 # Define available tools

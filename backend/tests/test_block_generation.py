@@ -36,7 +36,6 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
 
     session = Session()
     from models import Block
-    parent = Block(id="parent", metadata={})
     # Since agent.py checks if block is depth 0. Wait, models.Block does not have depth natively?
     # agent.py: if b.id == block_id and b.depth == 0:
     # We will just fake a parent with id='parent' and depth=0. 
@@ -1027,6 +1026,3 @@ def test_create_main_block_with_structured_fields_stores_content_nodes():
     assert "learningObjectives" in types
     assert "keyTerms" in types
     assert "quiz" in types
-
-
-import json
