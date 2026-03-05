@@ -300,11 +300,6 @@ export function Footer() {
       const latest = getMusicState()
       if (!latest || latest.muted) return
       if (!latest.audio.paused || latest.audio.ended) return
-      /* Restore position so client-side nav (home/about/team) doesn’t restart from 0 */
-      const persisted = readPersistedMusicState()
-      if (persisted.currentTime > 0 && latest.audio.currentTime === 0) {
-        latest.audio.currentTime = persisted.currentTime
-      }
       latest.audio.play().then(() => {
         latest.hasStartedThisSession = true
         latest.wasPlayingBeforeAppRoute = false
@@ -368,10 +363,6 @@ export function Footer() {
     if (!state || state.muted) return
     const { audio, hasStartedThisSession } = state
     if (hasStartedThisSession && !audio.ended && audio.paused) {
-      const persisted = readPersistedMusicState()
-      if (persisted.currentTime > 0 && audio.currentTime === 0) {
-        audio.currentTime = persisted.currentTime
-      }
       audio.play().catch(() => {})
     }
   }, [isAppRoute, pathname])
