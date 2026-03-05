@@ -934,6 +934,87 @@ def test_process_async_job_component_edit_selection_patches_only_selected_text()
     assert result_data.get("strict_selection_applied") is True
 
 
+def test_process_async_job_chart_convert_uses_deterministic_replacement():
+    from lambda_handler import process_async_job
+    from models import Block, Session
+
+    session = Session()
+    chart_snippet = '\n'.join([
+        'pie',
+        'title "Global Smartphone Market Share 2024 (%)"',
+        '"Apple" : 18',
+        '"Samsung" : 18',
+        '"Xiaomi" : 14',
+        '"Others" : 50',
+    ])
+    target = Block(
+        id="chart-block-1",
+        content=f"{chart_snippet}\n\nInterpretation: Others remains the largest segment.",
+        metadata={"topic_name": "Smartphone market share"},
+    )
+    session.add_block(target)
+
+    event = {
+        "job_id": "job-chart-edit-1",
+        "session_id": session.id,
+        "user_message": "Convert this to a bar chart",
+        "model": "test-model",
+        "parent_block_id": target.id,
+        "component_edit": {
+            "component_type": "chart",
+            "instruction": "Convert this graph into a bar chart while preserving the underlying data.",
+            "target_graph_type": "bar",
+            "source_block_id": target.id,
+            "existing_data": {
+                "chart": {
+                    "type": "pie",
+                    "labels": ["Apple", "Samsung", "Xiaomi", "Others"],
+                    "series": [{"name": "Share", "values": [18, 18, 14, 50]}],
+                },
+                "markdownSnippet": chart_snippet,
+            },
+            "selection": {
+                "mode": "text_match",
+                "selected_text": chart_snippet,
+                "occurrence": 0,
+            },
+        },
+    }
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run, patch(
+        "lambda_handler.llm_chat"
+    ) as mock_openai_chat:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-chart-edit-1",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+        mock_store.get.return_value = session
+        mock_store.save.return_value = None
+        mock_store.items_table = None
+        mock_store.table = None
+
+        process_async_job(event)
+
+    mock_run.assert_not_called()
+    mock_openai_chat.assert_not_called()
+
+    _, append_kwargs = mock_store.append_event.call_args
+    saved_block = append_kwargs.get("block")
+    assert isinstance(saved_block, Block)
+    assert saved_block.id == target.id
+    assert saved_block.content.startswith("bar\n")
+    assert '"Apple" : 18' in saved_block.content
+    assert "Interpretation: Others remains the largest segment." in saved_block.content
+    assert saved_block.metadata.get("component_edit_patch", {}).get("strategy") == "deterministic_chart_conversion"
+
+
 def test_build_content_nodes_assembles_all_node_types():
     """_build_content_nodes should produce markdown + structured nodes from tool output."""
     from agent import _build_content_nodes

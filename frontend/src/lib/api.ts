@@ -488,6 +488,7 @@ interface ContinueBackendSessionInput {
     component_type: string
     instruction: string
     operation?: "update" | "replace" | "extend"
+    target_graph_type?: string
     source_block_id?: string
     target_path?: string
     existing_data?: Record<string, unknown>

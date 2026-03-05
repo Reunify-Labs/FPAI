@@ -2500,6 +2500,12 @@ def _normalize_component_edit_request(raw_component_edit: Any) -> Dict[str, Any]
         raw_component_edit.get("operation") or raw_component_edit.get("mode") or "update",
         40,
     ).lower()
+    target_graph_type = _normalize_text(
+        raw_component_edit.get("target_graph_type")
+        or raw_component_edit.get("target_chart_type")
+        or raw_component_edit.get("target_type"),
+        40,
+    ).lower()
     target_path = _normalize_text(
         raw_component_edit.get("target_path")
         or raw_component_edit.get("target")
@@ -2520,6 +2526,8 @@ def _normalize_component_edit_request(raw_component_edit: Any) -> Dict[str, Any]
         normalized["instruction"] = instruction
     if operation:
         normalized["operation"] = operation
+    if target_graph_type:
+        normalized["target_graph_type"] = target_graph_type
     if target_path:
         normalized["target_path"] = target_path
     if source_block_id:
@@ -3532,6 +3540,87 @@ def _replace_selected_text_segment(
     raise ValueError("Unsupported text selection mode")
 
 
+def _extract_target_chart_type(component_edit: Dict[str, Any]) -> str:
+    explicit = _normalize_text(
+        component_edit.get("target_graph_type")
+        or component_edit.get("target_chart_type")
+        or component_edit.get("target_type"),
+        40,
+    ).lower()
+    if explicit in {"bar", "line", "pie", "donut"}:
+        return explicit
+
+    instruction = str(component_edit.get("instruction") or "").lower()
+    match = re.search(r"\b(bar|line|pie|donut)\b", instruction)
+    return match.group(1) if match else ""
+
+
+def _extract_chart_title(markdown_snippet: str) -> str:
+    for line in str(markdown_snippet or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = re.match(r'^title\s+"?(.*?)"?$', stripped, re.IGNORECASE)
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
+def _format_chart_number(value: Any) -> str:
+    try:
+        numeric = float(value)
+    except Exception:
+        return str(value)
+    if numeric.is_integer():
+        return str(int(numeric))
+    return format(numeric, "g")
+
+
+def _build_deterministic_chart_replacement(component_edit: Dict[str, Any]) -> str:
+    target_type = _extract_target_chart_type(component_edit)
+    if target_type not in {"bar", "line", "pie", "donut"}:
+        return ""
+
+    existing_component_data = str(component_edit.get("existing_component_data") or "")
+    if not existing_component_data:
+        return ""
+
+    try:
+        existing_data = _extract_json_payload(existing_component_data)
+    except Exception:
+        return ""
+
+    if not isinstance(existing_data, dict):
+        return ""
+
+    chart = existing_data.get("chart")
+    if not isinstance(chart, dict):
+        return ""
+
+    labels = chart.get("labels")
+    series = chart.get("series")
+    if not isinstance(labels, list) or not labels:
+        return ""
+    if not isinstance(series, list) or len(series) != 1:
+        return ""
+
+    first_series = series[0] if isinstance(series[0], dict) else None
+    values = first_series.get("values") if isinstance(first_series, dict) else None
+    if not isinstance(values, list) or len(values) != len(labels):
+        return ""
+
+    title = _extract_chart_title(str(existing_data.get("markdownSnippet") or ""))
+    lines = [target_type]
+    if title:
+        lines.append(f'title "{title}"')
+
+    for label, value in zip(labels, values):
+        safe_label = str(label).replace('"', '\\"')
+        lines.append(f'"{safe_label}" : {_format_chart_number(value)}')
+
+    return "\n".join(lines)
+
+
 def _apply_component_edit_selection_patch(
     *,
     source_block: Any,
@@ -3605,68 +3694,79 @@ def _apply_component_edit_selection_patch(
         ),
         _MAX_COMPONENT_EDIT_FULL_BLOCK_STRUCTURED_CHARS,
     )
-    prompt_messages = [
-        {
-            "role": "system",
-            "content": (
-                "You are a precise editor. Edit only the selected fragment and preserve the intent/format."
-            ),
-        },
-        {
-            "role": "user",
-            "content": "\n".join(
-                [
-                    f"Component type: {component_edit.get('component_type') or 'component'}",
-                    f"Operation: {component_edit.get('operation') or 'update'}",
-                    f"User instruction: {component_edit.get('instruction') or user_message}",
-                    f"Selection mode: {mode}",
-                    "Selected fragment:",
-                    selected_snapshot_bounded,
-                    (
-                        f"Local context before selection:\n{local_before_context}"
-                        if local_before_context
-                        else ""
-                    ),
-                    (
-                        f"Local context after selection:\n{local_after_context}"
-                        if local_after_context
-                        else ""
-                    ),
-                    (
-                        f"Full block content context:\n{full_block_content}"
-                        if full_block_content
-                        else ""
-                    ),
-                    (
-                        f"Full block structured context:\n{full_block_structured_context}"
-                        if full_block_structured_context
-                        else ""
-                    ),
-                    (
-                        f"Existing component data:\n{existing_component_data[:8000]}"
-                        if existing_component_data
-                        else ""
-                    ),
-                    output_contract,
-                ]
-            ).strip(),
-        },
-    ]
-    replacement_response = llm_chat(
-        messages=prompt_messages,
-        model=model,
-        temperature=0.2,
-        max_tokens=4000,
-        include_reasoning=False,
-        timeout=45,
-    )
-    usage = replacement_response.get("usage") or {}
-    raw_replacement = str(replacement_response.get("content") or "")
+    replacement_value: Any
+    usage: Dict[str, Any] = {}
 
-    if wants_json:
-        replacement_value = _extract_json_payload(raw_replacement)
+    deterministic_replacement = ""
+    if not wants_json and str(component_edit.get("component_type") or "").lower() == "chart":
+        deterministic_replacement = _build_deterministic_chart_replacement(component_edit)
+
+    if deterministic_replacement:
+        replacement_value = deterministic_replacement
+        patch_meta["strategy"] = "deterministic_chart_conversion"
     else:
-        replacement_value = _strip_markdown_code_fence(raw_replacement)
+        prompt_messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a precise editor. Edit only the selected fragment and preserve the intent/format."
+                ),
+            },
+            {
+                "role": "user",
+                "content": "\n".join(
+                    [
+                        f"Component type: {component_edit.get('component_type') or 'component'}",
+                        f"Operation: {component_edit.get('operation') or 'update'}",
+                        f"User instruction: {component_edit.get('instruction') or user_message}",
+                        f"Selection mode: {mode}",
+                        "Selected fragment:",
+                        selected_snapshot_bounded,
+                        (
+                            f"Local context before selection:\n{local_before_context}"
+                            if local_before_context
+                            else ""
+                        ),
+                        (
+                            f"Local context after selection:\n{local_after_context}"
+                            if local_after_context
+                            else ""
+                        ),
+                        (
+                            f"Full block content context:\n{full_block_content}"
+                            if full_block_content
+                            else ""
+                        ),
+                        (
+                            f"Full block structured context:\n{full_block_structured_context}"
+                            if full_block_structured_context
+                            else ""
+                        ),
+                        (
+                            f"Existing component data:\n{existing_component_data[:8000]}"
+                            if existing_component_data
+                            else ""
+                        ),
+                        output_contract,
+                    ]
+                ).strip(),
+            },
+        ]
+        replacement_response = llm_chat(
+            messages=prompt_messages,
+            model=model,
+            temperature=0.2,
+            max_tokens=4000,
+            include_reasoning=False,
+            timeout=45,
+        )
+        usage = replacement_response.get("usage") or {}
+        raw_replacement = str(replacement_response.get("content") or "")
+
+        if wants_json:
+            replacement_value = _extract_json_payload(raw_replacement)
+        else:
+            replacement_value = _strip_markdown_code_fence(raw_replacement)
 
     if mode in {"text_range", "text_match"}:
         updated_content, text_meta = _replace_selected_text_segment(

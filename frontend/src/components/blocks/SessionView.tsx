@@ -1251,6 +1251,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           component_type: request.componentType === "graph" ? "chart" : request.componentType,
           instruction: request.instruction,
           operation: request.operation || "replace",
+          target_graph_type: request.targetGraphType,
           source_block_id: request.sourceBlockId,
           target_path: request.targetPath,
           existing_data:
