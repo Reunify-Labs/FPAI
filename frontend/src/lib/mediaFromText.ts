@@ -7,6 +7,19 @@ const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/gi
 const MARKDOWN_IMAGE_MULTILINE_RE = /!\[([^\]]*)\]\s*\(\s*(https?:\/\/[^\s)]+)\s*\)/gi
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg)$/i
 const VIDEO_EXT_RE = /\.(mp4|webm|ogg|mov|m4v)$/i
+const IMAGE_HINT_RE = /(?:^|[\/_.-])(image|photo|pic|png|jpe?g|webp|gif|bmp|avif|jfif)(?:$|[\/_.-])/i
+
+function hasImageHints(parsed: URL): boolean {
+  const pathname = parsed.pathname.toLowerCase()
+  if (pathname.includes("/image/")) return true
+
+  const query = parsed.searchParams
+  const formatHint = `${query.get("format") || ""} ${query.get("fm") || ""} ${query.get("ext") || ""}`.toLowerCase()
+  if (/(png|jpe?g|webp|gif|bmp|avif|jfif|svg)/i.test(formatHint)) return true
+
+  const combined = `${pathname}${parsed.search}`.toLowerCase()
+  return IMAGE_HINT_RE.test(combined)
+}
 
 function stripTrailingPunctuation(raw: string): string {
   // Common cases: markdown `(...url...)`, sentence punctuation, list punctuation
@@ -31,6 +44,7 @@ function classifyMedia(url: string): { type: MediaType; source: string } | null 
       return { type: "video", source }
     }
     if (IMAGE_EXT_RE.test(pathname)) return { type: "image", source }
+    if (hasImageHints(parsed)) return { type: "image", source }
   } catch {
     // ignore invalid urls
   }
@@ -118,13 +132,8 @@ export function extractMediaFromText(
     const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/)
     if (headingMatch) lastHeading = headingMatch[1].trim()
 
-    let extractedAny = false
     /* Markdown images already extracted in Phase 1; skip lines that are only markdown image */
-    const markdownImageMatches = Array.from(line.matchAll(MARKDOWN_IMAGE_RE))
-    for (const match of markdownImageMatches) {
-      extractedAny = true
-      break
-    }
+    let extractedAny = Array.from(line.matchAll(MARKDOWN_IMAGE_RE)).length > 0
 
     const matches = Array.from(line.matchAll(URL_RE))
     if (matches.length === 0) {

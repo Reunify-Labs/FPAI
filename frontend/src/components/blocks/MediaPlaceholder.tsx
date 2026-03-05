@@ -109,7 +109,7 @@ function MediaShell({
           </a>
         )}
       </div>
-      <div style={{ padding: "10px 12px" }}>{children}</div>
+      <div style={{ padding: "10px 12px", overflow: "hidden", position: "relative" }}>{children}</div>
     </div>
   )
 }
@@ -158,8 +158,12 @@ export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: {
           alt={item.label || "Generated image"}
           onError={() => setFailed(true)}
           style={{
-            width: "100%",
-            maxHeight: "420px",
+            display: "block",
+            margin: "0 auto",
+            width: "auto",
+            height: "auto",
+            maxWidth: "100%",
+            maxHeight: "min(420px, 60vh)",
             objectFit: "contain",
             borderRadius: "8px",
             background: isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.05)",

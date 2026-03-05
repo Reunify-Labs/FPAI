@@ -474,6 +474,7 @@ export function InlineRich({ text, variant = "view" }: { text: string; variant?:
 /* ── Helpers for media URL detection ── */
 const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|avi|mkv)(\?|$)/i
 const IMAGE_EXTENSIONS = /\.(png|jpg|jpeg|gif|svg|webp|bmp)(\?|$)/i
+const IMAGE_HINT_RE = /(?:^|[\/_.-])(image|photo|pic|png|jpe?g|webp|gif|bmp|avif|jfif)(?:$|[\/_.-])/i
 
 /** Video/animation URL: extension-based or S3/async (animations/, X-Amz-Signature, _async) */
 function isVideoUrl(url: string): boolean {
@@ -483,7 +484,17 @@ function isVideoUrl(url: string): boolean {
 }
 
 function isImageUrl(url: string): boolean {
-  return IMAGE_EXTENSIONS.test(url)
+  if (IMAGE_EXTENSIONS.test(url)) return true
+  try {
+    const parsed = new URL(url)
+    const pathname = parsed.pathname.toLowerCase()
+    if (pathname.includes("/image/")) return true
+    const formatHint = `${parsed.searchParams.get("format") || ""} ${parsed.searchParams.get("fm") || ""} ${parsed.searchParams.get("ext") || ""}`.toLowerCase()
+    if (/(png|jpe?g|webp|gif|bmp|avif|jfif|svg)/i.test(formatHint)) return true
+    return IMAGE_HINT_RE.test(`${pathname}${parsed.search}`.toLowerCase())
+  } catch {
+    return false
+  }
 }
 
 /** Formats browsers can't render as <img> */
