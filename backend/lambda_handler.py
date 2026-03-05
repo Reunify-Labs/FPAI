@@ -58,8 +58,8 @@ except ImportError:
     # fallback for mocked boto3 in CI route checks
     Key = None
 
-from agent import run_agent_with_session, execute_tool, TOOLS
-from llm_client import (
+from agent import run_agent_with_session, execute_tool, TOOLS  # noqa: E402
+from llm_client import (  # noqa: E402
     LLMError,
     llm_chat,
     openai_add_files_to_vector_store,
@@ -68,17 +68,17 @@ from llm_client import (
     openai_upload_file,
     openai_wait_for_vector_store_files,
 )
-from models import session_store, user_store
-from math_anim import wait_for_background_animations
+from models import session_store, user_store  # noqa: E402
+from math_anim import wait_for_background_animations  # noqa: E402
 
-from tutor_prompts import (
+from tutor_prompts import (  # noqa: E402
     get_component_edit_system_prompt,
     get_system_prompt_from_profile,
     get_subblock_system_prompt,
     get_threaded_response_system_prompt,
     validate_profile,
 )
-from aws_clients import get_aws_client, get_aws_resource
+from aws_clients import get_aws_client, get_aws_resource  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -5595,7 +5595,7 @@ def handle_get_access(event):
 
     GET /access
     """
-    auth_user = _get_authenticated_user(event)
+    _get_authenticated_user(event)
 
     return create_response(
         200,

@@ -16,7 +16,6 @@ import concurrent.futures
 from llm_client import (
     LLMError,
     openai_chat,
-    openai_chat_stream,
     llm_chat,
     llm_chat_stream,
     is_gemini_model,
