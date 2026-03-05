@@ -68,6 +68,22 @@ export const CONTENT_TYPE_ICONS: Record<string, string> = {
   simulation: "M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z",
 }
 
+/** Build an auto-prompt when user sends with content types selected but no custom text.
+ *  Uses the active block's topic as context so the LLM generates relevant content. */
+export function buildContentTypeAutoPrompt(ids: string[], topicHint?: string): string {
+  const labels = ids
+    .map((id) => CONTENT_TYPE_MAP[id]?.label)
+    .filter(Boolean)
+  if (labels.length === 0) return ""
+  const joined = labels.length === 1
+    ? labels[0].toLowerCase()
+    : labels.slice(0, -1).map((l) => l.toLowerCase()).join(", ") + " and " + labels[labels.length - 1].toLowerCase()
+  if (topicHint) {
+    return `Generate ${joined} about "${topicHint}".`
+  }
+  return `Generate ${joined} based on what we've covered so far.`
+}
+
 const STORAGE_KEY = "fp-requested-content-types"
 
 export function readStoredContentTypes(): string[] {

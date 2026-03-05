@@ -38,7 +38,7 @@ import {
 } from "@/lib/models"
 import { EditIcon, TrashIcon } from "@/components/app/Icons"
 import ContentTypePicker, { ContentTypeChips } from "@/components/ui/ContentTypePicker"
-import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
+import { readStoredContentTypes, writeStoredContentTypes, buildContentTypeAutoPrompt } from "@/lib/contentTypes"
 import type { BlockActionRequest } from "@/types/block-actions"
 
 /* ═══════════════════════════════════════════════════════════
@@ -2200,6 +2200,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             onDismissHighlightQuote={() => setHighlightQuote(null)}
             contentTypes={inputContentTypes}
             onContentTypesChange={setInputContentTypes}
+            topicHint={activeBlock?.title || activeBlock?.originQuestion}
           />
         </div>
       </div>
@@ -2852,6 +2853,8 @@ interface BlockChatInputBarProps {
   /** Content type picker */
   contentTypes?: string[]
   onContentTypesChange?: (ids: string[]) => void
+  /** Topic hint for auto-prompt when user sends with content types but no text */
+  topicHint?: string
 }
 
 export function BlockChatInputBar({
@@ -2871,6 +2874,7 @@ export function BlockChatInputBar({
   onDismissHighlightQuote,
   contentTypes: contentTypesProp,
   onContentTypesChange,
+  topicHint,
 }: BlockChatInputBarProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
@@ -2919,7 +2923,8 @@ export function BlockChatInputBar({
   )
   const mic = useSpeechRecognition(onTranscript)
 
-  const hasInput = value.length > 0 || attachments.length > 0 || !!highlightQuote
+  const hasContentTypes = contentTypes.length > 0
+  const hasInput = value.length > 0 || attachments.length > 0 || !!highlightQuote || hasContentTypes
   const lit = hasInput && sendHover
 
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2946,16 +2951,19 @@ export function BlockChatInputBar({
 
   const doSend = useCallback(async () => {
     const text = value.trim()
-    if (!text && attachments.length === 0 && !highlightQuote) return
+    if (!text && attachments.length === 0 && !highlightQuote && !hasContentTypes) return
     if (!canSend) return
-    const didSend = await onSend(text || " ", attachments, webSearch, {
+    // Auto-generate prompt when user selected content types but typed nothing
+    const sendText = text
+      || (hasContentTypes ? buildContentTypeAutoPrompt(contentTypes, topicHint) : " ")
+    const didSend = await onSend(sendText, attachments, webSearch, {
       preparedUploadIds: preparedUploadIds.length ? preparedUploadIds : undefined,
       preparedBundleId,
     })
     if (!didSend) return
     onChange("")
     clearAttachments()
-  }, [value, attachments, onSend, onChange, webSearch, highlightQuote, canSend, preparedUploadIds, preparedBundleId, clearAttachments])
+  }, [value, attachments, onSend, onChange, webSearch, highlightQuote, hasContentTypes, contentTypes, topicHint, canSend, preparedUploadIds, preparedBundleId, clearAttachments])
 
   const bg = isDark ? "#0A0A0A" : "#F8F8F8"
   const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"

@@ -17,7 +17,7 @@ import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useAuth } from "@/context/AuthContext"
 import ContentTypePicker, { ContentTypeChips } from "@/components/ui/ContentTypePicker"
 import { readStoredModel, writeStoredModel } from "@/lib/models"
-import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
+import { readStoredContentTypes, writeStoredContentTypes, buildContentTypeAutoPrompt } from "@/lib/contentTypes"
 
 /* ═══════════════════════════════════════════════════════════
  *  ChatInput — memoized input component with typewriter,
@@ -103,7 +103,8 @@ const ChatInput = memo(function ChatInput() {
 
   const handleAttachClick = useCallback(() => fileInputRef.current?.click(), [])
 
-  const hasInput = inputValue.length > 0 || attachments.length > 0
+  const hasContentTypes = (inputFeatures.requestedContentTypes?.length ?? 0) > 0
+  const hasInput = inputValue.length > 0 || attachments.length > 0 || hasContentTypes
   const lit = hasInput && sendHover
 
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -144,10 +145,12 @@ const ChatInput = memo(function ChatInput() {
     if (localSendInFlightRef.current || isSending) return
 
     const content = inputValue.trim()
-    if (!content && attachments.length === 0) return
+    if (!content && attachments.length === 0 && !hasContentTypes) return
     if (!canSend) return
 
-    const messageText = content || "See attached files."
+    // Auto-generate prompt when user selected content types but typed nothing
+    const messageText = content
+      || (hasContentTypes ? buildContentTypeAutoPrompt(inputFeatures.requestedContentTypes!) : "See attached files.")
     const msgAttachments = attachments.length > 0 ? attachedToMessageFormat(attachments) : undefined
     const previousInputValue = inputValue
     const previousAttachments = attachments

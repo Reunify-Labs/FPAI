@@ -6055,14 +6055,40 @@ def process_async_job(event):
     requested_content_types = event.get("requested_content_types") or []
     owner_user_id = str(event.get("owner_user_id") or "").strip()
 
-    # Prepend content-type requests to user message so the agent knows what to include.
+    # Prepend content-type requests with explicit format guidance per type.
+    _CONTENT_TYPE_FORMAT_HINTS = {
+        "quiz": "quiz -> use `create_main_block` with `quiz_questions` array (multiple_choice or true_false)",
+        "flashcards": "flashcards -> use `create_main_block` with `flashcards` array ({front, back, variant})",
+        "images": "images -> call `search_brave_images` or `search_wiki_images` inline",
+        "animation": "animation -> call `generate_math_animation` for math/physics/CS concepts",
+        "youtube": "youtube embed -> use `create_main_block` with `youtube_urls` array",
+        "tables": "tables -> include markdown tables (| col1 | col2 |) in your content",
+        "graphs": "graphs/charts -> include a markdown table with quantitative data AND append a chart tag on the next line (<<bar>>, <<pie>>, <<line>>, <<scatter>>, <<area>>, etc.)",
+        "code": "code -> include fenced code blocks with language tags (```python, ```javascript, etc.)",
+        "equations": "equations -> include LaTeX math: $inline$ or $$display$$ blocks",
+        "quote": "quote -> include blockquotes using > prefix",
+        "definition": "definition -> use blockquote format: > **Definition: Term** — explanation",
+        "translation": "translation -> use `create_main_block` with `translations` array ({original, translated, language})",
+    }
     if requested_content_types and isinstance(requested_content_types, list):
-        types_str = ", ".join(str(t) for t in requested_content_types)
-        user_message = (
-            f"[IMPORTANT — The user has specifically requested the following content types be included "
-            f"in your response: {types_str}. You MUST include these content types in your answer. "
-            f"Use the appropriate tools and formatting for each requested type.]\n\n{user_message}"
+        hints = []
+        plain_names = []
+        for t in requested_content_types:
+            t_str = str(t).strip()
+            if not t_str:
+                continue
+            plain_names.append(t_str)
+            hint = _CONTENT_TYPE_FORMAT_HINTS.get(t_str)
+            if hint:
+                hints.append(f"  - {hint}")
+        types_str = ", ".join(plain_names)
+        format_block = "\n".join(hints) if hints else ""
+        instruction = (
+            f"[IMPORTANT — The user has specifically requested the following content types: {types_str}.\n"
+            f"You MUST include these in your answer. Format guidance:\n"
+            f"{format_block}]\n\n"
         )
+        user_message = instruction + user_message
     
     started_at = time.time()
     print(f"Processing job {job_id} for session {session_id}")

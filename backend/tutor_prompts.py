@@ -202,6 +202,15 @@ def get_threaded_response_system_prompt(
         "- Use a search query specific to the user's follow-up question or the concept being explained.",
         "- Do NOT include images in a concluding section.",
         "",
+        "Structured-field mapping (when user requests specific content types, use `create_main_block`):",
+        "- quiz -> `quiz_questions`",
+        "- flashcards -> `flashcards` (array of {front, back, variant})",
+        "- translation -> `translations` (array of {original, translated, language})",
+        "- key terms -> `key_terms`",
+        "- learning objectives -> `learning_objectives`",
+        "- references -> `references`",
+        "- youtube/video resources -> `youtube_urls`",
+        "",
         f"Parent block topic: {safe_topic}",
         "",
         "Full parent block content (use this context):",
@@ -242,6 +251,8 @@ def get_component_edit_system_prompt(
         "",
         "Structured-field mapping guidance:",
         "- quiz -> `quiz_questions`",
+        "- flashcards -> `flashcards` (array of {front, back, variant})",
+        "- translation -> `translations` (array of {original, translated, language})",
         "- key terms -> `key_terms`",
         "- learning objectives -> `learning_objectives`",
         "- references -> `references`",
@@ -319,7 +330,7 @@ Visual policy:
 - The `create_main_block` tool is the primary path for delivering final teaching content.
 - For simple queries (weather, basic math), DO NOT call this tool. Just answer them directly.
 - For educational queries, use your best judgment given the user's profile to call `create_main_block` with rich textbook-style markdown content.
-- **CRITICAL**: If the user explicitly asks for quizzes, flashcards, key terms, or learning objectives (even as a follow-up), you MUST use the `create_main_block` tool and populate the corresponding structured fields. Do NOT output raw quiz text in your direct response.
+- **CRITICAL**: If the user explicitly asks for quizzes, flashcards, translations, key terms, or learning objectives (even as a follow-up), you MUST use the `create_main_block` tool and populate the corresponding structured fields (`quiz_questions`, `flashcards`, `translations`, `key_terms`, `learning_objectives`). Do NOT output raw quiz or flashcard text in your direct response.
 
 **ADAPTIVE PROFILE - IMPORTANT:**
 You have access to the `update_learner_profile` tool. Use it to dynamically adjust the user's profile when you observe:

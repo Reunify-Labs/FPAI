@@ -247,6 +247,40 @@ TOOLS = [
                         },
                         "description": "Relevant educational YouTube video URLs",
                     },
+                    "learning_objectives": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "3-5 learning objectives the block covers",
+                    },
+                    "flashcards": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "front": {"type": "string"},
+                                "back": {"type": "string"},
+                                "variant": {
+                                    "type": "string",
+                                    "enum": ["vocabulary", "terminology", "concept", "formula", "definition"],
+                                },
+                            },
+                            "required": ["front", "back"],
+                        },
+                        "description": "Flashcards for spaced repetition study. Each card has a front (question/term) and back (answer/definition).",
+                    },
+                    "translations": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "original": {"type": "string"},
+                                "translated": {"type": "string"},
+                                "language": {"type": "string"},
+                            },
+                            "required": ["original", "translated"],
+                        },
+                        "description": "Side-by-side translations of key terms, phrases, or passages. Include the target language name.",
+                    },
                 },
                 "required": ["content"],
             },
@@ -1142,7 +1176,7 @@ def execute_tool(name, arguments, session=None):
             "content": content,
         }
         # Pass through structured fields if provided.
-        for field_name in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+        for field_name in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls", "flashcards", "translations"):
             val = arguments.get(field_name)
             if isinstance(val, list) and val:
                 result[field_name] = val
@@ -1333,6 +1367,31 @@ def _build_content_nodes(created_main_block, tool_results=None):
                 })
         if questions:
             nodes.append({"type": "quiz", "questions": questions})
+
+    fc = created_main_block.get("flashcards")
+    if isinstance(fc, list) and fc:
+        cards = []
+        for i, card in enumerate(fc):
+            if isinstance(card, dict) and card.get("front") and card.get("back"):
+                cards.append({
+                    "id": f"fc-{i + 1}",
+                    "front": str(card["front"]),
+                    "back": str(card["back"]),
+                    "variant": str(card.get("variant") or "concept"),
+                })
+        if cards:
+            nodes.append({"type": "flashcards", "cards": cards})
+
+    translations = created_main_block.get("translations")
+    if isinstance(translations, list) and translations:
+        for i, t in enumerate(translations):
+            if isinstance(t, dict) and t.get("original") and t.get("translated"):
+                nodes.append({
+                    "type": "translation",
+                    "original": str(t["original"]),
+                    "translated": str(t["translated"]),
+                    "language": str(t.get("language") or ""),
+                })
 
     yt = created_main_block.get("youtube_urls")
     if isinstance(yt, list) and yt:
