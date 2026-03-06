@@ -297,6 +297,13 @@ const ChatInput = memo(function ChatInput() {
             onPaste={handlePaste}
             onKeyDown={(e) => {
               if (atMention && pickerKeyRef.current?.handleKeyDown(e.key)) { e.preventDefault(); return }
+              if (e.key === "Backspace" && !inputValue && (inputFeatures.requestedContentTypes?.length ?? 0) > 0) {
+                e.preventDefault()
+                const next = (inputFeatures.requestedContentTypes ?? []).slice(0, -1)
+                setInputFeatures({ requestedContentTypes: next })
+                writeStoredContentTypes(next)
+                return
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault()
                 void handleSend()

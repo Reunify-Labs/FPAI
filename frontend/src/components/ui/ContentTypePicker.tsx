@@ -54,7 +54,8 @@ const ContentTypePicker = memo(function ContentTypePicker({
   const triggeredRef = useRef(false)
   const itemRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
   const submenuTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const submenuAnchorRef = useRef<HTMLDivElement | null>(null)
+  /** Ref to portal submenu DOM — used by outside-click handler to not close on submenu clicks */
+  const submenuPortalRef = useRef<HTMLDivElement | null>(null)
 
   const hasSelection = selected.length > 0
 
@@ -115,10 +116,10 @@ const ContentTypePicker = memo(function ContentTypePicker({
     }
   }, [onTriggerConsumed])
 
-  /* Auto-open when triggerSearch is provided (user typed @something in textarea) */
+  /* Auto-open when triggerSearch is provided (user typed @ in textarea) */
   useEffect(() => {
-    if (triggerSearch != null && triggerSearch.length >= 0 && triggerSearch !== undefined) {
-      if (!open && triggerSearch.length > 0) {
+    if (triggerSearch != null) {
+      if (!open) {
         queueMicrotask(() => {
           setOpen(true)
           setSearch(triggerSearch)
@@ -126,7 +127,7 @@ const ContentTypePicker = memo(function ContentTypePicker({
           setActiveSubmenu(null)
         })
         triggeredRef.current = true
-      } else if (open && triggeredRef.current) {
+      } else if (triggeredRef.current) {
         setSearch(triggerSearch)
         setHighlightIdx(0)
         setActiveSubmenu(null)
@@ -142,11 +143,14 @@ const ContentTypePicker = memo(function ContentTypePicker({
     }
   }, [triggerSearch, closeAll])
 
-  /* Close on outside click */
+  /* Close on outside click — also check portal submenu ref */
   useEffect(() => {
     if (!open) return
     const handler = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (containerRef.current && !containerRef.current.contains(target)) {
+        // Don't close if click is inside the portal submenu
+        if (submenuPortalRef.current && submenuPortalRef.current.contains(target)) return
         closeAll()
       }
     }
@@ -291,8 +295,8 @@ const ContentTypePicker = memo(function ContentTypePicker({
         onMouseLeave={() => setHover(false)}
         onMouseDown={(e) => e.preventDefault()}
         style={{
-          width: "30px",
-          height: "30px",
+          width: "32px",
+          height: "32px",
           borderRadius: "25px",
           background: hasSelection
             ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)")
@@ -307,7 +311,7 @@ const ContentTypePicker = memo(function ContentTypePicker({
           justifyContent: "center",
           transition: "background 0.2s, border 0.2s",
           fontFamily: FONTS.sans,
-          fontSize: "15px",
+          fontSize: "18px",
           fontWeight: 700,
           color: hasSelection
             ? (isDark ? "#000" : "#FFF")
@@ -323,6 +327,7 @@ const ContentTypePicker = memo(function ContentTypePicker({
       {/* Popup */}
       {open && (
         <div
+          onMouseDown={(e) => e.stopPropagation()}
           style={{
             position: "absolute",
             bottom: "calc(100% + 8px)",
@@ -379,7 +384,6 @@ const ContentTypePicker = memo(function ContentTypePicker({
               return (
                 <div
                   key={t.id}
-                  ref={activeSubmenu === t.id ? submenuAnchorRef : undefined}
                   style={{ position: "relative" }}
                   onMouseEnter={() => {
                     setHighlightIdx(idx)
@@ -440,7 +444,7 @@ const ContentTypePicker = memo(function ContentTypePicker({
                   >
                     {iconPath && (
                       <svg
-                        width="16" height="16" viewBox="0 0 24 24" fill="none"
+                        width="18" height="18" viewBox="0 0 24 24" fill="none"
                         stroke={isComingSoon ? COLORS.textTertiary : isSelected ? t.color : COLORS.textSecondary}
                         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                         style={{ flexShrink: 0, transition: "stroke 0.15s" }}
@@ -475,7 +479,7 @@ const ContentTypePicker = memo(function ContentTypePicker({
                   {/* Sub-menu for variants (rendered in portal so it's not clipped by overflow) */}
                   {hasVariants && activeSubmenu === t.id && (
                     <VariantSubmenu
-                      anchorRef={submenuAnchorRef}
+                      anchorElement={itemRefs.current.get(idx) || null}
                       parent={t}
                       variants={getFilteredVariants(t)}
                       selected={parentSelected}
@@ -489,6 +493,7 @@ const ContentTypePicker = memo(function ContentTypePicker({
                       popupBg={popupBg}
                       popupBorder={popupBorder}
                       itemHoverBg={itemHoverBg}
+                      portalRef={submenuPortalRef}
                     />
                   )}
                 </div>
@@ -509,10 +514,10 @@ const ContentTypePicker = memo(function ContentTypePicker({
 
 /* ── Variant Sub-menu (portal so it isn't clipped by list overflow) ── */
 
-const SUBMENU_OFFSET = 4
+const SUBMENU_OFFSET = 6
 
 const VariantSubmenu = memo(function VariantSubmenu({
-  anchorRef,
+  anchorElement,
   parent,
   variants,
   selected,
@@ -526,8 +531,9 @@ const VariantSubmenu = memo(function VariantSubmenu({
   popupBg,
   popupBorder,
   itemHoverBg,
+  portalRef,
 }: {
-  anchorRef: React.RefObject<HTMLDivElement | null>
+  anchorElement: HTMLElement | null
   parent: ContentTypeOption
   variants: { id: string; label: string }[]
   selected: string[]
@@ -542,23 +548,38 @@ const VariantSubmenu = memo(function VariantSubmenu({
   popupBg: string
   popupBorder: string
   itemHoverBg: string
+  portalRef: React.MutableRefObject<HTMLDivElement | null>
 }) {
-  const [position, setPosition] = useState({ top: 0, left: 0 })
+  const localRef = useRef<HTMLDivElement>(null)
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+
+  /* Sync portal ref for outside-click detection */
+  useEffect(() => {
+    portalRef.current = localRef.current
+    return () => { portalRef.current = null }
+  })
 
   useLayoutEffect(() => {
-    const anchor = anchorRef.current
-    if (!anchor) return
-    const rect = anchor.getBoundingClientRect()
-    setPosition({
-      top: rect.top,
-      left: rect.right + SUBMENU_OFFSET,
-    })
-  }, [anchorRef])
+    if (!anchorElement) return
+    const rect = anchorElement.getBoundingClientRect()
+    // Position to the right of the item, aligned with its top
+    const left = rect.right + SUBMENU_OFFSET
+    const top = rect.top
+    // Check if submenu would overflow right edge — if so, flip to left
+    const viewportWidth = window.innerWidth
+    const submenuWidth = 240 // max-width
+    const finalLeft = left + submenuWidth > viewportWidth ? rect.left - submenuWidth - SUBMENU_OFFSET : left
+    setPosition({ top, left: finalLeft })
+  }, [anchorElement])
 
-  const submenuEl = (
+  if (!position || typeof document === "undefined") return null
+
+  return createPortal(
     <div
+      ref={localRef}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      onMouseDown={(e) => e.stopPropagation()}
       style={{
         position: "fixed",
         top: position.top,
@@ -599,7 +620,6 @@ const VariantSubmenu = memo(function VariantSubmenu({
           <button
             key={v.id}
             onClick={() => onSelect(v.id)}
-            onMouseDown={(e) => e.preventDefault()}
             onMouseEnter={() => onHoverVariant(vIdx)}
             style={{
               display: "flex",
@@ -638,11 +658,9 @@ const VariantSubmenu = memo(function VariantSubmenu({
           </button>
         )
       })}
-    </div>
+    </div>,
+    document.body,
   )
-
-  if (typeof document === "undefined") return null
-  return createPortal(submenuEl, document.body)
 })
 
 export default ContentTypePicker

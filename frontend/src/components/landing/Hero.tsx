@@ -407,6 +407,13 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
             onPaste={handlePaste}
             onKeyDown={(e) => {
               if (atMention && pickerKeyRef.current?.handleKeyDown(e.key)) { e.preventDefault(); return }
+              if (e.key === "Backspace" && !inputValue && contentTypes.length > 0) {
+                e.preventDefault()
+                const next = contentTypes.slice(0, -1)
+                setContentTypes(next)
+                writeStoredContentTypes(next)
+                return
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault()
                 handleSend()
