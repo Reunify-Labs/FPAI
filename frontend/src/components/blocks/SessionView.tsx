@@ -3247,7 +3247,7 @@ export function BlockChatInputBar({
         style={{ display: "flex", alignItems: "center", height: `${INPUT_ROW}px`, flexShrink: 0 }}
       >
         {/* Left: Attach + @ + Web search */}
-        <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
           {/* Attach */}
           <button
             onClick={() => fileRef.current?.click()}

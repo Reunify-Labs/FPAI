@@ -499,7 +499,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         }}
       >
         {/* Left icons */}
-        <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
           {/* Attach — hover white, click opens file picker */}
           <button
             onClick={handleAttachClick}

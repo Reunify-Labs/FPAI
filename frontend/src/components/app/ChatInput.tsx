@@ -389,7 +389,7 @@ const ChatInput = memo(function ChatInput() {
         }}
       >
         {/* Left: Attach + @ + Web search */}
-        <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           {/* Attach */}
           <button
             onClick={handleAttachClick}

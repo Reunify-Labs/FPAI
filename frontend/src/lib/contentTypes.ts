@@ -83,37 +83,8 @@ export const CONTENT_TYPE_OPTIONS: ContentTypeOption[] = [
   },
 
   // ── Code & Math ──
-  {
-    id: "code", label: "Code", color: "#FF9800", category: "text",
-    variants: [
-      { id: "python", label: "Python" },
-      { id: "javascript", label: "JavaScript" },
-      { id: "typescript", label: "TypeScript" },
-      { id: "java", label: "Java" },
-      { id: "cpp", label: "C / C++" },
-      { id: "csharp", label: "C#" },
-      { id: "rust", label: "Rust" },
-      { id: "go", label: "Go" },
-      { id: "sql", label: "SQL" },
-      { id: "html-css", label: "HTML / CSS" },
-      { id: "shell", label: "Shell / Bash" },
-      { id: "r", label: "R" },
-      { id: "matlab", label: "MATLAB" },
-    ],
-  },
-  {
-    id: "equations", label: "Equations", color: "#9C27B0", category: "text",
-    variants: [
-      { id: "algebra", label: "Algebra" },
-      { id: "calculus", label: "Calculus" },
-      { id: "linear-algebra", label: "Linear Algebra" },
-      { id: "statistics", label: "Statistics" },
-      { id: "physics", label: "Physics" },
-      { id: "chemistry", label: "Chemistry" },
-      { id: "geometry", label: "Geometry" },
-      { id: "trigonometry", label: "Trigonometry" },
-    ],
-  },
+  { id: "code", label: "Code", color: "#FF9800", category: "text" },
+  { id: "equations", label: "Equations", color: "#9C27B0", category: "text" },
 
   // ── Text blocks ──
   { id: "quote", label: "Quote", color: "#795548", category: "text" },
@@ -147,10 +118,13 @@ export const CONTENT_TYPE_ICONS: Record<string, string> = {
   quote: "M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V21zM15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 5v3z",
   definition: "M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253",
   translation: "M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129",
-  "social-embed": "M23 3a10.9 10.9 0 01-3.14 1.53 4.48 4.48 0 00-7.86 3v1A10.66 10.66 0 013 4s-4 9 5 13a11.64 11.64 0 01-7 2c9 5 20 0 20-11.5a4.5 4.5 0 00-.08-.83A7.72 7.72 0 0023 3z",
+  "social-embed": "M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z",
   diagram: "M9 17H7A5 5 0 017 7h2M15 7h2a5 5 0 010 10h-2M8 12h8",
   simulation: "M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z",
 }
+
+/** Icons that should use fill instead of stroke (e.g. the X logo) */
+export const CONTENT_TYPE_FILLED_ICONS = new Set(["social-embed"])
 
 /** Build an auto-prompt when user sends with content types selected but no custom text.
  *  Uses the active block's topic as context so the LLM generates relevant content. */

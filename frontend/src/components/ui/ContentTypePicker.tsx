@@ -5,6 +5,7 @@ import { createPortal } from "react-dom"
 import {
   CONTENT_TYPE_OPTIONS,
   CONTENT_TYPE_ICONS,
+  CONTENT_TYPE_FILLED_ICONS,
   resolveContentType,
   type ContentTypeOption,
 } from "@/lib/contentTypes"
@@ -59,16 +60,28 @@ const ContentTypePicker = memo(function ContentTypePicker({
 
   const hasSelection = selected.length > 0
 
-  /* Filter options by search (matches parent labels, categories, and variant labels) */
+  /* Filter options by search — prefix matches ranked first, then substring matches */
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     if (!q) return CONTENT_TYPE_OPTIONS
-    return CONTENT_TYPE_OPTIONS.filter((t) => {
-      if (t.label.toLowerCase().includes(q)) return true
-      if (t.category.toLowerCase().includes(q)) return true
-      if (t.variants?.some((v) => v.label.toLowerCase().includes(q))) return true
-      return false
-    })
+
+    const prefix: ContentTypeOption[] = []
+    const substring: ContentTypeOption[] = []
+
+    for (const t of CONTENT_TYPE_OPTIONS) {
+      const labelLower = t.label.toLowerCase()
+      const catLower = t.category.toLowerCase()
+      const variantPrefixMatch = t.variants?.some((v) => v.label.toLowerCase().startsWith(q))
+      const variantSubMatch = t.variants?.some((v) => v.label.toLowerCase().includes(q))
+
+      if (labelLower.startsWith(q) || catLower.startsWith(q) || variantPrefixMatch) {
+        prefix.push(t)
+      } else if (labelLower.includes(q) || catLower.includes(q) || variantSubMatch) {
+        substring.push(t)
+      }
+    }
+
+    return [...prefix, ...substring]
   }, [search])
 
   /* Get filtered variants for a given parent */
@@ -295,8 +308,8 @@ const ContentTypePicker = memo(function ContentTypePicker({
         onMouseLeave={() => setHover(false)}
         onMouseDown={(e) => e.preventDefault()}
         style={{
-          width: "32px",
-          height: "32px",
+          width: "30px",
+          height: "30px",
           borderRadius: "25px",
           background: hasSelection
             ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)")
@@ -442,16 +455,21 @@ const ContentTypePicker = memo(function ContentTypePicker({
                       opacity: isComingSoon ? 0.5 : 1,
                     }}
                   >
-                    {iconPath && (
-                      <svg
-                        width="18" height="18" viewBox="0 0 24 24" fill="none"
-                        stroke={isComingSoon ? COLORS.textTertiary : isSelected ? t.color : COLORS.textSecondary}
-                        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                        style={{ flexShrink: 0, transition: "stroke 0.15s" }}
-                      >
-                        <path d={iconPath} />
-                      </svg>
-                    )}
+                    {iconPath && (() => {
+                      const iconColor = isComingSoon ? COLORS.textTertiary : isSelected ? t.color : COLORS.textSecondary
+                      const isFilled = CONTENT_TYPE_FILLED_ICONS.has(t.id)
+                      return (
+                        <svg
+                          width="18" height="18" viewBox="0 0 24 24"
+                          fill={isFilled ? iconColor : "none"}
+                          stroke={isFilled ? "none" : iconColor}
+                          strokeWidth={isFilled ? undefined : "2"} strokeLinecap="round" strokeLinejoin="round"
+                          style={{ flexShrink: 0, transition: "fill 0.15s, stroke 0.15s" }}
+                        >
+                          <path d={iconPath} />
+                        </svg>
+                      )
+                    })()}
                     <span style={{ flex: 1 }}>{t.label}</span>
                     {isComingSoon && (
                       <span style={{
@@ -551,7 +569,7 @@ const VariantSubmenu = memo(function VariantSubmenu({
   portalRef: React.MutableRefObject<HTMLDivElement | null>
 }) {
   const localRef = useRef<HTMLDivElement>(null)
-  const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+  const [position, setPosition] = useState<{ top: number; left: number; maxH: number } | null>(null)
 
   /* Sync portal ref for outside-click detection */
   useEffect(() => {
@@ -562,15 +580,29 @@ const VariantSubmenu = memo(function VariantSubmenu({
   useLayoutEffect(() => {
     if (!anchorElement) return
     const rect = anchorElement.getBoundingClientRect()
-    // Position to the right of the item, aligned with its top
-    const left = rect.right + SUBMENU_OFFSET
-    const top = rect.top
-    // Check if submenu would overflow right edge — if so, flip to left
-    const viewportWidth = window.innerWidth
-    const submenuWidth = 240 // max-width
-    const finalLeft = left + submenuWidth > viewportWidth ? rect.left - submenuWidth - SUBMENU_OFFSET : left
-    setPosition({ top, left: finalLeft })
-  }, [anchorElement])
+    const viewportW = window.innerWidth
+    const viewportH = window.innerHeight
+    const submenuW = 240
+    const padding = 12 // keep away from viewport edges
+
+    // Horizontal: prefer right, flip left if overflow
+    const leftCandidate = rect.right + SUBMENU_OFFSET
+    const finalLeft = leftCandidate + submenuW > viewportW - padding
+      ? rect.left - submenuW - SUBMENU_OFFSET
+      : leftCandidate
+
+    // Vertical: align top with anchor, but clamp so it doesn't overflow bottom
+    const maxAvailableH = viewportH - padding * 2
+    let top = rect.top
+    // Estimate submenu height: header(28) + variants * 30, capped at 320
+    const estHeight = Math.min(28 + variants.length * 30, 320)
+    if (top + estHeight > viewportH - padding) {
+      top = Math.max(padding, viewportH - padding - estHeight)
+    }
+    const maxH = Math.min(320, maxAvailableH, viewportH - top - padding)
+
+    setPosition({ top, left: finalLeft, maxH })
+  }, [anchorElement, variants.length])
 
   if (!position || typeof document === "undefined") return null
 
@@ -590,7 +622,7 @@ const VariantSubmenu = memo(function VariantSubmenu({
         padding: "6px",
         minWidth: "200px",
         maxWidth: "240px",
-        maxHeight: "320px",
+        maxHeight: `${position.maxH}px`,
         overflowY: "auto",
         boxShadow: isDark
           ? "0 8px 30px rgba(0,0,0,0.5)"
