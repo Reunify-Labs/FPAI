@@ -147,6 +147,7 @@ const MenuItem = memo(function MenuItem({
   iconSize?: number
 }) {
   const COLORS = useThemeColors()
+  const exp1 = useExp1()
   const [hovered, setHovered] = useState(false)
   const color = overrideColor ?? (active || hovered ? COLORS.textPrimary : COLORS.textMuted)
 
@@ -157,6 +158,7 @@ const MenuItem = memo(function MenuItem({
       onMouseLeave={() => setHovered(false)}
       role="menuitem"
       aria-current={active ? "page" : undefined}
+      data-exp1-menuitem={exp1.active ? "" : undefined}
       style={{
         display: "flex",
         alignItems: "center",
@@ -165,12 +167,15 @@ const MenuItem = memo(function MenuItem({
         padding: expanded ? "10px 16px" : "10px 0",
         justifyContent: expanded ? "flex-start" : "center",
         background: active ? COLORS.active : hovered ? COLORS.hover : "transparent",
-        border: "none",
-        borderRadius: "10px",
+        border: exp1.active ? "1px solid transparent" : "none",
+        borderRadius: exp1.active ? "12px" : "10px",
         color,
         cursor: "pointer",
-        transition: "background 0.2s, color 0.2s",
+        transition: exp1.active ? `all 0.4s ${exp1.ease}` : "background 0.2s, color 0.2s",
         outline: "none",
+        ...(exp1.active ? {
+          animation: "exp1SlideIn 0.5s cubic-bezier(0.22,1,0.36,1) both",
+        } : {}),
       }}
     >
       <span style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", width: iconSize, height: iconSize }}>{icon}</span>
@@ -227,6 +232,7 @@ const RecentItem = memo(function RecentItem({
 }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [hovered, setHovered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
@@ -268,15 +274,21 @@ const RecentItem = memo(function RecentItem({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => { if (e.key === "Enter") onSelect() }}
+      data-exp1-recent={exp1.active ? "" : undefined}
       style={{
         display: "flex",
         alignItems: "center",
         gap: "6px",
         padding: "9px 10px",
-        borderRadius: "10px",
+        borderRadius: exp1.active ? "12px" : "10px",
         cursor: "pointer",
-        background: showGradient ? recentItemActiveBg : "transparent",
-        transition: "background 0.15s",
+        background: exp1.active
+          ? (isActive ? "rgba(212,168,83,0.06)" : hovered ? "rgba(255,255,255,0.03)" : "transparent")
+          : (showGradient ? recentItemActiveBg : "transparent"),
+        transition: exp1.active ? `all 0.4s ${exp1.ease}` : "background 0.15s",
+        ...(exp1.active && isActive ? {
+          borderLeft: "2px solid rgba(212,168,83,0.4)",
+        } : {}),
       }}
     >
       {editing ? (

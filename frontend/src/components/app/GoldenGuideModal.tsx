@@ -6,6 +6,7 @@ import { useChat } from "@/context/ChatContext"
 import { useEscapeKey } from "@/hooks/useEscapeKey"
 import { CloseIcon } from "./Icons"
 import { FONTS } from "@/lib/constants"
+import { useExp1 } from "@/context/ThemeContext"
 import type { ThemeColors } from "@/context/ThemeContext"
 
 /* ——— Guide step data (static, never re-creates) ——— */
@@ -52,6 +53,7 @@ function StepIcon({ step, accent }: { step: (typeof STEPS)[number]; accent: stri
 const GoldenGuideModal = memo(function GoldenGuideModal({ COLORS }: { COLORS: ThemeColors }) {
   const { closeGuide } = useChat()
   useEscapeKey(closeGuide)
+  const exp1 = useExp1()
 
   const isDark = COLORS.textPrimary === "#FFFFFF"
   const backdropBg = isDark ? "rgba(0,0,0,0.6)" : "rgba(0,0,0,0.4)"
@@ -67,7 +69,7 @@ const GoldenGuideModal = memo(function GoldenGuideModal({ COLORS }: { COLORS: Th
           inset: 0,
           background: backdropBg,
           zIndex: 200,
-          backdropFilter: "blur(4px)",
+          backdropFilter: exp1.active ? (exp1.glass || "blur(40px) saturate(1.6)") : "blur(4px)",
         }}
       />
       {/* Dialog */}
@@ -75,6 +77,7 @@ const GoldenGuideModal = memo(function GoldenGuideModal({ COLORS }: { COLORS: Th
         role="dialog"
         aria-modal="true"
         aria-label="Golden Guide"
+        {...(exp1.active ? { "data-exp1-popup": "" } : {})}
         style={{
           position: "fixed",
           top: "50%",
@@ -85,10 +88,16 @@ const GoldenGuideModal = memo(function GoldenGuideModal({ COLORS }: { COLORS: Th
           maxHeight: "85vh",
           overflowY: "auto",
           background: COLORS.modalBg,
-          border: `1px solid ${COLORS.borderLight}`,
-          borderRadius: "16px",
+          border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.borderLight}`,
+          borderRadius: exp1.active ? "20px" : "16px",
           padding: "36px 32px 32px",
           zIndex: 201,
+          ...(exp1.active ? {
+            backdropFilter: exp1.glass || "blur(40px) saturate(1.6)",
+            transition: "all 0.5s cubic-bezier(0.22,1,0.36,1)",
+            boxShadow: "0 8px 40px rgba(0,0,0,0.4), 0 0 1px rgba(212,168,83,0.1)",
+            animation: "exp1FadeIn 0.5s cubic-bezier(0.22,1,0.36,1) both",
+          } : {}),
         }}
       >
         {/* Close */}
@@ -106,7 +115,7 @@ const GoldenGuideModal = memo(function GoldenGuideModal({ COLORS }: { COLORS: Th
             display: "flex",
             transition: "color 0.2s",
           }}
-          onMouseEnter={(e) => (e.currentTarget.style.color = COLORS.textPrimary)}
+          onMouseEnter={(e) => (e.currentTarget.style.color = exp1.active ? "rgba(212,168,83,0.9)" : COLORS.textPrimary)}
           onMouseLeave={(e) => (e.currentTarget.style.color = COLORS.textTertiary)}
           aria-label="Close guide"
         >
@@ -149,9 +158,10 @@ const GoldenGuideModal = memo(function GoldenGuideModal({ COLORS }: { COLORS: Th
                 display: "flex",
                 gap: "16px",
                 padding: "16px",
-                borderRadius: "12px",
+                borderRadius: exp1.active ? "14px" : "12px",
                 background: COLORS.hover,
-                border: `1px solid ${COLORS.border}`,
+                border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+                ...(exp1.active ? { transition: "all 0.5s cubic-bezier(0.22,1,0.36,1)" } : {}),
               }}
             >
               <div

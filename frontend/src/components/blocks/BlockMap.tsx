@@ -4,7 +4,7 @@ import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallba
 import type { Session, Block } from "@/types/block"
 import { getSiblings } from "@/lib/blockNavigation"
 import { FONTS, EASE_OUT } from "@/lib/constants"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { parseTextbookContent } from "./TextbookRenderer"
 
 const STORAGE_KEY_PREFIX = "block-map-positions-"
@@ -57,6 +57,7 @@ const ZOOM_STEP = 0.1
 export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const containerRef = useRef<HTMLDivElement>(null)
   const nodeRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const [lines, setLines] = useState<LineCoord[]>([])
@@ -515,11 +516,13 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
   }, [])
 
   /* ════════════ Render ════════════ */
-  const mapBg = isDark ? "rgba(0,0,0,0.88)" : "rgba(255,255,255,0.95)"
+  const mapBg = exp1.active ? "rgba(8,8,14,0.92)" : isDark ? "rgba(0,0,0,0.88)" : "rgba(255,255,255,0.95)"
   const lineStroke = isDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.2)"
-  const blockBg = isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.04)"
-  const blockBgHover = isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.08)"
-  const blockBgActive = isDark ? "rgba(196,117,0,0.08)" : "rgba(196,117,0,0.12)"
+  const blockBg = exp1.active ? "rgba(18,18,24,0.7)" : isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.04)"
+  const blockBgHover = exp1.active ? "rgba(18,18,24,0.85)" : isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.08)"
+  const blockBgActive = exp1.active ? "rgba(18,18,24,0.9)" : isDark ? "rgba(196,117,0,0.08)" : "rgba(196,117,0,0.12)"
+  const parentChildStroke = exp1.active ? "rgba(212,168,83,0.15)" : "rgba(196,117,0,0.4)"
+  const threadStroke = exp1.active ? "rgba(212,168,83,0.1)" : lineStroke
 
   return (
     <div
@@ -532,7 +535,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       }}
     >
       {/* ── Header ── */}
-      <div style={{ display: "flex", alignItems: "center", padding: "16px 24px", borderBottom: `1px solid ${COLORS.border}`, flexShrink: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", padding: "16px 24px", borderBottom: `1px solid ${COLORS.border}`, flexShrink: 0, ...(exp1.active ? { backdropFilter: "blur(20px) saturate(1.4)", background: "rgba(18,18,24,0.5)" } : {}) }}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={COLORS.accent} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: "8px" }}>
           <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /><rect x="3" y="14" width="7" height="7" />
         </svg>
@@ -544,6 +547,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
         </span>
         <button
           onClick={onClose}
+          {...(exp1.active ? { "data-exp1-icon-btn": true } : {})}
           style={{
             fontFamily: FONTS.sans, fontSize: "12px", fontWeight: 500,
             color: COLORS.textSecondary, background: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)",
@@ -559,7 +563,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
       </div>
 
       {/* ── Legend ── */}
-      <div style={{ display: "flex", gap: "16px", padding: "10px 24px", borderBottom: `1px solid ${COLORS.border}`, flexShrink: 0 }}>
+      <div style={{ display: "flex", gap: "16px", padding: "10px 24px", borderBottom: `1px solid ${COLORS.border}`, flexShrink: 0, ...(exp1.active ? { backdropFilter: "blur(20px) saturate(1.4)", background: "rgba(18,18,24,0.5)" } : {}) }}>
         <LegendItem color="rgba(196,117,0,0.5)" label="Parent → Sub-block" dashed={false} />
         <LegendItem color={isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.25)"} label="Thread (main blocks + responses)" dashed={true} />
       </div>
@@ -616,7 +620,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
                 y1={l.y1}
                 x2={l.x2}
                 y2={l.y2}
-                stroke={l.type === "parent-child" ? "rgba(196,117,0,0.4)" : lineStroke}
+                stroke={l.type === "parent-child" ? parentChildStroke : threadStroke}
                 strokeWidth={l.type === "parent-child" ? 2 : 1.5}
                 strokeDasharray={l.type === "thread" ? "5,4" : undefined}
                 strokeLinecap="round"
@@ -652,6 +656,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
               <div
                 key={block.id}
                 data-block-map-node
+                {...(exp1.active ? { "data-exp1-card": true } : {})}
                 ref={(el) => setNodeRef(block.id, el)}
                 onClick={(e) => {
                   if (didDragRef.current) {
@@ -669,14 +674,15 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
                   zIndex: dragging?.id === block.id ? 10 : 1,
                   padding: "10px 14px",
                   paddingLeft: "36px",
-                  borderRadius: "10px",
+                  borderRadius: exp1.active ? "14px" : "10px",
                   background: isActive ? blockBgActive : isHovered ? blockBgHover : blockBg,
-                  border: `1px solid ${isActive ? "rgba(196,117,0,0.3)" : isHovered ? COLORS.borderLight : COLORS.border}`,
+                  border: `1px solid ${isActive ? (exp1.active ? "rgba(212,168,83,0.25)" : "rgba(196,117,0,0.3)") : isHovered ? COLORS.borderLight : (exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border)}`,
                   cursor: "pointer",
-                  transition: dragging?.id === block.id ? "none" : `all 0.18s ${EASE_OUT}`,
-                  boxShadow: isActive ? "0 0 12px rgba(196,117,0,0.1)" : "none",
+                  transition: dragging?.id === block.id ? "none" : (exp1.active ? "all 0.5s cubic-bezier(0.22,1,0.36,1)" : `all 0.18s ${EASE_OUT}`),
+                  boxShadow: isActive ? (exp1.active ? "0 0 20px rgba(212,168,83,0.15)" : "0 0 12px rgba(196,117,0,0.1)") : "none",
                   minWidth: "180px",
                   maxWidth: "400px",
+                  ...(exp1.active ? { backdropFilter: "blur(20px) saturate(1.4)" } : {}),
                 }}
               >
                 {/* 6-dot drag handle — only this triggers drag */}
@@ -749,17 +755,19 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
           display: "flex",
           alignItems: "center",
           gap: 6,
-          background: isDark ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.9)",
-          border: `1px solid ${COLORS.border}`,
-          borderRadius: 8,
+          background: exp1.active ? "rgba(18,18,24,0.7)" : isDark ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.9)",
+          border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+          borderRadius: exp1.active ? 14 : 8,
           padding: "6px 10px",
           boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
           cursor: "default",
           pointerEvents: "auto",
+          ...(exp1.active ? { backdropFilter: "blur(20px) saturate(1.4)" } : {}),
         }}
       >
         <button
           type="button"
+          {...(exp1.active ? { "data-exp1-icon-btn": true } : {})}
           onClick={(e) => {
             e.stopPropagation()
             const container = containerRef.current
@@ -805,6 +813,7 @@ export function BlockMap({ session, onSelectBlock, onClose }: BlockMapProps) {
         </span>
         <button
           type="button"
+          {...(exp1.active ? { "data-exp1-icon-btn": true } : {})}
           onClick={(e) => {
             e.stopPropagation()
             const container = containerRef.current

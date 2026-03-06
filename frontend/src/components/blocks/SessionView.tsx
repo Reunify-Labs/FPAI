@@ -2770,6 +2770,7 @@ function HighlightsToggleButton({ active, onClick, COLORS, isDark }: {
 
 function ShareButton({ onClick, COLORS }: { onClick: () => void; COLORS: import("@/context/ThemeContext").ThemeColors }) {
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [h, setH] = useState(false)
   const [pressed, setPressed] = useState(false)
   return (
@@ -2780,12 +2781,17 @@ function ShareButton({ onClick, COLORS }: { onClick: () => void; COLORS: import(
       onMouseDown={() => setPressed(true)}
       onMouseUp={() => setPressed(false)}
       title="Share & Export"
+      data-exp1-icon-btn={exp1.active ? "" : undefined}
       style={{
-        ...neuBtnStyle(isDark, h, pressed),
-        color: h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: isDark
-          ? (h ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)")
-          : (h ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.02)"),
+        ...neuBtnStyle(isDark, h, pressed, exp1.active),
+        color: exp1.active
+          ? (h ? "rgba(212,168,83,0.9)" : COLORS.textSecondary)
+          : (h ? COLORS.textPrimary : COLORS.textSecondary),
+        background: exp1.active
+          ? (h ? "rgba(212,168,83,0.08)" : "rgba(255,255,255,0.03)")
+          : isDark
+            ? (h ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)")
+            : (h ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.02)"),
       }}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -2804,20 +2810,25 @@ function ShareButton({ onClick, COLORS }: { onClick: () => void; COLORS: import(
 function EdgeNavBtn({ label, sublabel, onClick, disabled }: { label: string; sublabel: string; onClick: () => void; disabled: boolean }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [h, setH] = useState(false)
   return (
     <button
       onClick={onClick} disabled={disabled}
       onMouseEnter={() => setH(true)} onMouseLeave={() => setH(false)}
       title={sublabel}
+      data-exp1-icon-btn={exp1.active ? "" : undefined}
       style={{
         display: "flex", flexDirection: "column", alignItems: "center", gap: "2px",
-        background: disabled ? "transparent" : h ? (isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)") : (isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)"),
-        border: `1px solid ${disabled ? "transparent" : h ? COLORS.borderLight : COLORS.border}`,
-        borderRadius: "8px", padding: "10px 6px",
+        background: disabled ? "transparent"
+          : exp1.active
+            ? (h ? "rgba(212,168,83,0.06)" : "rgba(255,255,255,0.02)")
+            : h ? (isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)") : (isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)"),
+        border: `1px solid ${disabled ? "transparent" : exp1.active ? (h ? "rgba(212,168,83,0.15)" : "rgba(255,255,255,0.06)") : h ? COLORS.borderLight : COLORS.border}`,
+        borderRadius: exp1.active ? "12px" : "8px", padding: "10px 6px",
         cursor: disabled ? "default" : "pointer",
         opacity: disabled ? 0.2 : 1,
-        transition: `all 0.15s ${EASE_OUT}`, outline: "none",
+        transition: exp1.active ? `all 0.5s ${exp1.ease}` : `all 0.15s ${EASE_OUT}`, outline: "none",
       }}
     >
       <span style={{ fontFamily: FONTS.sans, fontSize: "16px", color: h && !disabled ? COLORS.textPrimary : COLORS.textSecondary }}>{label}</span>
@@ -2827,7 +2838,34 @@ function EdgeNavBtn({ label, sublabel, onClick, disabled }: { label: string; sub
 }
 
 /* Shared neumorphic top-bar button style */
-function neuBtnStyle(isDark: boolean, hovered: boolean, pressed: boolean): React.CSSProperties {
+function neuBtnStyle(isDark: boolean, hovered: boolean, pressed: boolean, isExp1 = false): React.CSSProperties {
+  if (isExp1) {
+    const shadowExp1 = hovered
+      ? pressed
+        ? "inset 1px 1px 4px rgba(0,0,0,0.3), 0 0 12px rgba(212,168,83,0.08)"
+        : "0 2px 12px rgba(0,0,0,0.25), 0 0 20px rgba(212,168,83,0.06)"
+      : "0 1px 4px rgba(0,0,0,0.15)"
+    return {
+      display: "flex",
+      alignItems: "center",
+      gap: "6px",
+      fontFamily: FONTS.sans,
+      fontSize: "12px",
+      fontWeight: 600,
+      borderRadius: "12px",
+      padding: "7px 14px",
+      cursor: "pointer",
+      transition: "all 0.5s cubic-bezier(0.22,1,0.36,1)",
+      outline: "none",
+      flexShrink: 0,
+      letterSpacing: "0.02em",
+      border: hovered ? "1px solid rgba(212,168,83,0.15)" : "1px solid rgba(255,255,255,0.06)",
+      boxShadow: shadowExp1,
+      transform: pressed ? "scale(0.95)" : hovered ? "translateY(-1px)" : "none",
+      backdropFilter: "blur(20px) saturate(1.4)",
+      WebkitBackdropFilter: "blur(20px) saturate(1.4)",
+    }
+  }
   const shadowLight = hovered
     ? pressed
       ? "inset 2px 2px 4px rgba(0,0,0,0.12), inset -2px -2px 4px rgba(255,255,255,0.05)"
@@ -2861,6 +2899,7 @@ function neuBtnStyle(isDark: boolean, hovered: boolean, pressed: boolean): React
 function MapButton({ onClick }: { onClick: () => void }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [h, setH] = useState(false)
   const [pressed, setPressed] = useState(false)
   return (
@@ -2871,12 +2910,17 @@ function MapButton({ onClick }: { onClick: () => void }) {
       onMouseDown={() => setPressed(true)}
       onMouseUp={() => setPressed(false)}
       title="Open Block Map"
+      data-exp1-icon-btn={exp1.active ? "" : undefined}
       style={{
-        ...neuBtnStyle(isDark, h, pressed),
-        color: h ? COLORS.textPrimary : COLORS.textSecondary,
-        background: isDark
-          ? (h ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)")
-          : (h ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.02)"),
+        ...neuBtnStyle(isDark, h, pressed, exp1.active),
+        color: exp1.active
+          ? (h ? "rgba(212,168,83,0.9)" : COLORS.textSecondary)
+          : (h ? COLORS.textPrimary : COLORS.textSecondary),
+        background: exp1.active
+          ? (h ? "rgba(212,168,83,0.08)" : "rgba(255,255,255,0.03)")
+          : isDark
+            ? (h ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)")
+            : (h ? "rgba(0,0,0,0.06)" : "rgba(0,0,0,0.02)"),
       }}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -3083,6 +3127,8 @@ export function BlockChatInputBar({
           WebkitBackdropFilter: exp1.glass,
         } : {}),
       }}
+      data-exp1-input={exp1.active ? "" : undefined}
+      data-exp1-glow={exp1.active ? "" : undefined}
       onMouseEnter={(e) => {
         if (!focused) {
           e.currentTarget.style.borderColor = borderHover
@@ -3264,6 +3310,7 @@ export function BlockChatInputBar({
             onClick={() => fileRef.current?.click()}
             onMouseEnter={() => setAttachHover(true)}
             onMouseLeave={() => setAttachHover(false)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex" }}
             aria-label="Attach file"
           >
@@ -3286,12 +3333,17 @@ export function BlockChatInputBar({
             onClick={() => setWebSearch((p) => !p)}
             onMouseEnter={() => setGlobeHover(true)}
             onMouseLeave={() => setGlobeHover(false)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
               width: "30px", height: "30px", borderRadius: "25px",
-              background: webSearch ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)") : "transparent",
-              border: webSearch ? `1px solid ${COLORS.textPrimary}` : "1px solid transparent",
+              background: webSearch
+                ? (exp1.active ? "rgba(212,168,83,0.7)" : isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)")
+                : "transparent",
+              border: webSearch
+                ? `1px solid ${exp1.active ? "rgba(212,168,83,0.5)" : COLORS.textPrimary}`
+                : "1px solid transparent",
               padding: 0, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
-              transition: "background 0.2s, border 0.2s",
+              transition: exp1.active ? `all 0.5s ${exp1.ease}` : "background 0.2s, border 0.2s",
             }}
             aria-label="Toggle web search"
           >
@@ -3317,10 +3369,13 @@ export function BlockChatInputBar({
             onClick={mic.toggle}
             onMouseEnter={() => setMicHover(true)}
             onMouseLeave={() => setMicHover(false)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
               background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex",
-              filter: mic.active ? `drop-shadow(0 0 6px ${COLORS.accent})` : "none",
-              transition: "filter 0.2s",
+              filter: mic.active
+                ? `drop-shadow(0 0 6px ${exp1.active ? "rgba(212,168,83,0.7)" : COLORS.accent})`
+                : "none",
+              transition: exp1.active ? `all 0.5s ${exp1.ease}` : "filter 0.2s",
             }}
             aria-label={mic.active ? "Stop recording" : "Start voice input"}
           >
@@ -3332,17 +3387,18 @@ export function BlockChatInputBar({
           {showConfirmButton && onConfirm && (
             <button
               onClick={onConfirm}
+              data-exp1-icon-btn={exp1.active ? "" : undefined}
               style={{
                 fontFamily: FONTS.sans,
                 fontSize: "12px",
                 fontWeight: 600,
-                color: "#000",
-                background: "#81C784",
-                border: "none",
-                borderRadius: "8px",
+                color: exp1.active ? "rgba(18,18,24,0.9)" : "#000",
+                background: exp1.active ? "rgba(212,168,83,0.8)" : "#81C784",
+                border: exp1.active ? "1px solid rgba(212,168,83,0.3)" : "none",
+                borderRadius: exp1.active ? "10px" : "8px",
                 padding: "7px 16px",
                 cursor: "pointer",
-                transition: "all 0.15s",
+                transition: exp1.active ? `all 0.5s ${exp1.ease}` : "all 0.15s",
               }}
             >
               Confirm
@@ -3354,23 +3410,30 @@ export function BlockChatInputBar({
             onMouseEnter={() => setSendHover(true)}
             onMouseLeave={() => setSendHover(false)}
             disabled={!hasInput || disabled || !canSend}
+            data-exp1-send={exp1.active ? "" : undefined}
             style={{
               width: "32px", height: "32px", borderRadius: "50%",
-              background: isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)",
+              background: exp1.active
+                ? (hasInput && !disabled && canSend ? "rgba(212,168,83,0.85)" : "rgba(255,255,255,0.15)")
+                : (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)"),
               border: "none", outline: "none", padding: 0,
               display: "flex", alignItems: "center", justifyContent: "center",
               cursor: hasInput && !disabled && canSend ? "pointer" : "default",
               opacity: hasInput && !disabled && canSend ? 1 : 0.25,
-              boxShadow: lit
-                ? isDark
-                  ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
-                  : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
-                : hasInput
+              boxShadow: exp1.active
+                ? (hasInput && !disabled && canSend
+                  ? "0 0 20px rgba(212,168,83,0.3), 0 0 40px rgba(212,168,83,0.1)"
+                  : "none")
+                : (lit
                   ? isDark
-                    ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
-                    : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
-                  : "none",
-              transition: "opacity 0.2s, box-shadow 0.2s",
+                    ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
+                    : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
+                  : hasInput
+                    ? isDark
+                      ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
+                      : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
+                    : "none"),
+              transition: exp1.active ? `all 0.4s ${exp1.ease}` : "opacity 0.2s, box-shadow 0.2s",
               flexShrink: 0,
             }}
             aria-label="Send message"
@@ -3449,6 +3512,7 @@ export function ThinkingDropdown({ thinking, model }: { thinking: string; model?
 export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "long"; onChange: (v: "short" | "medium" | "long") => void }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -3471,25 +3535,36 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
         onClick={() => setOpen((p) => !p)}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
+        data-exp1-icon-btn={exp1.active ? "" : undefined}
         style={{
           fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 500,
-          color: hover ? COLORS.textPrimary : COLORS.textSecondary,
-          background: hover ? (isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)") : "transparent",
-          border: `1px solid ${hover ? COLORS.borderLight : "transparent"}`,
-          borderRadius: "6px", padding: "4px 10px",
-          cursor: "pointer", transition: "all 0.15s", outline: "none",
+          color: exp1.active
+            ? (hover ? "rgba(212,168,83,0.9)" : COLORS.textSecondary)
+            : (hover ? COLORS.textPrimary : COLORS.textSecondary),
+          background: hover
+            ? (exp1.active ? "rgba(212,168,83,0.06)" : isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)")
+            : "transparent",
+          border: `1px solid ${hover ? (exp1.active ? "rgba(212,168,83,0.15)" : COLORS.borderLight) : "transparent"}`,
+          borderRadius: exp1.active ? "8px" : "6px", padding: "4px 10px",
+          cursor: "pointer", transition: exp1.active ? `all 0.5s ${exp1.ease}` : "all 0.15s", outline: "none",
           whiteSpace: "nowrap",
         }}
       >
         {label} ▾
       </button>
       {open && (
-        <div style={{
-          position: "absolute", bottom: "calc(100% + 6px)", left: "50%", transform: "translateX(-50%)",
-          background: COLORS.bg, border: `1px solid ${COLORS.borderLight}`,
-          borderRadius: "10px", padding: "4px", minWidth: "100px",
-          boxShadow: "0 8px 32px rgba(0,0,0,0.5)", zIndex: 50,
-        }}>
+        <div
+          data-exp1-popup={exp1.active ? "" : undefined}
+          style={{
+            position: "absolute", bottom: "calc(100% + 6px)", left: "50%", transform: "translateX(-50%)",
+            background: exp1.active ? "rgba(18,18,24,0.85)" : COLORS.bg,
+            border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.borderLight}`,
+            borderRadius: exp1.active ? "14px" : "10px", padding: "4px", minWidth: "100px",
+            boxShadow: exp1.active ? "0 8px 32px rgba(0,0,0,0.5), 0 0 1px rgba(212,168,83,0.1)" : "0 8px 32px rgba(0,0,0,0.5)",
+            zIndex: 50,
+            ...(exp1.active ? { backdropFilter: exp1.glass, WebkitBackdropFilter: exp1.glass } : {}),
+          }}
+        >
           {LENGTH_OPTIONS.map((o) => (
             <button
               key={o.id}
@@ -3497,12 +3572,16 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
               style={{
                 display: "block", width: "100%", textAlign: "left",
                 fontFamily: FONTS.mono, fontSize: "12px",
-                color: o.id === value ? COLORS.accent : COLORS.textSecondary,
-                background: o.id === value ? COLORS.accentDim : "transparent",
-                border: "none", borderRadius: "6px", padding: "7px 12px",
-                cursor: "pointer", transition: "background 0.1s", outline: "none",
+                color: o.id === value
+                  ? (exp1.active ? "rgba(212,168,83,0.9)" : COLORS.accent)
+                  : COLORS.textSecondary,
+                background: o.id === value
+                  ? (exp1.active ? "rgba(212,168,83,0.08)" : COLORS.accentDim)
+                  : "transparent",
+                border: "none", borderRadius: exp1.active ? "8px" : "6px", padding: "7px 12px",
+                cursor: "pointer", transition: exp1.active ? `all 0.3s ${exp1.ease}` : "background 0.1s", outline: "none",
               }}
-              onMouseEnter={(e) => { if (o.id !== value) e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
+              onMouseEnter={(e) => { if (o.id !== value) e.currentTarget.style.background = exp1.active ? "rgba(212,168,83,0.04)" : isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
               onMouseLeave={(e) => { if (o.id !== value) e.currentTarget.style.background = "transparent" }}
             >
               {o.label}
@@ -3517,6 +3596,7 @@ export function LengthBadge({ value, onChange }: { value: "short" | "medium" | "
 export function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: (v: ModelOptionId) => void }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -3540,13 +3620,18 @@ export function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange
         onClick={() => setOpen((p) => !p)}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
+        data-exp1-icon-btn={exp1.active ? "" : undefined}
         style={{
           fontFamily: FONTS.mono, fontSize: "11px", fontWeight: 500,
-          color: hover ? COLORS.textPrimary : COLORS.textSecondary,
-          background: hover ? (isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)") : "transparent",
-          border: `1px solid ${hover ? COLORS.borderLight : "transparent"}`,
-          borderRadius: "6px", padding: "4px 10px",
-          cursor: "pointer", transition: "all 0.15s", outline: "none",
+          color: exp1.active
+            ? (hover ? "rgba(212,168,83,0.9)" : COLORS.textSecondary)
+            : (hover ? COLORS.textPrimary : COLORS.textSecondary),
+          background: hover
+            ? (exp1.active ? "rgba(212,168,83,0.06)" : isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)")
+            : "transparent",
+          border: `1px solid ${hover ? (exp1.active ? "rgba(212,168,83,0.15)" : COLORS.borderLight) : "transparent"}`,
+          borderRadius: exp1.active ? "8px" : "6px", padding: "4px 10px",
+          cursor: "pointer", transition: exp1.active ? `all 0.5s ${exp1.ease}` : "all 0.15s", outline: "none",
           whiteSpace: "nowrap",
         }}
       >
@@ -3554,12 +3639,18 @@ export function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange
       </button>
 
       {open && (
-        <div style={{
-          position: "absolute", bottom: "calc(100% + 6px)", left: "50%", transform: "translateX(-50%)",
-          background: COLORS.bg, border: `1px solid ${COLORS.borderLight}`,
-          borderRadius: "10px", padding: "4px", minWidth: "160px",
-          boxShadow: "0 8px 32px rgba(0,0,0,0.5)", zIndex: 50,
-        }}>
+        <div
+          data-exp1-popup={exp1.active ? "" : undefined}
+          style={{
+            position: "absolute", bottom: "calc(100% + 6px)", left: "50%", transform: "translateX(-50%)",
+            background: exp1.active ? "rgba(18,18,24,0.85)" : COLORS.bg,
+            border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.borderLight}`,
+            borderRadius: exp1.active ? "14px" : "10px", padding: "4px", minWidth: "160px",
+            boxShadow: exp1.active ? "0 8px 32px rgba(0,0,0,0.5), 0 0 1px rgba(212,168,83,0.1)" : "0 8px 32px rgba(0,0,0,0.5)",
+            zIndex: 50,
+            ...(exp1.active ? { backdropFilter: exp1.glass, WebkitBackdropFilter: exp1.glass } : {}),
+          }}
+        >
           {MODEL_OPTIONS.map((m) => {
             const isSelected = m.id === value
             const isUnsupported = !m.enabled
@@ -3578,15 +3669,19 @@ export function ModelBadge({ value, onChange }: { value: ModelOptionId; onChange
                 style={{
                   display: "block", width: "100%", textAlign: "left",
                   fontFamily: FONTS.mono, fontSize: "12px",
-                  color: isSelected ? COLORS.accent : isUnsupported ? COLORS.textTertiary : COLORS.textSecondary,
-                  background: isSelected ? COLORS.accentDim : "transparent",
-                  border: "none", borderRadius: "6px", padding: "7px 12px",
+                  color: isSelected
+                    ? (exp1.active ? "rgba(212,168,83,0.9)" : COLORS.accent)
+                    : isUnsupported ? COLORS.textTertiary : COLORS.textSecondary,
+                  background: isSelected
+                    ? (exp1.active ? "rgba(212,168,83,0.08)" : COLORS.accentDim)
+                    : "transparent",
+                  border: "none", borderRadius: exp1.active ? "8px" : "6px", padding: "7px 12px",
                   cursor: canSelect ? "pointer" : "not-allowed",
-                  transition: "background 0.1s",
+                  transition: exp1.active ? `all 0.3s ${exp1.ease}` : "background 0.1s",
                   outline: "none",
                   opacity: isUnsupported ? 0.55 : 1,
                 }}
-                onMouseEnter={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
+                onMouseEnter={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = exp1.active ? "rgba(212,168,83,0.04)" : isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)" }}
                 onMouseLeave={(e) => { if (!isSelected && canSelect) e.currentTarget.style.background = "transparent" }}
               >
                 {optionLabel}

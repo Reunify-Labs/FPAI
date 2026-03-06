@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import type { CSSProperties } from "react"
 import { FONTS } from "@/lib/constants"
-import { useIsDark, useThemeColors } from "@/context/ThemeContext"
+import { useIsDark, useThemeColors, useExp1 } from "@/context/ThemeContext"
 
 export type AgentThinkingStatusPhase = "analyzing" | "planning" | "drafting" | "generating"
 
@@ -99,6 +99,7 @@ export function AgentThinkingStatus({
 }: AgentThinkingStatusProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
 
   return (
     <div
@@ -108,14 +109,20 @@ export function AgentThinkingStatus({
       aria-busy="true"
       className={className}
       style={{
-        border: `1px solid ${COLORS.border}`,
-        borderRadius: compact ? "10px" : "12px",
-        background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
+        border: `1px solid ${exp1.active ? "rgba(212,168,83,0.08)" : COLORS.border}`,
+        borderRadius: exp1.active ? "16px" : (compact ? "10px" : "12px"),
+        background: exp1.active ? "rgba(212,168,83,0.03)" : (isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)"),
         padding: compact ? "10px 12px" : "12px 14px",
         display: "flex",
         flexDirection: "column",
         gap: compact ? "6px" : "8px",
-        transition: "opacity 0.2s ease",
+        transition: exp1.active ? `all 0.5s ${exp1.ease}` : "opacity 0.2s ease",
+        ...(exp1.active ? {
+          backdropFilter: exp1.glass,
+          WebkitBackdropFilter: exp1.glass,
+          animation: "exp1FadeIn 0.5s cubic-bezier(0.22,1,0.36,1) both",
+          boxShadow: "0 0 24px rgba(212,168,83,0.04)",
+        } : {}),
         ...style,
       }}
     >

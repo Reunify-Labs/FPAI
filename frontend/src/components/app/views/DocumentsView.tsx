@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
 import { deleteUserDocument, fetchUserDocuments, fetchUserStatus, type UserDocument, type UserStorageUsage } from "@/lib/api"
@@ -94,6 +94,7 @@ function docToAttachedFile(doc: UserDocument): AttachedFile {
 export function DocumentsView() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [documents, setDocuments] = useState<UserDocument[]>([])
   const [storageUsage, setStorageUsage] = useState<UserStorageUsage | null>(null)
   const [storageLoading, setStorageLoading] = useState(false)
@@ -258,13 +259,15 @@ export function DocumentsView() {
 
       {storageUsage && (
         <section
+          data-exp1-card={exp1.active ? "" : undefined}
           style={{
-            border: `1px solid ${COLORS.border}`,
-            borderRadius: "12px",
-            background: COLORS.hover,
+            border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+            borderRadius: exp1.active ? "16px" : "12px",
+            background: exp1.active ? "rgba(18,18,24,0.5)" : COLORS.hover,
             padding: "12px 14px",
             marginBottom: "12px",
             flexShrink: 0,
+            transition: exp1.active ? `all 0.5s ${exp1.ease}` : undefined,
           }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "6px", flexWrap: "wrap" }}>
@@ -321,25 +324,30 @@ export function DocumentsView() {
           return (
             <article
               key={key}
+              data-exp1-card={exp1.active ? "" : undefined}
               style={{
                 display: "flex",
                 alignItems: "center",
                 gap: "14px",
                 padding: "14px 16px",
-                border: `1px solid ${COLORS.border}`,
-                borderRadius: "12px",
-                background: COLORS.hover,
+                border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+                borderRadius: exp1.active ? "14px" : "12px",
+                background: exp1.active ? "rgba(18,18,24,0.5)" : COLORS.hover,
                 minHeight: "72px",
-                transition: "background 0.15s, border-color 0.15s",
+                transition: exp1.active ? `all 0.5s ${exp1.ease}` : "background 0.15s, border-color 0.15s",
                 cursor: "default",
               }}
               onMouseEnter={(e) => {
-                e.currentTarget.style.background = COLORS.active
-                e.currentTarget.style.borderColor = COLORS.borderLight
+                if (!exp1.active) {
+                  e.currentTarget.style.background = COLORS.active
+                  e.currentTarget.style.borderColor = COLORS.borderLight
+                }
               }}
               onMouseLeave={(e) => {
-                e.currentTarget.style.background = COLORS.hover
-                e.currentTarget.style.borderColor = COLORS.border
+                if (!exp1.active) {
+                  e.currentTarget.style.background = COLORS.hover
+                  e.currentTarget.style.borderColor = COLORS.border
+                }
               }}
             >
               {/* File icon */}

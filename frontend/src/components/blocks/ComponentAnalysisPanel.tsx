@@ -4,6 +4,7 @@ import React from "react"
 import { FONTS } from "@/lib/constants"
 import { Markdownish } from "@/components/ui/RichText"
 import type { ThemeColors } from "@/context/ThemeContext"
+import { useExp1 } from "@/context/ThemeContext"
 
 interface ComponentAnalysisPanelProps {
   isOpen: boolean
@@ -28,6 +29,7 @@ export function ComponentAnalysisPanel({
   onClose,
   COLORS,
 }: ComponentAnalysisPanelProps) {
+  const exp1 = useExp1()
   return (
     <aside
       aria-label="Component analysis panel"
@@ -37,14 +39,19 @@ export function ComponentAnalysisPanel({
         right: 0,
         height: "100%",
         width: "min(460px, 85vw)",
-        borderLeft: `1px solid ${COLORS.border}`,
-        background: COLORS.modalBg,
+        borderLeft: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+        background: exp1.active ? "rgba(14,14,20,0.9)" : COLORS.modalBg,
         transform: isOpen ? "translateX(0)" : "translateX(100%)",
-        transition: "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+        transition: exp1.active ? `transform 500ms ${exp1.ease}` : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
         zIndex: 22,
         display: "flex",
         flexDirection: "column",
         pointerEvents: isOpen ? "auto" : "none",
+        ...(exp1.active ? {
+          backdropFilter: exp1.glass,
+          WebkitBackdropFilter: exp1.glass,
+          boxShadow: "-8px 0 40px rgba(0,0,0,0.3), 0 0 1px rgba(212,168,83,0.1)",
+        } : {}),
       }}
     >
       <div

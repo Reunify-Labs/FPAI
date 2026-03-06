@@ -519,9 +519,30 @@ export function GuidedSessionView({
         style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}
       >
         {timeline.length === 0 && (
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", padding: "40px" }}>
-            <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={44} height={44} style={{ ...(isDark ? logoFilter : {}), opacity: 0.15 }} draggable={false} />
-            <p style={{ fontFamily: FONTS.sans, fontSize: "18px", fontWeight: 400, color: COLORS.textDimmed }}>
+          <div style={{
+            flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", padding: "40px",
+            ...(exp1.active ? { animation: "exp1FadeIn 0.8s cubic-bezier(0.22,1,0.36,1) both" } : {}),
+          }}>
+            <img
+              src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"}
+              alt=""
+              width={44}
+              height={44}
+              style={{
+                ...(isDark ? logoFilter : {}),
+                opacity: exp1.active ? 0.2 : 0.15,
+                ...(exp1.active ? {
+                  animation: "exp1Float 6s ease-in-out infinite",
+                  filter: `${isDark ? "brightness(0) invert(1)" : ""} drop-shadow(0 0 12px rgba(212,168,83,0.15))`.trim(),
+                } : {}),
+              }}
+              draggable={false}
+            />
+            <p style={{
+              fontFamily: FONTS.sans, fontSize: "18px", fontWeight: 400,
+              color: exp1.active ? "rgba(212,168,83,0.4)" : COLORS.textDimmed,
+              ...(exp1.active ? { letterSpacing: "0.02em" } : {}),
+            }}>
               What do you want to explore?
             </p>
           </div>

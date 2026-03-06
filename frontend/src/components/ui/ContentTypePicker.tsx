@@ -341,6 +341,7 @@ const ContentTypePicker = memo(function ContentTypePicker({
       {open && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
+          data-exp1-popup={isDark ? "" : undefined}
           style={{
             position: "absolute",
             bottom: "calc(100% + 8px)",

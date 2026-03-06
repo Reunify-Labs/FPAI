@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef } from "react"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { FONTS } from "@/lib/constants"
 import { fetchUserMemory, clearUserMemory, fetchUserStatus, type UserStatus, type UserStorageUsage } from "@/lib/api"
 import { getSettingsCache, setSettingsCache } from "@/lib/settingsCache"
@@ -79,6 +79,7 @@ function readInitialFromCache(): {
 export function SettingsView() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const initial = useRef(readInitialFromCache())
   const [memoryLoading, setMemoryLoading] = useState(!initial.current.fromCache)
   const [memoryClearing, setMemoryClearing] = useState(false)
@@ -157,9 +158,9 @@ export function SettingsView() {
       {tokenUsage !== null && (
         <section
           style={{
-            border: `1px solid ${COLORS.border}`,
-            borderRadius: "12px",
-            background: COLORS.hover,
+            border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+            borderRadius: exp1.active ? "16px" : "12px",
+            background: exp1.active ? "rgba(18,18,24,0.5)" : COLORS.hover,
             padding: "16px",
             display: "flex",
             flexDirection: "column",
@@ -204,9 +205,9 @@ export function SettingsView() {
       {storageUsage !== null && (
         <section
           style={{
-            border: `1px solid ${COLORS.border}`,
-            borderRadius: "12px",
-            background: COLORS.hover,
+            border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+            borderRadius: exp1.active ? "16px" : "12px",
+            background: exp1.active ? "rgba(18,18,24,0.5)" : COLORS.hover,
             padding: "16px",
             display: "flex",
             flexDirection: "column",
@@ -249,10 +250,11 @@ export function SettingsView() {
       )}
 
       <section
+        data-exp1-card={exp1.active ? "" : undefined}
         style={{
-          border: `1px solid ${COLORS.border}`,
-          borderRadius: "12px",
-          background: COLORS.hover,
+          border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+          borderRadius: exp1.active ? "16px" : "12px",
+          background: exp1.active ? "rgba(18,18,24,0.5)" : COLORS.hover,
           padding: "14px",
           display: "flex",
           flexDirection: "column",

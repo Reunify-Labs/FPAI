@@ -243,6 +243,8 @@ const ChatInput = memo(function ChatInput() {
             : exp1.shadow,
         } : {}),
       }}
+      data-exp1-input={exp1.active ? "" : undefined}
+      data-exp1-glow={exp1.active ? "" : undefined}
       onMouseEnter={(e) => {
         if (!inputFocused) {
           e.currentTarget.style.borderColor = borderHover
@@ -405,6 +407,7 @@ const ChatInput = memo(function ChatInput() {
             onClick={handleAttachClick}
             onMouseEnter={() => setAttachHover(true)}
             onMouseLeave={() => setAttachHover(false)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex" }}
             aria-label="Attach file"
           >
@@ -427,18 +430,23 @@ const ChatInput = memo(function ChatInput() {
             onClick={() => setInputFeatures({ webSearch: !inputFeatures.webSearch })}
             onMouseEnter={() => setGlobeHover(true)}
             onMouseLeave={() => setGlobeHover(false)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
               width: "30px",
               height: "30px",
               borderRadius: "25px",
-              background: inputFeatures.webSearch ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)") : "transparent",
-              border: inputFeatures.webSearch ? `1px solid ${COLORS.textPrimary}` : "1px solid transparent",
+              background: inputFeatures.webSearch
+                ? (exp1.active ? "rgba(212,168,83,0.7)" : isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)")
+                : "transparent",
+              border: inputFeatures.webSearch
+                ? `1px solid ${exp1.active ? "rgba(212,168,83,0.5)" : COLORS.textPrimary}`
+                : "1px solid transparent",
               padding: 0,
               cursor: "pointer",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              transition: "background 0.2s, border 0.2s",
+              transition: exp1.active ? `all 0.5s ${exp1.ease}` : "background 0.2s, border 0.2s",
             }}
             aria-label="Toggle web search"
             aria-pressed={inputFeatures.webSearch}
@@ -462,14 +470,17 @@ const ChatInput = memo(function ChatInput() {
             onClick={mic.toggle}
             onMouseEnter={() => setMicHover(true)}
             onMouseLeave={() => setMicHover(false)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
               background: "none",
               border: "none",
               padding: 0,
               cursor: "pointer",
               display: "flex",
-              filter: mic.active ? `drop-shadow(0 0 6px ${COLORS.accent})` : "none",
-              transition: "filter 0.2s",
+              filter: mic.active
+                ? `drop-shadow(0 0 6px ${exp1.active ? "rgba(212,168,83,0.7)" : COLORS.accent})`
+                : "none",
+              transition: exp1.active ? `all 0.5s ${exp1.ease}` : "filter 0.2s",
             }}
             aria-label={mic.active ? "Stop recording" : "Start voice input"}
           >
@@ -487,11 +498,14 @@ const ChatInput = memo(function ChatInput() {
             onMouseEnter={() => setSendHover(true)}
             onMouseLeave={() => setSendHover(false)}
             disabled={!hasInput || isSending || !canSend}
+            data-exp1-send={exp1.active ? "" : undefined}
             style={{
               width: "32px",
               height: "32px",
               borderRadius: "50%",
-              background: isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)",
+              background: exp1.active
+                ? (hasInput && !isSending && canSend ? "rgba(212,168,83,0.85)" : "rgba(255,255,255,0.15)")
+                : (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)"),
               border: "none",
               outline: "none",
               padding: 0,
@@ -500,16 +514,20 @@ const ChatInput = memo(function ChatInput() {
               justifyContent: "center",
               cursor: hasInput && !isSending && canSend ? "pointer" : "default",
               opacity: hasInput && !isSending && canSend ? 1 : 0.25,
-              boxShadow: lit
-                ? isDark
-                  ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
-                  : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
-                : hasInput
+              boxShadow: exp1.active
+                ? (hasInput && !isSending && canSend
+                  ? "0 0 20px rgba(212,168,83,0.3), 0 0 40px rgba(212,168,83,0.1)"
+                  : "none")
+                : (lit
                   ? isDark
-                    ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
-                    : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
-                  : "none",
-              transition: "opacity 0.2s, box-shadow 0.2s",
+                    ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
+                    : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
+                  : hasInput
+                    ? isDark
+                      ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
+                      : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
+                    : "none"),
+              transition: exp1.active ? `all 0.4s ${exp1.ease}` : "opacity 0.2s, box-shadow 0.2s",
             }}
             aria-label={isSending ? "Sending message" : "Send message"}
           >

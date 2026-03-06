@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useCallback } from "react"
-import { useThemeColors } from "@/context/ThemeContext"
+import { useThemeColors, useExp1 } from "@/context/ThemeContext"
 import { submitFeedback } from "@/lib/api"
 
 /* ═══════════════════════════════════════════════════════════
@@ -24,6 +24,7 @@ interface MessageActionsBarProps {
 
 export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left", sessionId, blockId, messageId }: MessageActionsBarProps) {
   const COLORS = useThemeColors()
+  const exp1 = useExp1()
   const [copied, setCopied] = useState(false)
   const [vote, setVote] = useState<"up" | "down" | null>(null)
   const [showThanks, setShowThanks] = useState(false)
@@ -74,7 +75,8 @@ export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left
     alignItems: "center",
     justifyContent: "center",
     color: COLORS.textTertiary,
-    transition: "color 0.15s",
+    transition: exp1.active ? `all 0.5s ${exp1.ease}` : "color 0.15s",
+    borderRadius: exp1.active ? "6px" : undefined,
   }
 
   return (
@@ -92,12 +94,13 @@ export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left
         onClick={handleCopy}
         aria-label={copied ? "Copied!" : "Copy"}
         title={copied ? "Copied!" : "Copy"}
+        data-exp1-icon-btn={exp1.active ? "" : undefined}
         style={btnStyle}
         onMouseEnter={(e) => {
-          e.currentTarget.style.color = COLORS.textPrimary
+          e.currentTarget.style.color = exp1.active ? "rgba(212,168,83,0.9)" : COLORS.textPrimary
         }}
         onMouseLeave={(e) => {
-          e.currentTarget.style.color = copied ? COLORS.accent : COLORS.textTertiary
+          e.currentTarget.style.color = copied ? (exp1.active ? "rgba(212,168,83,0.9)" : COLORS.accent) : COLORS.textTertiary
         }}
       >
         {copied ? (
@@ -117,12 +120,13 @@ export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left
             onClick={() => handleVote("up")}
             aria-label="Good response"
             title="Good response"
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
               ...btnStyle,
-              color: vote === "up" ? COLORS.accent : COLORS.textTertiary,
+              color: vote === "up" ? (exp1.active ? "rgba(212,168,83,0.9)" : COLORS.accent) : COLORS.textTertiary,
             }}
             onMouseEnter={(e) => {
-              if (vote !== "up") e.currentTarget.style.color = COLORS.textPrimary
+              if (vote !== "up") e.currentTarget.style.color = exp1.active ? "rgba(212,168,83,0.9)" : COLORS.textPrimary
             }}
             onMouseLeave={(e) => {
               if (vote !== "up") e.currentTarget.style.color = COLORS.textTertiary
@@ -136,12 +140,13 @@ export function MessageActionsBar({ textToCopy, showThumbs = true, align = "left
             onClick={() => handleVote("down")}
             aria-label="Not helpful"
             title="Not helpful"
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
               ...btnStyle,
               color: vote === "down" ? COLORS.danger : COLORS.textTertiary,
             }}
             onMouseEnter={(e) => {
-              if (vote !== "down") e.currentTarget.style.color = COLORS.textPrimary
+              if (vote !== "down") e.currentTarget.style.color = exp1.active ? "rgba(212,168,83,0.9)" : COLORS.textPrimary
             }}
             onMouseLeave={(e) => {
               if (vote !== "down") e.currentTarget.style.color = COLORS.textTertiary
