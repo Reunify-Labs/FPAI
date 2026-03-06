@@ -6,7 +6,7 @@ import { useChat } from "@/context/ChatContext"
 import type { Conversation } from "@/types/chat"
 import type { Session } from "@/types/block"
 import { FONTS } from "@/lib/constants"
-import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useLogoFilter, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { ApiError, continueBackendSession, getPresignedUrl, startBackendSession, uploadLandingStashedFiles as uploadLandingStashedFilesApi, type ApiFileRef } from "@/lib/api"
@@ -153,6 +153,7 @@ export function GuidedSessionView({
 }: GuidedSessionViewProps) {
   const COLORS = useThemeColors()
   const logoFilter = useLogoFilter()
+  const exp1 = useExp1()
   const pathname = usePathname()
   const { user, loading, openLoginModal } = useAuth()
   const { dispatch } = useChat()

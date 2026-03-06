@@ -6,7 +6,7 @@ import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish } from "@/components/ui/RichText"
 import { MarkdownWithChildLinks } from "./BlockContentRenderer"
 import { MediaPlaceholder } from "./MediaPlaceholder"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { FONTS } from "@/lib/constants"
 import { resolveBlockActions } from "@/lib/blockActionRegistry"
 import type { BlockActionRequest } from "@/types/block-actions"
@@ -269,6 +269,7 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
 }) {
     const { entries, activeEntryId, contentScrollRef } = props
     const isDark = useIsDark()
+    const exp1 = useExp1()
     const [fractionalIndex, setFractionalIndex] = useState(0)
     const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
     const [isHoveringStrip, setIsHoveringStrip] = useState(false)
@@ -408,15 +409,15 @@ export const SessionFloatingTOC = React.memo(function SessionFloatingTOC(props: 
                 style={{
                     position: "absolute",
                     inset: `0 0 0 4px`,
-                    borderRadius: "12px 0 0 12px",
+                    borderRadius: exp1.active ? `${exp1.radiusSm} 0 0 ${exp1.radiusSm}` : "12px 0 0 12px",
                     background: stripBg,
-                    border: `1px solid ${stripBorder}`,
+                    border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : stripBorder}`,
                     borderRight: "none",
-                    boxShadow: stripShadow,
-                    backdropFilter: "blur(16px)",
-                    WebkitBackdropFilter: "blur(16px)",
+                    boxShadow: exp1.active ? exp1.shadow : stripShadow,
+                    backdropFilter: exp1.active ? exp1.glass : "blur(16px)",
+                    WebkitBackdropFilter: exp1.active ? exp1.glass : "blur(16px)",
                     opacity: isHoveringStrip ? 1 : 0,
-                    transition: "opacity 0.3s ease",
+                    transition: exp1.active ? `opacity 0.5s ${exp1.ease}` : "opacity 0.3s ease",
                     pointerEvents: "none",
                 }}
             />
@@ -612,6 +613,7 @@ function TableOfContents({
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
+    const exp1 = useExp1()
     const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
 
     const tocItems = sections.filter((s) => s.type === "section" || s.type === "conclusion")
@@ -642,8 +644,13 @@ function TableOfContents({
                 margin: "32px 0 48px",
                 padding: "24px 28px",
                 background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)",
-                border: `1px solid ${COLORS.border}`,
-                borderRadius: "14px",
+                border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+                borderRadius: exp1.active ? exp1.radius : "14px",
+                ...(exp1.active ? {
+                    backdropFilter: exp1.glass,
+                    WebkitBackdropFilter: exp1.glass,
+                    boxShadow: exp1.shadow,
+                } : {}),
             }}
         >
             <h3
@@ -831,11 +838,21 @@ function SectionBlock({
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
+    const exp1 = useExp1()
     const showDivider = sectionIndex < totalSections - 1
     const scopeId = blockId && section.id ? `${blockId}-${section.id}` : section.id
 
     return (
-        <div id={scopeId} style={{ marginBottom: showDivider ? "0" : "48px", scrollMarginTop: "24px" }}>
+        <div id={scopeId} style={{
+            marginBottom: showDivider ? "0" : "48px",
+            scrollMarginTop: "24px",
+            ...(exp1.active ? {
+                background: exp1.surfaceBg,
+                borderRadius: exp1.radiusSm,
+                padding: "4px 0",
+                transition: exp1.transition,
+            } : {}),
+        }}>
             {/* Section heading with label badge */}
             {section.title && (
                 <div style={{ display: "flex", alignItems: "baseline", gap: "12px", margin: sectionIndex === 0 ? "0 0 20px" : "8px 0 20px" }}>
@@ -996,6 +1013,7 @@ function ConclusionBlock({
 }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
+    const exp1 = useExp1()
     const scopeId = blockId && section.id ? `${blockId}-${section.id}` : section.id
 
     return (
@@ -1005,10 +1023,16 @@ function ConclusionBlock({
                 margin: "48px 0 24px",
                 padding: "32px 36px",
                 background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
-                border: `1px solid ${COLORS.border}`,
-                borderRadius: "16px",
+                border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+                borderRadius: exp1.active ? exp1.radius : "16px",
                 position: "relative",
                 scrollMarginTop: "24px",
+                ...(exp1.active ? {
+                    backdropFilter: exp1.glass,
+                    WebkitBackdropFilter: exp1.glass,
+                    boxShadow: exp1.shadow,
+                    transition: exp1.transition,
+                } : {}),
             }}
         >
             {/* Subtle top accent */}
@@ -1081,6 +1105,7 @@ function ConclusionBlock({
 
 export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, onBlockAction, showChildHighlights = false, temporaryHighlightChildId, temporaryHighlightFading = false, isStreaming = false }: TextbookRendererProps) {
     const COLORS = useThemeColors()
+    const exp1 = useExp1()
 
     const parsed = useMemo(() => parseTextbookContent(block.content?.trim() || ""), [block.content])
 
@@ -1171,6 +1196,7 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, o
                 fontFamily: FONTS.sans,
                 color: COLORS.textPrimary,
                 lineHeight: 1.75,
+                ...(exp1.active ? { transition: exp1.transition } : {}),
             }}
         >
             {/* ── Big Book Title ── */}
@@ -1207,7 +1233,17 @@ export function TextbookRenderer({ block, childBlocks = [], onNavigateToChild, o
 
             {/* ── Abstract / Preamble ── */}
             {hasSections && parsed.abstract && (
-                <div style={{ marginBottom: "8px" }}>
+                <div style={{
+                    marginBottom: "8px",
+                    ...(exp1.active ? {
+                        background: exp1.surfaceBg,
+                        borderRadius: exp1.radiusSm,
+                        padding: "12px 16px",
+                        backdropFilter: exp1.glass,
+                        WebkitBackdropFilter: exp1.glass,
+                        transition: exp1.transition,
+                    } : {}),
+                }}>
                     {(showChildHighlights || temporaryHighlightChildId != null) && childBlocks.length > 0
                         ? <MarkdownWithChildLinks
                             content={parsed.abstract} childBlocks={childBlocks} onNavigateToChild={onNavigateToChild} variant="textbook"

@@ -22,7 +22,7 @@ import {
   LinkEmbedBlock,
   SimulationBlock,
 } from "@/components/block-types"
-import { useThemeColors } from "@/context/ThemeContext"
+import { useThemeColors, useExp1 } from "@/context/ThemeContext"
 
 type Variant = "view" | "card"
 
@@ -172,6 +172,7 @@ export function BlockContentRenderer({
   isStreaming = false,
 }: BlockContentRendererProps) {
   const COLORS = useThemeColors()
+  const exp1 = useExp1()
   const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
   const handleAnalyzeMediaImage = useMemo(() => {
     if (!onBlockAction) return undefined
@@ -217,6 +218,7 @@ export function BlockContentRenderer({
           wordBreak: "break-word",
           overflowWrap: "break-word",
           lineHeight: 1.65,
+          ...(exp1.active ? { transition: `all 0.3s ${exp1.ease}` } : undefined),
         }}
       >
         {block.content}
@@ -225,16 +227,16 @@ export function BlockContentRenderer({
   }
 
   return (
-    <div style={style}>
+    <div style={{ ...style, ...(exp1.active ? { transition: `all 0.3s ${exp1.ease}` } : undefined) }}>
       {grouped.map((entry, gi) => {
         if (entry.type === "mediaPair") {
           const [a, b] = entry.indices
           return (
-            <div key={gi} style={{ display: "flex", flexDirection: "row", gap: "16px", marginBottom: "16px", flexWrap: "wrap" }}>
-              <div style={{ flex: "1 1 0%", minWidth: 0 }}>
+            <div key={gi} style={{ display: "flex", flexDirection: "row", gap: "16px", marginBottom: "16px", flexWrap: "wrap", ...(exp1.active ? { borderRadius: exp1.radius, overflow: "hidden" } : undefined) }}>
+              <div style={{ flex: "1 1 0%", minWidth: 0, ...(exp1.active ? { borderRadius: exp1.radius, overflow: "hidden" } : undefined) }}>
                 <MediaPlaceholder item={(nodes[a] as { type: "media"; item: MediaItem }).item} onAnalyze={handleAnalyzeMediaImage} />
               </div>
-              <div style={{ flex: "1 1 0%", minWidth: 0 }}>
+              <div style={{ flex: "1 1 0%", minWidth: 0, ...(exp1.active ? { borderRadius: exp1.radius, overflow: "hidden" } : undefined) }}>
                 <MediaPlaceholder item={(nodes[b] as { type: "media"; item: MediaItem }).item} onAnalyze={handleAnalyzeMediaImage} />
               </div>
             </div>
@@ -284,6 +286,18 @@ function ContentNodeView({
   showChildHighlights?: boolean
 }) {
   const COLORS = useThemeColors()
+  const exp1 = useExp1()
+
+  /* Exp1 shared styles for card-like node wrappers */
+  const exp1NodeStyle: React.CSSProperties | undefined = exp1.active
+    ? { transition: `all 0.3s ${exp1.ease}` }
+    : undefined
+  const exp1CardStyle: React.CSSProperties | undefined = exp1.active
+    ? { background: exp1.surfaceBg, borderColor: "rgba(255,255,255,0.06)", transition: `all 0.3s ${exp1.ease}` }
+    : undefined
+  const exp1MediaStyle: React.CSSProperties | undefined = exp1.active
+    ? { borderRadius: exp1.radius, overflow: "hidden" as const, transition: `all 0.3s ${exp1.ease}` }
+    : undefined
 
   if (node.type === "markdown") {
     const { text: cleanText, media: extractedMedia } = extractMediaFromText(node.content, { maxItems: 12 })
@@ -308,7 +322,7 @@ function ContentNodeView({
     const isFading = !showChildHighlights && temporaryHighlightFading
 
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1NodeStyle }}>
         <Markdownish
           content={cleanText}
           variant={variant}
@@ -319,7 +333,7 @@ function ContentNodeView({
           highlightFading={isFading}
         />
         {showExtractedMedia && (
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px", ...exp1MediaStyle }}>
             {extractedMedia.map((item) => (
               <MediaPlaceholder
                 key={item.id}
@@ -348,7 +362,7 @@ function ContentNodeView({
   if (node.type === "media") {
     const mediaItem = node.item as MediaItem
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1MediaStyle }}>
         <MediaPlaceholder
           item={mediaItem}
           onAnalyze={
@@ -369,42 +383,42 @@ function ContentNodeView({
   }
   if (node.type === "references") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <ReferencesBlock items={node.items} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "keyTerms") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <KeyTermsBlock terms={node.terms} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "quiz") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <QuizBlock questions={node.questions} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "tableOfContents") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <TableOfContentsBlock items={node.items} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "youtubeEmbed") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1MediaStyle }}>
         <YouTubeEmbedBlock url={node.url} title={node.title} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "translation") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <TranslationBlock
           original={node.original}
           translated={node.translated}
@@ -417,42 +431,42 @@ function ContentNodeView({
   }
   if (node.type === "diagram") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <DiagramBlock data={node.data} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "date") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1NodeStyle }}>
         <DateBlock date={node.date} format={node.format} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "flashcards") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <FlashcardBlock cards={node.cards} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "linkEmbed") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <LinkEmbedBlock data={node.data} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "simulation") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <SimulationBlock config={node.config} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "socialPostEmbed") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <SocialPostEmbedBlock
           platform={node.platform}
           url={node.url}

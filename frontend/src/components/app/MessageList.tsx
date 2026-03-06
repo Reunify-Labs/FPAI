@@ -3,7 +3,7 @@
 import { memo, useRef, useEffect } from "react"
 import type { Message } from "@/types/chat"
 import { FONTS } from "@/lib/constants"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { UserIcon } from "./Icons"
 import { InlineRich, Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "@/components/blocks/MediaPlaceholder"
@@ -24,6 +24,7 @@ const MessageBubble = memo(
   function MessageBubble({ message, sessionId }: { message: Message; sessionId?: string }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
+    const exp1 = useExp1()
     const isUser = message.role === "user"
     const isStreaming = message.streamStatus === "streaming"
     const hasMeaningfulContent = Boolean((message.content || "").trim())
@@ -45,7 +46,10 @@ const MessageBubble = memo(
           display: "flex",
           gap: "12px",
           opacity: message.streamStatus === "idle" && !message.content ? 0.5 : 1,
-          transition: "opacity 0.2s",
+          transition: exp1.active ? `opacity 0.5s ${exp1.ease}` : "opacity 0.2s",
+          ...(exp1.active ? {
+            animation: "exp1FadeIn 0.6s cubic-bezier(0.22,1,0.36,1) both",
+          } : {}),
         }}
         role="article"
         aria-label={`${isUser ? "You" : "Assistant"} said`}

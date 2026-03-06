@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation"
 import { Sidebar } from "@/components/app/Sidebar"
 import { ErrorBoundary } from "@/components/app/ErrorBoundary"
 import { ChatProvider, useChat } from "@/context/ChatContext"
-import { ThemeProvider, useThemeColors, type ThemeColors } from "@/context/ThemeContext"
+import { ThemeProvider, useTheme, useThemeColors, useExp1, type ThemeColors } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ShellLayoutProvider } from "@/context/ShellLayoutContext"
 import OnboardingModal from "@/components/app/OnboardingModal"
@@ -43,6 +43,8 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
 function ShellInner({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
+  const { resolved } = useTheme()
+  const exp1 = useExp1()
   const { state } = useChat()
   const { user, loading } = useAuth()
   const pathname = usePathname()
@@ -128,12 +130,17 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   return (
     <AuthGate>
       <div
+        data-theme={resolved}
         style={{
           position: "fixed",
           inset: 0,
           zIndex: 50,
           display: "flex",
           background: COLORS.bg,
+          ...(exp1.active ? {
+            backgroundImage: exp1.noise,
+            backgroundSize: "256px 256px",
+          } : {}),
         }}
       >
         <Suspense fallback={null}>

@@ -125,6 +125,99 @@ a:visited {
   background: rgba(255, 255, 255, 0.35);
 }
 
+/* ═══════════════════════════════════════════════════════════
+ *  Exp1 theme — Ive/Jobs-era Apple design system
+ *  Frosted glass, spring animations, refined depth cues
+ * ═══════════════════════════════════════════════════════════ */
+
+/* Exp1 theme root overrides — applied via data attribute */
+[data-theme="exp1"] {
+  --exp1-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --exp1-ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --exp1-duration: 0.5s;
+  --exp1-duration-fast: 0.3s;
+}
+
+/* Exp1 fade-in for content blocks */
+@keyframes exp1FadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Exp1 scale-in for modals and floating UI */
+@keyframes exp1ScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Exp1 slide-in for sidebar items */
+@keyframes exp1SlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Exp1 subtle breathing glow for focus states */
+@keyframes exp1FocusGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(212, 168, 83, 0.15);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(212, 168, 83, 0.25);
+  }
+}
+
+/* Exp1 shimmer — elegant loading state */
+@keyframes exp1Shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* Exp1 scrollbar — thinner, more translucent */
+[data-theme="exp1"] [data-fp-scrollbar] {
+  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+}
+[data-theme="exp1"] [data-fp-scrollbar]::-webkit-scrollbar {
+  width: 4px;
+}
+[data-theme="exp1"] [data-fp-scrollbar]::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+}
+[data-theme="exp1"] [data-fp-scrollbar][data-fp-scroll-visible]::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+}
+[data-theme="exp1"] [data-fp-scrollbar]:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Exp1 smooth transitions on all interactive elements */
+[data-theme="exp1"] button,
+[data-theme="exp1"] a,
+[data-theme="exp1"] input {
+  transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* Theme-aware: use data-fp-scrollbar-light when container has light bg */
 [data-fp-scrollbar-light] {
   scrollbar-color: rgba(0, 0, 0, 0.25) transparent;

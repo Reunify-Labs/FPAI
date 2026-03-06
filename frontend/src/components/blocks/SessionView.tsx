@@ -7,7 +7,7 @@ import { MediaPlaceholder } from "./MediaPlaceholder"
 import { BlockMap } from "./BlockMap"
 import { buildSubBlockContent } from "./GuidedSessionView"
 import { FONTS, EASE_OUT } from "@/lib/constants"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { useChat } from "@/context/ChatContext"
 import { continueBackendSession, createSessionShareLink, fetchBackendSession, getPresignedUrl, requestSessionComponentAnalysis, startBackendSession } from "@/lib/api"
 import { toUiBlockNode, toUiSession } from "@/lib/blockSession"
@@ -2958,6 +2958,7 @@ export function BlockChatInputBar({
 }: BlockChatInputBarProps) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [focused, setFocused] = useState(false)
   const [sendHover, setSendHover] = useState(false)
   const [attachHover, setAttachHover] = useState(false)
@@ -3046,11 +3047,11 @@ export function BlockChatInputBar({
     clearAttachments()
   }, [value, attachments, onSend, onChange, webSearch, highlightQuote, hasContentTypes, contentTypes, topicHint, canSend, preparedUploadIds, preparedBundleId, clearAttachments])
 
-  const bg = isDark ? "#0A0A0A" : "#F8F8F8"
-  const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
-  const borderFocused = isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.3)"
-  const borderHover = isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.25)"
-  const bgHover = isDark ? "#0E0E0E" : "#F0F0F0"
+  const bg = exp1.active ? "rgba(18,18,24,0.6)" : isDark ? "#0A0A0A" : "#F8F8F8"
+  const border = exp1.active ? "rgba(255,255,255,0.08)" : isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
+  const borderFocused = exp1.active ? "rgba(212,168,83,0.3)" : isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.3)"
+  const borderHover = exp1.active ? "rgba(255,255,255,0.12)" : isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.25)"
+  const bgHover = exp1.active ? "rgba(22,22,30,0.7)" : isDark ? "#0E0E0E" : "#F0F0F0"
 
   const effectiveBorder = focused ? borderFocused : border
 
@@ -3063,14 +3064,24 @@ export function BlockChatInputBar({
         boxSizing: "border-box",
         background: focused ? bgHover : bg,
         border: `1px solid ${effectiveBorder}`,
-        borderRadius: "24px",
+        borderRadius: exp1.active ? "28px" : "24px",
         display: "flex",
         flexDirection: "column",
-        padding: "18px 24px",
+        padding: exp1.active ? "20px 26px" : "18px 24px",
         gap: "12px",
-        transition: "border-color 0.3s, background 0.3s",
+        transition: exp1.active
+          ? `border-color 0.5s ${exp1.ease}, background 0.5s ${exp1.ease}, box-shadow 0.5s ${exp1.ease}`
+          : "border-color 0.3s, background 0.3s",
         opacity: disabled ? 0.5 : 1,
-        boxShadow: isDark ? "none" : "0 2px 12px rgba(0,0,0,0.08)",
+        boxShadow: exp1.active
+          ? (focused
+            ? "0 0 0 1px rgba(212,168,83,0.12), 0 8px 32px rgba(0,0,0,0.3)"
+            : exp1.shadow)
+          : isDark ? "none" : "0 2px 12px rgba(0,0,0,0.08)",
+        ...(exp1.active ? {
+          backdropFilter: exp1.glass,
+          WebkitBackdropFilter: exp1.glass,
+        } : {}),
       }}
       onMouseEnter={(e) => {
         if (!focused) {

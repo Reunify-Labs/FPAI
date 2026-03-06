@@ -16,8 +16,8 @@ import type { CSSProperties } from "react"
  *  page — landing / about / team etc. stay dark always.
  * ═══════════════════════════════════════════════════════════ */
 
-export type ThemePreference = "dark" | "light" | "system"
-export type ResolvedTheme = "dark" | "light"
+export type ThemePreference = "dark" | "light" | "system" | "exp1"
+export type ResolvedTheme = "dark" | "light" | "exp1"
 
 interface ThemeContextValue {
   preference: ThemePreference
@@ -102,16 +102,108 @@ export const LIGHT_COLORS: ThemeColors = {
   iconActive: "#1A1A1A",
 }
 
+/* ── Exp1 theme — Ive/Jobs-era Apple: deep blacks, frosted glass, warm accents ── */
+export const EXP1_COLORS: ThemeColors = {
+  bg: "#0A0A0C",
+  sidebarBg: "rgba(12,12,16,0.72)",
+  modalBg: "rgba(18,18,24,0.85)",
+  border: "rgba(255,255,255,0.05)",
+  borderLight: "rgba(255,255,255,0.08)",
+  borderMedium: "rgba(255,255,255,0.10)",
+  textPrimary: "rgba(255,255,255,0.95)",
+  textSecondary: "rgba(255,255,255,0.55)",
+  textTertiary: "rgba(255,255,255,0.32)",
+  textDimmed: "rgba(255,255,255,0.24)",
+  textMuted: "rgba(255,255,255,0.44)",
+  accent: "#D4A853",
+  accentDim: "rgba(212,168,83,0.10)",
+  hover: "rgba(255,255,255,0.035)",
+  active: "rgba(255,255,255,0.06)",
+  danger: "#E8655A",
+  iconDefault: "rgba(255,255,255,0.38)",
+  iconActive: "rgba(255,255,255,0.92)",
+}
+
+/* ── Exp1 theme overrides — extra styling tokens beyond colors ── */
+export interface Exp1Overrides {
+  /** Whether the Exp1 theme is active */
+  active: boolean
+  /** Frosted glass backdrop-filter */
+  glass: string
+  /** Elevated glass (modals, popovers) */
+  glassElevated: string
+  /** Primary border radius for cards / containers */
+  radius: string
+  /** Smaller radius for buttons / chips */
+  radiusSm: string
+  /** Ambient shadow — subtle depth cue */
+  shadow: string
+  /** Elevated shadow — modals and floating panels */
+  shadowElevated: string
+  /** Default transition for interactive elements */
+  transition: string
+  /** Spring-like ease curve */
+  ease: string
+  /** Subtle background noise texture (CSS) */
+  noise: string
+  /** Input box background */
+  inputBg: string
+  /** Sidebar glass background */
+  sidebarGlass: string
+  /** Card / surface background */
+  surfaceBg: string
+}
+
+const EXP1_INACTIVE: Exp1Overrides = {
+  active: false,
+  glass: "none",
+  glassElevated: "none",
+  radius: "12px",
+  radiusSm: "8px",
+  shadow: "none",
+  shadowElevated: "none",
+  transition: "all 0.2s cubic-bezier(0.4,0,0.2,1)",
+  ease: "cubic-bezier(0.4,0,0.2,1)",
+  noise: "none",
+  inputBg: "transparent",
+  sidebarGlass: "transparent",
+  surfaceBg: "transparent",
+}
+
+const EXP1_ACTIVE: Exp1Overrides = {
+  active: true,
+  glass: "blur(40px) saturate(1.6)",
+  glassElevated: "blur(60px) saturate(1.8)",
+  radius: "20px",
+  radiusSm: "12px",
+  shadow: "0 1px 3px rgba(0,0,0,0.4), 0 8px 24px rgba(0,0,0,0.2)",
+  shadowElevated: "0 4px 16px rgba(0,0,0,0.5), 0 24px 64px rgba(0,0,0,0.35)",
+  transition: "all 0.5s cubic-bezier(0.22,1,0.36,1)",
+  ease: "cubic-bezier(0.22,1,0.36,1)",
+  noise: "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E\")",
+  inputBg: "rgba(255,255,255,0.03)",
+  sidebarGlass: "rgba(12,12,16,0.72)",
+  surfaceBg: "rgba(255,255,255,0.025)",
+}
+
 /** Returns the color palette matching the current theme.
  *  Must be called within a ThemeProvider. */
 export function useThemeColors(): ThemeColors {
   const { resolved } = useTheme()
+  if (resolved === "exp1") return EXP1_COLORS
   return resolved === "dark" ? DARK_COLORS : LIGHT_COLORS
 }
 
-/** Convenience: returns `true` when resolved theme is dark */
+/** Convenience: returns `true` when resolved theme is dark (exp1 is also dark-based) */
 export function useIsDark(): boolean {
-  return useTheme().resolved === "dark"
+  const { resolved } = useTheme()
+  return resolved === "dark" || resolved === "exp1"
+}
+
+/** Returns Exp1 style overrides (inactive no-ops when not in exp1 mode) */
+export function useExp1(): Exp1Overrides {
+  const { resolved } = useTheme()
+  return resolved === "exp1" ? EXP1_ACTIVE : EXP1_INACTIVE
 }
 
 /** Logo / icon filter: inverts to white for dark mode, keeps dark for light */
@@ -133,7 +225,7 @@ function readStoredPreference(): ThemePreference {
   if (typeof window === "undefined") return "dark"
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored === "dark" || stored === "light" || stored === "system") return stored
+    if (stored === "dark" || stored === "light" || stored === "system" || stored === "exp1") return stored
   } catch {}
   return "dark"
 }
@@ -144,7 +236,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   /* Read the stored preference on the client; default to dark on server render. */
   const [preference, setPreferenceState] = useState<ThemePreference>(() => readStoredPreference())
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme())
-  const resolved: ResolvedTheme = preference === "system" ? systemTheme : preference
+  const resolved: ResolvedTheme = preference === "system" ? systemTheme : preference === "exp1" ? "exp1" : preference
 
   /* React to preference changes and system theme changes */
   useEffect(() => {

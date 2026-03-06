@@ -7,7 +7,7 @@ import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { FONTS, ROW_HEIGHT } from "@/lib/constants"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { LengthBadge, ModelBadge } from "@/components/blocks/SessionView"
 import { DEFAULT_MODEL_ID, type ModelOptionId } from "@/lib/models"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
@@ -29,13 +29,14 @@ const ChatInput = memo(function ChatInput() {
   const router = useRouter()
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const { user, loading, openLoginModal } = useAuth()
   const { state, setInputValue, setInputFeatures, addConversation, deleteConversation, sendMessage } = useChat()
-  const bg = isDark ? "#0A0A0A" : COLORS.modalBg
-  const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
-  const borderFocused = isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.28)"
-  const borderHover = isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.24)"
-  const bgHover = isDark ? "#0E0E0E" : COLORS.sidebarBg
+  const bg = exp1.active ? "rgba(18,18,24,0.6)" : isDark ? "#0A0A0A" : COLORS.modalBg
+  const border = exp1.active ? "rgba(255,255,255,0.08)" : isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
+  const borderFocused = exp1.active ? "rgba(212,168,83,0.3)" : isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.28)"
+  const borderHover = exp1.active ? "rgba(255,255,255,0.12)" : isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.24)"
+  const bgHover = exp1.active ? "rgba(22,22,30,0.7)" : isDark ? "#0E0E0E" : COLORS.sidebarBg
   const { inputValue, inputFeatures, activeView, isSending } = state
 
   /* Restore model + content types from localStorage on mount */
@@ -225,13 +226,22 @@ const ChatInput = memo(function ChatInput() {
         maxWidth: "85vw",
         background: inputFocused ? bgHover : bg,
         border: `1px solid ${effectiveBorder}`,
-        borderRadius: "24px",
+        borderRadius: exp1.active ? "28px" : "24px",
         boxSizing: "border-box",
         display: "flex",
         flexDirection: "column",
-        padding: "18px 24px",
+        padding: exp1.active ? "20px 26px" : "18px 24px",
         gap: "12px",
-        transition: "border-color 0.3s, background 0.3s",
+        transition: exp1.active
+          ? `border-color 0.5s ${exp1.ease}, background 0.5s ${exp1.ease}, box-shadow 0.5s ${exp1.ease}`
+          : "border-color 0.3s, background 0.3s",
+        ...(exp1.active ? {
+          backdropFilter: exp1.glass,
+          WebkitBackdropFilter: exp1.glass,
+          boxShadow: inputFocused
+            ? "0 0 0 1px rgba(212,168,83,0.12), 0 8px 32px rgba(0,0,0,0.3)"
+            : exp1.shadow,
+        } : {}),
       }}
       onMouseEnter={(e) => {
         if (!inputFocused) {

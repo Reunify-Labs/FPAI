@@ -9,7 +9,7 @@ import {
 import Image from "next/image"
 import { useRouter, usePathname } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
-import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useLogoFilter, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { useIsMobile } from "@/hooks/useIsMobile"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
@@ -381,6 +381,7 @@ const RecentItem = memo(function RecentItem({
 export const Sidebar = memo(function Sidebar() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const isMobile = useIsMobile(900)
   const logoFilter = useLogoFilter()
   const router = useRouter()
@@ -672,12 +673,16 @@ export const Sidebar = memo(function Sidebar() {
             : `${effectiveWidth}px`,
           maxWidth: isMobile && expanded ? "320px" : undefined,
           height: "100dvh",
-          background: COLORS.sidebarBg,
+          background: exp1.active ? exp1.sidebarGlass : COLORS.sidebarBg,
           borderRight: "none",
-          boxShadow: "0.5px 0 0 0 rgba(255,255,255,0.3)",
+          boxShadow: exp1.active
+            ? "1px 0 0 0 rgba(255,255,255,0.06)"
+            : "0.5px 0 0 0 rgba(255,255,255,0.3)",
           display: "flex",
           flexDirection: "column",
-          transition: resizing ? "none" : `width 0.25s ${EASE_OUT}`,
+          transition: resizing ? "none" : exp1.active
+            ? `width 0.5s ${exp1.ease}`
+            : `width 0.25s ${EASE_OUT}`,
           overflow: "hidden",
           flexShrink: 0,
           contain: "layout style",
@@ -685,13 +690,19 @@ export const Sidebar = memo(function Sidebar() {
           top: isMobile && expanded ? 0 : undefined,
           left: isMobile && expanded ? 0 : undefined,
           zIndex: isMobile && expanded ? 20 : 10,
+          ...(exp1.active ? {
+            backdropFilter: exp1.glass,
+            WebkitBackdropFilter: exp1.glass,
+          } : {}),
         }}
       >
         {/* Header — with drop shadow separation below (50% opacity); spacing before menu */}
         <div
           style={{
             flexShrink: 0,
-            boxShadow: "0 2px 2px 0 rgba(255,255,255,0.25)",
+            boxShadow: exp1.active
+              ? "0 1px 0 0 rgba(255,255,255,0.04)"
+              : "0 2px 2px 0 rgba(255,255,255,0.25)",
             marginBottom: "14px",
           }}
         >
