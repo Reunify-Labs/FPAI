@@ -952,7 +952,7 @@ def gemini_chat_stream(
 
 def openai_chat(
     messages,
-    model="gpt-5.2",
+    model="gpt-5.4",
     temperature=0.7,
     max_tokens=22000,
     timeout=30,
@@ -1064,7 +1064,7 @@ def openai_chat(
 
 def openai_chat_stream(
     messages,
-    model="gpt-5.2",
+    model="gpt-5.4",
     temperature=0.7,
     max_tokens=22000,
     timeout=30,
@@ -1557,7 +1557,7 @@ def claude_chat_stream(
     }
 
 
-def llm_chat(messages, model="gpt-5.2", **kwargs):
+def llm_chat(messages, model="gpt-5.4", **kwargs):
     """
     Route to the appropriate LLM provider based on model name.
     Returns the same dict shape as openai_chat().
@@ -1569,7 +1569,7 @@ def llm_chat(messages, model="gpt-5.2", **kwargs):
     return openai_chat(messages, model=model, **kwargs)
 
 
-def llm_chat_stream(messages, model="gpt-5.2", **kwargs):
+def llm_chat_stream(messages, model="gpt-5.4", **kwargs):
     """
     Route to the appropriate streaming LLM provider based on model name.
     Returns the same dict shape as openai_chat_stream().

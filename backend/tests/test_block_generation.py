@@ -114,7 +114,7 @@ def test_run_agent_with_session_records_usage_in_session_and_block():
         block = run_agent_with_session(
             session=session,
             user_message="Explain entropy in simple terms",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -285,7 +285,7 @@ def test_run_agent_with_session_keeps_preflight_when_vector_store_exists():
         block = run_agent_with_session(
             session=session,
             user_message="summarize the uploaded pdf",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -316,7 +316,7 @@ def test_run_agent_with_session_sanitizes_file_access_failure_from_preflight():
         block = run_agent_with_session(
             session=session,
             user_message="summary",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -362,7 +362,7 @@ def test_run_agent_with_session_indexes_files_before_preflight():
         block = run_agent_with_session(
             session=session,
             user_message="what's in this paper?",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -406,7 +406,7 @@ def test_run_agent_with_session_sanitizes_file_access_failure_when_search_enable
         block = run_agent_with_session(
             session=session,
             user_message="summary",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -483,7 +483,7 @@ def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_b
         block = run_agent_with_session(
             session=session,
             user_message="summary",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=2,
             verbose=False,
             persist_block=True,

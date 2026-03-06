@@ -143,7 +143,7 @@ _DEFAULT_ALLOWED_ORIGIN_SUFFIXES = (
 )
 
 # Allowed LLM models that users may select
-ALLOWED_MODELS = {"gpt-5.2", "gemini-3.1-pro-preview"}
+ALLOWED_MODELS = {"gpt-5.4", "gemini-3.1-pro-preview"}
 _ALLOWED_MODEL_PREFIXES = ("gemini-",)
 
 
@@ -3006,7 +3006,7 @@ def handle_chat(event):
     
     system_prompt = body.get("system_prompt")
     model = body.get("model") or os.getenv(
-        "OPENAI_MODEL", "gpt-5.2"
+        "OPENAI_MODEL", "gpt-5.4"
     )
     if not _is_allowed_model(model):
         return create_response(400, {
@@ -3213,7 +3213,7 @@ def handle_continue(event):
     attachments = _normalize_text_attachments(body.get("attachments"))
     
     model = body.get("model") or os.getenv(
-        "OPENAI_MODEL", "gpt-5.2"
+        "OPENAI_MODEL", "gpt-5.4"
     )
     if not _is_allowed_model(model):
         return create_response(400, {
@@ -5151,7 +5151,7 @@ def handle_session_component_analysis(event):
             },
         )
 
-    model = str(payload.get("model") or os.getenv("OPENAI_MODEL", "gpt-5.2")).strip()
+    model = str(payload.get("model") or os.getenv("OPENAI_MODEL", "gpt-5.4")).strip()
     if not _is_allowed_model(model):
         return create_response(400, {
             "error": f"Model '{model}' is not allowed",

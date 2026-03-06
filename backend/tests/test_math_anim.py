@@ -39,5 +39,5 @@ def test_generate_manim_code_switches_to_openai(monkeypatch):
 
     assert "from manim import" in code
     openai_mock.assert_called_once()
-    assert openai_mock.call_args.kwargs["model"] == "gpt-5.2"
+    assert openai_mock.call_args.kwargs["model"] == "gpt-5.4"
     gemini_mock.assert_not_called()

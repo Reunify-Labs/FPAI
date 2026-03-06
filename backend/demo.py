@@ -18,7 +18,7 @@ def demo_hugging_face():
 
 
 def demo_openai_compat():
-    model = os.getenv("OPENAI_MODEL", "gpt-5.2")
+    model = os.getenv("OPENAI_MODEL", "gpt-5.4")
     messages = [
         {"role": "system", "content": "You are a concise assistant."},
         {"role": "user", "content": "Summarize how rainbows form in one sentence."},

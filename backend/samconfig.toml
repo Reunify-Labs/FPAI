@@ -30,7 +30,7 @@ warm_containers = "EAGER"
 # Production environment
 [prod.deploy.parameters]
 stack_name = "fpai-backend-prod"
-parameter_overrides = "Environment=prod OpenAIModel=gpt-5.2 FirebaseProjectId=fpai-cbcb2 BetaGateEnabled=true EnableJobEventStreaming=true ApiKeysSecretId=fpai/api-keys"
+parameter_overrides = "Environment=prod OpenAIModel=gpt-5.4 FirebaseProjectId=fpai-cbcb2 BetaGateEnabled=true EnableJobEventStreaming=true ApiKeysSecretId=fpai/api-keys"
 confirm_changeset = false
 fail_on_empty_changeset = false
 

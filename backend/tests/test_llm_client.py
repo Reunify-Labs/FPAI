@@ -114,7 +114,7 @@ def test_openai_chat_includes_web_search_tool_and_reasoning_payload(monkeypatch)
             return SimpleNamespace(
                 output_text="ok",
                 output=[],
-                model="gpt-5.2",
+                model="gpt-5.4",
                 usage={
                     "input_tokens": 120,
                     "output_tokens": 30,
@@ -136,7 +136,7 @@ def test_openai_chat_includes_web_search_tool_and_reasoning_payload(monkeypatch)
 
     result = openai_chat(
         messages=[{"role": "user", "content": "latest news"}],
-        model="gpt-5.2",
+        model="gpt-5.4",
         api_key="test-key",
         tools=[
             {
@@ -168,7 +168,7 @@ def test_openai_chat_omits_temperature_when_none(monkeypatch):
 
         def create(self, **kwargs):
             self.payload = kwargs
-            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.2", usage={})
+            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.4", usage={})
 
     class FakeOpenAI:
         instances = []
@@ -198,7 +198,7 @@ def test_openai_chat_includes_file_search_tool_with_vector_store_ids(monkeypatch
 
         def create(self, **kwargs):
             self.payload = kwargs
-            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.2", usage={})
+            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.4", usage={})
 
     class FakeOpenAI:
         instances = []
@@ -212,7 +212,7 @@ def test_openai_chat_includes_file_search_tool_with_vector_store_ids(monkeypatch
 
     openai_chat(
         messages=[{"role": "user", "content": "Use file search"}],
-        model="gpt-5.2",
+        model="gpt-5.4",
         api_key="test-key",
         enable_file_search=True,
         vector_store_id="vs_123",
@@ -232,7 +232,7 @@ def test_openai_chat_normalizes_named_tool_choice_for_responses(monkeypatch):
 
         def create(self, **kwargs):
             self.payload = kwargs
-            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.2", usage={})
+            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.4", usage={})
 
     class FakeOpenAI:
         instances = []
@@ -246,7 +246,7 @@ def test_openai_chat_normalizes_named_tool_choice_for_responses(monkeypatch):
 
     openai_chat(
         messages=[{"role": "user", "content": "search my docs"}],
-        model="gpt-5.2",
+        model="gpt-5.4",
         api_key="test-key",
         tools=[
             {
@@ -272,7 +272,7 @@ def test_openai_chat_preserves_auto_tool_choice_for_responses(monkeypatch):
 
         def create(self, **kwargs):
             self.payload = kwargs
-            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.2", usage={})
+            return SimpleNamespace(output_text="ok", output=[], model="gpt-5.4", usage={})
 
     class FakeOpenAI:
         instances = []
@@ -286,7 +286,7 @@ def test_openai_chat_preserves_auto_tool_choice_for_responses(monkeypatch):
 
     openai_chat(
         messages=[{"role": "user", "content": "search my docs"}],
-        model="gpt-5.2",
+        model="gpt-5.4",
         api_key="test-key",
         tools=[
             {
@@ -581,7 +581,7 @@ def test_openai_chat_stream_emits_text_and_reasoning_deltas(monkeypatch):
             final_response = SimpleNamespace(
                 output_text="Hello world",
                 output=[],
-                model="gpt-5.2",
+                model="gpt-5.4",
                 usage={
                     "input_tokens": 20,
                     "output_tokens": 8,
@@ -606,7 +606,7 @@ def test_openai_chat_stream_emits_text_and_reasoning_deltas(monkeypatch):
     reasoning_chunks = []
     result = openai_chat_stream(
         messages=[{"role": "user", "content": "hello"}],
-        model="gpt-5.2",
+        model="gpt-5.4",
         api_key="test-key",
         include_reasoning=True,
         on_text_delta=text_chunks.append,

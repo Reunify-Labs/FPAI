@@ -1449,7 +1449,7 @@ def run_agent(
     Returns:
         The final response from the agent
     """
-    model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
+    model = model or os.getenv("OPENAI_MODEL", "gpt-5.4")
     
     system_message = system_message or (
         "You are a helpful assistant with access to visual tools. "
@@ -1747,7 +1747,7 @@ def run_agent_with_session(
     """
     from models import Block
     
-    model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
+    model = model or os.getenv("OPENAI_MODEL", "gpt-5.4")
     gemini_request = is_gemini_model(model)
     
     # Add user message to session, including attachment metadata for persistence.

@@ -19,7 +19,7 @@ Parameters:
 
   OpenAIModel:
     Type: String
-    Default: gpt-5.2
+    Default: gpt-5.4
     Description: Model to use for chat completions
 
   FirebaseProjectId:
