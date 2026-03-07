@@ -1179,6 +1179,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
           componentType: request.componentType === "graph" ? "graph" : request.componentType === "image" ? "image" : "table",
           action: "analyze",
           instruction: request.instruction,
+          model: MODEL_ID_TO_API[inputModel],
           componentData:
             request.existingData && typeof request.existingData === "object"
               ? (request.existingData as Record<string, unknown>)
