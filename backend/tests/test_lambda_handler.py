@@ -1696,6 +1696,45 @@ def test_session_component_analysis_creates_and_caches_record():
     assert mock_session_store.save.call_count == 1
 
 
+def test_session_component_analysis_accepts_explicit_allowed_model_when_env_default_is_stale(monkeypatch):
+    from models import Block, Session
+
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-5.2")
+
+    session = Session()
+    session.id = "session-1"
+    session.user_id = "auth-bypass-user"
+    session.is_hidden = False
+    session.blocks = [Block(id="block-1", content="| Metric | Value |\n|---|---|\n| Accuracy | 94 |")]
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/session/analysis",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "source_block_id": "block-1",
+                "component_type": "table",
+                "action": "analyze",
+                "instruction": "Analyze this table.",
+                "model": "gpt-5.4",
+                "component_data": {"headers": ["Metric", "Value"], "body": [["Accuracy", "94"]]},
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch("lambda_handler.llm_chat") as mock_llm_chat:
+        mock_session_store.get.return_value = session
+        mock_llm_chat.return_value = {"content": "Explicit model works.", "tool_calls": None}
+
+        response = handler(event, None)
+
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 200
+    assert body["content"] == "Explicit model works."
+    assert mock_llm_chat.call_args.kwargs["model"] == "gpt-5.4"
+
+
 def test_session_component_analysis_list_filters_by_source_block():
     from models import Session
 

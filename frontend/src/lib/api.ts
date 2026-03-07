@@ -1053,6 +1053,7 @@ export interface RequestSessionComponentAnalysisInput {
   action: "analyze"
   instruction: string
   componentData?: Record<string, unknown>
+  model?: string
   signal?: AbortSignal
 }
 
@@ -1112,6 +1113,7 @@ export async function requestSessionComponentAnalysis({
   action,
   instruction,
   componentData,
+  model,
   signal,
 }: RequestSessionComponentAnalysisInput): Promise<SessionComponentAnalysisResult> {
   const data = await fetchJson<SessionAnalysisResponse>("/session/analysis", {
@@ -1124,6 +1126,7 @@ export async function requestSessionComponentAnalysis({
       action,
       instruction,
       component_data: componentData,
+      model,
     }),
     signal,
   })
