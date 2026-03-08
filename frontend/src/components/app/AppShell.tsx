@@ -13,7 +13,6 @@ import { fetchUserMemory, fetchUserStatus, updateUserMemory, type UpdateUserMemo
 import { trackFrontendEvent } from "@/lib/frontendAnalytics"
 import { setSettingsCache } from "@/lib/settingsCache"
 
-const GoldenGuideModal = lazy(() => import("@/components/app/GoldenGuideModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 const SearchModal = lazy(() => import("@/components/app/SearchModal")) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 const DeleteConfirmModal = lazy(() => import("@/components/app/DeleteConfirmModal").then((m) => ({ default: m.DeleteConfirmModal }))) as React.LazyExoticComponent<React.ComponentType<{ COLORS: ThemeColors }>>
 
@@ -45,7 +44,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
   const COLORS = useThemeColors()
   const { resolved } = useTheme()
   const exp1 = useExp1()
-  const { state } = useChat()
+  const { state, closeGuide } = useChat()
   const { user, loading } = useAuth()
   const pathname = usePathname()
   const router = useRouter()
@@ -144,7 +143,7 @@ function ShellInner({ children }: { children: React.ReactNode }) {
         }}
       >
         <Suspense fallback={null}>
-          {guideOpen && <GoldenGuideModal COLORS={COLORS} />}
+          {guideOpen && <OnboardingModal mode="tutorial" open onClose={closeGuide} />}
           {searchOpen && <SearchModal COLORS={COLORS} />}
           <DeleteConfirmModal COLORS={COLORS} />
         </Suspense>
