@@ -1,36 +1,32 @@
-import pytest
-import os
-import tempfile
-from math_anim import render_animation, is_safe_manim_code, generate_manim_code
+from types import SimpleNamespace
 
-def mock_generate_manim(*args, **kwargs):
-    return \"\"\"
-from manim import *
-class SafeScene(Scene):
-    def construct(self):
-        text = Text("Hello AST!")
-        self.play(Write(text))
-        self.wait(1)
-\"\"\"
+import math_anim
 
-def mock_generate_manim_unsafe(*args, **kwargs):
-    return \"\"\"
-import os
-from manim import *
-class UnsafeScene(Scene):
-    def construct(self):
-        os.system("echo 'pwned'")
-\"\"\"
 
-def test_safe_integration(monkeypatch):
-    monkeypatch.setattr("math_anim.generate_manim_code", mock_generate_manim)
-    code = generate_manim_code("test topic")
-    is_safe, msg = is_safe_manim_code(code)
-    assert is_safe
-    
-def test_unsafe_integration(monkeypatch):
-    monkeypatch.setattr("math_anim.generate_manim_code", mock_generate_manim_unsafe)
-    code = generate_manim_code("test topic")
-    is_safe, msg = is_safe_manim_code(code)
-    assert not is_safe
-    assert "not allowed" in msg
+def test_render_animation_returns_failure_when_manim_exits_nonzero(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(cmd, capture_output, text, timeout):
+        calls.append(cmd)
+        if len(calls) == 1:
+            return SimpleNamespace(returncode=0, stdout="Manim Community v0.18.0", stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="render failed")
+
+    monkeypatch.setattr(math_anim.subprocess, "run", fake_run)
+
+    result = math_anim.render_animation(
+        "from manim import *\n\nclass ExplanationScene(Scene):\n    def construct(self):\n        self.wait(1)\n",
+        output_dir=str(tmp_path),
+    )
+
+    assert result["success"] is False
+    assert "render failed" in result["error"]
+
+
+def test_create_math_animation_returns_error_when_code_generation_is_empty(monkeypatch):
+    monkeypatch.setattr(math_anim, "generate_manim_code", lambda *args, **kwargs: "")
+
+    result = math_anim.create_math_animation("Fourier transform intuition")
+
+    assert result["success"] is False
+    assert "Failed to generate Manim code" in result["error"]

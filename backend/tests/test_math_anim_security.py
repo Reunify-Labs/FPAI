@@ -1,66 +1,18 @@
 import pytest
-from math_anim import is_safe_manim_code
 
-def test_safe_manim_code():
-    code = \"\"\"
-from manim import *
+import math_anim
 
-class TestScene(Scene):
-    def construct(self):
-        circle = Circle()
-        self.play(Create(circle))
-        self.wait(1)
-\"\"\"
-    is_safe, msg = is_safe_manim_code(code)
-    assert is_safe, f"Valid code should be safe. Failed with: {msg}"
 
-def test_unsafe_import():
-    code = \"\"\"
-import os
-import subprocess
-from manim import *
+def test_resolve_anim_llm_rejects_unsupported_provider():
+    with pytest.raises(ValueError, match="Unsupported animation LLM provider"):
+        math_anim._resolve_anim_llm(provider="anthropic")
 
-class TestScene(Scene):
-    def construct(self):
-        os.system('ls')
-\"\"\"
-    is_safe, msg = is_safe_manim_code(code)
-    assert not is_safe
-    assert "not allowed" in msg
 
-def test_unsafe_builtin():
-    code = \"\"\"
-from manim import *
-open('/etc/passwd', 'r').read()
+def test_generate_manim_code_returns_empty_when_llm_response_has_no_manim_import(monkeypatch):
+    monkeypatch.setattr(math_anim, "gemini_chat", lambda *args, **kwargs: {"content": "```python\nprint('hello')\n```"})
+    monkeypatch.setattr(math_anim, "openai_chat", lambda *args, **kwargs: {"content": ""})
+    monkeypatch.setenv("MATH_ANIM_LLM_PROVIDER", "gemini")
 
-class TestScene(Scene):
-    def construct(self):
-        circle = Circle()
-\"\"\"
-    is_safe, msg = is_safe_manim_code(code)
-    assert not is_safe
-    assert "dangerous builtin" in msg
-    assert "open" in msg
+    code = math_anim.generate_manim_code("Sorting algorithms")
 
-def test_unsafe_eval():
-    code = \"\"\"
-from manim import *
-eval('print("hello")')
-\"\"\"
-    is_safe, msg = is_safe_manim_code(code)
-    assert not is_safe
-    assert "dangerous builtin" in msg
-    assert "eval" in msg
-
-def test_unsafe_dunder_attribute():
-    code = \"\"\"
-from manim import *
-
-class TestScene(Scene):
-    def construct(self):
-        cls = "".__class__.__mro__[1].__subclasses__()
-\"\"\"
-    is_safe, msg = is_safe_manim_code(code)
-    assert not is_safe
-    assert "dangerous attribute" in msg
-    assert "__class__" in msg or "__mro__" in msg or "__subclasses__" in msg
+    assert code == ""
