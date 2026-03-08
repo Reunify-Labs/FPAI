@@ -705,6 +705,49 @@ def test_process_async_job_drilldown_parent_summary_falls_back_to_excerpt():
     assert "cache coherency" in str(saved_block.metadata.get("parent_context_summary") or "")
 
 
+def test_process_async_job_content_type_guidance_defers_until_context_is_sufficient():
+    from lambda_handler import process_async_job
+    from models import Block, Session
+
+    session = Session()
+
+    event = {
+        "job_id": "job-content-types-1",
+        "session_id": session.id,
+        "user_message": "Generate images and animation",
+        "model": "test-model",
+        "requested_content_types": ["images", "animation"],
+    }
+
+    def fake_run_agent_with_session(**kwargs):
+        return Block(content="Please clarify which process you want visualized.")
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-content-types-1",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+        mock_store.get.return_value = session
+        mock_store.save.return_value = None
+        mock_store.items_table = None
+        mock_store.table = None
+        mock_run.side_effect = fake_run_agent_with_session
+
+        process_async_job(event)
+
+    extra_system_message = mock_run.call_args.kwargs.get("extra_system_message", "")
+    assert "Treat these as preferences, not as reasons to skip clarification." in extra_system_message
+    assert "DO NOT force tool calls, images, animation, or structured content yet." in extra_system_message
+    assert "Once you have enough context to answer well" in extra_system_message
+
+
 def test_process_async_job_component_edit_appends_edit_prompt_and_metadata():
     from lambda_handler import process_async_job
     from models import Block, Session

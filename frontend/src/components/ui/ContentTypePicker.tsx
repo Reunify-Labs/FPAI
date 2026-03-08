@@ -146,7 +146,7 @@ const ContentTypePicker = memo(function ContentTypePicker({
         setActiveSubmenu(null)
       }
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [triggerSearch])
 
   /* Close when triggerSearch becomes undefined (user deleted @) */
@@ -602,6 +602,7 @@ const VariantSubmenu = memo(function VariantSubmenu({
     }
     const maxH = Math.min(320, maxAvailableH, viewportH - top - padding)
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPosition({ top, left: finalLeft, maxH })
   }, [anchorElement, variants.length])
 

@@ -764,7 +764,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       options?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
     ) => {
       const trimmed = content.trim()
-      if (!trimmed || sendingRef.current) return { started: false }
+      const hasContentTypes = (state.inputFeatures.requestedContentTypes?.length ?? 0) > 0
+      if ((!trimmed && !hasContentTypes) || sendingRef.current) return { started: false }
 
       const existingConversation = state.conversations.find((c) => c.id === conversationId)
       const userMessage: Message = {

@@ -126,22 +126,6 @@ export const CONTENT_TYPE_ICONS: Record<string, string> = {
 /** Icons that should use fill instead of stroke (e.g. the X logo) */
 export const CONTENT_TYPE_FILLED_ICONS = new Set(["social-embed"])
 
-/** Build an auto-prompt when user sends with content types selected but no custom text.
- *  Uses the active block's topic as context so the LLM generates relevant content. */
-export function buildContentTypeAutoPrompt(ids: string[], topicHint?: string): string {
-  const labels = ids
-    .map((id) => CONTENT_TYPE_MAP[id]?.label)
-    .filter(Boolean)
-  if (labels.length === 0) return ""
-  const joined = labels.length === 1
-    ? labels[0].toLowerCase()
-    : labels.slice(0, -1).map((l) => l.toLowerCase()).join(", ") + " and " + labels[labels.length - 1].toLowerCase()
-  if (topicHint) {
-    return `Generate ${joined} about "${topicHint}".`
-  }
-  return `Generate ${joined} based on what we've covered so far.`
-}
-
 /** Resolve a stored content type ID (plain or "parent:variant") to display info */
 export function resolveContentType(storedId: string): { id: string; label: string; color: string; parentId?: string } | null {
   const colonIdx = storedId.indexOf(":")

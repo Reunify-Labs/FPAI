@@ -2998,7 +2998,9 @@ def handle_chat(event):
     auth_user = _get_authenticated_user(event)
     
     question = body.get("question")
-    if not question:
+    requested_content_types = body.get("requested_content_types") or []
+    has_files = bool(body.get("files") or body.get("prepared_upload_ids") or body.get("attachments"))
+    if not question and not requested_content_types and not has_files:
         return create_response(400, {"error": "Missing 'question' field"})
     if isinstance(question, str) and len(question) > _MAX_QUESTION_CHARS:
         return create_response(400, {"error": f"Question too long (max {_MAX_QUESTION_CHARS} characters)"})
@@ -3206,8 +3208,12 @@ def handle_continue(event):
     question = body.get("question")
     if not question and component_edit.get("instruction"):
         question = component_edit.get("instruction")
-    if not question:
+    
+    requested_content_types = body.get("requested_content_types") or []
+    has_files = bool(body.get("files") or body.get("prepared_upload_ids") or body.get("attachments"))
+    if not question and not requested_content_types and not has_files:
         return create_response(400, {"error": "Missing 'question' field"})
+    
     if isinstance(question, str) and len(question) > _MAX_QUESTION_CHARS:
         return create_response(400, {"error": f"Question too long (max {_MAX_QUESTION_CHARS} characters)"})
     attachments = _normalize_text_attachments(body.get("attachments"))
@@ -6159,19 +6165,73 @@ def process_async_job(event):
     # user-visible/persisted user_message content).
     content_type_system_message = None
     _CONTENT_TYPE_FORMAT_HINTS = {
-        "quiz": "quiz -> use `create_main_block` with `quiz_questions` array (multiple_choice or true_false)",
-        "flashcards": "flashcards -> use `create_main_block` with `flashcards` array ({front, back, variant})",
-        "images": "images -> call `search_brave_images` or `search_wiki_images` inline",
-        "animation": "animation -> call `generate_math_animation` for math/physics/CS concepts",
-        "youtube": "youtube embed -> use `create_main_block` with `youtube_urls` array",
-        "tables": "tables -> include markdown tables (| col1 | col2 |) in your content",
-        "graphs": "graphs/charts -> include a markdown table with quantitative data AND append a chart tag on the next line (<<bar>>, <<pie>>, <<line>>, <<scatter>>, <<area>>, etc.)",
-        "code": "code -> include fenced code blocks with language tags (```python, ```javascript, etc.)",
-        "equations": "equations -> include LaTeX math: $inline$ or $$display$$ blocks",
-        "quote": "quote -> include blockquotes using > prefix",
-        "definition": "definition -> use blockquote format: > **Definition: Term** — explanation",
-        "translation": "translation -> use `create_main_block` with `translations` array ({original, translated, language})",
+        "quiz": "quiz -> when you have enough context to answer, use `create_main_block` with `quiz_questions` array (multiple_choice or true_false)",
+        "flashcards": "flashcards -> when you have enough context to answer, use `create_main_block` with `flashcards` array ({front, back, variant})",
+        "images": "images -> when the topic is specific enough, call `search_brave_images` or `search_wiki_images` inline",
+        "animation": "animation -> when the concept is specific enough, call `generate_math_animation` for math/physics/CS concepts",
+        "youtube": "youtube embed -> when you have enough context to answer, use `create_main_block` with `youtube_urls` array",
+        "tables": "tables -> when you have enough context to answer, include markdown tables (| col1 | col2 |) in your content",
+        "graphs": "graphs/charts -> when you have enough context to answer, include a markdown table with quantitative data AND append a chart tag on the next line (<<bar>>, <<pie>>, <<line>>, <<scatter>>, <<area>>, etc.)",
+        "code": "code -> when you have enough context to answer, include fenced code blocks with language tags (```python, ```javascript, etc.)",
+        "equations": "equations -> when you have enough context to answer, include LaTeX math: $inline$ or $$display$$ blocks",
+        "quote": "quote -> when you have enough context to answer, include blockquotes using > prefix",
+        "definition": "definition -> when you have enough context to answer, use blockquote format: > **Definition: Term** — explanation",
+        "translation": "translation -> when you have enough context to answer, use `create_main_block` with `translations` array ({original, translated, language})",
     }
+    _CONTENT_TYPE_LABELS = {
+        "quiz": "Quiz",
+        "flashcards": "Flashcards",
+        "images": "Images",
+        "animation": "Animation Engine",
+        "youtube": "YouTube Embed",
+        "tables": "Tables",
+        "graphs": "Graphs",
+        "code": "Code",
+        "equations": "Equations",
+        "quote": "Quote",
+        "definition": "Definition",
+        "translation": "Translation",
+        "social-embed": "Social Post Embed (X)",
+        "diagram": "Diagram",
+        "simulation": "2D/3D Simulation",
+    }
+
+    # Auto-prompt generation (moved from frontend)
+    if not (user_message or "").strip() and requested_content_types and isinstance(requested_content_types, list):
+        labels = []
+        for t in requested_content_types:
+            t_str = str(t).strip()
+            if not t_str:
+                continue
+            
+            # Handle parent:variant
+            if ":" in t_str:
+                parentId = t_str.split(":")[0]
+                # Try to use the parent label as a reasonable fallback for variant
+                label = _CONTENT_TYPE_LABELS.get(parentId, parentId.capitalize())
+            else:
+                label = _CONTENT_TYPE_LABELS.get(t_str, t_str.capitalize())
+            
+            if label:
+                labels.append(label.lower())
+        
+        if labels:
+            # Deduplicate labels (in case multiple variants of same parent are selected)
+            unique_labels = []
+            for l in labels:
+                if l not in unique_labels:
+                    unique_labels.append(l)
+            
+            if len(unique_labels) == 1:
+                joined = unique_labels[0]
+            else:
+                joined = ", ".join(unique_labels[:-1]) + " and " + unique_labels[-1]
+            
+            if topic_name:
+                user_message = f"Generate {joined} about \"{topic_name}\"."
+            else:
+                user_message = f"Generate {joined} based on what we've covered so far."
+
     if requested_content_types and isinstance(requested_content_types, list):
         hints = []
         plain_names = []
@@ -6186,10 +6246,14 @@ def process_async_job(event):
         types_str = ", ".join(plain_names)
         format_block = "\n".join(hints) if hints else ""
         content_type_system_message = (
-            "The user has specifically requested the following content types: "
-            f"{types_str}.\n"
-            "You MUST include these in your answer.\n"
-            "Format guidance:\n"
+            "The user has specifically requested the following content types as preferred output modes "
+            f"for the eventual answer: {types_str}.\n"
+            "Treat these as preferences, not as reasons to skip clarification.\n"
+            "If the topic is underspecified or context is insufficient, ask one concise clarification question first "
+            "and DO NOT force tool calls, images, animation, or structured content yet.\n"
+            "Once you have enough context to answer well, satisfy the requested content types that are appropriate "
+            "and well-supported for the topic.\n"
+            "Format guidance for the eventual answer:\n"
             f"{format_block}"
         )
     

@@ -1334,6 +1334,33 @@ def test_chat_web_search_flag_forwarded_to_async_job():
     assert mock_create_async_job.call_args.kwargs["web_search"] is True
 
 
+def test_chat_accepts_content_types_without_question():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps({
+            "question": "",
+            "requested_content_types": ["images", "animation"],
+        }),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.id = "session-1"
+        mock_session_store.create.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["user_message"] == ""
+    assert kwargs["requested_content_types"] == ["images", "animation"]
+
+
 def test_is_allowed_model_accepts_gemini_models():
     assert lambda_handler._is_allowed_model("gemini-3.1-pro-preview") is True
     assert lambda_handler._is_allowed_model("gemini-3-flash-preview") is True

@@ -17,7 +17,7 @@ import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useAuth } from "@/context/AuthContext"
 import ContentTypePicker, { InlineContentChips, type ContentTypePickerKeyHandler } from "@/components/ui/ContentTypePicker"
 import { readStoredModel, writeStoredModel } from "@/lib/models"
-import { readStoredContentTypes, writeStoredContentTypes, buildContentTypeAutoPrompt } from "@/lib/contentTypes"
+import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 
 /* ═══════════════════════════════════════════════════════════
  *  ChatInput — memoized input component with typewriter,
@@ -150,9 +150,8 @@ const ChatInput = memo(function ChatInput() {
     if (!content && attachments.length === 0 && !hasContentTypes) return
     if (!canSend) return
 
-    // Auto-generate prompt when user selected content types but typed nothing
-    const messageText = content
-      || (hasContentTypes ? buildContentTypeAutoPrompt(inputFeatures.requestedContentTypes!) : "See attached files.")
+    // Auto-generate prompt when user selected content types but typed nothing (now handled by backend)
+    const messageText = content || ""
     const msgAttachments = attachments.length > 0 ? attachedToMessageFormat(attachments) : undefined
     const previousInputValue = inputValue
     const previousAttachments = attachments
@@ -164,7 +163,8 @@ const ChatInput = memo(function ChatInput() {
       if (activeView.startsWith("chat-")) {
         conversationId = activeView.replace("chat-", "")
       } else {
-        const created = addConversation(getConversationTitle(messageText))
+        const titleText = messageText || (hasContentTypes ? "New Content Request" : "New Session")
+        const created = addConversation(getConversationTitle(titleText))
         conversationId = created.id
         createdConversationId = created.id
       }

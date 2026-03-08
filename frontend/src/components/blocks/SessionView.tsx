@@ -39,7 +39,7 @@ import {
 } from "@/lib/models"
 import { EditIcon, TrashIcon } from "@/components/app/Icons"
 import ContentTypePicker, { InlineContentChips, type ContentTypePickerKeyHandler } from "@/components/ui/ContentTypePicker"
-import { readStoredContentTypes, writeStoredContentTypes, buildContentTypeAutoPrompt } from "@/lib/contentTypes"
+import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 import type { BlockActionRequest } from "@/types/block-actions"
 
 /* ═══════════════════════════════════════════════════════════
@@ -1472,7 +1472,7 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
     )
   }, [backendId])
 
-  const handleSendMessage = useCallback(async (
+    const handleSendMessage = useCallback(async (
     text: string,
     files: AttachedFile[] = [],
     webSearchEnabled = true,
@@ -1480,9 +1480,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
   ): Promise<boolean> => {
     if (readOnly) return false
     const trimmed = text.trim()
+    const hasContentTypes = (inputContentTypes?.length ?? 0) > 0
 
-    if ((!trimmed && files.length === 0) || !activeBlock || isSendingMessage) return false
-    const messageText = trimmed || "See attached files."
+    if ((!trimmed && files.length === 0 && !hasContentTypes) || !activeBlock || isSendingMessage) return false
+    const messageText = trimmed || ""
     const requestStartedAt = Date.now()
     setBackendError(null)
     setIsSendingMessage(true)
@@ -1524,9 +1525,10 @@ export function SessionView({ initialSession, backendSessionId, readOnly = false
             : (activeBlock.threadId || `thread-${activeBlock.id}`)
 
         const tempBlockId = nextId("temp-msg")
+        const displayTitle = messageText || "New Content Request"
         const newBlock: Block = {
           id: tempBlockId,
-          title: messageText.length > 60 ? messageText.slice(0, 57) + "…" : messageText,
+          title: displayTitle.length > 60 ? displayTitle.slice(0, 57) + "…" : displayTitle,
           depth: targetDepth,
           parentId: targetParentId,
           threadId,
@@ -3080,9 +3082,8 @@ export function BlockChatInputBar({
     const text = value.trim()
     if (!text && attachments.length === 0 && !highlightQuote && !hasContentTypes) return
     if (!canSend) return
-    // Auto-generate prompt when user selected content types but typed nothing
-    const sendText = text
-      || (hasContentTypes ? buildContentTypeAutoPrompt(contentTypes, topicHint) : " ")
+    // Auto-generate prompt when user selected content types but typed nothing (now handled by backend)
+    const sendText = text || ""
     const didSend = await onSend(sendText, attachments, webSearch, {
       preparedUploadIds: preparedUploadIds.length ? preparedUploadIds : undefined,
       preparedBundleId,
