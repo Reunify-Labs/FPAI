@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useMemo, useEffect, useCallback } from "react"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { ThemeToggle } from "@/components/app/ThemeToggle"
 import OnboardingModal from "@/components/app/OnboardingModal"
@@ -12,6 +12,7 @@ import { fetchUserMemory, updateUserMemory } from "@/lib/api"
 export function ProfileView() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const { user } = useAuth()
 
   /* Use cached profile so page shows immediately (same as New Block / Blocks). Only changes on refresh. */
@@ -115,16 +116,17 @@ export function ProfileView() {
   const fieldStyle: React.CSSProperties = {
     width: "100%",
     height: "42px",
-    borderRadius: "10px",
-    border: `1px solid ${COLORS.border}`,
-    background: isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)",
+    borderRadius: exp1.active ? "12px" : "10px",
+    border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+    background: exp1.active ? "rgba(18,18,24,0.5)" : isDark ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.02)",
     color: COLORS.textPrimary,
     fontSize: "14px",
     fontFamily: FONTS.sans,
     padding: "0 14px",
     outline: "none",
     boxSizing: "border-box" as const,
-    transition: "border-color 0.2s",
+    transition: exp1.active ? `all 0.5s ${exp1.ease}` : "border-color 0.2s",
+    ...(exp1.active ? { backdropFilter: "blur(20px) saturate(1.4)", WebkitBackdropFilter: "blur(20px) saturate(1.4)" } : {}),
   }
 
   const labelStyle: React.CSSProperties = {
@@ -149,6 +151,7 @@ export function ProfileView() {
       {/* Avatar + identity */}
       <div style={{ display: "flex", alignItems: "center", gap: "16px", marginBottom: "28px" }}>
         <div
+          data-exp1-avatar={exp1.active ? "" : undefined}
           style={{
             width: "56px",
             height: "56px",
@@ -157,13 +160,14 @@ export function ProfileView() {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            background: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
-            border: `1px solid ${COLORS.border}`,
+            background: exp1.active ? "rgba(212,168,83,0.08)" : isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
+            border: `1px solid ${exp1.active ? "rgba(212,168,83,0.15)" : COLORS.border}`,
             flexShrink: 0,
             color: COLORS.textPrimary,
             fontFamily: FONTS.sans,
             fontSize: "18px",
             fontWeight: 700,
+            transition: exp1.active ? `all 0.5s ${exp1.ease}` : undefined,
           }}
         >
           {photoURL ? (
@@ -211,7 +215,7 @@ export function ProfileView() {
           <input
             value={nickname}
             onChange={(e) => { setNickname(e.target.value); setSavedMessage(null) }}
-            placeholder="What should AAI call you?"
+            placeholder="What should AI call you?"
             style={fieldStyle}
           />
         </div>
@@ -230,17 +234,19 @@ export function ProfileView() {
           <button
             onClick={() => { void saveProfile() }}
             disabled={saving || loadingMemory}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
-              border: "none",
-              borderRadius: "8px",
-              background: COLORS.textPrimary,
-              color: COLORS.bg,
+              border: exp1.active ? "1px solid rgba(212,168,83,0.2)" : "none",
+              borderRadius: exp1.active ? "10px" : "8px",
+              background: exp1.active ? "rgba(212,168,83,0.8)" : COLORS.textPrimary,
+              color: exp1.active ? "rgba(18,18,24,0.9)" : COLORS.bg,
               fontFamily: FONTS.sans,
               fontSize: "13px",
               fontWeight: 700,
               padding: "9px 14px",
               cursor: saving || loadingMemory ? "not-allowed" : "pointer",
               opacity: saving || loadingMemory ? 0.65 : 1,
+              transition: exp1.active ? `all 0.5s ${exp1.ease}` : undefined,
             }}
           >
             {saving ? "Saving..." : "Save Profile"}
@@ -248,16 +254,18 @@ export function ProfileView() {
           <button
             type="button"
             onClick={() => setTutorialOpen(true)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
-              borderRadius: "8px",
-              border: `1px solid ${COLORS.border}`,
-              background: "transparent",
+              borderRadius: exp1.active ? "10px" : "8px",
+              border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+              background: exp1.active ? "rgba(255,255,255,0.03)" : "transparent",
               color: COLORS.textPrimary,
               fontFamily: FONTS.sans,
               fontSize: "13px",
               fontWeight: 600,
               padding: "9px 14px",
               cursor: "pointer",
+              transition: exp1.active ? `all 0.5s ${exp1.ease}` : undefined,
             }}
           >
             Replay platform tutorial

@@ -5,10 +5,12 @@ import { createPortal } from "react-dom"
 import { useChat } from "@/context/ChatContext"
 import { useEscapeKey } from "@/hooks/useEscapeKey"
 import { FONTS } from "@/lib/constants"
+import { useExp1 } from "@/context/ThemeContext"
 import type { ThemeColors } from "@/context/ThemeContext"
 
 const DeleteConfirmModal = memo(function DeleteConfirmModal({ COLORS }: { COLORS: ThemeColors }) {
   const { deleteConfirmTarget, closeDeleteConfirm, deleteConversation } = useChat()
+  const exp1 = useExp1()
 
   useEscapeKey(closeDeleteConfirm)
 
@@ -44,6 +46,7 @@ const DeleteConfirmModal = memo(function DeleteConfirmModal({ COLORS }: { COLORS
         aria-modal="true"
         aria-labelledby="fp-delete-title"
         aria-describedby="fp-delete-desc"
+        {...(exp1.active ? { "data-exp1-popup": "" } : {})}
         style={{
           position: "fixed",
           top: "50%",
@@ -52,11 +55,16 @@ const DeleteConfirmModal = memo(function DeleteConfirmModal({ COLORS }: { COLORS
           width: "400px",
           maxWidth: "90vw",
           background: COLORS.modalBg,
-          border: `1px solid ${COLORS.borderLight}`,
-          borderRadius: "16px",
+          border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.borderLight}`,
+          borderRadius: exp1.active ? "20px" : "16px",
           padding: "24px",
           zIndex: 201,
-          boxShadow: "0 24px 48px rgba(0,0,0,0.3)",
+          backdropFilter: exp1.active ? exp1.glass : undefined,
+          WebkitBackdropFilter: exp1.active ? exp1.glass : undefined,
+          boxShadow: exp1.active
+            ? "0 8px 40px rgba(0,0,0,0.4)"
+            : "0 24px 48px rgba(0,0,0,0.3)",
+          transition: exp1.active ? "all 0.5s cubic-bezier(0.22,1,0.36,1)" : undefined,
           animation: "fpDeleteDialogIn 0.25s cubic-bezier(0.34, 1.56, 0.64, 1) forwards",
         }}
       >
@@ -92,20 +100,33 @@ const DeleteConfirmModal = memo(function DeleteConfirmModal({ COLORS }: { COLORS
               fontSize: "14px",
               fontWeight: 500,
               color: COLORS.textSecondary,
-              background: COLORS.hover,
-              border: "none",
-              borderRadius: "8px",
+              background: exp1.active ? "rgba(255,255,255,0.06)" : COLORS.hover,
+              border: exp1.active ? "1px solid rgba(255,255,255,0.08)" : "none",
+              borderRadius: exp1.active ? exp1.radiusSm : "8px",
               padding: "10px 20px",
               cursor: "pointer",
-              transition: "background 0.15s, color 0.15s",
+              transition: exp1.active ? exp1.transition : "background 0.15s, color 0.15s",
+              backdropFilter: exp1.active ? "blur(12px)" : undefined,
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.background = COLORS.borderLight
-              e.currentTarget.style.color = COLORS.textPrimary
+              if (exp1.active) {
+                e.currentTarget.style.background = "rgba(212,175,55,0.10)"
+                e.currentTarget.style.borderColor = "rgba(212,175,55,0.25)"
+                e.currentTarget.style.color = COLORS.textPrimary
+              } else {
+                e.currentTarget.style.background = COLORS.borderLight
+                e.currentTarget.style.color = COLORS.textPrimary
+              }
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.background = COLORS.hover
-              e.currentTarget.style.color = COLORS.textSecondary
+              if (exp1.active) {
+                e.currentTarget.style.background = "rgba(255,255,255,0.06)"
+                e.currentTarget.style.borderColor = "rgba(255,255,255,0.08)"
+                e.currentTarget.style.color = COLORS.textSecondary
+              } else {
+                e.currentTarget.style.background = COLORS.hover
+                e.currentTarget.style.color = COLORS.textSecondary
+              }
             }}
           >
             Cancel
@@ -118,16 +139,27 @@ const DeleteConfirmModal = memo(function DeleteConfirmModal({ COLORS }: { COLORS
               fontWeight: 500,
               color: "#fff",
               background: COLORS.danger,
-              border: "none",
-              borderRadius: "8px",
+              border: exp1.active ? "1px solid rgba(212,175,55,0.15)" : "none",
+              borderRadius: exp1.active ? exp1.radiusSm : "8px",
               padding: "10px 20px",
               cursor: "pointer",
-              transition: "opacity 0.15s, transform 0.1s",
+              transition: exp1.active ? exp1.transition : "opacity 0.15s, transform 0.1s",
+              boxShadow: exp1.active
+                ? "0 0 12px rgba(212,175,55,0.12), 0 2px 8px rgba(0,0,0,0.3)"
+                : undefined,
             }}
             onMouseEnter={(e) => {
+              if (exp1.active) {
+                e.currentTarget.style.boxShadow = "0 0 20px rgba(212,175,55,0.22), 0 4px 12px rgba(0,0,0,0.35)"
+                e.currentTarget.style.borderColor = "rgba(212,175,55,0.3)"
+              }
               e.currentTarget.style.opacity = "0.9"
             }}
             onMouseLeave={(e) => {
+              if (exp1.active) {
+                e.currentTarget.style.boxShadow = "0 0 12px rgba(212,175,55,0.12), 0 2px 8px rgba(0,0,0,0.3)"
+                e.currentTarget.style.borderColor = "rgba(212,175,55,0.15)"
+              }
               e.currentTarget.style.opacity = "1"
             }}
           >

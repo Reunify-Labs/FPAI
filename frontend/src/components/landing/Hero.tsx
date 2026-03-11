@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { LengthBadge } from "@/components/blocks/SessionView"
 import { UniverseBackground } from "./UniverseBackground"
@@ -12,8 +12,10 @@ import { filesToAttached } from "@/lib/attachFiles"
 import type { AttachedFile } from "@/types/file"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { useAuth } from "@/context/AuthContext"
-import { MODEL_OPTIONS, DEFAULT_MODEL_ID, type ModelOptionId } from "@/lib/models"
+import { MODEL_OPTIONS, MODEL_ID_TO_API, DEFAULT_MODEL_ID, type ModelOptionId, readStoredModel, writeStoredModel } from "@/lib/models"
 import { startBackendSession, uploadLandingStashedFiles } from "@/lib/api"
+import ContentTypePicker, { InlineContentChips, type ContentTypePickerKeyHandler } from "@/components/ui/ContentTypePicker"
+import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 
 /* ——— Rotating placeholder questions ——— */
 const PLACEHOLDERS = [
@@ -175,12 +177,25 @@ function HeroModelBadge({ value, onChange }: { value: ModelOptionId; onChange?: 
 function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActiveChange: (v: boolean) => void; onSubmit: (text: string, files?: AttachedFile[]) => void }) {
   const [inputValue, setInputValue] = useState("")
   const [typedText, setTypedText] = useState("")
-  const [model, setModel] = useState<ModelOptionId>(DEFAULT_MODEL_ID)
+  const [model, setModel] = useState<ModelOptionId>(() => readStoredModel())
+  const [contentTypes, setContentTypes] = useState<string[]>(() => readStoredContentTypes())
+
+  /* Detect @mention trigger in input text */
+  const atMention = useMemo(() => {
+    const match = inputValue.match(/@(\w*)$/)
+    return match ? { search: match[1], fullMatch: match[0] } : null
+  }, [inputValue])
+
+  const handleTriggerConsumed = useCallback(() => {
+    if (atMention) {
+      setInputValue(inputValue.slice(0, inputValue.length - atMention.fullMatch.length).trimEnd())
+    }
+  }, [atMention, inputValue])
+
   const [attachHover, setAttachHover] = useState(false)
   const [globeHover, setGlobeHover] = useState(false)
   const [micHover, setMicHover] = useState(false)
-  // micActive replaced by mic.active
-  // recognitionRef replaced by mic hook internals
+  const pickerKeyRef = useRef<ContentTypePickerKeyHandler | null>(null)
   const [inputFocused, setInputFocused] = useState(false)
   const [webSearchOn, setWebSearchOn] = useState(true)
   const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
@@ -376,84 +391,99 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         </div>
       )}
 
-      {/* Row 1: Input area — textarea + typewriter placeholder */}
-      <div style={{ position: "relative", height: `${ROW_H}px`, minHeight: `${ROW_H}px` }}>
-        <textarea
-          id="hero-chat-input"
-          ref={textareaRef}
-          value={inputValue}
-          onChange={handleInput}
-          onPaste={handlePaste}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault()
-              handleSend()
-            }
-          }}
-          onFocus={() => {
-            setInputFocused(true)
-            if (inputValue) onActiveChange(true)
-          }}
-          onBlur={() => {
-            setInputFocused(false)
-            onActiveChange(false)
-          }}
-          rows={1}
-          style={{
-            width: "100%",
-            background: "transparent",
-            border: "none",
-            outline: "none",
-            resize: "none",
-            fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-            fontSize: "18px",
-            fontWeight: 400,
-            color: "#FFFFFF",
-            lineHeight: `${ROW_H}px`,
-            padding: 0,
-            margin: 0,
-            height: `${ROW_H}px`,
-            maxHeight: `${ROW_H * 2}px`,
-            overflowY: "hidden",
-            position: "relative",
-            zIndex: 2,
-          }}
+      {/* Row 1: inline content chips + input area + typewriter placeholder */}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", minHeight: `${ROW_H}px` }}>
+        <InlineContentChips
+          selected={contentTypes}
+          onRemove={(id) => { const next = contentTypes.filter((t) => t !== id); setContentTypes(next); writeStoredContentTypes(next) }}
+          isDark={true}
         />
-
-        {/* Typewriter placeholder — hidden when textarea is focused or has text */}
-        {!inputValue && !inputFocused && (
-          <span
+        <div style={{ position: "relative", flex: 1, minWidth: "100px", height: `${ROW_H}px`, minHeight: `${ROW_H}px` }}>
+          <textarea
+            id="hero-chat-input"
+            ref={textareaRef}
+            value={inputValue}
+            onChange={handleInput}
+            onPaste={handlePaste}
+            onKeyDown={(e) => {
+              if (atMention && pickerKeyRef.current?.handleKeyDown(e.key)) { e.preventDefault(); return }
+              if (e.key === "Backspace" && !inputValue && contentTypes.length > 0) {
+                e.preventDefault()
+                const next = contentTypes.slice(0, -1)
+                setContentTypes(next)
+                writeStoredContentTypes(next)
+                return
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault()
+                handleSend()
+              }
+            }}
+            onFocus={() => {
+              setInputFocused(true)
+              if (inputValue) onActiveChange(true)
+            }}
+            onBlur={() => {
+              setInputFocused(false)
+              onActiveChange(false)
+            }}
+            rows={1}
             style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
+              width: "100%",
+              background: "transparent",
+              border: "none",
+              outline: "none",
+              resize: "none",
               fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
               fontSize: "18px",
               fontWeight: 400,
-              color: "rgba(255, 255, 255, 0.4)",
+              color: "#FFFFFF",
               lineHeight: `${ROW_H}px`,
+              padding: 0,
+              margin: 0,
               height: `${ROW_H}px`,
-              pointerEvents: "none",
-              zIndex: 1,
-              whiteSpace: "nowrap",
-              display: "flex",
-              alignItems: "center",
-              boxSizing: "border-box",
+              maxHeight: `${ROW_H * 2}px`,
+              overflowY: "hidden",
+              position: "relative",
+              zIndex: 2,
             }}
-          >
-            {typedText}
+          />
+
+          {/* Typewriter placeholder — hidden when textarea is focused or has text */}
+          {!inputValue && !inputFocused && contentTypes.length === 0 && (
             <span
               style={{
-                display: "inline-block",
-                width: "1.5px",
-                height: "26px",
-                background: "rgba(255,255,255,0.4)",
-                marginLeft: "1px",
-                animation: "cursorBlink 0.8s step-end infinite",
+                position: "absolute",
+                left: 0,
+                top: 0,
+                fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                fontSize: "18px",
+                fontWeight: 400,
+                color: "rgba(255, 255, 255, 0.4)",
+                lineHeight: `${ROW_H}px`,
+                height: `${ROW_H}px`,
+                pointerEvents: "none",
+                zIndex: 1,
+                whiteSpace: "nowrap",
+                display: "flex",
+                alignItems: "center",
+                boxSizing: "border-box",
               }}
-            />
-          </span>
-        )}
+            >
+              {typedText}
+              <span
+                style={{
+                  display: "inline-block",
+                  width: "1.5px",
+                  height: "26px",
+                  background: "rgba(255,255,255,0.4)",
+                  marginLeft: "1px",
+                  animation: "cursorBlink 0.8s step-end infinite",
+                }}
+              />
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Row 2: buttons — same row height as text lines */}
@@ -469,7 +499,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
         }}
       >
         {/* Left icons */}
-        <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0, justifyContent: "flex-start" }}>
           {/* Attach — hover white, click opens file picker */}
           <button
             onClick={handleAttachClick}
@@ -482,6 +512,16 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
           </button>
+          {/* @ Content type picker */}
+          <ContentTypePicker
+            selected={contentTypes}
+            onChange={(ids) => { setContentTypes(ids); writeStoredContentTypes(ids) }}
+            isDark={true}
+            COLORS={DARK_COLORS}
+            triggerSearch={atMention?.search}
+            onTriggerConsumed={handleTriggerConsumed}
+            keyHandlerRef={pickerKeyRef}
+          />
           {/* Web Search Toggle — pill button, toggles on/off */}
           <button
             onClick={() => setWebSearchOn((prev) => !prev)}
@@ -512,7 +552,7 @@ function ChatBox({ active, onActiveChange, onSubmit }: { active: boolean; onActi
 
         {/* Center: Model selector */}
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <HeroModelBadge value={model} onChange={setModel} />
+          <HeroModelBadge value={model} onChange={(v) => { setModel(v); writeStoredModel(v) }} />
         </div>
 
         {/* Right icons */}
@@ -636,12 +676,16 @@ export function Hero() {
     void (async () => {
       try {
         const filesForApi = await uploadLandingStashedFiles()
+        const heroModel = readStoredModel()
+        const heroContentTypes = readStoredContentTypes()
         const run = await startBackendSession({
           question: messageText,
           webSearch: true,
           explanationDepth: "Medium",
           topicName: messageText,
+          model: MODEL_ID_TO_API[heroModel],
           files: filesForApi ?? undefined,
+          requestedContentTypes: heroContentTypes.length > 0 ? heroContentTypes : undefined,
         })
         if (run.sessionId) {
           window.location.href = `/session?id=${encodeURIComponent(run.sessionId)}`

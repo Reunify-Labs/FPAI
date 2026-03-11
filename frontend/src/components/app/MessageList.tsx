@@ -3,7 +3,7 @@
 import { memo, useRef, useEffect } from "react"
 import type { Message } from "@/types/chat"
 import { FONTS } from "@/lib/constants"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { UserIcon } from "./Icons"
 import { InlineRich, Markdownish } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "@/components/blocks/MediaPlaceholder"
@@ -11,6 +11,7 @@ import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
+import { AgentThinkingStatus, useAgentThinkingPhase } from "@/components/app/AgentThinkingStatus"
 
 /* ═══════════════════════════════════════════════════════════
  *  MessageBubble — renders a single message.
@@ -23,22 +24,33 @@ const MessageBubble = memo(
   function MessageBubble({ message, sessionId }: { message: Message; sessionId?: string }) {
     const COLORS = useThemeColors()
     const isDark = useIsDark()
+    const exp1 = useExp1()
     const isUser = message.role === "user"
     const isStreaming = message.streamStatus === "streaming"
+    const hasMeaningfulContent = Boolean((message.content || "").trim())
     const streamedDisplay = useStreamingDisplay(message.content ?? "", isStreaming)
     const shouldExtractMedia = message.role === "assistant" && !!message.content && !isStreaming
     const extracted = shouldExtractMedia ? extractMediaFromText(message.content, { idPrefix: message.id }) : null
     const displayText = message.content ? extracted?.text ?? message.content : isStreaming ? "" : "Thinking..."
     const streamingText = isStreaming ? streamedDisplay : displayText
     const media = extracted?.media ?? []
+    const showThinkingCard = !isUser && isStreaming && !hasMeaningfulContent
+    const thinkingPhase = useAgentThinkingPhase({
+      active: isStreaming,
+      hasStartedGenerating: hasMeaningfulContent,
+    })
 
     return (
       <div
+        data-exp1-message={exp1.active ? "" : undefined}
         style={{
           display: "flex",
           gap: "12px",
           opacity: message.streamStatus === "idle" && !message.content ? 0.5 : 1,
-          transition: "opacity 0.2s",
+          transition: exp1.active ? `all 0.5s ${exp1.ease}` : "opacity 0.2s",
+          ...(exp1.active ? {
+            animation: "exp1FadeInUp 0.7s cubic-bezier(0.22,1,0.36,1) both",
+          } : {}),
         }}
         role="article"
         aria-label={`${isUser ? "You" : "Assistant"} said`}
@@ -47,16 +59,23 @@ const MessageBubble = memo(
         {isUser && <div style={{ flex: 1, minWidth: 0 }} />}
         {/* Avatar */}
         <div
+          data-exp1-avatar={exp1.active ? "" : undefined}
           style={{
             width: "32px",
             height: "32px",
             borderRadius: "50%",
-            background: isUser ? (isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)") : COLORS.accentDim,
+            background: exp1.active
+              ? (isUser ? "rgba(212,168,83,0.12)" : "rgba(212,168,83,0.08)")
+              : (isUser ? (isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)") : COLORS.accentDim),
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             flexShrink: 0,
             marginTop: "2px",
+            transition: exp1.active ? `all 0.4s ${exp1.ease}` : undefined,
+            ...(exp1.active ? {
+              border: "1px solid rgba(212,168,83,0.1)",
+            } : {}),
           }}
         >
           {isUser ? (
@@ -90,7 +109,9 @@ const MessageBubble = memo(
             )}
 
             <div style={{ wordBreak: "break-word", textAlign: isUser ? "right" : "left" }}>
-              {message.role === "assistant" && !isStreaming ? (
+              {showThinkingCard ? (
+                <AgentThinkingStatus phase={thinkingPhase} compact />
+              ) : message.role === "assistant" && !isStreaming ? (
                 <Markdownish content={displayText} variant="chat" />
               ) : (
                 <p
@@ -110,12 +131,15 @@ const MessageBubble = memo(
                     <span
                       style={{
                         display: "inline-block",
-                        width: "2px",
+                        width: exp1.active ? "3px" : "2px",
                         height: "16px",
                         background: COLORS.accent,
                         marginLeft: "2px",
                         verticalAlign: "text-bottom",
-                        animation: "cursorBlink 0.8s step-end infinite",
+                        borderRadius: exp1.active ? "2px" : undefined,
+                        animation: exp1.active
+                          ? "exp1CursorGlow 1.2s ease-in-out infinite"
+                          : "cursorBlink 0.8s step-end infinite",
                       }}
                     />
                   )}

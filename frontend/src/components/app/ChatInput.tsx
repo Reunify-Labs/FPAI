@@ -1,19 +1,23 @@
 "use client"
 
-import { memo, useState, useRef, useCallback } from "react"
+import { memo, useState, useRef, useCallback, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import { useTypewriter } from "@/hooks/useTypewriter"
 import { useAutoResize } from "@/hooks/useAutoResize"
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition"
 import { FONTS, ROW_HEIGHT } from "@/lib/constants"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
-import { LengthBadge } from "@/components/blocks/SessionView"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
+import { LengthBadge, ModelBadge } from "@/components/blocks/SessionView"
+import { DEFAULT_MODEL_ID, type ModelOptionId } from "@/lib/models"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { FILE_INPUT_ACCEPT, isSupportedFile, isWithinSizeLimit } from "@/lib/fileUtils"
 import { attachedToMessageFormat } from "@/lib/attachFiles"
 import { usePreparedAttachments } from "@/hooks/usePreparedAttachments"
 import { useAuth } from "@/context/AuthContext"
+import ContentTypePicker, { InlineContentChips, type ContentTypePickerKeyHandler } from "@/components/ui/ContentTypePicker"
+import { readStoredModel, writeStoredModel } from "@/lib/models"
+import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 
 /* ═══════════════════════════════════════════════════════════
  *  ChatInput — memoized input component with typewriter,
@@ -25,14 +29,44 @@ const ChatInput = memo(function ChatInput() {
   const router = useRouter()
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const { user, loading, openLoginModal } = useAuth()
   const { state, setInputValue, setInputFeatures, addConversation, deleteConversation, sendMessage } = useChat()
-  const bg = isDark ? "#0A0A0A" : COLORS.modalBg
-  const border = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
-  const borderFocused = isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.28)"
-  const borderHover = isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.24)"
-  const bgHover = isDark ? "#0E0E0E" : COLORS.sidebarBg
+  const bg = exp1.active ? "rgba(18,18,24,0.6)" : isDark ? "#0A0A0A" : COLORS.modalBg
+  const border = exp1.active ? "rgba(255,255,255,0.08)" : isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)"
+  const borderFocused = exp1.active ? "rgba(212,168,83,0.3)" : isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.28)"
+  const borderHover = exp1.active ? "rgba(255,255,255,0.12)" : isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.24)"
+  const bgHover = exp1.active ? "rgba(22,22,30,0.7)" : isDark ? "#0E0E0E" : COLORS.sidebarBg
   const { inputValue, inputFeatures, activeView, isSending } = state
+
+  /* Restore model + content types from localStorage on mount */
+  const initializedRef = useRef(false)
+  if (!initializedRef.current) {
+    initializedRef.current = true
+    if (typeof window !== "undefined") {
+      const storedModel = readStoredModel()
+      if (storedModel !== (inputFeatures.selectedModel ?? DEFAULT_MODEL_ID)) {
+        // defer to avoid dispatch during render
+        queueMicrotask(() => setInputFeatures({ selectedModel: storedModel }))
+      }
+      const storedTypes = readStoredContentTypes()
+      if (storedTypes.length > 0 && !inputFeatures.requestedContentTypes?.length) {
+        queueMicrotask(() => setInputFeatures({ requestedContentTypes: storedTypes }))
+      }
+    }
+  }
+
+  /* Detect @mention trigger in input text */
+  const atMention = useMemo(() => {
+    const match = inputValue.match(/@(\w*)$/)
+    return match ? { search: match[1], fullMatch: match[0] } : null
+  }, [inputValue])
+
+  const handleTriggerConsumed = useCallback(() => {
+    if (atMention) {
+      setInputValue(inputValue.slice(0, inputValue.length - atMention.fullMatch.length).trimEnd())
+    }
+  }, [atMention, inputValue, setInputValue])
 
   const [inputFocused, setInputFocused] = useState(false)
   const [attachHover, setAttachHover] = useState(false)
@@ -40,6 +74,7 @@ const ChatInput = memo(function ChatInput() {
   const [micHover, setMicHover] = useState(false)
   const [sendHover, setSendHover] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const pickerKeyRef = useRef<ContentTypePickerKeyHandler | null>(null)
   const localSendInFlightRef = useRef(false)
   const {
     attachments,
@@ -70,7 +105,8 @@ const ChatInput = memo(function ChatInput() {
 
   const handleAttachClick = useCallback(() => fileInputRef.current?.click(), [])
 
-  const hasInput = inputValue.length > 0 || attachments.length > 0
+  const hasContentTypes = (inputFeatures.requestedContentTypes?.length ?? 0) > 0
+  const hasInput = inputValue.length > 0 || attachments.length > 0 || hasContentTypes
   const lit = hasInput && sendHover
 
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -111,10 +147,11 @@ const ChatInput = memo(function ChatInput() {
     if (localSendInFlightRef.current || isSending) return
 
     const content = inputValue.trim()
-    if (!content && attachments.length === 0) return
+    if (!content && attachments.length === 0 && !hasContentTypes) return
     if (!canSend) return
 
-    const messageText = content || "See attached files."
+    // Auto-generate prompt when user selected content types but typed nothing (now handled by backend)
+    const messageText = content || ""
     const msgAttachments = attachments.length > 0 ? attachedToMessageFormat(attachments) : undefined
     const previousInputValue = inputValue
     const previousAttachments = attachments
@@ -126,7 +163,8 @@ const ChatInput = memo(function ChatInput() {
       if (activeView.startsWith("chat-")) {
         conversationId = activeView.replace("chat-", "")
       } else {
-        const created = addConversation(getConversationTitle(messageText))
+        const titleText = messageText || (hasContentTypes ? "New Content Request" : "New Session")
+        const created = addConversation(getConversationTitle(titleText))
         conversationId = created.id
         createdConversationId = created.id
       }
@@ -188,14 +226,25 @@ const ChatInput = memo(function ChatInput() {
         maxWidth: "85vw",
         background: inputFocused ? bgHover : bg,
         border: `1px solid ${effectiveBorder}`,
-        borderRadius: "24px",
+        borderRadius: exp1.active ? "28px" : "24px",
         boxSizing: "border-box",
         display: "flex",
         flexDirection: "column",
-        padding: "18px 24px",
+        padding: exp1.active ? "20px 26px" : "18px 24px",
         gap: "12px",
-        transition: "border-color 0.3s, background 0.3s",
+        transition: exp1.active
+          ? `border-color 0.5s ${exp1.ease}, background 0.5s ${exp1.ease}, box-shadow 0.5s ${exp1.ease}`
+          : "border-color 0.3s, background 0.3s",
+        ...(exp1.active ? {
+          backdropFilter: exp1.glass,
+          WebkitBackdropFilter: exp1.glass,
+          boxShadow: inputFocused
+            ? "0 0 0 1px rgba(212,168,83,0.12), 0 8px 32px rgba(0,0,0,0.3)"
+            : exp1.shadow,
+        } : {}),
       }}
+      data-exp1-input={exp1.active ? "" : undefined}
+      data-exp1-glow={exp1.active ? "" : undefined}
       onMouseEnter={(e) => {
         if (!inputFocused) {
           e.currentTarget.style.borderColor = borderHover
@@ -241,84 +290,103 @@ const ChatInput = memo(function ChatInput() {
         </div>
       )}
 
-      {/* Row 1: Input area + typewriter placeholder — fixed width, text wraps within box */}
-      <div style={{ position: "relative", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px`, width: "100%", minWidth: 0, overflow: "hidden" }}>
-        <textarea
-          ref={textareaRef}
-          value={inputValue}
-          onChange={handleChange}
-          onPaste={handlePaste}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault()
-              void handleSend()
-            }
+      {/* Row 1: inline content chips + input area + typewriter placeholder */}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", minHeight: `${ROW_HEIGHT}px`, width: "100%", minWidth: 0 }}>
+        <InlineContentChips
+          selected={inputFeatures.requestedContentTypes ?? []}
+          onRemove={(id) => {
+            const next = (inputFeatures.requestedContentTypes ?? []).filter((t) => t !== id)
+            setInputFeatures({ requestedContentTypes: next })
+            writeStoredContentTypes(next)
           }}
-          onFocus={() => setInputFocused(true)}
-          onBlur={() => setInputFocused(false)}
-          rows={1}
-          aria-label="Message input"
-          style={{
-            width: "100%",
-            maxWidth: "100%",
-            boxSizing: "border-box",
-            background: "transparent",
-            border: "none",
-            outline: "none",
-            resize: "none",
-            fontFamily: FONTS.sans,
-            fontSize: "16px",
-            fontWeight: 400,
-            color: COLORS.textPrimary,
-            lineHeight: `${ROW_HEIGHT}px`,
-            padding: 0,
-            margin: 0,
-            height: `${inputHeight}px`,
-            maxHeight: `${ROW_HEIGHT * 2}px`,
-            overflowX: "hidden",
-            overflowY: "hidden",
-            overflowWrap: "break-word",
-            wordBreak: "break-word",
-            whiteSpace: "pre-wrap",
-            position: "relative",
-            zIndex: 2,
-          }}
+          isDark={isDark}
         />
-
-        {/* Typewriter placeholder */}
-        {!inputValue && !inputFocused && (
-          <span
-            aria-hidden="true"
+        <div style={{ position: "relative", flex: 1, minWidth: "100px", height: `${inputHeight}px`, minHeight: `${ROW_HEIGHT}px`, overflow: "hidden" }}>
+          <textarea
+            ref={textareaRef}
+            value={inputValue}
+            onChange={handleChange}
+            onPaste={handlePaste}
+            onKeyDown={(e) => {
+              if (atMention && pickerKeyRef.current?.handleKeyDown(e.key)) { e.preventDefault(); return }
+              if (e.key === "Backspace" && !inputValue && (inputFeatures.requestedContentTypes?.length ?? 0) > 0) {
+                e.preventDefault()
+                const next = (inputFeatures.requestedContentTypes ?? []).slice(0, -1)
+                setInputFeatures({ requestedContentTypes: next })
+                writeStoredContentTypes(next)
+                return
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault()
+                void handleSend()
+              }
+            }}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
+            rows={1}
+            aria-label="Message input"
             style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
+              width: "100%",
+              maxWidth: "100%",
+              boxSizing: "border-box",
+              background: "transparent",
+              border: "none",
+              outline: "none",
+              resize: "none",
               fontFamily: FONTS.sans,
               fontSize: "16px",
               fontWeight: 400,
-              color: COLORS.textDimmed,
+              color: COLORS.textPrimary,
               lineHeight: `${ROW_HEIGHT}px`,
-              height: `${ROW_HEIGHT}px`,
-              pointerEvents: "none",
-              zIndex: 1,
-              whiteSpace: "nowrap",
-              display: "flex",
-              alignItems: "center",
+              padding: 0,
+              margin: 0,
+              height: `${inputHeight}px`,
+              maxHeight: `${ROW_HEIGHT * 2}px`,
+              overflowX: "hidden",
+              overflowY: "hidden",
+              overflowWrap: "break-word",
+              wordBreak: "break-word",
+              whiteSpace: "pre-wrap",
+              position: "relative",
+              zIndex: 2,
             }}
-          >
-            {typedText}
+          />
+
+          {/* Typewriter placeholder */}
+          {!inputValue && !inputFocused && (inputFeatures.requestedContentTypes ?? []).length === 0 && (
             <span
+              aria-hidden="true"
               style={{
-                display: "inline-block",
-                width: "1.5px",
-                height: "22px",
-                background: COLORS.textDimmed,
-                marginLeft: "1px",
-                animation: "cursorBlink 0.8s step-end infinite",
+                position: "absolute",
+                left: 0,
+                top: 0,
+                fontFamily: FONTS.sans,
+                fontSize: "16px",
+                fontWeight: 400,
+                color: COLORS.textDimmed,
+                lineHeight: `${ROW_HEIGHT}px`,
+                height: `${ROW_HEIGHT}px`,
+                pointerEvents: "none",
+                zIndex: 1,
+                whiteSpace: "nowrap",
+                display: "flex",
+                alignItems: "center",
               }}
-            />
-          </span>
-        )}
+            >
+              {typedText}
+              <span
+                style={{
+                  display: "inline-block",
+                  width: "1.5px",
+                  height: "22px",
+                  background: COLORS.textDimmed,
+                  marginLeft: "1px",
+                  animation: "cursorBlink 0.8s step-end infinite",
+                }}
+              />
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Row 2: Action buttons — preventDefault keeps focus on textarea when tapping icons */}
@@ -332,13 +400,14 @@ const ChatInput = memo(function ChatInput() {
           flexShrink: 0,
         }}
       >
-        {/* Left: Attach + Web search */}
-        <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+        {/* Left: Attach + @ + Web search */}
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           {/* Attach */}
           <button
             onClick={handleAttachClick}
             onMouseEnter={() => setAttachHover(true)}
             onMouseLeave={() => setAttachHover(false)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{ background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex" }}
             aria-label="Attach file"
           >
@@ -346,23 +415,38 @@ const ChatInput = memo(function ChatInput() {
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
           </button>
+          {/* @ Content type picker */}
+          <ContentTypePicker
+            selected={inputFeatures.requestedContentTypes ?? []}
+            onChange={(ids) => { setInputFeatures({ requestedContentTypes: ids }); writeStoredContentTypes(ids) }}
+            isDark={isDark}
+            COLORS={COLORS}
+            triggerSearch={atMention?.search}
+            onTriggerConsumed={handleTriggerConsumed}
+            keyHandlerRef={pickerKeyRef}
+          />
           {/* Web search toggle */}
           <button
             onClick={() => setInputFeatures({ webSearch: !inputFeatures.webSearch })}
             onMouseEnter={() => setGlobeHover(true)}
             onMouseLeave={() => setGlobeHover(false)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
               width: "30px",
               height: "30px",
               borderRadius: "25px",
-              background: inputFeatures.webSearch ? (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)") : "transparent",
-              border: inputFeatures.webSearch ? `1px solid ${COLORS.textPrimary}` : "1px solid transparent",
+              background: inputFeatures.webSearch
+                ? (exp1.active ? "rgba(212,168,83,0.7)" : isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)")
+                : "transparent",
+              border: inputFeatures.webSearch
+                ? `1px solid ${exp1.active ? "rgba(212,168,83,0.5)" : COLORS.textPrimary}`
+                : "1px solid transparent",
               padding: 0,
               cursor: "pointer",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              transition: "background 0.2s, border 0.2s",
+              transition: exp1.active ? `all 0.5s ${exp1.ease}` : "background 0.2s, border 0.2s",
             }}
             aria-label="Toggle web search"
             aria-pressed={inputFeatures.webSearch}
@@ -375,23 +459,28 @@ const ChatInput = memo(function ChatInput() {
           </button>
         </div>
 
-        {/* Right: Length + Mic + Send */}
+        {/* Right: Model + Length + Mic + Send */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          {/* Length preset — left of mic, same popup style as model selector */}
+          {/* Model selector */}
+          <ModelBadge value={(inputFeatures.selectedModel as ModelOptionId) ?? DEFAULT_MODEL_ID} onChange={(v) => { setInputFeatures({ selectedModel: v }); writeStoredModel(v) }} />
+          {/* Length preset */}
           <LengthBadge value={inputFeatures.lengthPreset ?? "medium"} onChange={(v) => setInputFeatures({ lengthPreset: v })} />
           {/* Mic */}
           <button
             onClick={mic.toggle}
             onMouseEnter={() => setMicHover(true)}
             onMouseLeave={() => setMicHover(false)}
+            data-exp1-icon-btn={exp1.active ? "" : undefined}
             style={{
               background: "none",
               border: "none",
               padding: 0,
               cursor: "pointer",
               display: "flex",
-              filter: mic.active ? `drop-shadow(0 0 6px ${COLORS.accent})` : "none",
-              transition: "filter 0.2s",
+              filter: mic.active
+                ? `drop-shadow(0 0 6px ${exp1.active ? "rgba(212,168,83,0.7)" : COLORS.accent})`
+                : "none",
+              transition: exp1.active ? `all 0.5s ${exp1.ease}` : "filter 0.2s",
             }}
             aria-label={mic.active ? "Stop recording" : "Start voice input"}
           >
@@ -409,11 +498,14 @@ const ChatInput = memo(function ChatInput() {
             onMouseEnter={() => setSendHover(true)}
             onMouseLeave={() => setSendHover(false)}
             disabled={!hasInput || isSending || !canSend}
+            data-exp1-send={exp1.active ? "" : undefined}
             style={{
               width: "32px",
               height: "32px",
               borderRadius: "50%",
-              background: isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)",
+              background: exp1.active
+                ? (hasInput && !isSending && canSend ? "rgba(212,168,83,0.85)" : "rgba(255,255,255,0.15)")
+                : (isDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.75)"),
               border: "none",
               outline: "none",
               padding: 0,
@@ -422,16 +514,20 @@ const ChatInput = memo(function ChatInput() {
               justifyContent: "center",
               cursor: hasInput && !isSending && canSend ? "pointer" : "default",
               opacity: hasInput && !isSending && canSend ? 1 : 0.25,
-              boxShadow: lit
-                ? isDark
-                  ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
-                  : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
-                : hasInput
+              boxShadow: exp1.active
+                ? (hasInput && !isSending && canSend
+                  ? "0 0 20px rgba(212,168,83,0.3), 0 0 40px rgba(212,168,83,0.1)"
+                  : "none")
+                : (lit
                   ? isDark
-                    ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
-                    : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
-                  : "none",
-              transition: "opacity 0.2s, box-shadow 0.2s",
+                    ? "0px 0px 0px 4px rgba(255,255,255,0.5), inset 0px 0px 2px 4px #FFFFFF"
+                    : "0px 0px 0px 4px rgba(0,0,0,0.3), inset 0px 0px 2px 4px rgba(0,0,0,0.6)"
+                  : hasInput
+                    ? isDark
+                      ? "0px 0px 0px 4px rgba(255,255,255,0.25), inset 0px 0px 2px 3px rgba(255,255,255,0.8)"
+                      : "0px 0px 0px 4px rgba(0,0,0,0.15), inset 0px 0px 2px 3px rgba(0,0,0,0.4)"
+                    : "none"),
+              transition: exp1.active ? `all 0.4s ${exp1.ease}` : "opacity 0.2s, box-shadow 0.2s",
             }}
             aria-label={isSending ? "Sending message" : "Send message"}
           >

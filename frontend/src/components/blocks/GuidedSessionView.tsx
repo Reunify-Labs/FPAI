@@ -1,12 +1,12 @@
 "use client"
 
 import React, { useState, useCallback, useRef, useEffect } from "react"
-import { useRouter, usePathname } from "next/navigation"
+import { usePathname } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
 import type { Conversation } from "@/types/chat"
 import type { Session } from "@/types/block"
 import { FONTS } from "@/lib/constants"
-import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useLogoFilter, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { Markdownish } from "@/components/ui/RichText"
 import { FileAttachmentCard } from "@/components/ui/FileAttachmentCard"
 import { ApiError, continueBackendSession, getPresignedUrl, startBackendSession, uploadLandingStashedFiles as uploadLandingStashedFilesApi, type ApiFileRef } from "@/lib/api"
@@ -17,6 +17,9 @@ import { BlockChatInputBar } from "./SessionView"
 import { MessageActionsBar } from "@/components/ui/MessageActionsBar"
 import { useAuth } from "@/context/AuthContext"
 import { useStreamingDisplay } from "@/hooks/useStreamingDisplay"
+import { AgentThinkingStatus, useAgentThinkingPhase } from "@/components/app/AgentThinkingStatus"
+import { readStoredModel, writeStoredModel, MODEL_ID_TO_API, type ModelOptionId } from "@/lib/models"
+import { readStoredContentTypes, writeStoredContentTypes } from "@/lib/contentTypes"
 
 /* pre-block state machine:
    idle → (optional clarification) → generating_block → navigate to SessionView
@@ -150,7 +153,7 @@ export function GuidedSessionView({
 }: GuidedSessionViewProps) {
   const COLORS = useThemeColors()
   const logoFilter = useLogoFilter()
-  const router = useRouter()
+  const exp1 = useExp1()
   const pathname = usePathname()
   const { user, loading, openLoginModal } = useAuth()
   const { dispatch } = useChat()
@@ -165,10 +168,11 @@ export function GuidedSessionView({
   const [userObjective, setUserObjective] = useState("")
   const [userConstraints, setUserConstraints] = useState("")
   const [lengthPreset, setLengthPreset] = useState<"short" | "medium" | "long">("medium")
+  const [model, setModel] = useState<ModelOptionId>(() => readStoredModel())
+  const [contentTypes, setContentTypes] = useState<string[]>(() => readStoredContentTypes())
   const [backendSessionId, setBackendSessionId] = useState<string | null>(resumeSessionId ?? null)
   const [apiError, setApiError] = useState<string | null>(null)
   const [liveAnswer, setLiveAnswer] = useState("")
-  const [liveThinking, setLiveThinking] = useState("")
   const [stashedFiles, setStashedFiles] = useState<ApiFileRef[]>([])
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -222,13 +226,7 @@ export function GuidedSessionView({
     dispatch({ type: "UPSERT_CONVERSATION", conversation: conv, ...(makeActiveView ? { makeActiveView } : {}) })
   }, [dispatch])
 
-  /** Navigate to SessionView after block generation succeeds.
-   *  Uses refs to avoid stale closures from auto-submit effects. */
-  const routerRef = useRef(router)
-  routerRef.current = router
-  const pathnameRef = useRef(pathname)
-  pathnameRef.current = pathname
-
+  /** Navigate to SessionView after block generation succeeds. */
   const navigateToSession = useCallback((
     sessionId: string,
     title: string,
@@ -250,11 +248,11 @@ export function GuidedSessionView({
       })
     }
     const dest = `/session?id=${encodeURIComponent(sessionId)}`
-    const currentPath = pathnameRef.current?.replace(/\/+$/, "") || ""
+    const currentPath = pathname?.replace(/\/+$/, "") || ""
     if (currentPath !== "/session") {
       window.location.href = dest
     }
-  }, [upsertBackendConversation, onSessionHydrated])
+  }, [upsertBackendConversation, onSessionHydrated, pathname])
 
   const uploadAttachedFiles = useCallback(async (attachments: AttachedFile[] = []): Promise<ApiFileRef[]> => {
     return Promise.all(
@@ -311,7 +309,6 @@ export function GuidedSessionView({
       setStep("generating_block")
       setApiError(null)
       setLiveAnswer("")
-      setLiveThinking("")
 
       const learnerContext = persistLearnerContext
         ? `Background: ${background}\nWhy learning: ${context}\nObjective: ${objective}\nConstraints: ${constraints}`
@@ -329,6 +326,9 @@ export function GuidedSessionView({
           }
           setStashedFiles([])
 
+          const apiModel = MODEL_ID_TO_API[model]
+          const apiContentTypes = contentTypes.length > 0 ? contentTypes : undefined
+
           const run = existingSessionId
             ? await continueBackendSession({
               sessionId: existingSessionId,
@@ -336,11 +336,12 @@ export function GuidedSessionView({
               webSearch: webSearchEnabled,
               topicName: topicForBlock,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
+              model: apiModel,
               files: filesForApi,
               preparedUploadIds,
+              requestedContentTypes: apiContentTypes,
               stream: {
                 onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
-                onReasoningDelta: (delta) => setLiveThinking((prev) => prev + delta),
               },
             })
             : await startBackendSession({
@@ -349,12 +350,13 @@ export function GuidedSessionView({
               webSearch: webSearchEnabled,
               topicName: topicForBlock || question,
               explanationDepth: (lengthPreset.charAt(0).toUpperCase() + lengthPreset.slice(1)) as "Short" | "Medium" | "Long",
+              model: apiModel,
               files: filesForApi,
               preparedUploadIds,
               preparedBundleId,
+              requestedContentTypes: apiContentTypes,
               stream: {
                 onAnswerDelta: (delta) => setLiveAnswer((prev) => prev + delta),
-                onReasoningDelta: (delta) => setLiveThinking((prev) => prev + delta),
               },
             })
 
@@ -367,13 +369,12 @@ export function GuidedSessionView({
               responseText || "Could you clarify your request a bit more?",
             )
             upsertBackendConversation(run.sessionId, blockTopic)
-            const curPath = pathnameRef.current?.replace(/\/+$/, "") || ""
+            const curPath = pathname?.replace(/\/+$/, "") || ""
             if (curPath !== "/session") {
               window.location.href = `/session?id=${encodeURIComponent(run.sessionId)}`
             }
             setStep("clarification")
             setLiveAnswer("")
-            setLiveThinking("")
             return
           }
 
@@ -387,12 +388,11 @@ export function GuidedSessionView({
           }
           setApiError(msg)
           setLiveAnswer("")
-          setLiveThinking("")
           setStep("idle")
         }
       })()
     },
-    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, uploadLandingStashedFiles, openLoginModal],
+    [addResponse, stashedFiles, userTopic, navigateToSession, upsertBackendConversation, lengthPreset, model, contentTypes, uploadLandingStashedFiles, openLoginModal, pathname],
   )
 
 
@@ -484,7 +484,9 @@ export function GuidedSessionView({
     if (resumeSessionId) return
     const bootQuestion = consumeLandingBootstrapQuestion()
     if (!bootQuestion) return
-    void handleSubmit(bootQuestion)
+    queueMicrotask(() => {
+      void handleSubmit(bootQuestion)
+    })
   }, [handleSubmit, resumeSessionId])
 
   /* Auto-submit when arriving from landing page with ?q= */
@@ -492,16 +494,22 @@ export function GuidedSessionView({
     if (resumeSessionId) return
     if (initialPrompt && !autoSubmittedRef.current) {
       autoSubmittedRef.current = true
-      setInputValue(initialPrompt)
-      handleSubmit(initialPrompt)
-      onPromptConsumed?.()
+      queueMicrotask(() => {
+        setInputValue(initialPrompt)
+        void handleSubmit(initialPrompt)
+        onPromptConsumed?.()
+      })
     }
   }, [initialPrompt, handleSubmit, onPromptConsumed, resumeSessionId])
 
   const isInputDisabled = step === "generating_block"
   const isStreaming = step === "generating_block"
   const streamingAnswer = useStreamingDisplay(liveAnswer, isStreaming)
-  const streamingThinking = useStreamingDisplay(liveThinking, isStreaming)
+  const hasStreamingAnswer = Boolean(streamingAnswer.trim())
+  const thinkingPhase = useAgentThinkingPhase({
+    active: isStreaming,
+    hasStartedGenerating: hasStreamingAnswer,
+  })
   const isDark = useIsDark()
 
   return (
@@ -511,9 +519,30 @@ export function GuidedSessionView({
         style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}
       >
         {timeline.length === 0 && (
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", padding: "40px" }}>
-            <img src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"} alt="" width={44} height={44} style={{ ...(isDark ? logoFilter : {}), opacity: 0.15 }} draggable={false} />
-            <p style={{ fontFamily: FONTS.sans, fontSize: "18px", fontWeight: 400, color: COLORS.textDimmed }}>
+          <div style={{
+            flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "16px", padding: "40px",
+            ...(exp1.active ? { animation: "exp1FadeIn 0.8s cubic-bezier(0.22,1,0.36,1) both" } : {}),
+          }}>
+            <img
+              src={isDark ? "/assets/logo.svg" : "/assets/logo_black.svg"}
+              alt=""
+              width={44}
+              height={44}
+              style={{
+                ...(isDark ? logoFilter : {}),
+                opacity: exp1.active ? 0.2 : 0.15,
+                ...(exp1.active ? {
+                  animation: "exp1Float 6s ease-in-out infinite",
+                  filter: `${isDark ? "brightness(0) invert(1)" : ""} drop-shadow(0 0 12px rgba(212,168,83,0.15))`.trim(),
+                } : {}),
+              }}
+              draggable={false}
+            />
+            <p style={{
+              fontFamily: FONTS.sans, fontSize: "18px", fontWeight: 400,
+              color: exp1.active ? "rgba(212,168,83,0.4)" : COLORS.textDimmed,
+              ...(exp1.active ? { letterSpacing: "0.02em" } : {}),
+            }}>
               What do you want to explore?
             </p>
           </div>
@@ -526,13 +555,10 @@ export function GuidedSessionView({
             ))}
             {step === "generating_block" && (
               <div style={{ display: "flex", flexDirection: "column", gap: "10px", padding: "8px 0" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <Spinner />
-                  <span style={{ fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary, fontStyle: "italic" }}>
-                    Building your Main Block…
-                  </span>
-                </div>
-                {(liveAnswer || liveThinking) && (
+                {!hasStreamingAnswer && (
+                  <AgentThinkingStatus phase={thinkingPhase} />
+                )}
+                {streamingAnswer && (
                   <div
                     style={{
                       border: `1px solid ${COLORS.border}`,
@@ -545,16 +571,6 @@ export function GuidedSessionView({
                       <div style={{ fontFamily: FONTS.sans, fontSize: "15px", color: COLORS.textPrimary, lineHeight: 1.65 }}>
                         <Markdownish content={streamingAnswer} variant="chat" />
                       </div>
-                    )}
-                    {streamingThinking && (
-                      <details style={{ marginTop: streamingAnswer ? "10px" : 0 }}>
-                        <summary style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary, cursor: "pointer", userSelect: "none" }}>
-                          Show thinking (live)
-                        </summary>
-                        <p style={{ margin: "8px 0 0", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textMuted, lineHeight: 1.6, whiteSpace: "pre-wrap", fontStyle: "italic" }}>
-                          {streamingThinking}
-                        </p>
-                      </details>
                     )}
                   </div>
                 )}
@@ -581,6 +597,10 @@ export function GuidedSessionView({
             disabled={isInputDisabled}
             lengthPreset={lengthPreset}
             onLengthChange={setLengthPreset}
+            model={model}
+            onModelChange={(v) => { setModel(v); writeStoredModel(v) }}
+            contentTypes={contentTypes}
+            onContentTypesChange={(ids) => { setContentTypes(ids); writeStoredContentTypes(ids) }}
             placeholder={
               step === "idle" || step === "clarification"
                 ? 'Type your topic, e.g. "How does machine learning work?"'

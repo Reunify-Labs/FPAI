@@ -13,6 +13,10 @@ export type FrontendEventName =
   | "session.deleted"
   | "session.share_link_created"
   | "session.share_link_copied"
+  | "component_action.opened"
+  | "component_action.started"
+  | "component_action.succeeded"
+  | "component_action.failed"
   | "feedback.submitted"
   | "auth.session_expired"
 

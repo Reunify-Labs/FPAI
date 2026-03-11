@@ -1,11 +1,24 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef } from "react"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { FONTS } from "@/lib/constants"
-import { fetchUserMemory, clearUserMemory, fetchUserStatus, type UserStatus } from "@/lib/api"
+import { fetchUserMemory, clearUserMemory, fetchUserStatus, type UserStatus, type UserStorageUsage } from "@/lib/api"
 import { getSettingsCache, setSettingsCache } from "@/lib/settingsCache"
 import { RefreshIcon } from "@/components/app/Icons"
+
+function formatBytes(size?: number | null): string {
+  if (!Number.isFinite(size) || size == null || size < 0) return "0 B"
+  const units = ["B", "KB", "MB", "GB", "TB"]
+  let value = size
+  let unitIndex = 0
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024
+    unitIndex += 1
+  }
+  const fixed = value >= 10 || unitIndex === 0 ? 0 : 1
+  return `${value.toFixed(fixed)} ${units[unitIndex]}`
+}
 
 function formatMemoryValue(value: unknown): string {
   if (value === null || value === undefined) return "-"
@@ -22,6 +35,7 @@ function readInitialFromCache(): {
   memoryData: Record<string, unknown>
   memoryHasData: boolean
   tokenUsage: UserStatus["usage"] | null
+  storageUsage: UserStorageUsage | null
   fromCache: boolean
 } {
   const cached = getSettingsCache()
@@ -35,10 +49,21 @@ function readInitialFromCache(): {
             limit: usage.limit,
             reset_date: usage.reset_date ?? "",
           }
+    const storage = cached.storageUsage
+    const storageUsage: UserStorageUsage | null =
+      storage == null
+        ? null
+        : {
+            used_bytes: Number(storage.used_bytes || 0),
+            reserved_bytes: Number(storage.reserved_bytes || 0),
+            limit_bytes: Number(storage.limit_bytes || 0),
+            available_bytes: Number(storage.available_bytes || 0),
+          }
     return {
       memoryData: cached.memory ?? {},
       memoryHasData: cached.hasMemory ?? false,
       tokenUsage,
+      storageUsage,
       fromCache: true,
     }
   }
@@ -46,6 +71,7 @@ function readInitialFromCache(): {
     memoryData: {},
     memoryHasData: false,
     tokenUsage: null,
+    storageUsage: null,
     fromCache: false,
   }
 }
@@ -53,6 +79,7 @@ function readInitialFromCache(): {
 export function SettingsView() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const initial = useRef(readInitialFromCache())
   const [memoryLoading, setMemoryLoading] = useState(!initial.current.fromCache)
   const [memoryClearing, setMemoryClearing] = useState(false)
@@ -60,6 +87,7 @@ export function SettingsView() {
   const [memoryData, setMemoryData] = useState<Record<string, unknown>>(initial.current.memoryData)
   const [memoryHasData, setMemoryHasData] = useState(initial.current.memoryHasData)
   const [tokenUsage, setTokenUsage] = useState<UserStatus["usage"] | null>(initial.current.tokenUsage)
+  const [storageUsage, setStorageUsage] = useState<UserStorageUsage | null>(initial.current.storageUsage)
   const [statusLoading, setStatusLoading] = useState(!initial.current.fromCache)
 
   const loadMemory = useCallback(async (silent = false) => {
@@ -82,13 +110,14 @@ export function SettingsView() {
     try {
       const result = await fetchUserStatus()
       setTokenUsage(result.usage)
-      setSettingsCache({ tokenUsage: result.usage })
+      setStorageUsage(result.storage)
+      setSettingsCache({ tokenUsage: result.usage, storageUsage: result.storage })
     } catch (err) {
       console.error("Failed to load user status:", err)
     } finally {
       if (!silent) setStatusLoading(false)
     }
-  }, [memoryData, memoryHasData])
+  }, [])
 
   useEffect(() => {
     const silent = initial.current.fromCache
@@ -111,6 +140,11 @@ export function SettingsView() {
   }, [])
 
   const memoryEntries = Object.entries(memoryData)
+  const usedBytes = storageUsage?.used_bytes ?? 0
+  const reservedBytes = storageUsage?.reserved_bytes ?? 0
+  const limitBytes = storageUsage?.limit_bytes ?? 0
+  const strictAvailableBytes = Math.max(0, limitBytes - usedBytes - reservedBytes)
+  const storagePercent = limitBytes > 0 ? Math.min(100, ((usedBytes + reservedBytes) / limitBytes) * 100) : 0
 
   return (
     <div style={{ padding: "40px 40px 60px", maxWidth: "760px", margin: "0 auto", width: "100%", height: "100%", overflowY: "auto", display: "flex", flexDirection: "column", minHeight: 0 }}>
@@ -124,9 +158,9 @@ export function SettingsView() {
       {tokenUsage !== null && (
         <section
           style={{
-            border: `1px solid ${COLORS.border}`,
-            borderRadius: "12px",
-            background: COLORS.hover,
+            border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+            borderRadius: exp1.active ? "16px" : "12px",
+            background: exp1.active ? "rgba(18,18,24,0.5)" : COLORS.hover,
             padding: "16px",
             display: "flex",
             flexDirection: "column",
@@ -168,11 +202,59 @@ export function SettingsView() {
         </section>
       )}
 
+      {storageUsage !== null && (
+        <section
+          style={{
+            border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+            borderRadius: exp1.active ? "16px" : "12px",
+            background: exp1.active ? "rgba(18,18,24,0.5)" : COLORS.hover,
+            padding: "16px",
+            display: "flex",
+            flexDirection: "column",
+            marginBottom: "24px",
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+            <h3 style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "16px", fontWeight: 600, color: COLORS.textPrimary }}>
+              Storage Usage
+            </h3>
+            {statusLoading && (
+              <span style={{ fontSize: "12px", color: COLORS.textTertiary, fontFamily: FONTS.sans }}>
+                Refreshing…
+              </span>
+            )}
+          </div>
+
+          <div style={{ marginBottom: "12px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", fontFamily: FONTS.sans, color: COLORS.textSecondary, marginBottom: "6px" }}>
+              <span>{formatBytes(usedBytes)} used + {formatBytes(reservedBytes)} reserved</span>
+              <span>{formatBytes(limitBytes)} limit</span>
+            </div>
+            <div style={{ height: "6px", width: "100%", background: COLORS.hover, borderRadius: "3px", overflow: "hidden" }}>
+              <div
+                style={{
+                  height: "100%",
+                  background: usedBytes + reservedBytes >= limitBytes ? COLORS.danger : COLORS.accent,
+                  width: `${storagePercent}%`,
+                  transition: "width 0.3s ease-out",
+                }}
+              />
+            </div>
+          </div>
+
+          <p style={{ margin: 0, fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textTertiary }}>
+            Available: {formatBytes(strictAvailableBytes)}
+          </p>
+        </section>
+      )}
+
       <section
+        data-exp1-card={exp1.active ? "" : undefined}
         style={{
-          border: `1px solid ${COLORS.border}`,
-          borderRadius: "12px",
-          background: COLORS.hover,
+          border: `1px solid ${exp1.active ? "rgba(255,255,255,0.06)" : COLORS.border}`,
+          borderRadius: exp1.active ? "16px" : "12px",
+          background: exp1.active ? "rgba(18,18,24,0.5)" : COLORS.hover,
           padding: "14px",
           display: "flex",
           flexDirection: "column",

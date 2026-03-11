@@ -11,19 +11,23 @@ interface ImageBlockProps {
   caption?: string
   variant?: BlockVariant
   COLORS: ThemeColors
+  onAnalyze?: () => void
 }
 
-/** Image block — media + optional title/caption + popup/lightbox on click. */
+/** Image block — card style: image + title + "Open" link, with lightbox on click. */
 export const ImageBlock = React.memo(function ImageBlock({
   src,
   alt = "",
   caption,
   variant = "view",
   COLORS,
+  onAnalyze,
 }: ImageBlockProps) {
   const [failed, setFailed] = useState(false)
   const [popupOpen, setPopupOpen] = useState(false)
   const margin = variant === "card" ? "8px 0" : "16px 0"
+  const isDark = (COLORS.bg ?? "#000").startsWith("#0") || (COLORS.bg ?? "#000") === "rgb(0,0,0)" || (COLORS.bg ?? "#000").includes("0A0A0A")
+  const label = caption || alt || ""
 
   const closePopup = useCallback(() => setPopupOpen(false), [])
   useEffect(() => {
@@ -42,75 +46,85 @@ export const ImageBlock = React.memo(function ImageBlock({
 
   if (failed) {
     return (
-      <figure style={{ margin }}>
-        <div
-          style={{
-            padding: "24px",
-            background: "rgba(128,128,128,0.1)",
-            borderRadius: "12px",
-            color: COLORS.textTertiary,
-            fontFamily: FONTS.sans,
-            fontSize: "13px",
-          }}
-        >
+      <div style={{
+        margin,
+        borderRadius: "12px",
+        background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
+        border: `1px solid ${COLORS.border}`,
+        overflow: "hidden",
+      }}>
+        <div style={{
+          display: "flex", alignItems: "center", gap: "8px",
+          padding: "10px 12px",
+          borderBottom: `1px solid ${COLORS.border}`,
+        }}>
+          <span style={{ fontFamily: FONTS.mono, fontSize: "10px", textTransform: "uppercase", letterSpacing: "0.05em", color: COLORS.textTertiary }}>
+            IMAGE
+          </span>
+          {label && (
+            <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textSecondary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
+              {label}
+            </span>
+          )}
+        </div>
+        <div style={{ padding: "24px 12px", fontFamily: FONTS.sans, fontSize: "13px", color: COLORS.textTertiary }}>
           Image failed to load
         </div>
-        {caption && (
-          <figcaption
-            style={{
-              fontFamily: FONTS.sans,
-              fontSize: "13px",
-              color: COLORS.textTertiary,
-              marginTop: "6px",
-              fontStyle: "italic",
-            }}
-          >
-            {caption}
-          </figcaption>
-        )}
-      </figure>
+      </div>
     )
   }
 
   return (
     <>
-      <figure style={{ margin }}>
-        <button
-          type="button"
-          onClick={() => setPopupOpen(true)}
-          style={{
-            padding: 0,
-            border: "none",
-            background: "none",
-            cursor: "pointer",
-            display: "block",
-            width: "100%",
-            textAlign: "left",
-          }}
-          aria-label="View image full size"
-        >
-          <img
-            src={src}
-            alt={alt}
-            onError={() => setFailed(true)}
-            style={{ maxWidth: "100%", borderRadius: "12px", display: "block" }}
-            loading="lazy"
-          />
-        </button>
-        {(caption || alt) && (
-          <figcaption
-            style={{
-              fontFamily: FONTS.sans,
-              fontSize: "13px",
-              color: COLORS.textTertiary,
-              marginTop: "6px",
-              fontStyle: "italic",
-            }}
+      <div style={{
+        margin,
+        borderRadius: "12px",
+        background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
+        border: `1px solid ${COLORS.border}`,
+        overflow: "hidden",
+      }}>
+        {/* Header: type label + title + Open link */}
+        <div style={{
+          display: "flex", alignItems: "center", gap: "8px",
+          padding: "10px 12px",
+          borderBottom: `1px solid ${COLORS.border}`,
+          background: isDark ? "rgba(255,255,255,0.02)" : "rgba(0,0,0,0.02)",
+        }}>
+          <span style={{ fontFamily: FONTS.mono, fontSize: "10px", textTransform: "uppercase", letterSpacing: "0.05em", color: COLORS.textTertiary }}>
+            IMAGE
+          </span>
+          {label && (
+            <span style={{ fontFamily: FONTS.sans, fontSize: "12px", color: COLORS.textSecondary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
+              {label}
+            </span>
+          )}
+          <a
+            href={src}
+            target="_blank"
+            rel="noreferrer"
+            style={{ marginLeft: "auto", fontFamily: FONTS.sans, fontSize: "11px", color: COLORS.accent, textDecoration: "none", flexShrink: 0 }}
           >
-            {caption || alt}
-          </figcaption>
-        )}
-      </figure>
+            Open
+          </a>
+        </div>
+        {/* Image body */}
+        <div style={{ padding: "10px 12px" }}>
+          <button
+            type="button"
+            onClick={() => setPopupOpen(true)}
+            style={{ padding: 0, border: "none", background: "none", cursor: "pointer", display: "block", width: "100%", textAlign: "left" }}
+            aria-label="View image full size"
+          >
+            <img
+              src={src}
+              alt={alt}
+              onError={() => setFailed(true)}
+              style={{ width: "100%", maxHeight: "420px", objectFit: "contain", borderRadius: "8px", display: "block", background: isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.05)" }}
+              loading="lazy"
+            />
+          </button>
+        </div>
+      </div>
 
       {popupOpen && (
         <div

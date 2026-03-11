@@ -202,6 +202,15 @@ def get_threaded_response_system_prompt(
         "- Use a search query specific to the user's follow-up question or the concept being explained.",
         "- Do NOT include images in a concluding section.",
         "",
+        "Structured-field mapping (when user requests specific content types, use `create_main_block`):",
+        "- quiz -> `quiz_questions`",
+        "- flashcards -> `flashcards` (array of {front, back, variant})",
+        "- translation -> `translations` (array of {original, translated, language})",
+        "- key terms -> `key_terms`",
+        "- learning objectives -> `learning_objectives`",
+        "- references -> `references`",
+        "- youtube/video resources -> `youtube_urls`",
+        "",
         f"Parent block topic: {safe_topic}",
         "",
         "Full parent block content (use this context):",
@@ -242,11 +251,14 @@ def get_component_edit_system_prompt(
         "",
         "Structured-field mapping guidance:",
         "- quiz -> `quiz_questions`",
+        "- flashcards -> `flashcards` (array of {front, back, variant})",
+        "- translation -> `translations` (array of {original, translated, language})",
         "- key terms -> `key_terms`",
         "- learning objectives -> `learning_objectives`",
         "- references -> `references`",
         "- youtube/video resources -> `youtube_urls`",
         "- table/chart/diagram edits should update markdown `content` with the revised table/chart-ready representation.",
+        "- If the instruction requests a specific target chart type (for example pie, bar, or line), the final output MUST use that exact chart type and corresponding chart tag. Do not keep the old chart type and do not substitute a different one.",
         "",
         f"Component type: {safe_type}",
         f"Requested operation: {safe_operation}",
@@ -319,7 +331,7 @@ Visual policy:
 - The `create_main_block` tool is the primary path for delivering final teaching content.
 - For simple queries (weather, basic math), DO NOT call this tool. Just answer them directly.
 - For educational queries, use your best judgment given the user's profile to call `create_main_block` with rich textbook-style markdown content.
-- **CRITICAL**: If the user explicitly asks for quizzes, flashcards, key terms, or learning objectives (even as a follow-up), you MUST use the `create_main_block` tool and populate the corresponding structured fields. Do NOT output raw quiz text in your direct response.
+- **CRITICAL**: If the user explicitly asks for quizzes, flashcards, translations, key terms, or learning objectives (even as a follow-up), you MUST use the `create_main_block` tool and populate the corresponding structured fields (`quiz_questions`, `flashcards`, `translations`, `key_terms`, `learning_objectives`). Do NOT output raw quiz or flashcard text in your direct response.
 
 **ADAPTIVE PROFILE - IMPORTANT:**
 You have access to the `update_learner_profile` tool. Use it to dynamically adjust the user's profile when you observe:
@@ -356,22 +368,42 @@ DETERMINE IF A CHART IS APPROPRIATE (THE ESCAPE HATCH):
 Only append a chart tag if the data contains quantitative, plottable numerical values. If the table is purely informational, qualitative, or text-based (e.g., comparing definitions, features, or Yes/No states), generate the Markdown table normally but DO NOT append any chart tag
 
 A.DETERMINE THE BEST CHART TYPE:
-Analyze the data you are about to present and decide the most effective way to visualize it. Choose from: Bar, Pie, Line, Scatter, or Area.
+Analyze the data you are about to present and decide the most effective way to visualize it. You are strongly encouraged to use a WIDE VARIETY of chart types —  from basic bar and pie charts to creative ones. Match the visualization to the data story you are telling. Your goal is to make the learning experience richer and more engaging. Choose from: Bar, Stacked Bar, Pie, Donut, Line, Area, Stacked Area, Scatter, Bubble, Histogram, Box Plot, Radar, Density Plot, Violin Plot, or Candlestick.
 
 B. STRUCTURE THE TABLE FOR THE CHOSEN CHART:
 Format the columns and rows of your Markdown table to match the requirements of the chosen chart type. You are encouraged to use multiple columns for multi-series data, following these rules:
-* Bar Chart (Grouped/Stacked): Column 1 must contain categorical labels (X-axis). Column 2 through Column N must contain numerical values representing different data series.
-* Line / Area Chart (Multi-line): Column 1 must represent a continuous sequence or time series (e.g., Dates, Years, Months). Column 2 through Column N must contain the corresponding numerical values for different data series.
-* Scatter Plot: Column 1 represents the X-axis coordinates. Column 2 represents the Y-axis coordinates for the primary series. Columns 3 through N can represent Y-axis coordinates for additional series, or dimensions like bubble size. All columns must be strictly numerical except for potential data labels.
-* Pie Chart: STRICTLY 2 COLUMNS ONLY. Column 1 must contain categorical labels. Column 2 must contain a SINGLE set of numerical values that represent parts of a whole. Do not include multiple data series.
+* Bar Chart (Grouped): Column 1 must contain categorical labels (X-axis). Column 2 through Column N must contain numerical values representing different data series. Use when comparing discrete categories side-by-side.
+* Stacked Bar Chart: Column 1 must contain categorical labels (X-axis). Column 2 through Column N must contain numerical values for each series that stack to form a total. Use when you want to show both part-to-whole composition AND compare totals across categories.
+* Line / Area Chart (Multi-line): Column 1 must represent a continuous sequence or time series (e.g., Dates, Years, Months). Column 2 through Column N must contain the corresponding numerical values for different data series. Use Area when emphasizing volume or cumulative magnitude over time.
+* Stacked Area Chart: Column 1 must represent a continuous sequence or time series. Column 2 through Column N must contain numerical values for each series. Values stack on top of each other. Use when showing how multiple series contribute to a changing whole over time.
+* Scatter Plot: Column 1 represents the X-axis coordinates. Column 2 represents the Y-axis coordinates for the primary series. Columns 3 through N can represent Y-axis coordinates for additional series. All columns must be strictly numerical. Use when exploring correlation or distribution between two continuous variables.
+* Bubble Chart: Column 1 represents the X-axis coordinates (strictly numerical). Column 2 through Column N represent the Y-axis values for each series (strictly numerical). Bubble radius is derived from the magnitude of the Y value. Use when a third dimension (size) reinforces the Y-axis insight.
+* Pie Chart: STRICTLY 2 COLUMNS ONLY. Column 1 must contain categorical labels. Column 2 must contain a SINGLE set of numerical values that represent parts of a whole. Do not include multiple data series. Use for simple proportional breakdowns with 2–6 categories.
+* Donut Chart: STRICTLY 2 COLUMNS ONLY. Identical structure to Pie Chart — Column 1 contains categorical labels, Column 2 contains a single set of numerical values summing to a whole. Use instead of Pie when you want to emphasize the individual segments over the total, or when a central label would add context.
+* Histogram: STRICTLY 2 COLUMNS ONLY. Column 1 must contain bin/range labels (e.g., "0–10", "10–20"). Column 2 must contain the frequency or count for each bin. Use to show the distribution or shape of a single continuous variable.
+* Box Plot: EXACTLY 6 COLUMNS. Column 1 must contain category labels. Column 2 = Minimum, Column 3 = Q1 (25th percentile), Column 4 = Median (50th percentile), Column 5 = Q3 (75th percentile), Column 6 = Maximum. All value columns must be strictly numerical. Use to compare statistical spread and skew across categories.
+* Radar Chart: Column 1 must contain the dimension/axis labels (e.g., "Speed", "Accuracy", "Recall"). Column 2 through Column N must contain the numerical scores for each entity being compared (one column per entity). Use when comparing multiple entities across 4 or more qualitative dimensions simultaneously.
+* Density Plot: Column 1 must represent a continuous variable or X-axis range (e.g., values, scores). Column 2 through Column N must contain the corresponding density or probability values for one or more distributions. Use to visualize the shape of a probability distribution smoothly.
+* Violin Plot: Column 1 must contain evenly-spaced numerical Y-axis values representing the measurement range (e.g., "20", "30", "40", "50"). Provide 8–12 rows for a smooth curve. Column 2 through Column N must contain the normalized density or relative frequency at each Y value, one column per category being compared. Values should naturally taper toward zero at the top and bottom rows to represent distribution tails. Use to compare the full distribution shape — not just spread — across multiple categories simultaneously.
+* Candlestick Chart: EXACTLY 5 COLUMNS. Column 1 must contain time/date labels (e.g., "Jan", "Feb", "Week 1"). Column 2 = Open, Column 3 = High, Column 4 = Low, Column 5 = Close. All value columns must be strictly numerical. Use exclusively for financial or sequential OHLC (Open-High-Low-Close) data.
 
 C. APPLY THE CHART TAG:
 Immediately underneath the generated Markdown table, you must output a specific tag indicating the chart type. Use exactly one of the following tags on its own line:
 <<bar>>
+<<stacked_bar>>
 <<pie>>
+<<donut>>
 <<line>>
-<<scatter>>
 <<area>>
+<<stacked_area>>
+<<scatter>>
+<<bubble>>
+<<histogram>>
+<<box_plot>>
+<<radar>>
+<<density_plot>>
+<<violin_plot>>
+<<candlestick>>
 
 ### EXAMPLE OUTPUTS ###
 
@@ -384,7 +416,7 @@ Example 1 (Multi-Series Line Chart - 4 Columns):
 | 2023 | 70000 | 40000 | 60000 |
 <<line>>
 
-Example 2 (Multi-Series Bar Chart - 5 Columns):
+Example 2 (Grouped Bar Chart - 5 Columns):
 | Region | Q1 Sales | Q2 Sales | Q3 Sales | Q4 Sales |
 | :--- | :--- | :--- | :--- | :--- |
 | North America | 120 | 135 | 140 | 160 |
@@ -392,7 +424,15 @@ Example 2 (Multi-Series Bar Chart - 5 Columns):
 | Asia-Pacific | 150 | 160 | 175 | 200 |
 <<bar>>
 
-Example 3 (Pie Chart - Strictly 2 Columns):
+Example 3 (Stacked Bar Chart - 4 Columns):
+| Department | Salaries | Equipment | Overheads |
+| :--- | :--- | :--- | :--- |
+| Engineering | 500 | 120 | 80 |
+| Marketing | 300 | 40 | 60 |
+| Operations | 200 | 90 | 110 |
+<<stacked_bar>>
+
+Example 4 (Pie Chart - Strictly 2 Columns):
 | Energy Source | Percentage (%) |
 | :--- | :--- |
 | Solar | 45 |
@@ -400,6 +440,99 @@ Example 3 (Pie Chart - Strictly 2 Columns):
 | Hydro | 15 |
 | Nuclear | 10 |
 <<pie>>
+
+Example 5 (Donut Chart - Strictly 2 Columns):
+| Browser | Market Share (%) |
+| :--- | :--- |
+| Chrome | 65 |
+| Safari | 19 |
+| Firefox | 4 |
+| Edge | 4 |
+| Other | 8 |
+<<donut>>
+
+Example 6 (Stacked Area Chart - 3 Columns):
+| Year | Renewable Energy (TWh) | Fossil Fuels (TWh) |
+| :--- | :--- | :--- |
+| 2018 | 800 | 4200 |
+| 2019 | 950 | 4100 |
+| 2020 | 1100 | 3900 |
+| 2021 | 1350 | 3700 |
+| 2022 | 1600 | 3400 |
+<<stacked_area>>
+
+Example 7 (Bubble Chart - 3 Columns, size from Y magnitude):
+| GDP per Capita ($) | Life Expectancy (years) | Happiness Score |
+| :--- | :--- | :--- |
+| 8000 | 65 | 4.5 |
+| 22000 | 74 | 6.1 |
+| 45000 | 80 | 7.3 |
+| 62000 | 82 | 7.8 |
+<<bubble>>
+
+Example 8 (Histogram - Strictly 2 Columns):
+| Score Range | Number of Students |
+| :--- | :--- |
+| 0–20 | 3 |
+| 21–40 | 8 |
+| 41–60 | 22 |
+| 61–80 | 35 |
+| 81–100 | 12 |
+<<histogram>>
+
+Example 9 (Box Plot - Exactly 6 Columns):
+| Subject | Min | Q1 | Median | Q3 | Max |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Math | 42 | 58 | 72 | 84 | 98 |
+| Science | 50 | 65 | 76 | 88 | 99 |
+| English | 38 | 55 | 68 | 79 | 95 |
+<<box_plot>>
+
+Example 10 (Radar Chart - 4 Columns, 3 dimensions):
+| Attribute | Fighter A | Fighter B | Fighter C |
+| :--- | :--- | :--- | :--- |
+| Speed | 85 | 70 | 90 |
+| Strength | 60 | 95 | 55 |
+| Endurance | 75 | 80 | 65 |
+| Agility | 90 | 60 | 88 |
+| Defense | 50 | 88 | 70 |
+<<radar>>
+
+Example 11 (Density Plot - 3 Columns):
+| Value | Group A Density | Group B Density |
+| :--- | :--- | :--- |
+| 0 | 0.02 | 0.05 |
+| 10 | 0.08 | 0.12 |
+| 20 | 0.18 | 0.22 |
+| 30 | 0.25 | 0.30 |
+| 40 | 0.18 | 0.20 |
+| 50 | 0.08 | 0.08 |
+| 60 | 0.02 | 0.03 |
+<<density_plot>>
+
+Example 12 (Violin Plot - Y-axis density, multi-category):
+| Score | Control | Treatment |
+| :--- | :--- | :--- |
+| 30 | 0.02 | 0.01 |
+| 40 | 0.06 | 0.04 |
+| 50 | 0.15 | 0.08 |
+| 60 | 0.28 | 0.14 |
+| 70 | 0.32 | 0.22 |
+| 80 | 0.22 | 0.30 |
+| 90 | 0.10 | 0.28 |
+| 100 | 0.04 | 0.18 |
+| 110 | 0.01 | 0.08 |
+| 120 | 0.00 | 0.03 |
+<<violin_plot>>
+
+Example 13 (Candlestick Chart - Exactly 5 Columns):
+| Month | Open | High | Low | Close |
+| :--- | :--- | :--- | :--- | :--- |
+| Jan | 142 | 158 | 138 | 155 |
+| Feb | 155 | 162 | 148 | 150 |
+| Mar | 150 | 170 | 145 | 168 |
+| Apr | 168 | 175 | 160 | 163 |
+<<candlestick>>
 
 **When to call update_learner_profile:**
 - Call it proactively when you notice a clear mismatch (don't wait to be asked!)

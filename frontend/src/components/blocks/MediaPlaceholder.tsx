@@ -109,7 +109,7 @@ function MediaShell({
           </a>
         )}
       </div>
-      <div style={{ padding: "10px 12px" }}>{children}</div>
+      <div style={{ padding: "10px 12px", overflow: "hidden", position: "relative" }}>{children}</div>
     </div>
   )
 }
@@ -132,7 +132,13 @@ function FallbackCard({ item, COLORS, isDark }: { item: MediaItem; COLORS: Theme
   )
 }
 
-export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: { item: MediaItem }) {
+export const MediaPlaceholder = React.memo(function MediaPlaceholder({
+  item,
+  onAnalyze,
+}: {
+  item: MediaItem
+  onAnalyze?: (item: MediaItem) => void
+}) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
   const [failed, setFailed] = useState(false)
@@ -153,13 +159,38 @@ export const MediaPlaceholder = React.memo(function MediaPlaceholder({ item }: {
   if (shouldRenderImage) {
     return (
       <MediaShell typeLabel={item.type} label={item.label} source={source} COLORS={COLORS} isDark={isDark}>
+        {onAnalyze ? (
+          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "8px" }}>
+            <button
+              type="button"
+              onClick={() => onAnalyze(item)}
+              style={{
+                fontFamily: FONTS.sans,
+                fontSize: "12px",
+                fontWeight: 500,
+                padding: "6px 10px",
+                borderRadius: "6px",
+                border: `1px solid ${COLORS.border}`,
+                background: "rgba(255,255,255,0.04)",
+                color: COLORS.accent,
+                cursor: "pointer",
+              }}
+            >
+              Analyze image
+            </button>
+          </div>
+        ) : null}
         <img
           src={source}
           alt={item.label || "Generated image"}
           onError={() => setFailed(true)}
           style={{
-            width: "100%",
-            maxHeight: "420px",
+            display: "block",
+            margin: "0 auto",
+            width: "auto",
+            height: "auto",
+            maxWidth: "100%",
+            maxHeight: "min(420px, 60vh)",
             objectFit: "contain",
             borderRadius: "8px",
             background: isDark ? "rgba(0,0,0,0.2)" : "rgba(0,0,0,0.05)",

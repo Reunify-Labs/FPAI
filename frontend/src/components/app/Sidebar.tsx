@@ -9,7 +9,7 @@ import {
 import Image from "next/image"
 import { useRouter, usePathname } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
-import { useThemeColors, useLogoFilter, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useLogoFilter, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { useAuth } from "@/context/AuthContext"
 import { useIsMobile } from "@/hooks/useIsMobile"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
@@ -63,6 +63,15 @@ const RECENT_BUCKET_LABELS: Record<RecentBucketKey, string> = {
   last7Days: "Last 7 days",
   lastMonth: "Last month",
   older: "Older",
+}
+
+const STATIC_VIEW_ROUTES: Record<string, string> = {
+  blocks: "/blocks",
+  documents: "/documents",
+  feedback: "/feedback",
+  profile: "/profile",
+  settings: "/settings",
+  "block-lab": "/block-lab",
 }
 
 function parseConversationTime(conversation: Conversation): number {
@@ -138,6 +147,7 @@ const MenuItem = memo(function MenuItem({
   iconSize?: number
 }) {
   const COLORS = useThemeColors()
+  const exp1 = useExp1()
   const [hovered, setHovered] = useState(false)
   const color = overrideColor ?? (active || hovered ? COLORS.textPrimary : COLORS.textMuted)
 
@@ -148,6 +158,7 @@ const MenuItem = memo(function MenuItem({
       onMouseLeave={() => setHovered(false)}
       role="menuitem"
       aria-current={active ? "page" : undefined}
+      data-exp1-menuitem={exp1.active ? "" : undefined}
       style={{
         display: "flex",
         alignItems: "center",
@@ -156,12 +167,15 @@ const MenuItem = memo(function MenuItem({
         padding: expanded ? "10px 16px" : "10px 0",
         justifyContent: expanded ? "flex-start" : "center",
         background: active ? COLORS.active : hovered ? COLORS.hover : "transparent",
-        border: "none",
-        borderRadius: "10px",
+        border: exp1.active ? "1px solid transparent" : "none",
+        borderRadius: exp1.active ? "12px" : "10px",
         color,
         cursor: "pointer",
-        transition: "background 0.2s, color 0.2s",
+        transition: exp1.active ? `all 0.4s ${exp1.ease}` : "background 0.2s, color 0.2s",
         outline: "none",
+        ...(exp1.active ? {
+          animation: "exp1SlideIn 0.5s cubic-bezier(0.22,1,0.36,1) both",
+        } : {}),
       }}
     >
       <span style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", width: iconSize, height: iconSize }}>{icon}</span>
@@ -218,6 +232,7 @@ const RecentItem = memo(function RecentItem({
 }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [hovered, setHovered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
@@ -259,15 +274,21 @@ const RecentItem = memo(function RecentItem({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => { if (e.key === "Enter") onSelect() }}
+      data-exp1-recent={exp1.active ? "" : undefined}
       style={{
         display: "flex",
         alignItems: "center",
         gap: "6px",
         padding: "9px 10px",
-        borderRadius: "10px",
+        borderRadius: exp1.active ? "12px" : "10px",
         cursor: "pointer",
-        background: showGradient ? recentItemActiveBg : "transparent",
-        transition: "background 0.15s",
+        background: exp1.active
+          ? (isActive ? "rgba(212,168,83,0.06)" : hovered ? "rgba(255,255,255,0.03)" : "transparent")
+          : (showGradient ? recentItemActiveBg : "transparent"),
+        transition: exp1.active ? `all 0.4s ${exp1.ease}` : "background 0.15s",
+        ...(exp1.active && isActive ? {
+          borderLeft: "2px solid rgba(212,168,83,0.4)",
+        } : {}),
       }}
     >
       {editing ? (
@@ -372,6 +393,7 @@ const RecentItem = memo(function RecentItem({
 export const Sidebar = memo(function Sidebar() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const isMobile = useIsMobile(900)
   const logoFilter = useLogoFilter()
   const router = useRouter()
@@ -582,16 +604,7 @@ export const Sidebar = memo(function Sidebar() {
 
   const handleSettings = () => {
     setProfileMenuOpen(false)
-    router.push("/settings")
-  }
-
-  const STATIC_VIEW_ROUTES: Record<string, string> = {
-    blocks: "/blocks",
-    documents: "/documents",
-    feedback: "/feedback",
-    profile: "/profile",
-    settings: "/settings",
-    "block-lab": "/block-lab",
+    router.push("/settings", { scroll: false })
   }
 
   const saveRecentsScroll = useCallback(() => {
@@ -602,17 +615,33 @@ export const Sidebar = memo(function Sidebar() {
   }, [])
 
   const handleNavigateToView = useCallback((view: string) => {
+    const onSessionRoute = pathname?.startsWith("/session")
+
     if (view === "new") {
       setActiveView("new")
       saveRecentsScroll()
-      if (!pathname?.startsWith("/app")) router.push("/app")
+      // Let SessionPageClient perform the cross-route push to avoid duplicate navigation.
+      if (onSessionRoute) return
+      if (!pathname?.startsWith("/app")) router.push("/app", { scroll: false })
       return
     }
     const route = STATIC_VIEW_ROUTES[view]
     if (route) {
       setActiveView(view)
       saveRecentsScroll()
-      router.push(route)
+      const handledBySessionRoute = Boolean(
+        onSessionRoute && (
+          view === "blocks"
+          || view === "documents"
+          || view === "feedback"
+          || view === "settings"
+          || view === "profile"
+          || view === "block-lab"
+        ),
+      )
+      // Avoid route churn: SessionPageClient listens to activeView and will navigate once.
+      if (handledBySessionRoute) return
+      router.push(route, { scroll: false })
     } else {
       setActiveView(view)
     }
@@ -620,13 +649,13 @@ export const Sidebar = memo(function Sidebar() {
 
   const handleReturnHome = () => {
     setProfileMenuOpen(false)
-    router.push("/")
+    router.push("/", { scroll: false })
   }
 
   const handleLogout = async () => {
     setProfileMenuOpen(false)
     await signOutUser()
-    router.push("/")
+    router.push("/", { scroll: false })
   }
 
   return (
@@ -656,12 +685,16 @@ export const Sidebar = memo(function Sidebar() {
             : `${effectiveWidth}px`,
           maxWidth: isMobile && expanded ? "320px" : undefined,
           height: "100dvh",
-          background: COLORS.sidebarBg,
+          background: exp1.active ? exp1.sidebarGlass : COLORS.sidebarBg,
           borderRight: "none",
-          boxShadow: "0.5px 0 0 0 rgba(255,255,255,0.3)",
+          boxShadow: exp1.active
+            ? "1px 0 0 0 rgba(255,255,255,0.06)"
+            : "0.5px 0 0 0 rgba(255,255,255,0.3)",
           display: "flex",
           flexDirection: "column",
-          transition: resizing ? "none" : `width 0.25s ${EASE_OUT}`,
+          transition: resizing ? "none" : exp1.active
+            ? `width 0.5s ${exp1.ease}`
+            : `width 0.25s ${EASE_OUT}`,
           overflow: "hidden",
           flexShrink: 0,
           contain: "layout style",
@@ -669,13 +702,19 @@ export const Sidebar = memo(function Sidebar() {
           top: isMobile && expanded ? 0 : undefined,
           left: isMobile && expanded ? 0 : undefined,
           zIndex: isMobile && expanded ? 20 : 10,
+          ...(exp1.active ? {
+            backdropFilter: exp1.glass,
+            WebkitBackdropFilter: exp1.glass,
+          } : {}),
         }}
       >
         {/* Header — with drop shadow separation below (50% opacity); spacing before menu */}
         <div
           style={{
             flexShrink: 0,
-            boxShadow: "0 2px 2px 0 rgba(255,255,255,0.25)",
+            boxShadow: exp1.active
+              ? "0 1px 0 0 rgba(255,255,255,0.04)"
+              : "0 2px 2px 0 rgba(255,255,255,0.25)",
             marginBottom: "14px",
           }}
         >
@@ -692,7 +731,7 @@ export const Sidebar = memo(function Sidebar() {
           >
           {expanded ? (
             <button
-              onClick={() => router.push("/app")}
+              onClick={() => handleNavigateToView("new")}
               style={{ display: "flex", alignItems: "center", gap: "10px", background: "none", border: "none", cursor: "pointer", padding: 0 }}
               aria-label="Go to New Block"
             >
@@ -703,7 +742,7 @@ export const Sidebar = memo(function Sidebar() {
             </button>
           ) : (
             <button
-              onClick={() => router.push("/app")}
+              onClick={() => handleNavigateToView("new")}
               style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex" }}
               aria-label="Go to New Block"
             >
@@ -782,7 +821,9 @@ export const Sidebar = memo(function Sidebar() {
                               return
                             }
                             setActiveView(viewKey)
-                            router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                            if (!pathname?.startsWith("/session")) {
+                              router.push(`/session?id=${encodeURIComponent(blockSessionId)}`, { scroll: false })
+                            }
                           }}
                           onRename={renameConversation}
                           onDelete={openDeleteConfirm}
@@ -815,7 +856,9 @@ export const Sidebar = memo(function Sidebar() {
                         return
                       }
                       setActiveView(viewKey)
-                      router.push(`/session?id=${encodeURIComponent(blockSessionId)}`)
+                      if (!pathname?.startsWith("/session")) {
+                        router.push(`/session?id=${encodeURIComponent(blockSessionId)}`, { scroll: false })
+                      }
                     }}
                     onRename={renameConversation}
                     onDelete={openDeleteConfirm}
@@ -981,7 +1024,7 @@ export const Sidebar = memo(function Sidebar() {
                 <button
                   onClick={() => {
                     setProfileMenuOpen(false)
-                    router.push("/profile")
+                    router.push("/profile", { scroll: false })
                   }}
                   style={{
                     width: "100%",

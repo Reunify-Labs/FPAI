@@ -123,8 +123,18 @@ export function BlockLabView() {
   const densBody: string[][] = [["0", "2"], ["1", "8"], ["2", "20"], ["3", "35"], ["4", "28"], ["5", "15"], ["6", "5"], ["7", "2"]]
   const sampleDensity = parseGraphFromTable("density_plot", densHeaders, densBody)
 
-  const violinHeaders = ["Category", "Spread"]
-  const violinBody: string[][] = [["Model A", "40"], ["Model B", "65"], ["Model C", "30"], ["Model D", "55"]]
+  const violinHeaders = ["Score", "Model A", "Model B", "Model C"]
+  const violinBody: string[][] = [
+    ["10", "0.02", "0.01", "0.04"],
+    ["20", "0.06", "0.03", "0.12"],
+    ["30", "0.14", "0.08", "0.25"],
+    ["40", "0.26", "0.18", "0.32"],
+    ["50", "0.32", "0.30", "0.22"],
+    ["60", "0.26", "0.34", "0.10"],
+    ["70", "0.14", "0.28", "0.04"],
+    ["80", "0.06", "0.14", "0.01"],
+    ["90", "0.02", "0.05", "0.00"],
+  ]
   const sampleViolin = parseGraphFromTable("violin_plot", violinHeaders, violinBody)
 
   const errHeaders = ["Trial", "Value", "Error"]

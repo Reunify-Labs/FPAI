@@ -6,11 +6,13 @@ import { useChat } from "@/context/ChatContext"
 import { useEscapeKey } from "@/hooks/useEscapeKey"
 import { SearchIcon } from "./Icons"
 import { FONTS } from "@/lib/constants"
+import { useExp1 } from "@/context/ThemeContext"
 import type { ThemeColors } from "@/context/ThemeContext"
 
 const SearchModal = memo(function SearchModal({ COLORS }: { COLORS: ThemeColors }) {
   const { state, closeSearch, setActiveView } = useChat()
   const { conversations } = state
+  const exp1 = useExp1()
 
   const inputRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState("")
@@ -50,6 +52,7 @@ const SearchModal = memo(function SearchModal({ COLORS }: { COLORS: ThemeColors 
           inset: 0,
           background: backdropBg,
           zIndex: 200,
+          ...(exp1.active ? { backdropFilter: "blur(8px)" } : {}),
         }}
       />
       {/* Dialog — centered via fixed + transform */}
@@ -57,6 +60,7 @@ const SearchModal = memo(function SearchModal({ COLORS }: { COLORS: ThemeColors 
         role="dialog"
         aria-modal="true"
         aria-label="Search blocks"
+        {...(exp1.active ? { "data-exp1-popup": true } : {})}
         style={{
           position: "fixed",
           top: "50%",
@@ -72,9 +76,16 @@ const SearchModal = memo(function SearchModal({ COLORS }: { COLORS: ThemeColors 
           display: "flex",
           flexDirection: "column",
           alignItems: "stretch",
+          ...(exp1.active ? {
+            backdropFilter: exp1.glass,
+            border: "1px solid rgba(255,255,255,0.06)",
+            borderRadius: "20px",
+            boxShadow: "0 8px 40px rgba(0,0,0,0.4), 0 0 1px rgba(212,168,83,0.1)",
+            transition: `all 0.5s ${exp1.ease}`,
+          } : {}),
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "16px", color: COLORS.textPrimary }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "16px", color: exp1.active ? "rgba(212,168,83,0.8)" : COLORS.textPrimary }}>
           <SearchIcon size={18} />
           <input
             ref={inputRef}
@@ -90,6 +101,10 @@ const SearchModal = memo(function SearchModal({ COLORS }: { COLORS: ThemeColors 
               fontSize: "15px",
               fontFamily: FONTS.sans,
               outline: "none",
+              ...(exp1.active ? {
+                caretColor: "rgba(212,168,83,0.8)",
+                transition: `all 0.5s ${exp1.ease}`,
+              } : {}),
             }}
           />
         </div>
@@ -125,10 +140,16 @@ const SearchModal = memo(function SearchModal({ COLORS }: { COLORS: ThemeColors 
                 fontSize: "14px",
                 fontFamily: FONTS.sans,
                 cursor: "pointer",
-                transition: "background 0.15s",
+                transition: exp1.active ? `all 0.5s ${exp1.ease}` : "background 0.15s",
               }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.hover)}
-              onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = COLORS.hover
+                if (exp1.active) e.currentTarget.style.color = "rgba(212,168,83,0.9)"
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = "transparent"
+                if (exp1.active) e.currentTarget.style.color = COLORS.textSecondary
+              }}
             >
               {c.title}
             </button>

@@ -38,9 +38,8 @@ function SessionRouteContent() {
   const { user, loading } = useAuth()
   const searchParams = useSearchParams()
   const gateShellStyle = {
-    position: "fixed" as const,
-    inset: 0,
-    zIndex: 70,
+    flex: 1,
+    minHeight: 0,
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -207,6 +206,7 @@ function SessionRouteContent() {
     if (view === targetView) return
 
     const STATIC_ROUTES: Record<string, string> = {
+      documents: "/documents",
       blocks: "/blocks",
       feedback: "/feedback",
       settings: "/settings",
@@ -214,17 +214,21 @@ function SessionRouteContent() {
       "block-lab": "/block-lab",
     }
     if (STATIC_ROUTES[view]) {
-      router.push(STATIC_ROUTES[view])
+      router.push(STATIC_ROUTES[view], { scroll: false })
       return
     }
-    if (view === "new" || view === "guide" || view.startsWith("block-demo-") || view.startsWith("chat-")) {
-      router.push(`/app?view=${view}`)
+    if (view === "new") {
+      router.push("/app", { scroll: false })
+      return
+    }
+    if (view === "guide" || view.startsWith("block-demo-") || view.startsWith("chat-")) {
+      router.push(`/app?view=${view}`, { scroll: false })
       return
     }
     if (view.startsWith("block-")) {
       const nextId = view.replace("block-", "")
       if (nextId && nextId !== sessionId) {
-        router.push(`/session?id=${encodeURIComponent(nextId)}`)
+        router.push(`/session?id=${encodeURIComponent(nextId)}`, { scroll: false })
       }
     }
   }, [state.activeView, sessionId, router, setActiveView])
@@ -364,7 +368,6 @@ function SessionRouteContent() {
         onRename={(t) => renameConversation(sessionId, t)}
         onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
         onOpenMap={() => {}}
-        isSyncing={false}
         COLORS={COLORS}
         isDark={isDark}
       />
@@ -386,7 +389,6 @@ function SessionRouteContent() {
             onRename={(t) => renameConversation(sessionId, t)}
             onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
             onOpenMap={() => {}}
-            isSyncing={false}
             COLORS={COLORS}
             isDark={isDark}
           />
@@ -410,7 +412,6 @@ function SessionRouteContent() {
             onRename={(t) => renameConversation(sessionId, t)}
             onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
             onOpenMap={() => {}}
-            isSyncing={false}
             COLORS={COLORS}
             isDark={isDark}
           />
@@ -461,7 +462,6 @@ function SessionRouteContent() {
             onRename={(t) => renameConversation(sessionId, t)}
             onDelete={() => openDeleteConfirm(sessionId, conversationTitleFromCache)}
             onOpenMap={() => {}}
-            isSyncing={false}
             COLORS={COLORS}
             isDark={isDark}
           />

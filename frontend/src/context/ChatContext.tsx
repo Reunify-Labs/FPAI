@@ -21,6 +21,7 @@ import type {
   InputFeatures,
 } from "@/types/chat"
 import { generateId, SIDEBAR_WIDTH_EXPANDED, SIDEBAR_WIDTH_COLLAPSED, SIDEBAR_ICON_ONLY_THRESHOLD } from "@/lib/constants"
+import { MODEL_ID_TO_API, type ModelOptionId } from "@/lib/models"
 import {
   ApiError,
   requestAssistantReply,
@@ -763,7 +764,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       options?: { preparedUploadIds?: string[]; preparedBundleId?: string | null },
     ) => {
       const trimmed = content.trim()
-      if (!trimmed || sendingRef.current) return { started: false }
+      const hasContentTypes = (state.inputFeatures.requestedContentTypes?.length ?? 0) > 0
+      if ((!trimmed && !hasContentTypes) || sendingRef.current) return { started: false }
 
       const existingConversation = state.conversations.find((c) => c.id === conversationId)
       const userMessage: Message = {
@@ -830,16 +832,22 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
         let streamedContent = ""
         let streamedThinking = ""
+        const selectedModelId = state.inputFeatures.selectedModel as ModelOptionId | undefined
+        const apiModel = selectedModelId ? MODEL_ID_TO_API[selectedModelId] : undefined
         const reply = await requestAssistantReply({
           question: trimmed,
           sessionId: existingConversation?.backendSessionId,
           webSearch: state.inputFeatures.webSearch,
+          model: apiModel,
           explanationDepth: state.inputFeatures.lengthPreset
             ? (state.inputFeatures.lengthPreset.charAt(0).toUpperCase() + state.inputFeatures.lengthPreset.slice(1)) as "Short" | "Medium" | "Long"
             : undefined,
           files: filesForApi?.length ? filesForApi : undefined,
           preparedUploadIds: preparedUploadIds.length ? preparedUploadIds : undefined,
           preparedBundleId,
+          requestedContentTypes: state.inputFeatures.requestedContentTypes?.length
+            ? state.inputFeatures.requestedContentTypes
+            : undefined,
           stream: {
             onAnswerDelta: (delta) => {
               if (!delta) return
@@ -932,7 +940,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "SET_IS_SENDING", isSending: false })
       }
     },
-    [state.conversations, state.inputFeatures.webSearch, state.inputFeatures.lengthPreset, openLoginModal],
+    [state.conversations, state.inputFeatures.webSearch, state.inputFeatures.lengthPreset, state.inputFeatures.selectedModel, state.inputFeatures.requestedContentTypes, openLoginModal],
   )
 
   const setInputValue = useCallback(

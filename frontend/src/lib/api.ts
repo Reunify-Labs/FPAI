@@ -78,10 +78,36 @@ export interface BackendBlockNode {
   created_at?: string
 }
 
+export interface BackendAnalysisRecord {
+  analysis_id: string
+  source_block_id: string
+  component_type: string
+  action: string
+  content: string
+  updated_at?: string
+}
+
+export interface BackendItemChangeRecord {
+  change_id: string
+  event_type: string
+  action: string
+  source_block_id?: string
+  target_block_id?: string
+  component_type?: string
+  update_mode?: string
+  instruction?: string
+  session_id?: string
+  job_id?: string
+  metadata?: Record<string, unknown>
+  updated_at?: string
+}
+
 export interface BackendSession {
   id?: string
   blocks?: BackendBlockNode[]
   messages?: Record<string, unknown>[]
+  analysis_records?: BackendAnalysisRecord[]
+  item_change_records?: BackendItemChangeRecord[]
   created_at?: string
   updated_at?: string
   title?: string
@@ -128,6 +154,9 @@ interface BackendResult {
   session_id?: string
   block?: BackendBlockNode
   parent_block_id?: string
+  update_mode?: "replace" | "append" | string
+  target_block_id?: string
+  strict_selection_applied?: boolean
   user_profile?: Record<string, unknown>
   error?: string
 }
@@ -237,11 +266,13 @@ interface RequestAssistantReplyInput {
   sessionId?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
+  model?: string
   /** File references sent to backend for retrieval/indexing. */
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   preparedUploadIds?: string[]
   preparedBundleId?: string
   topicName?: string
+  requestedContentTypes?: string[]
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -427,11 +458,13 @@ interface StartBackendSessionInput {
   learnerContext?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
+  model?: string
   /** File references sent to backend for retrieval/indexing. */
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   preparedUploadIds?: string[]
   preparedBundleId?: string
   topicName?: string
+  requestedContentTypes?: string[]
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -445,10 +478,29 @@ interface ContinueBackendSessionInput {
   highlightContext?: string
   webSearch?: boolean
   explanationDepth?: "Short" | "Medium" | "Long"
+  model?: string
   /** File references sent to backend for retrieval/indexing. */
   files?: { name: string; type: string; content?: string; s3_key?: string; s3_bucket?: string; size_bytes?: number }[]
   preparedUploadIds?: string[]
   topicName?: string
+  requestedContentTypes?: string[]
+  componentEdit?: {
+    component_type: string
+    instruction: string
+    operation?: "update" | "replace" | "extend"
+    target_graph_type?: string
+    source_block_id?: string
+    target_path?: string
+    existing_data?: Record<string, unknown>
+    selection?: {
+      mode: "text_match" | "text_range" | "path"
+      selected_text?: string
+      start?: number
+      end?: number
+      occurrence?: number
+      path?: string
+    }
+  }
   stream?: JobStreamHandlers
   signal?: AbortSignal
 }
@@ -460,6 +512,10 @@ export interface BackendRunResult {
   blockThinking?: string
   blockModel?: string
   responseKind?: string
+  block?: BackendBlockNode
+  updateMode?: string
+  targetBlockId?: string
+  strictSelectionApplied?: boolean
 }
 
 function extractThinking(metadata?: BackendBlockNode["metadata"]): string | undefined {
@@ -828,15 +884,18 @@ export async function requestAssistantReply({
   sessionId,
   webSearch,
   explanationDepth,
+  model,
   files,
   preparedUploadIds,
   preparedBundleId,
   topicName,
+  requestedContentTypes,
   stream,
   signal,
 }: RequestAssistantReplyInput): Promise<AssistantReply> {
   const body: Record<string, unknown> = sessionId ? { session_id: sessionId, question } : { question }
   if (webSearch) body.web_search = true
+  if (model) body.model = model
   if (explanationDepth) {
     if (sessionId) {
       body.update_profile = { explanation_depth: explanationDepth }
@@ -848,6 +907,7 @@ export async function requestAssistantReply({
   if (preparedUploadIds?.length) body.prepared_upload_ids = preparedUploadIds
   if (!sessionId && preparedBundleId) body.prepared_bundle_id = preparedBundleId
   if (topicName) body.topic_name = topicName
+  if (requestedContentTypes?.length) body.requested_content_types = requestedContentTypes
   const result = await requestJobResult(
     sessionId ? "/continue" : "/chat",
     body,
@@ -862,15 +922,18 @@ export async function startBackendSession({
   learnerContext,
   webSearch,
   explanationDepth,
+  model,
   files,
   preparedUploadIds,
   preparedBundleId,
   topicName,
+  requestedContentTypes,
   stream,
   signal,
 }: StartBackendSessionInput): Promise<BackendRunResult> {
   const payload: Record<string, unknown> = { question }
   if (webSearch) payload.web_search = true
+  if (model) payload.model = model
   if (topicName) payload.topic_name = topicName
 
   const userProfile: Record<string, unknown> = {}
@@ -887,6 +950,7 @@ export async function startBackendSession({
   if (files?.length) payload.files = files
   if (preparedUploadIds?.length) payload.prepared_upload_ids = preparedUploadIds
   if (preparedBundleId) payload.prepared_bundle_id = preparedBundleId
+  if (requestedContentTypes?.length) payload.requested_content_types = requestedContentTypes
 
   const result = await requestJobResult("/chat", payload, stream, signal)
   if (!result.session_id) {
@@ -914,9 +978,12 @@ export async function continueBackendSession({
   highlightContext,
   webSearch,
   explanationDepth,
+  model,
   files,
   preparedUploadIds,
   topicName,
+  requestedContentTypes,
+  componentEdit,
   stream,
   signal,
 }: ContinueBackendSessionInput): Promise<BackendRunResult> {
@@ -925,6 +992,7 @@ export async function continueBackendSession({
     question,
   }
   if (webSearch) payload.web_search = true
+  if (model) payload.model = model
   if (topicName) payload.topic_name = topicName
   if (parentBlockId) payload.parent_block_id = parentBlockId
   if (contextBlockId) payload.context_block_id = contextBlockId
@@ -934,6 +1002,8 @@ export async function continueBackendSession({
 
   if (files?.length) payload.files = files
   if (preparedUploadIds?.length) payload.prepared_upload_ids = preparedUploadIds
+  if (requestedContentTypes?.length) payload.requested_content_types = requestedContentTypes
+  if (componentEdit) payload.component_edit = componentEdit
 
   const result = await requestJobResult("/continue", payload, stream, signal)
   if (!result.session_id) {
@@ -950,6 +1020,133 @@ export async function continueBackendSession({
       typeof result.block?.metadata?.response_kind === "string"
         ? result.block.metadata.response_kind
         : undefined,
+    block: result.block,
+    updateMode: result.update_mode,
+    targetBlockId: result.target_block_id,
+    strictSelectionApplied: result.strict_selection_applied,
+  }
+}
+
+interface SessionAnalysisResponse {
+  success?: boolean
+  analysis_id?: string
+  source_block_id?: string
+  component_type?: string
+  action?: string
+  content?: string
+  cached?: boolean
+  updated_at?: string
+  error?: string
+}
+
+interface SessionItemChangesResponse {
+  success?: boolean
+  session_id?: string
+  item_change_records?: BackendItemChangeRecord[]
+  error?: string
+}
+
+export interface RequestSessionComponentAnalysisInput {
+  sessionId: string
+  sourceBlockId: string
+  componentType: "table" | "graph" | "image"
+  action: "analyze"
+  instruction: string
+  componentData?: Record<string, unknown>
+  model?: string
+  signal?: AbortSignal
+}
+
+export interface SessionComponentAnalysisResult {
+  analysisId: string
+  sourceBlockId: string
+  componentType: string
+  action: string
+  content: string
+  cached: boolean
+  updatedAt?: string
+}
+
+export interface FetchSessionItemChangesInput {
+  sessionId: string
+  sourceBlockId?: string
+  targetBlockId?: string
+  componentType?: string
+  eventType?: string
+  action?: string
+  limit?: number
+  signal?: AbortSignal
+}
+
+export async function fetchSessionItemChanges({
+  sessionId,
+  sourceBlockId,
+  targetBlockId,
+  componentType,
+  eventType,
+  action,
+  limit,
+  signal,
+}: FetchSessionItemChangesInput): Promise<BackendItemChangeRecord[]> {
+  const params = new URLSearchParams({ id: sessionId })
+  if (sourceBlockId) params.set("source_block_id", sourceBlockId)
+  if (targetBlockId) params.set("target_block_id", targetBlockId)
+  if (componentType) params.set("component_type", componentType)
+  if (eventType) params.set("event_type", eventType)
+  if (action) params.set("action", action)
+  if (typeof limit === "number" && Number.isFinite(limit)) params.set("limit", String(Math.max(1, Math.floor(limit))))
+
+  const data = await fetchJson<SessionItemChangesResponse>(`/session/changes?${params.toString()}`, {
+    method: "GET",
+    signal,
+  })
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to fetch session item changes")
+  }
+  return Array.isArray(data.item_change_records) ? data.item_change_records : []
+}
+
+export async function requestSessionComponentAnalysis({
+  sessionId,
+  sourceBlockId,
+  componentType,
+  action,
+  instruction,
+  componentData,
+  model,
+  signal,
+}: RequestSessionComponentAnalysisInput): Promise<SessionComponentAnalysisResult> {
+  const data = await fetchJson<SessionAnalysisResponse>("/session/analysis", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      source_block_id: sourceBlockId,
+      component_type: componentType,
+      action,
+      instruction,
+      component_data: componentData,
+      model,
+    }),
+    signal,
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to analyze component")
+  }
+
+  if (!data.analysis_id || !data.source_block_id || !data.component_type || !data.action) {
+    throw new Error("Component analysis payload missing required fields")
+  }
+
+  return {
+    analysisId: data.analysis_id,
+    sourceBlockId: data.source_block_id,
+    componentType: data.component_type,
+    action: data.action,
+    content: data.content || "",
+    cached: Boolean(data.cached),
+    updatedAt: data.updated_at,
   }
 }
 
@@ -1025,6 +1222,13 @@ interface DocumentDownloadResponse {
   error?: string
 }
 
+interface DeleteDocumentResponse {
+  success?: boolean
+  deleted?: boolean
+  storage?: UserStorageUsage
+  error?: string
+}
+
 export interface FetchUserDocumentsOptions {
   limit?: number
   includePreview?: boolean
@@ -1075,6 +1279,31 @@ export async function fetchDocumentDownloadUrl(params: {
     throw new Error(data.error || "Failed to generate document download link")
   }
   return data.download_url
+}
+
+export async function deleteUserDocument(params: {
+  s3_key: string
+  s3_bucket?: string
+  session_id?: string
+}): Promise<{ deleted: boolean; storage: UserStorageUsage }> {
+  const query = new URLSearchParams({
+    s3_key: params.s3_key,
+  })
+  if (params.s3_bucket) query.set("s3_bucket", params.s3_bucket)
+  if (params.session_id) query.set("session_id", params.session_id)
+
+  const data = await fetchJson<DeleteDocumentResponse>(`/documents?${query.toString()}`, {
+    method: "DELETE",
+  })
+
+  if (data.success === false) {
+    throw new Error(data.error || "Failed to delete document")
+  }
+
+  return {
+    deleted: Boolean(data.deleted),
+    storage: normalizeStorageUsage(data.storage),
+  }
 }
 
 export async function fetchBackendSession(sessionId: string, signal?: AbortSignal): Promise<BackendSession> {
@@ -1238,10 +1467,23 @@ export async function revokeSessionShareLink(token: string, signal?: AbortSignal
 }
 
 export async function fetchSharedSession(token: string, signal?: AbortSignal): Promise<SharedSessionResult> {
-  const data = await fetchJson<SharedSessionFetchResponse>(`/session/shares/${encodeURIComponent(token)}`, {
-    method: "GET",
-    signal,
-  })
+  let data: SharedSessionFetchResponse
+  try {
+    // Prefer query-form endpoint so share reads still work when `{token}` path routes are not deployed.
+    data = await fetchJson<SharedSessionFetchResponse>(`/session/shares?token=${encodeURIComponent(token)}`, {
+      method: "GET",
+      signal,
+    })
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 400 || error.status === 404)) {
+      data = await fetchJson<SharedSessionFetchResponse>(`/session/shares/${encodeURIComponent(token)}`, {
+        method: "GET",
+        signal,
+      })
+    } else {
+      throw error
+    }
+  }
   if (data.success === false) {
     throw new Error(data.error || "Failed to load shared session")
   }
@@ -1299,12 +1541,37 @@ export interface UserStatus {
     limit: number
     reset_date: string
   }
+  storage: UserStorageUsage
+}
+
+export interface UserStorageUsage {
+  used_bytes: number
+  reserved_bytes: number
+  limit_bytes: number
+  available_bytes: number
 }
 
 interface StatusResponse {
   success: boolean
   usage?: UserStatus["usage"]
+  storage?: UserStorageUsage
   error?: string
+}
+
+function normalizeStorageUsage(storage?: Partial<UserStorageUsage> | null): UserStorageUsage {
+  const usedBytes = Number(storage?.used_bytes ?? 0)
+  const reservedBytes = Number(storage?.reserved_bytes ?? 0)
+  const limitBytes = Number(storage?.limit_bytes ?? 0)
+  const availableFromServer = Number(storage?.available_bytes)
+  const availableBytes = Number.isFinite(availableFromServer)
+    ? availableFromServer
+    : Math.max(0, limitBytes - usedBytes - reservedBytes)
+  return {
+    used_bytes: Number.isFinite(usedBytes) ? Math.max(0, usedBytes) : 0,
+    reserved_bytes: Number.isFinite(reservedBytes) ? Math.max(0, reservedBytes) : 0,
+    limit_bytes: Number.isFinite(limitBytes) ? Math.max(0, limitBytes) : 0,
+    available_bytes: Number.isFinite(availableBytes) ? Math.max(0, availableBytes) : 0,
+  }
 }
 
 export async function fetchUserStatus(signal?: AbortSignal): Promise<UserStatus> {
@@ -1323,6 +1590,7 @@ export async function fetchUserStatus(signal?: AbortSignal): Promise<UserStatus>
       limit: 5000000,
       reset_date: "",
     },
+    storage: normalizeStorageUsage(data.storage),
   }
 }
 

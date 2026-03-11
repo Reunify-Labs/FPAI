@@ -33,8 +33,11 @@ export function Navbar() {
     router.push("/app")
   }, [loading, user, openLoginModal, router])
 
-  /* Hide on app-shell routes — these pages render their own chrome */
-  const isAppRoute = pathname.startsWith("/app") || pathname.startsWith("/session")
+  /* Hide on app-shell routes — these pages render their own chrome.
+     Must match the same prefixes used by Footer (APP_ROUTE_PREFIXES). */
+  const isAppRoute = ["/app", "/session", "/blocks", "/block-lab", "/documents", "/feedback", "/profile", "/settings"].some(
+    (prefix) => pathname.startsWith(prefix),
+  )
 
   /* Intro animation — flip after first paint */
   useEffect(() => {

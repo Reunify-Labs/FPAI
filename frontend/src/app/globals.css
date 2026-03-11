@@ -125,6 +125,391 @@ a:visited {
   background: rgba(255, 255, 255, 0.35);
 }
 
+/* ═══════════════════════════════════════════════════════════
+ *  Exp1 theme — Ive/Jobs-era Apple design system
+ *  Frosted glass, spring animations, refined depth cues,
+ *  dramatic hover effects, magnetic interactions
+ * ═══════════════════════════════════════════════════════════ */
+
+/* ── Exp1 CSS variables ── */
+[data-theme="exp1"] {
+  --exp1-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --exp1-ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --exp1-ease-elastic: cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  --exp1-duration: 0.5s;
+  --exp1-duration-fast: 0.3s;
+  --exp1-gold: 212, 168, 83;
+  --exp1-glow-sm: 0 0 12px rgba(212, 168, 83, 0.15);
+  --exp1-glow-md: 0 0 24px rgba(212, 168, 83, 0.2), 0 0 48px rgba(212, 168, 83, 0.08);
+  --exp1-glow-lg: 0 0 40px rgba(212, 168, 83, 0.3), 0 0 80px rgba(212, 168, 83, 0.12);
+}
+
+/* ── Content fade-in (staggered via animation-delay in components) ── */
+@keyframes exp1FadeIn {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes exp1FadeInUp {
+  from { opacity: 0; transform: translateY(20px); filter: blur(4px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+/* ── Scale-in for modals, popups, floating UI ── */
+@keyframes exp1ScaleIn {
+  from { opacity: 0; transform: scale(0.92); filter: blur(6px); }
+  to { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+
+/* ── Slide-in for sidebar items (staggerable) ── */
+@keyframes exp1SlideIn {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* ── Breathing glow for focused inputs ── */
+@keyframes exp1FocusGlow {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(212, 168, 83, 0.12), 0 0 20px rgba(212, 168, 83, 0.06); }
+  50% { box-shadow: 0 0 0 3px rgba(212, 168, 83, 0.25), 0 0 30px rgba(212, 168, 83, 0.12); }
+}
+
+/* ── Animated gradient border — rotating conic gradient ── */
+@keyframes exp1BorderRotate {
+  from { --exp1-border-angle: 0deg; }
+  to { --exp1-border-angle: 360deg; }
+}
+@property --exp1-border-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* ── Shimmer sweep (loading states) ── */
+@keyframes exp1Shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ── Send button pulse glow ── */
+@keyframes exp1SendPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(212, 168, 83, 0.4); }
+  50% { box-shadow: 0 0 0 8px rgba(212, 168, 83, 0); }
+}
+
+/* ── Floating ambient orb (background decoration) ── */
+@keyframes exp1Float {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(10px, -15px) scale(1.05); }
+  66% { transform: translate(-8px, 8px) scale(0.95); }
+}
+
+/* ── Ripple for click feedback ── */
+@keyframes exp1Ripple {
+  from { transform: scale(0); opacity: 0.35; }
+  to { transform: scale(2.5); opacity: 0; }
+}
+
+/* ── Icon hover spin (subtle rotate) ── */
+@keyframes exp1IconWiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-3deg); }
+  75% { transform: rotate(3deg); }
+}
+
+/* ── Streaming cursor: warm glow blink instead of hard blink ── */
+@keyframes exp1CursorGlow {
+  0%, 100% { opacity: 1; box-shadow: 0 0 6px rgba(212, 168, 83, 0.6); }
+  50% { opacity: 0.3; box-shadow: 0 0 2px rgba(212, 168, 83, 0.2); }
+}
+
+/* ── Avatar hover ring ── */
+@keyframes exp1AvatarRing {
+  from { box-shadow: 0 0 0 0 rgba(212, 168, 83, 0.3); }
+  to { box-shadow: 0 0 0 6px rgba(212, 168, 83, 0); }
+}
+
+/* ── Stagger delay utility classes ── */
+[data-theme="exp1"] [data-exp1-stagger="1"] { animation-delay: 0.05s; }
+[data-theme="exp1"] [data-exp1-stagger="2"] { animation-delay: 0.1s; }
+[data-theme="exp1"] [data-exp1-stagger="3"] { animation-delay: 0.15s; }
+[data-theme="exp1"] [data-exp1-stagger="4"] { animation-delay: 0.2s; }
+[data-theme="exp1"] [data-exp1-stagger="5"] { animation-delay: 0.25s; }
+[data-theme="exp1"] [data-exp1-stagger="6"] { animation-delay: 0.3s; }
+[data-theme="exp1"] [data-exp1-stagger="7"] { animation-delay: 0.35s; }
+
+/* ── Scrollbar — thinner, glowing ── */
+[data-theme="exp1"] [data-fp-scrollbar] {
+  scrollbar-color: rgba(212, 168, 83, 0.15) transparent;
+}
+[data-theme="exp1"] [data-fp-scrollbar]::-webkit-scrollbar {
+  width: 3px;
+}
+[data-theme="exp1"] [data-fp-scrollbar]::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: transparent;
+}
+[data-theme="exp1"] [data-fp-scrollbar][data-fp-scroll-visible]::-webkit-scrollbar-thumb {
+  background: rgba(212, 168, 83, 0.2);
+}
+[data-theme="exp1"] [data-fp-scrollbar]:hover::-webkit-scrollbar-thumb {
+  background: rgba(212, 168, 83, 0.3);
+}
+
+/* ── Global smooth transitions ── */
+[data-theme="exp1"] button,
+[data-theme="exp1"] a,
+[data-theme="exp1"] input {
+  transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ── Button hover lift (all buttons inside exp1) ── */
+[data-theme="exp1"] button:hover {
+  transform: translateY(-1px);
+}
+[data-theme="exp1"] button:active {
+  transform: translateY(0px) scale(0.97);
+}
+
+/* ── Exp1 card hover class — apply via data-exp1-card ── */
+[data-theme="exp1"] [data-exp1-card] {
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-theme="exp1"] [data-exp1-card]:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(212, 168, 83, 0.08);
+}
+
+/* ── Exp1 glass-hover class — glows on hover ── */
+[data-theme="exp1"] [data-exp1-glow]:hover {
+  box-shadow: 0 0 20px rgba(212, 168, 83, 0.12), 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+
+/* ── Exp1 sidebar menu item class ── */
+[data-theme="exp1"] [data-exp1-menuitem] {
+  position: relative;
+  overflow: hidden;
+  transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+[data-theme="exp1"] [data-exp1-menuitem]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle at var(--mouse-x, 50%) var(--mouse-y, 50%), rgba(212, 168, 83, 0.08) 0%, transparent 60%);
+  opacity: 0;
+  transition: opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+[data-theme="exp1"] [data-exp1-menuitem]:hover::before {
+  opacity: 1;
+}
+[data-theme="exp1"] [data-exp1-menuitem]:hover {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border-color: rgba(212, 168, 83, 0.1) !important;
+  transform: translateX(4px);
+}
+[data-theme="exp1"] [data-exp1-menuitem][aria-current="page"] {
+  background: rgba(212, 168, 83, 0.06) !important;
+  border-left: 2px solid rgba(212, 168, 83, 0.5);
+}
+
+/* ── Exp1 recent item hover ── */
+[data-theme="exp1"] [data-exp1-recent] {
+  transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  border: 1px solid transparent;
+}
+[data-theme="exp1"] [data-exp1-recent]:hover {
+  background: rgba(255, 255, 255, 0.03) !important;
+  border-color: rgba(212, 168, 83, 0.08) !important;
+  transform: translateX(3px);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15);
+}
+
+/* ── Exp1 input box animated border ── */
+[data-theme="exp1"] [data-exp1-input] {
+  position: relative;
+}
+[data-theme="exp1"] [data-exp1-input]:focus-within {
+  animation: exp1FocusGlow 2.5s ease-in-out infinite;
+}
+
+/* ── Exp1 send button ── */
+[data-theme="exp1"] [data-exp1-send] {
+  transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  position: relative;
+}
+[data-theme="exp1"] [data-exp1-send]:not(:disabled):hover {
+  transform: scale(1.12) !important;
+  box-shadow: 0 0 20px rgba(212, 168, 83, 0.3), 0 0 40px rgba(212, 168, 83, 0.1) !important;
+}
+[data-theme="exp1"] [data-exp1-send]:not(:disabled):active {
+  transform: scale(0.95) !important;
+}
+[data-theme="exp1"] [data-exp1-send]:not(:disabled) {
+  animation: exp1SendPulse 2s ease-in-out infinite;
+}
+
+/* ── Exp1 avatar hover ── */
+[data-theme="exp1"] [data-exp1-avatar]:hover {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 2px rgba(212, 168, 83, 0.2), 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+
+/* ── Exp1 message bubble hover ── */
+[data-theme="exp1"] [data-exp1-message] {
+  transition: all 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  border-radius: 16px;
+  padding: 2px;
+}
+[data-theme="exp1"] [data-exp1-message]:hover {
+  background: rgba(255, 255, 255, 0.015);
+}
+
+/* ── Exp1 icon button hover glow ── */
+[data-theme="exp1"] [data-exp1-icon-btn] {
+  transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+[data-theme="exp1"] [data-exp1-icon-btn]:hover {
+  transform: translateY(-1px) scale(1.08) !important;
+  filter: drop-shadow(0 0 6px rgba(212, 168, 83, 0.25));
+}
+[data-theme="exp1"] [data-exp1-icon-btn]:active {
+  transform: scale(0.92) !important;
+}
+
+/* ── Exp1 section heading underline animation ── */
+[data-theme="exp1"] [data-exp1-heading]::after {
+  content: "";
+  display: block;
+  width: 0;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(212, 168, 83, 0.4), transparent);
+  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  margin-top: 4px;
+}
+[data-theme="exp1"] [data-exp1-heading]:hover::after {
+  width: 100%;
+}
+
+/* ── Exp1 thinking/loading shimmer ── */
+[data-theme="exp1"] [data-fp-skeleton="true"] {
+  background: linear-gradient(90deg,
+    rgba(212, 168, 83, 0.04) 0%,
+    rgba(212, 168, 83, 0.12) 50%,
+    rgba(212, 168, 83, 0.04) 100%
+  ) !important;
+  background-size: 200% 100%;
+  animation: exp1Shimmer 2s ease-in-out infinite !important;
+}
+
+/* ── Exp1 tooltip/popover entrance ── */
+[data-theme="exp1"] [data-exp1-popup] {
+  animation: exp1ScaleIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── Selection color ── */
+[data-theme="exp1"] ::selection {
+  background: rgba(212, 168, 83, 0.25);
+  color: inherit;
+}
+
+/* ── Exp1 link hover glow ── */
+[data-theme="exp1"] a:hover {
+  text-shadow: 0 0 8px rgba(212, 168, 83, 0.3);
+}
+
+/* ── Exp1 card hover depth ── */
+[data-theme="exp1"] [data-exp1-card] {
+  transition: all 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+}
+[data-theme="exp1"] [data-exp1-card]:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25), 0 0 1px rgba(212, 168, 83, 0.15);
+  border-color: rgba(212, 168, 83, 0.1) !important;
+}
+[data-theme="exp1"] [data-exp1-card]:active {
+  transform: translateY(0) scale(0.99);
+}
+
+/* ── Exp1 glow pulse on hover ── */
+[data-theme="exp1"] [data-exp1-glow]:hover {
+  box-shadow: 0 0 30px rgba(212, 168, 83, 0.06), 0 0 60px rgba(212, 168, 83, 0.03);
+}
+
+/* ── Exp1 animated gradient border on focus ── */
+[data-theme="exp1"] [data-exp1-input]::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    var(--exp1-border-angle, 0deg),
+    rgba(212, 168, 83, 0),
+    rgba(212, 168, 83, 0)
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  transition: background 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-theme="exp1"] [data-exp1-input]:focus-within::before {
+  background: linear-gradient(
+    var(--exp1-border-angle, 0deg),
+    rgba(212, 168, 83, 0.3),
+    rgba(212, 168, 83, 0.05) 30%,
+    rgba(212, 168, 83, 0) 50%,
+    rgba(212, 168, 83, 0.05) 70%,
+    rgba(212, 168, 83, 0.3)
+  );
+  animation: exp1BorderRotate 4s linear infinite;
+}
+
+/* ── Exp1 global input focus glow ── */
+[data-theme="exp1"] input:focus,
+[data-theme="exp1"] textarea:focus {
+  border-color: rgba(212, 168, 83, 0.3) !important;
+  box-shadow: 0 0 0 3px rgba(212, 168, 83, 0.06), 0 0 20px rgba(212, 168, 83, 0.04);
+}
+
+/* ── Exp1 global button lift (non-data-attr) ── */
+[data-theme="exp1"] button:not([disabled]):not([data-exp1-send]):not([data-exp1-icon-btn]) {
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-theme="exp1"] button:not([disabled]):not([data-exp1-send]):not([data-exp1-icon-btn]):hover {
+  transform: translateY(-1px);
+}
+[data-theme="exp1"] button:not([disabled]):not([data-exp1-send]):not([data-exp1-icon-btn]):active {
+  transform: scale(0.97);
+}
+
+/* ── Exp1 scrollbar — thin gold ── */
+[data-theme="exp1"] ::-webkit-scrollbar {
+  width: 3px;
+}
+[data-theme="exp1"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+[data-theme="exp1"] ::-webkit-scrollbar-thumb {
+  background: rgba(212, 168, 83, 0.15);
+  border-radius: 4px;
+}
+[data-theme="exp1"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 168, 83, 0.3);
+}
+
+/* ── Exp1 reduced motion respect ── */
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="exp1"] * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 /* Theme-aware: use data-fp-scrollbar-light when container has light bg */
 [data-fp-scrollbar-light] {
   scrollbar-color: rgba(0, 0, 0, 0.25) transparent;

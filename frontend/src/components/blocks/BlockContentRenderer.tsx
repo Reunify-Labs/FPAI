@@ -6,6 +6,8 @@ import { adaptBlockToContentNodes } from "@/lib/blockContentAdapter"
 import { extractMediaFromText } from "@/lib/mediaFromText"
 import { Markdownish, type HighlightRange } from "@/components/ui/RichText"
 import { MediaPlaceholder } from "./MediaPlaceholder"
+import type { BlockActionRequest } from "@/types/block-actions"
+import { resolveBlockActions } from "@/lib/blockActionRegistry"
 import {
   ReferencesBlock,
   KeyTermsBlock,
@@ -20,7 +22,7 @@ import {
   LinkEmbedBlock,
   SimulationBlock,
 } from "@/components/block-types"
-import { useThemeColors } from "@/context/ThemeContext"
+import { useThemeColors, useExp1 } from "@/context/ThemeContext"
 
 type Variant = "view" | "card"
 
@@ -142,8 +144,7 @@ interface BlockContentRendererProps {
   childBlocks?: Block[]
   /** Callback when user clicks a child link */
   onNavigateToChild?: (blockId: string) => void
-  /** Callback when user clicks "Analyze table" — wire to backend for table explanation */
-  onAnalyzeTable?: (blockId: string) => void
+  onBlockAction?: (request: BlockActionRequest) => void
   /** When set, show temporary highlight for this child only (e.g. when returning from child via Parent button) */
   temporaryHighlightChildId?: string
   /** When true, highlight is fading out before removal */
@@ -164,33 +165,28 @@ export function BlockContentRenderer({
   style,
   childBlocks = [],
   onNavigateToChild,
-  onAnalyzeTable,
+  onBlockAction,
   temporaryHighlightChildId,
   temporaryHighlightFading = false,
   showChildHighlights = false,
   isStreaming = false,
 }: BlockContentRendererProps) {
+  const COLORS = useThemeColors()
+  const exp1 = useExp1()
   const nodes = useMemo(() => adaptBlockToContentNodes(block), [block])
-
-  if (isStreaming && block.content != null) {
-    return (
-      <div
-        style={{
-          ...style,
-          whiteSpace: "pre-wrap",
-          wordBreak: "break-word",
-          overflowWrap: "break-word",
-          lineHeight: 1.65,
-        }}
-      >
-        {block.content}
-      </div>
-    )
-  }
+  const handleAnalyzeMediaImage = useMemo(() => {
+    if (!onBlockAction) return undefined
+    return (item: MediaItem) => {
+      const action = resolveBlockActions("image", { sourceBlockId: block.id }, {
+        src: item.source,
+        caption: item.label,
+      }).find((descriptor) => descriptor.request.actionType === "analyze")
+      if (!action) return
+      onBlockAction({ ...action.request, sourceBlockId: block.id })
+    }
+  }, [onBlockAction, block.id])
 
   const blockHasMedia = (block.media?.length ?? 0) > 0
-  const handleAnalyzeTable = onAnalyzeTable ? () => onAnalyzeTable(block.id) : undefined
-
   // Group consecutive media nodes for side-by-side rendering (max 2).
   type GroupEntry = { type: "single"; index: number } | { type: "mediaPair"; indices: [number, number] }
   const grouped = useMemo(() => {
@@ -212,18 +208,36 @@ export function BlockContentRenderer({
     return result
   }, [nodes])
 
+  if (isStreaming && block.content != null) {
+    return (
+      <div
+        style={{
+          ...style,
+          color: style?.color ?? COLORS.textPrimary,
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+          overflowWrap: "break-word",
+          lineHeight: 1.65,
+          ...(exp1.active ? { transition: `all 0.3s ${exp1.ease}` } : undefined),
+        }}
+      >
+        {block.content}
+      </div>
+    )
+  }
+
   return (
-    <div style={style}>
+    <div style={{ ...style, ...(exp1.active ? { transition: `all 0.3s ${exp1.ease}` } : undefined) }}>
       {grouped.map((entry, gi) => {
         if (entry.type === "mediaPair") {
           const [a, b] = entry.indices
           return (
-            <div key={gi} style={{ display: "flex", flexDirection: "row", gap: "16px", marginBottom: "16px", flexWrap: "wrap" }}>
-              <div style={{ flex: "1 1 0%", minWidth: 0 }}>
-                <MediaPlaceholder item={(nodes[a] as { type: "media"; item: MediaItem }).item} />
+            <div key={gi} style={{ display: "flex", flexDirection: "row", gap: "16px", marginBottom: "16px", flexWrap: "wrap", ...(exp1.active ? { borderRadius: exp1.radius, overflow: "hidden" } : undefined) }}>
+              <div style={{ flex: "1 1 0%", minWidth: 0, ...(exp1.active ? { borderRadius: exp1.radius, overflow: "hidden" } : undefined) }}>
+                <MediaPlaceholder item={(nodes[a] as { type: "media"; item: MediaItem }).item} onAnalyze={handleAnalyzeMediaImage} />
               </div>
-              <div style={{ flex: "1 1 0%", minWidth: 0 }}>
-                <MediaPlaceholder item={(nodes[b] as { type: "media"; item: MediaItem }).item} />
+              <div style={{ flex: "1 1 0%", minWidth: 0, ...(exp1.active ? { borderRadius: exp1.radius, overflow: "hidden" } : undefined) }}>
+                <MediaPlaceholder item={(nodes[b] as { type: "media"; item: MediaItem }).item} onAnalyze={handleAnalyzeMediaImage} />
               </div>
             </div>
           )
@@ -236,7 +250,8 @@ export function BlockContentRenderer({
             childBlocks={childBlocks}
             onNavigateToChild={onNavigateToChild}
             blockHasMedia={blockHasMedia}
-            onAnalyzeTable={handleAnalyzeTable}
+            onBlockAction={onBlockAction}
+            sourceBlockId={block.id}
             temporaryHighlightChildId={temporaryHighlightChildId}
             temporaryHighlightFading={temporaryHighlightFading}
             showChildHighlights={showChildHighlights}
@@ -253,7 +268,8 @@ function ContentNodeView({
   childBlocks,
   onNavigateToChild,
   blockHasMedia,
-  onAnalyzeTable,
+  onBlockAction,
+  sourceBlockId,
   temporaryHighlightChildId,
   temporaryHighlightFading = false,
   showChildHighlights = false,
@@ -263,16 +279,29 @@ function ContentNodeView({
   childBlocks: Block[]
   onNavigateToChild?: (blockId: string) => void
   blockHasMedia?: boolean
-  onAnalyzeTable?: () => void
+  onBlockAction?: (request: BlockActionRequest) => void
+  sourceBlockId: string
   temporaryHighlightChildId?: string
   temporaryHighlightFading?: boolean
   showChildHighlights?: boolean
 }) {
   const COLORS = useThemeColors()
+  const exp1 = useExp1()
+
+  /* Exp1 shared styles for card-like node wrappers */
+  const exp1NodeStyle: React.CSSProperties | undefined = exp1.active
+    ? { transition: `all 0.3s ${exp1.ease}` }
+    : undefined
+  const exp1CardStyle: React.CSSProperties | undefined = exp1.active
+    ? { background: exp1.surfaceBg, borderColor: "rgba(255,255,255,0.06)", transition: `all 0.3s ${exp1.ease}` }
+    : undefined
+  const exp1MediaStyle: React.CSSProperties | undefined = exp1.active
+    ? { borderRadius: exp1.radius, overflow: "hidden" as const, transition: `all 0.3s ${exp1.ease}` }
+    : undefined
 
   if (node.type === "markdown") {
     const { text: cleanText, media: extractedMedia } = extractMediaFromText(node.content, { maxItems: 12 })
-    const showExtractedMedia = !blockHasMedia && extractedMedia.length > 0
+    const showExtractedMedia = extractedMedia.length > 0
 
     /* Compute highlight ranges: permanent (showChildHighlights) or temporary (2s window) */
     const childrenForHighlight = showChildHighlights
@@ -293,19 +322,35 @@ function ContentNodeView({
     const isFading = !showChildHighlights && temporaryHighlightFading
 
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1NodeStyle }}>
         <Markdownish
           content={cleanText}
           variant={variant}
-          onAnalyzeTable={onAnalyzeTable}
+          onBlockAction={onBlockAction}
+          sourceBlockId={sourceBlockId}
           highlightRanges={highlightRanges.length > 0 ? highlightRanges : undefined}
           onNavigateToChild={showChildHighlights ? onNavigateToChild : undefined}
           highlightFading={isFading}
         />
         {showExtractedMedia && (
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "12px", ...exp1MediaStyle }}>
             {extractedMedia.map((item) => (
-              <MediaPlaceholder key={item.id} item={item} />
+              <MediaPlaceholder
+                key={item.id}
+                item={item}
+                onAnalyze={
+                  onBlockAction && item.type === "image"
+                    ? () => {
+                        const action = resolveBlockActions("image", { sourceBlockId }, {
+                          src: item.source,
+                          caption: item.label,
+                        }).find((descriptor) => descriptor.request.actionType === "analyze")
+                        if (!action) return
+                        onBlockAction({ ...action.request, sourceBlockId })
+                      }
+                    : undefined
+                }
+              />
             ))}
           </div>
         )}
@@ -315,50 +360,65 @@ function ContentNodeView({
 
   /* Structured block types */
   if (node.type === "media") {
+    const mediaItem = node.item as MediaItem
     return (
-      <div style={{ marginBottom: "16px" }}>
-        <MediaPlaceholder item={node.item} />
+      <div style={{ marginBottom: "16px", ...exp1MediaStyle }}>
+        <MediaPlaceholder
+          item={mediaItem}
+          onAnalyze={
+            onBlockAction && mediaItem.type === "image"
+              ? () => {
+                  const action = resolveBlockActions("image", { sourceBlockId }, {
+                    src: mediaItem.source,
+                    caption: mediaItem.label,
+                  }).find((descriptor) => descriptor.request.actionType === "analyze")
+                  if (!action) return
+                  onBlockAction({ ...action.request, sourceBlockId })
+                }
+              : undefined
+          }
+        />
       </div>
     )
   }
   if (node.type === "references") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <ReferencesBlock items={node.items} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "keyTerms") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <KeyTermsBlock terms={node.terms} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "quiz") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <QuizBlock questions={node.questions} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "tableOfContents") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <TableOfContentsBlock items={node.items} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "youtubeEmbed") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1MediaStyle }}>
         <YouTubeEmbedBlock url={node.url} title={node.title} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "translation") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <TranslationBlock
           original={node.original}
           translated={node.translated}
@@ -371,42 +431,42 @@ function ContentNodeView({
   }
   if (node.type === "diagram") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <DiagramBlock data={node.data} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "date") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1NodeStyle }}>
         <DateBlock date={node.date} format={node.format} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "flashcards") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <FlashcardBlock cards={node.cards} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "linkEmbed") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <LinkEmbedBlock data={node.data} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "simulation") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <SimulationBlock config={node.config} variant={variant} COLORS={COLORS} />
       </div>
     )
   }
   if (node.type === "socialPostEmbed") {
     return (
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "16px", ...exp1CardStyle }}>
         <SocialPostEmbedBlock
           platform={node.platform}
           url={node.url}
@@ -429,6 +489,8 @@ export function MarkdownWithChildLinks({
   content,
   childBlocks,
   onNavigateToChild,
+  onBlockAction,
+  sourceBlockId,
   variant = "textbook",
   temporaryHighlightChildId,
   temporaryHighlightFading = false,
@@ -436,6 +498,8 @@ export function MarkdownWithChildLinks({
   content: string
   childBlocks: Block[]
   onNavigateToChild?: (blockId: string) => void
+  onBlockAction?: (request: BlockActionRequest) => void
+  sourceBlockId?: string
   variant?: "textbook" | "view" | "card"
   /** When set, show temporary highlight for this child only (e.g. when returning from child via Parent button) */
   temporaryHighlightChildId?: string
@@ -458,12 +522,14 @@ export function MarkdownWithChildLinks({
   }, [content, effectiveChildren])
 
   if (highlightRanges.length === 0) {
-    return <Markdownish content={content} variant={variant} />
+    return <Markdownish content={content} variant={variant} onBlockAction={onBlockAction} sourceBlockId={sourceBlockId} />
   }
   return (
     <Markdownish
       content={content}
       variant={variant}
+      onBlockAction={onBlockAction}
+      sourceBlockId={sourceBlockId}
       highlightRanges={highlightRanges}
       onNavigateToChild={isTemporary ? undefined : onNavigateToChild}
       highlightFading={isTemporary ? temporaryHighlightFading : false}

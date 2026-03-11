@@ -14,6 +14,12 @@ export interface SettingsCacheData {
     limit: number
     reset_date?: string
   } | null
+  storageUsage: {
+    used_bytes: number
+    reserved_bytes: number
+    limit_bytes: number
+    available_bytes: number
+  } | null
   timestamp: number
 }
 
@@ -39,6 +45,7 @@ export function setSettingsCache(payload: Partial<Omit<SettingsCacheData, "times
       memory: payload.memory ?? existing?.memory ?? {},
       hasMemory: payload.hasMemory ?? existing?.hasMemory ?? false,
       tokenUsage: payload.tokenUsage !== undefined ? payload.tokenUsage : existing?.tokenUsage ?? null,
+      storageUsage: payload.storageUsage !== undefined ? payload.storageUsage : existing?.storageUsage ?? null,
       timestamp: Date.now(),
     }
     sessionStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(data))

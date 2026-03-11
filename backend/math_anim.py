@@ -36,7 +36,7 @@ except ImportError:
 
 DEFAULT_ANIM_PROVIDER = "gemini"
 DEFAULT_MODEL_BY_PROVIDER = {
-    "openai": "gpt-5.2",
+    "openai": "gpt-5.4",
     "gemini": "gemini-3-flash-preview",
 }
 PROVIDER_ALIASES = {

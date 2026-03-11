@@ -19,7 +19,7 @@ Parameters:
 
   OpenAIModel:
     Type: String
-    Default: gpt-5.2
+    Default: gpt-5.4
     Description: Model to use for chat completions
 
   FirebaseProjectId:
@@ -50,12 +50,12 @@ Parameters:
 
   AllowedOrigins:
     Type: String
-    Default: http://localhost:3000,http://localhost:5173,https://fpai.reunifylabs.com,https://d1gyb6wodlq2q2.cloudfront.net
+    Default: http://localhost:3000,http://localhost:5173,https://fpai.reunifylabs.com,https://d3qsqv0u3opa26.cloudfront.net
     Description: Comma-separated allowed origins for API CORS and share URL fallback
 
   AssetsAllowedOrigins:
     Type: String
-    Default: http://localhost:3000,http://localhost:5173,https://d1gyb6wodlq2q2.cloudfront.net,https://fpai.reunifylabs.com
+    Default: http://localhost:3000,http://localhost:5173,https://d3qsqv0u3opa26.cloudfront.net,https://fpai.reunifylabs.com
     Description: Comma-separated allowed origins for S3 asset CORS
 
   SharePublicBaseUrl:
@@ -87,6 +87,7 @@ Resources:
       Environment:
         Variables:
           OPENAI_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:OPENAI_API_KEY}}'
+          ANTHROPIC_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:ANTHROPIC_API_KEY}}'
           GEMINI_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:GEMINI_API_KEY}}'
           BRAVE_API_KEY: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:BRAVE_API_KEY}}'
           FIREBASE_SERVICE_ACCOUNT_JSON: !Sub '{{resolve:secretsmanager:${ApiKeysSecretId}:SecretString:FIREBASE_SERVICE_ACCOUNT_JSON}}'
@@ -108,6 +109,7 @@ Resources:
           FRONTEND_EVENTS_TABLE: !Ref FrontendEventsTable
           WAITLIST_TABLE: !Ref WaitlistTable
           ASSETS_BUCKET: !Ref AssetsBucket
+          MAX_USER_STORAGE_BYTES: "5368709120"
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SessionsTable
@@ -180,6 +182,12 @@ Resources:
             Path: /documents
             Method: GET
             RestApiId: !Ref FPAIApi
+        DeleteDocument:
+          Type: Api
+          Properties:
+            Path: /documents
+            Method: DELETE
+            RestApiId: !Ref FPAIApi
         DocumentDownload:
           Type: Api
           Properties:
@@ -203,6 +211,24 @@ Resources:
           Properties:
             Path: /session
             Method: DELETE
+            RestApiId: !Ref FPAIApi
+        AnalyzeSessionComponent:
+          Type: Api
+          Properties:
+            Path: /session/analysis
+            Method: POST
+            RestApiId: !Ref FPAIApi
+        ListSessionComponentAnalysis:
+          Type: Api
+          Properties:
+            Path: /session/analysis
+            Method: GET
+            RestApiId: !Ref FPAIApi
+        ListSessionItemChanges:
+          Type: Api
+          Properties:
+            Path: /session/changes
+            Method: GET
             RestApiId: !Ref FPAIApi
         CreateSessionShare:
           Type: Api

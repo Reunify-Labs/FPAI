@@ -3,7 +3,7 @@
 import { useState, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { useChat } from "@/context/ChatContext"
-import { useThemeColors, useIsDark } from "@/context/ThemeContext"
+import { useThemeColors, useIsDark, useExp1 } from "@/context/ThemeContext"
 import { useScrollbarOnScroll } from "@/hooks/useScrollbarOnScroll"
 import { FONTS } from "@/lib/constants"
 import Link from "next/link"
@@ -28,6 +28,7 @@ function BlockRow({
   onRename,
   onDelete,
   readOnly = false,
+  index = 0,
 }: {
   id: string
   title: string
@@ -38,9 +39,11 @@ function BlockRow({
   onRename: (title: string) => void
   onDelete: () => void
   readOnly?: boolean
+  index?: number
 }) {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const [hovered, setHovered] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(title)
@@ -57,24 +60,40 @@ function BlockRow({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onClick={onSelect}
+      {...(exp1.active ? { "data-exp1-card": true } : {})}
       style={{
         display: "flex",
         alignItems: "center",
         gap: "12px",
         padding: "14px 16px",
-        borderRadius: "10px",
+        borderRadius: exp1.active ? "16px" : "10px",
         cursor: "pointer",
-        background: hovered ? COLORS.hover : "transparent",
-        transition: "background 0.15s",
+        background: exp1.active
+          ? (hovered ? "rgba(255,255,255,0.03)" : "transparent")
+          : (hovered ? COLORS.hover : "transparent"),
+        transition: exp1.active ? `all 0.5s ${exp1.ease}` : "background 0.15s",
+        ...(exp1.active ? {
+          backdropFilter: "blur(20px) saturate(1.4)",
+          WebkitBackdropFilter: "blur(20px) saturate(1.4)",
+          border: `1px solid rgba(255,255,255,0.06)`,
+          animation: "exp1FadeIn 0.5s cubic-bezier(0.22,1,0.36,1) both",
+          animationDelay: `${index * 0.04}s`,
+        } : {}),
       }}
     >
       <div
         style={{
           width: "36px",
           height: "36px",
-          borderRadius: "8px",
-          background: isBlockSession ? COLORS.accentDim : "rgba(255,255,255,0.04)",
-          border: `1px solid ${isBlockSession ? "rgba(196,117,0,0.2)" : COLORS.border}`,
+          borderRadius: exp1.active ? "10px" : "8px",
+          background: exp1.active
+            ? (isBlockSession ? "rgba(212,168,83,0.08)" : "rgba(255,255,255,0.03)")
+            : (isBlockSession ? COLORS.accentDim : "rgba(255,255,255,0.04)"),
+          border: `1px solid ${
+            exp1.active
+              ? (isBlockSession ? "rgba(212,168,83,0.15)" : "rgba(255,255,255,0.06)")
+              : (isBlockSession ? "rgba(196,117,0,0.2)" : COLORS.border)
+          }`,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -209,13 +228,14 @@ export function BlocksView() {
             No blocks yet. Start exploring to build your knowledge tree.
           </p>
         )}
-        {conversations.map((c) => {
+        {conversations.map((c, i) => {
           const isBlockSession = c.kind === "block"
           const blockSessionId = c.backendSessionId || c.id
           return (
             <BlockRow
               key={c.id}
               id={c.id}
+              index={i}
               title={c.title}
               updatedAt={c.updatedAt}
               subtitle={

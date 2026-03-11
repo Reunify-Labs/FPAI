@@ -15,16 +15,21 @@ import concurrent.futures
 
 from llm_client import (
     LLMError,
-    openai_chat,
-    openai_chat_stream,
+    openai_chat as _openai_chat,
+    llm_chat,
+    llm_chat_stream,
+    is_gemini_model,
     openai_upload_file,
     openai_create_vector_store,
     openai_wait_for_vector_store_files,
     openai_add_files_to_vector_store,
+    openai_search_vector_store,
 )
 from tutor_prompts import DEFAULT_USER_PROFILE
 from brave_images import BraveImageError, search_brave_images, verify_image_url
 from wiki_images import WikiImageError, search_wiki_images, verify_image_url as wiki_verify_image_url
+
+openai_chat = _openai_chat
 
 
 # Define available tools
@@ -243,8 +248,68 @@ TOOLS = [
                         },
                         "description": "Relevant educational YouTube video URLs",
                     },
+                    "learning_objectives": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "3-5 learning objectives the block covers",
+                    },
+                    "flashcards": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "front": {"type": "string"},
+                                "back": {"type": "string"},
+                                "variant": {
+                                    "type": "string",
+                                    "enum": ["vocabulary", "terminology", "concept", "formula", "definition"],
+                                },
+                            },
+                            "required": ["front", "back"],
+                        },
+                        "description": "Flashcards for spaced repetition study. Each card has a front (question/term) and back (answer/definition).",
+                    },
+                    "translations": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "original": {"type": "string"},
+                                "translated": {"type": "string"},
+                                "language": {"type": "string"},
+                            },
+                            "required": ["original", "translated"],
+                        },
+                        "description": "Side-by-side translations of key terms, phrases, or passages. Include the target language name.",
+                    },
                 },
                 "required": ["content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_uploaded_documents",
+            "description": (
+                "Search chunks from user-uploaded documents already indexed for this session. "
+                "Use this before asking the user to paste document content. "
+                "Best for questions about attached PDFs/docs."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The question or search query to run against uploaded documents.",
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Maximum number of chunks to return (1-10).",
+                        "default": 6,
+                    },
+                },
+                "required": ["query"],
             },
         },
     },
@@ -650,16 +715,22 @@ def _looks_like_file_access_failure(text):
     return any(token in cleaned for token in indicators)
 
 
-def _tools_for_request(web_search=False):
+def _tools_for_request(web_search=False, include_uploaded_documents_search=False):
     """
     Build tool list for this run.
 
-    Always returns the full tool set. Image-search function tools
+    Returns the tool set for this run. Image-search function tools
     (search_brave_images, search_wiki_images) must remain available even
     when web_search is enabled because OpenAI's built-in web_search does
     not return images.
     """
-    return TOOLS
+    if include_uploaded_documents_search:
+        return TOOLS
+    return [
+        tool
+        for tool in TOOLS
+        if str((tool.get("function") or {}).get("name") or "").strip() != "search_uploaded_documents"
+    ]
 
 
 def _append_reasoning_summary(block, reasoning):
@@ -801,6 +872,8 @@ def assess_context_or_answer_simple(
     system_prompt = get_pre_flight_prompt()
     
     _PRE_FLIGHT_TOOL_NAMES = {"update_learner_profile", "lookup_platform_help"}
+    if is_gemini_model(model) and enable_file_search and vector_store_id:
+        _PRE_FLIGHT_TOOL_NAMES.add("search_uploaded_documents")
     tools = [t for t in TOOLS if t["function"]["name"] in _PRE_FLIGHT_TOOL_NAMES]
     
     # Append current profile context
@@ -819,6 +892,16 @@ def assess_context_or_answer_simple(
                 ),
             }
         )
+        if is_gemini_model(model):
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "When document-specific evidence is needed, call search_uploaded_documents "
+                        "before asking the user for manual excerpts."
+                    ),
+                }
+            )
     
     if session_messages:
         # We append the conversation history, which already contains the user's latest message
@@ -826,7 +909,7 @@ def assess_context_or_answer_simple(
     else:
         messages.append({"role": "user", "content": user_message})
         
-    response = openai_chat(
+    response = llm_chat(
         messages,
         model=model,
         tools=tools,
@@ -879,7 +962,7 @@ def assess_context_or_answer_simple(
                 "tool_calls": tool_calls,
             })
             messages.extend(tool_result_messages)
-            followup = openai_chat(
+            followup = llm_chat(
                 messages,
                 model=model,
                 tools=tools,
@@ -1046,6 +1129,40 @@ def execute_tool(name, arguments, session=None):
             "current_profile": current_profile,
         }
 
+    elif name == "search_uploaded_documents":
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            return {"success": False, "error": "Missing required field: query"}
+
+        vector_store_id = str(arguments.get("vector_store_id") or "").strip()
+        if not vector_store_id and session is not None:
+            vector_store_id = str(getattr(session, "openai_vector_store_id", "") or "").strip()
+        if not vector_store_id:
+            return {"success": False, "error": "No uploaded-document index is available for this session."}
+
+        max_results = arguments.get("max_results", 6)
+        try:
+            max_results = int(max_results)
+        except (TypeError, ValueError):
+            max_results = 6
+        max_results = max(1, min(max_results, 10))
+
+        try:
+            payload = openai_search_vector_store(
+                vector_store_id=vector_store_id,
+                query=query,
+                max_results=max_results,
+            )
+            chunks = payload.get("results") if isinstance(payload, dict) else []
+            return {
+                "success": True,
+                "vector_store_id": vector_store_id,
+                "query": query,
+                "results": chunks if isinstance(chunks, list) else [],
+            }
+        except Exception as e:
+            return {"success": False, "error": f"Document search failed: {e}"}
+
     elif name == "create_main_block":
         title = str(arguments.get("title") or "").strip()
         summary = str(arguments.get("summary") or "").strip()
@@ -1060,7 +1177,7 @@ def execute_tool(name, arguments, session=None):
             "content": content,
         }
         # Pass through structured fields if provided.
-        for field_name in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls"):
+        for field_name in ("learning_objectives", "key_terms", "references", "quiz_questions", "youtube_urls", "flashcards", "translations"):
             val = arguments.get(field_name)
             if isinstance(val, list) and val:
                 result[field_name] = val
@@ -1222,20 +1339,40 @@ def _build_content_nodes(created_main_block, tool_results=None):
             nodes.append({"type": "keyTerms", "terms": terms})
 
     refs = created_main_block.get("references")
+    items = []
     if isinstance(refs, list) and refs:
-        items = []
         for i, r in enumerate(refs):
             if isinstance(r, dict) and r.get("text"):
                 item = {
-                    "id": f"ref-{i}",
+                    "id": f"ref-{i + 1}",
                     "label": str(i + 1),
                     "text": str(r["text"]),
                 }
                 if r.get("url"):
                     item["url"] = str(r["url"])
                 items.append(item)
-        if items:
-            nodes.append({"type": "references", "items": items})
+
+    # Fallback: when OpenAI-style citation tokens are present in content but
+    # structured references were not returned, still generate placeholder
+    # entries so inline chips can scroll somewhere meaningful.
+    if not items:
+        seen_refs = set()
+        for m in _re.finditer(r"turn\d+search(\d+)", content, flags=_re.IGNORECASE):
+            try:
+                one_based = int(m.group(1)) + 1
+            except Exception:
+                continue
+            if one_based <= 0 or one_based in seen_refs:
+                continue
+            seen_refs.add(one_based)
+            items.append({
+                "id": f"ref-{one_based}",
+                "label": str(one_based),
+                "text": f"Web source #{one_based} (details unavailable in this response metadata).",
+            })
+
+    if items:
+        nodes.append({"type": "references", "items": items})
 
     quiz = created_main_block.get("quiz_questions")
     if isinstance(quiz, list) and quiz:
@@ -1251,6 +1388,31 @@ def _build_content_nodes(created_main_block, tool_results=None):
                 })
         if questions:
             nodes.append({"type": "quiz", "questions": questions})
+
+    fc = created_main_block.get("flashcards")
+    if isinstance(fc, list) and fc:
+        cards = []
+        for i, card in enumerate(fc):
+            if isinstance(card, dict) and card.get("front") and card.get("back"):
+                cards.append({
+                    "id": f"fc-{i + 1}",
+                    "front": str(card["front"]),
+                    "back": str(card["back"]),
+                    "variant": str(card.get("variant") or "concept"),
+                })
+        if cards:
+            nodes.append({"type": "flashcards", "cards": cards})
+
+    translations = created_main_block.get("translations")
+    if isinstance(translations, list) and translations:
+        for i, t in enumerate(translations):
+            if isinstance(t, dict) and t.get("original") and t.get("translated"):
+                nodes.append({
+                    "type": "translation",
+                    "original": str(t["original"]),
+                    "translated": str(t["translated"]),
+                    "language": str(t.get("language") or ""),
+                })
 
     yt = created_main_block.get("youtube_urls")
     if isinstance(yt, list) and yt:
@@ -1287,7 +1449,7 @@ def run_agent(
     Returns:
         The final response from the agent
     """
-    model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
+    model = model or os.getenv("OPENAI_MODEL", "gpt-5.4")
     
     system_message = system_message or (
         "You are a helpful assistant with access to visual tools. "
@@ -1324,7 +1486,7 @@ def run_agent(
             print(f"\n--- Turn {turn + 1} ---")
         
         try:
-            response = openai_chat(
+            response = llm_chat(
                 messages,
                 model=model,
                 tools=active_tools,
@@ -1421,7 +1583,7 @@ def run_orchestrator(messages, model, max_tokens, timeout=120, enable_web_search
         "content": "You are the Orchestrator. Your ONLY job is to call the create_skeleton tool to break the user's request into 3-4 logical, comprehensive sections. Assign clear, detailed instructions to each section. Prioritize depth over quantity—do NOT add more sections just because you have more space; instead, instruct sub-agents to explore every nuance of the topic within these few core sections."
     })
     
-    response = openai_chat(
+    response = llm_chat(
         orch_messages,
         model=model,
         tools=tools,
@@ -1467,7 +1629,7 @@ def run_subagent(
     
     for turn in range(8):
         try:
-            response = openai_chat(
+            response = llm_chat(
                 sub_messages,
                 model=model,
                 tools=active_tools,
@@ -1585,7 +1747,8 @@ def run_agent_with_session(
     """
     from models import Block
     
-    model = model or os.getenv("OPENAI_MODEL", "gpt-5.2")
+    model = model or os.getenv("OPENAI_MODEL", "gpt-5.4")
+    gemini_request = is_gemini_model(model)
     
     # Add user message to session, including attachment metadata for persistence.
     session.add_user_message(user_message, attachments=attachment_metadata)
@@ -1671,7 +1834,7 @@ def run_agent_with_session(
     vector_store_id = getattr(session, "openai_vector_store_id", None)
     enable_file_search = False
 
-    if searchable_files and model.startswith("gpt"):
+    if searchable_files and (model.startswith("gpt") or gemini_request):
         upload_records = []
         for sf in searchable_files:
             filename = str(sf.get("filename") or "file")
@@ -1819,14 +1982,24 @@ def run_agent_with_session(
 
     if vector_store_id:
         enable_file_search = True
-        _insert_system_instruction(
-            messages,
-            (
-                "File search context is available for this session. "
-                "When the user asks about uploaded documents, use file_search results first. "
-                "Do not ask the user to paste the document text unless retrieval fails."
-            ),
-        )
+        if gemini_request:
+            _insert_system_instruction(
+                messages,
+                (
+                    "Uploaded document retrieval is available via search_uploaded_documents. "
+                    "Use it before asking the user to paste document text. "
+                    "When citing results, include relevant excerpt details."
+                ),
+            )
+        else:
+            _insert_system_instruction(
+                messages,
+                (
+                    "File search context is available for this session. "
+                    "When the user asks about uploaded documents, use file_search results first. "
+                    "Do not ask the user to paste the document text unless retrieval fails."
+                ),
+            )
 
     # --- Pre-Flight Check ---
     # Only if this is a main block generation (depth 0)
@@ -1875,7 +2048,10 @@ def run_agent_with_session(
             return response_block
 
     forced_tool_choice = None
-    active_tools = _tools_for_request(web_search)
+    active_tools = _tools_for_request(
+        web_search,
+        include_uploaded_documents_search=bool(gemini_request and vector_store_id),
+    )
     created_main_block = None
     should_stream = callable(stream_text_callback) or callable(stream_reasoning_callback)
     
@@ -1976,7 +2152,7 @@ def run_agent_with_session(
         
         try:
             if should_stream:
-                response = openai_chat_stream(
+                response = llm_chat_stream(
                     messages,
                     model=model,
                     tools=active_tools,
@@ -1991,7 +2167,7 @@ def run_agent_with_session(
                     on_reasoning_delta=stream_reasoning_callback,
                 )
             else:
-                response = openai_chat(
+                response = llm_chat(
                     messages,
                     model=model,
                     tools=active_tools,

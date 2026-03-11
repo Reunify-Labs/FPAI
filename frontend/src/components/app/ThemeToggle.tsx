@@ -1,7 +1,7 @@
 "use client"
 
 import React from "react"
-import { useTheme, useThemeColors, useIsDark, type ThemePreference } from "@/context/ThemeContext"
+import { useTheme, useThemeColors, useIsDark, useExp1, type ThemePreference } from "@/context/ThemeContext"
 import { FONTS, EASE_OUT } from "@/lib/constants"
 
 const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNode }[] = [
@@ -42,24 +42,39 @@ const THEME_OPTIONS: { key: ThemePreference; label: string; icon: React.ReactNod
       </svg>
     ),
   },
+  {
+    key: "exp1",
+    label: "Exp1",
+    icon: (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 2L2 7l10 5 10-5-10-5z" />
+        <path d="M2 17l10 5 10-5" />
+        <path d="M2 12l10 5 10-5" />
+      </svg>
+    ),
+  },
 ]
 
-/** Theme toggle — Dark / Light / System. Persists to localStorage. */
+/** Theme toggle — Dark / Light / System / Exp1. Persists to localStorage. */
 export function ThemeToggle() {
   const COLORS = useThemeColors()
   const isDark = useIsDark()
+  const exp1 = useExp1()
   const { preference, setPreference } = useTheme()
   const activeIdx = THEME_OPTIONS.findIndex((o) => o.key === preference)
 
   const TRACK_H = 36
   const PILL_PAD = 3
   const segmentCount = THEME_OPTIONS.length
-  /* Pill width keeps left/right padding symmetric: so right segment doesn't overlap right margin */
   const pillWidthPct = `calc(${100 / segmentCount}% - ${PILL_PAD * 2}px)`
   const pillLeftPct = `calc(${(activeIdx * 100) / segmentCount}% + ${PILL_PAD}px)`
 
-  const trackBg = isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"
-  const pillBg = isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)"
+  const trackBg = exp1.active
+    ? "rgba(255,255,255,0.03)"
+    : isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)"
+  const pillBg = exp1.active
+    ? "rgba(255,255,255,0.08)"
+    : isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.08)"
 
   return (
     <div
@@ -67,11 +82,12 @@ export function ThemeToggle() {
         position: "relative",
         display: "flex",
         width: "100%",
-        maxWidth: "320px",
+        maxWidth: "420px",
         background: trackBg,
-        borderRadius: "10px",
+        borderRadius: exp1.active ? "14px" : "10px",
         padding: `${PILL_PAD}px`,
         border: `1px solid ${COLORS.border}`,
+        ...(exp1.active ? { backdropFilter: exp1.glass } : {}),
       }}
       role="radiogroup"
       aria-label="Theme"
@@ -83,9 +99,9 @@ export function ThemeToggle() {
           left: pillLeftPct,
           width: pillWidthPct,
           height: `${TRACK_H - PILL_PAD * 2}px`,
-          borderRadius: "7px",
+          borderRadius: exp1.active ? "11px" : "7px",
           background: pillBg,
-          transition: `left 0.25s ${EASE_OUT}`,
+          transition: exp1.active ? `left 0.5s ${exp1.ease}` : `left 0.25s ${EASE_OUT}`,
           pointerEvents: "none",
         }}
       />
@@ -109,14 +125,15 @@ export function ThemeToggle() {
               gap: "6px",
               background: "transparent",
               border: "none",
-              borderRadius: "7px",
+              borderRadius: exp1.active ? "11px" : "7px",
               color: isActive ? COLORS.textPrimary : COLORS.textTertiary,
               cursor: "pointer",
-              transition: "color 0.2s",
+              transition: exp1.active ? `color 0.4s ${exp1.ease}` : "color 0.2s",
               padding: 0,
               fontFamily: FONTS.sans,
               fontSize: "13px",
               fontWeight: isActive ? 500 : 400,
+              letterSpacing: exp1.active ? "0.01em" : undefined,
             }}
           >
             <span style={{ display: "flex", flexShrink: 0 }}>{opt.icon}</span>

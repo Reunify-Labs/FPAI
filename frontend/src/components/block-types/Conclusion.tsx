@@ -2,6 +2,8 @@
 
 import React from "react"
 import { FONTS } from "@/lib/constants"
+import { InlineRich } from "@/components/ui/RichText"
+import { normalizeSessionFacingText } from "@/lib/sessionText"
 import type { BlockVariant } from "@/types/block-types"
 import type { ThemeColors } from "@/context/ThemeContext"
 
@@ -26,6 +28,7 @@ export const ConclusionBlock = React.memo(function ConclusionBlock({
   const margin = variant === "card" ? "8px 0" : "20px 0"
   const fontSize = variant === "card" ? "12px" : "15px"
   const padding = variant === "card" ? "12px 14px" : "20px 24px"
+  const normalizedContent = normalizeSessionFacingText(content)
 
   return (
     <div
@@ -57,7 +60,7 @@ export const ConclusionBlock = React.memo(function ConclusionBlock({
           margin: 0,
         }}
       >
-        {renderContent ? renderContent(content) : content}
+        {renderContent ? renderContent(content) : <InlineRich text={normalizedContent} variant={variant} />}
       </p>
       {keyTakeaways && keyTakeaways.length > 0 && (
         <ul
@@ -79,7 +82,7 @@ export const ConclusionBlock = React.memo(function ConclusionBlock({
                 lineHeight: 1.6,
               }}
             >
-              {renderContent ? renderContent(item) : item}
+              {renderContent ? renderContent(item) : <InlineRich text={normalizeSessionFacingText(item)} variant={variant} />}
             </li>
           ))}
         </ul>

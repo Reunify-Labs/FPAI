@@ -179,6 +179,56 @@ def test_put_memory_rejects_missing_required_field_when_complete_onboarding(monk
     mock_persist.assert_not_called()
 
 
+def test_put_memory_allows_missing_background_when_complete_onboarding(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    event = {
+        "httpMethod": "PUT",
+        "path": "/memory",
+        "headers": {"Authorization": "Bearer test-token"},
+        "body": json.dumps(
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "J",
+                "onboarding_goals": ["curiosity"],
+                "discovery_source": "search",
+                "user_role": "engineer",
+                "complete_onboarding": True,
+            }
+        ),
+    }
+
+    with patch("lambda_handler._verify_firebase_token") as mock_verify, patch(
+        "lambda_handler._persist_user_profile"
+    ) as mock_persist, patch("lambda_handler._load_saved_user_profile") as mock_load:
+        mock_verify.return_value = {"uid": "user-1", "email": "jane@example.com"}
+        mock_load.side_effect = [
+            {},
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "nickname": "J",
+                "preferred_name": "J",
+                "onboarding_goals": ["curiosity"],
+                "discovery_source": "search",
+                "user_role": "engineer",
+                "onboarding_version": "v1",
+                "onboarding_completed_at": "2026-03-05T12:00:00",
+            },
+        ]
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["memory"]["onboarding_version"] == "v1"
+    assert "onboarding_completed_at" in body["memory"]
+
+    mock_persist.assert_called_once()
+    persisted_payload = mock_persist.call_args.args[1]
+    assert "background_level" not in persisted_payload
+
+
 def test_put_memory_rejects_invalid_discovery_source(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {
@@ -504,6 +554,168 @@ def test_get_presigned_url_success_includes_s3_refs():
     assert body["s3_key"].startswith("uploads/")
 
 
+def test_storage_quota_reservation_accepts_exact_boundary(monkeypatch):
+    monkeypatch.delenv("USERS_TABLE", raising=False)
+    monkeypatch.setenv("MAX_USER_STORAGE_BYTES", "100")
+    user_id = "quota-boundary-user"
+    lambda_handler.user_store.delete(user_id)
+
+    lambda_handler._ensure_user_storage_backfilled(user_id)
+    ok1, _ = lambda_handler._reserve_storage_quota_atomic(user_id, requested_bytes=60)
+    ok2, _ = lambda_handler._reserve_storage_quota_atomic(user_id, requested_bytes=40)
+    ok3, snapshot = lambda_handler._reserve_storage_quota_atomic(user_id, requested_bytes=1)
+
+    assert ok1 is True
+    assert ok2 is True
+    assert ok3 is False
+    assert snapshot["used_bytes"] + snapshot["reserved_bytes"] == snapshot["limit_bytes"]
+
+
+def test_get_presigned_url_returns_413_when_storage_limit_exceeded(monkeypatch):
+    event = {
+        "httpMethod": "POST",
+        "path": "/uploads/presigned",
+        "body": json.dumps(
+            {
+                "filename": "notes.md",
+                "file_type": "text/markdown",
+                "size_bytes": 1024,
+            }
+        ),
+    }
+    snapshot = {
+        "used_bytes": 90,
+        "reserved_bytes": 10,
+        "limit_bytes": 100,
+        "available_bytes": 0,
+    }
+
+    with patch.dict("os.environ", {"ASSETS_BUCKET": "bucket"}), patch(
+        "lambda_handler._reserve_storage_quota_atomic"
+    ) as mock_reserve:
+        mock_reserve.return_value = (False, snapshot)
+        response = handler(event, None)
+
+    assert response["statusCode"] == 413
+    body = json.loads(response["body"])
+    assert body["error"] == "Storage limit exceeded"
+    assert body["storage"] == snapshot
+
+
+def test_storage_backfill_runs_once_per_user(monkeypatch):
+    monkeypatch.delenv("USERS_TABLE", raising=False)
+    user_id = "storage-backfill-user"
+    lambda_handler.user_store.delete(user_id)
+
+    with patch("lambda_handler._sum_user_upload_bytes") as mock_sum:
+        mock_sum.return_value = 123
+        first = lambda_handler._ensure_user_storage_backfilled(user_id)
+        second = lambda_handler._ensure_user_storage_backfilled(user_id)
+
+    assert first["used_bytes"] == 123
+    assert second["used_bytes"] == 123
+    assert mock_sum.call_count == 1
+
+
+def test_cleanup_stale_upload_preps_releases_stale_reservation(monkeypatch):
+    stale_row = {
+        "upload_id": "resv_1",
+        "kind": "storage_reservation",
+        "owner_user_id": "user-1",
+        "status": "reserved",
+        "reserved_size_bytes": 500,
+        "s3_bucket": "bucket",
+        "s3_key": "uploads/user-1/u1/file.txt",
+        "created_at": "2020-01-01T00:00:00",
+    }
+    table = MagicMock()
+    table.scan.return_value = {"Items": [stale_row]}
+    s3_client = MagicMock()
+
+    monkeypatch.setattr(lambda_handler, "Key", None)
+    with patch("lambda_handler.get_upload_prep_table", return_value=table), patch(
+        "lambda_handler.get_aws_client", return_value=s3_client
+    ), patch("lambda_handler._release_reserved_storage", return_value=True) as mock_release:
+        result = lambda_handler._cleanup_stale_upload_preps({"source": "aws.events"})
+
+    assert result["success"] is True
+    assert result["deleted"] == 1
+    mock_release.assert_called_once_with("user-1", reservation_id="resv_1", reserved_size_bytes=500)
+    table.delete_item.assert_called_once_with(Key={"upload_id": "resv_1"})
+
+
+def test_cleanup_stale_upload_preps_decrements_used_for_stale_prepared_upload(monkeypatch):
+    stale_row = {
+        "upload_id": "up_1",
+        "kind": "prepared_upload",
+        "owner_user_id": "user-1",
+        "status": "ready",
+        "storage_committed": True,
+        "storage_committed_bytes": 321,
+        "created_at": "2020-01-01T00:00:00",
+    }
+    table = MagicMock()
+    table.scan.return_value = {"Items": [stale_row]}
+    s3_client = MagicMock()
+
+    monkeypatch.setattr(lambda_handler, "Key", None)
+    with patch("lambda_handler.get_upload_prep_table", return_value=table), patch(
+        "lambda_handler.get_aws_client", return_value=s3_client
+    ), patch("lambda_handler._decrement_used_storage", return_value=True) as mock_decrement:
+        result = lambda_handler._cleanup_stale_upload_preps({"source": "aws.events"})
+
+    assert result["success"] is True
+    mock_decrement.assert_called_once_with("user-1", used_size_bytes=321)
+    table.delete_item.assert_called_once_with(Key={"upload_id": "up_1"})
+
+
+def test_cleanup_stale_upload_preps_ignores_document_tombstones(monkeypatch):
+    stale_row = {
+        "upload_id": "docdel_1",
+        "kind": "document_tombstone",
+        "owner_user_id": "user-1",
+        "status": "deleted",
+        "created_at": "2020-01-01T00:00:00",
+    }
+    table = MagicMock()
+    table.scan.return_value = {"Items": [stale_row]}
+    s3_client = MagicMock()
+
+    monkeypatch.setattr(lambda_handler, "Key", None)
+    with patch("lambda_handler.get_upload_prep_table", return_value=table), patch(
+        "lambda_handler.get_aws_client", return_value=s3_client
+    ):
+        result = lambda_handler._cleanup_stale_upload_preps({"source": "aws.events"})
+
+    assert result["success"] is True
+    assert result["scanned"] == 1
+    assert result["deleted"] == 0
+    table.delete_item.assert_not_called()
+
+
+def test_status_includes_storage_usage():
+    event = {
+        "httpMethod": "GET",
+        "path": "/status",
+    }
+    snapshot = {
+        "used_bytes": 10,
+        "reserved_bytes": 5,
+        "limit_bytes": 100,
+        "available_bytes": 85,
+    }
+
+    with patch("lambda_handler._ensure_user_storage_backfilled", return_value=snapshot), patch(
+        "lambda_handler.user_store"
+    ) as mock_user_store:
+        mock_user_store.get.return_value = None
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["storage"] == snapshot
+
+
 def test_documents_endpoint_lists_non_image_attachments():
     event = {
         "httpMethod": "GET",
@@ -668,6 +880,142 @@ def test_documents_endpoint_returns_partial_data_when_a_session_fails():
     assert body["partial_failures"] >= 1
     assert len(body["documents"]) == 1
     assert body["documents"][0]["name"] == "good.txt"
+
+
+def test_documents_endpoint_excludes_tombstoned_documents():
+    event = {
+        "httpMethod": "GET",
+        "path": "/documents",
+    }
+
+    with patch("lambda_handler.session_store") as mock_store, patch(
+        "lambda_handler._is_document_tombstoned", return_value=True
+    ):
+        mock_store.list_by_user.return_value = {
+            "sessions": [{"id": "session-1"}],
+            "next_cursor": None,
+        }
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.title = "Roadmap notes"
+        mock_session.updated_at = "2026-02-27T00:00:00"
+        mock_session.messages = [
+            {
+                "role": "user",
+                "attachments": [
+                    {
+                        "name": "paper.pdf",
+                        "type": "application/pdf",
+                        "s3_key": "uploads/user-1/paper.pdf",
+                        "s3_bucket": "bucket",
+                        "size_bytes": 1024,
+                    }
+                ],
+            }
+        ]
+        mock_store.get.return_value = mock_session
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["documents"] == []
+
+
+def test_delete_document_success_path_returns_storage_snapshot():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "uploads/user-1/docs/file.pdf",
+            "s3_bucket": "assets-bucket",
+        }
+    }
+    snapshot = {
+        "used_bytes": 100,
+        "reserved_bytes": 0,
+        "limit_bytes": 1000,
+        "available_bytes": 900,
+    }
+    mock_table = MagicMock()
+    mock_s3 = MagicMock()
+    mock_s3.head_object.return_value = {"ContentLength": 321}
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user", return_value=True
+    ), patch("lambda_handler._ensure_user_storage_backfilled"), patch(
+        "lambda_handler._get_document_tombstone", return_value={}
+    ), patch(
+        "lambda_handler.get_upload_prep_table", return_value=mock_table
+    ), patch(
+        "lambda_handler.get_aws_client", return_value=mock_s3
+    ), patch(
+        "lambda_handler._decrement_used_storage", return_value=True
+    ) as mock_decrement, patch(
+        "lambda_handler._load_user_storage_snapshot", return_value=snapshot
+    ):
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        response = lambda_handler.handle_delete_document(event)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["deleted"] is True
+    assert body["storage"] == snapshot
+    mock_s3.delete_object.assert_called_once_with(Bucket="assets-bucket", Key="uploads/user-1/docs/file.pdf")
+    mock_decrement.assert_called_once_with("user-1", used_size_bytes=321)
+    mock_table.put_item.assert_called_once()
+    mock_table.update_item.assert_called_once()
+
+
+def test_delete_document_idempotent_when_already_deleted():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "uploads/user-1/docs/file.pdf",
+            "s3_bucket": "assets-bucket",
+        }
+    }
+    snapshot = {
+        "used_bytes": 10,
+        "reserved_bytes": 0,
+        "limit_bytes": 1000,
+        "available_bytes": 990,
+    }
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user", return_value=True
+    ), patch(
+        "lambda_handler._get_document_tombstone", return_value={"status": "deleted"}
+    ), patch(
+        "lambda_handler._load_user_storage_snapshot", return_value=snapshot
+    ), patch("lambda_handler.get_upload_prep_table") as mock_get_table:
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        response = lambda_handler.handle_delete_document(event)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert body["deleted"] is False
+    assert body["storage"] == snapshot
+    mock_get_table.assert_not_called()
+
+
+def test_delete_document_forbidden_on_non_owned_key():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "legacy/other-user/file.pdf",
+            "s3_bucket": "assets-bucket",
+        }
+    }
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user", return_value=False
+    ):
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        response = lambda_handler.handle_delete_document(event)
+
+    assert response["statusCode"] == 403
+    body = json.loads(response["body"])
+    assert body["success"] is False
 
 
 def test_images_invalid_limit_post_body():
@@ -986,6 +1334,45 @@ def test_chat_web_search_flag_forwarded_to_async_job():
     assert mock_create_async_job.call_args.kwargs["web_search"] is True
 
 
+def test_chat_accepts_content_types_without_question():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps({
+            "question": "",
+            "requested_content_types": ["images", "animation"],
+        }),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.id = "session-1"
+        mock_session_store.create.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    kwargs = mock_create_async_job.call_args.kwargs
+    assert kwargs["user_message"] == ""
+    assert kwargs["requested_content_types"] == ["images", "animation"]
+
+
+def test_is_allowed_model_accepts_gemini_models():
+    assert lambda_handler._is_allowed_model("gemini-3.1-pro-preview") is True
+    assert lambda_handler._is_allowed_model("gemini-3-flash-preview") is True
+
+
+def test_allowed_model_hints_include_gemini_prefix():
+    hints = lambda_handler._allowed_model_hints()
+    assert "gemini-3.1-pro-preview" in hints
+    assert "gemini-*" in hints
+    assert "claude-sonnet-4-6" not in hints
+
+
 def test_prepare_uploads_requires_uploads_array(monkeypatch):
     monkeypatch.setenv("UPLOAD_PREP_TABLE", "fpai-upload-prep-test")
     event = {
@@ -1285,6 +1672,191 @@ def test_continue_component_edit_selection_is_forwarded_to_async_job():
     assert selection["selected_text"] == "Old question?"
 
 
+def test_session_component_analysis_creates_and_caches_record():
+    from models import Block, Session
+
+    session = Session()
+    session.id = "session-1"
+    session.user_id = "auth-bypass-user"
+    session.is_hidden = False
+    source = Block(id="block-1", content="| Metric | Value |\n|---|---|\n| Accuracy | 94 |")
+    session.blocks = [source]
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/session/analysis",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "source_block_id": "block-1",
+                "component_type": "table",
+                "action": "analyze",
+                "instruction": "Analyze this table.",
+                "component_data": {"headers": ["Metric", "Value"], "body": [["Accuracy", "94"]]},
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch("lambda_handler.llm_chat") as mock_llm_chat:
+        mock_session_store.get.return_value = session
+        mock_llm_chat.return_value = {"content": "The table shows strong model performance.", "tool_calls": None}
+
+        first = handler(event, None)
+        first_body = json.loads(first["body"])
+        assert first["statusCode"] == 200
+        assert first_body["cached"] is False
+        assert "strong model performance" in first_body["content"]
+        assert len(session.analysis_records) == 1
+        assert session.analysis_records[0]["source_block_id"] == "block-1"
+        assert len(session.item_change_records) == 1
+        assert session.item_change_records[0]["event_type"] == "component_analysis"
+        assert session.item_change_records[0]["action"] == "analyze"
+        assert session.item_change_records[0]["source_block_id"] == "block-1"
+
+        second = handler(event, None)
+        second_body = json.loads(second["body"])
+        assert second["statusCode"] == 200
+        assert second_body["cached"] is True
+        assert second_body["analysis_id"] == first_body["analysis_id"]
+
+    assert mock_llm_chat.call_count == 1
+    assert mock_session_store.save.call_count == 1
+
+
+def test_session_component_analysis_accepts_explicit_allowed_model_when_env_default_is_stale(monkeypatch):
+    from models import Block, Session
+
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-5.2")
+
+    session = Session()
+    session.id = "session-1"
+    session.user_id = "auth-bypass-user"
+    session.is_hidden = False
+    session.blocks = [Block(id="block-1", content="| Metric | Value |\n|---|---|\n| Accuracy | 94 |")]
+
+    event = {
+        "httpMethod": "POST",
+        "path": "/session/analysis",
+        "body": json.dumps(
+            {
+                "session_id": "session-1",
+                "source_block_id": "block-1",
+                "component_type": "table",
+                "action": "analyze",
+                "instruction": "Analyze this table.",
+                "model": "gpt-5.4",
+                "component_data": {"headers": ["Metric", "Value"], "body": [["Accuracy", "94"]]},
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch("lambda_handler.llm_chat") as mock_llm_chat:
+        mock_session_store.get.return_value = session
+        mock_llm_chat.return_value = {"content": "Explicit model works.", "tool_calls": None}
+
+        response = handler(event, None)
+
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 200
+    assert body["content"] == "Explicit model works."
+    assert mock_llm_chat.call_args.kwargs["model"] == "gpt-5.4"
+
+
+def test_session_component_analysis_list_filters_by_source_block():
+    from models import Session
+
+    session = Session()
+    session.id = "session-1"
+    session.user_id = "auth-bypass-user"
+    session.is_hidden = False
+    session.analysis_records = [
+        {
+            "analysis_id": "analysis_a",
+            "source_block_id": "block-1",
+            "component_type": "table",
+            "action": "analyze",
+            "content": "A",
+            "updated_at": "2026-03-05T00:00:00Z",
+        },
+        {
+            "analysis_id": "analysis_b",
+            "source_block_id": "block-2",
+            "component_type": "image",
+            "action": "analyze",
+            "content": "B",
+            "updated_at": "2026-03-05T00:00:01Z",
+        },
+    ]
+
+    event = {
+        "httpMethod": "GET",
+        "path": "/session/analysis",
+        "queryStringParameters": {
+            "id": "session-1",
+            "source_block_id": "block-1",
+        },
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store:
+        mock_session_store.get.return_value = session
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert len(body["analysis_records"]) == 1
+    assert body["analysis_records"][0]["analysis_id"] == "analysis_a"
+
+
+def test_session_item_changes_list_filters_by_event_type():
+    from models import Session
+
+    session = Session()
+    session.id = "session-1"
+    session.user_id = "auth-bypass-user"
+    session.is_hidden = False
+    session.item_change_records = [
+        {
+            "change_id": "change_1",
+            "event_type": "component_edit",
+            "action": "replace",
+            "source_block_id": "block-1",
+            "target_block_id": "block-1",
+            "component_type": "table",
+            "updated_at": "2026-03-05T00:00:00Z",
+        },
+        {
+            "change_id": "change_2",
+            "event_type": "component_analysis",
+            "action": "analyze",
+            "source_block_id": "block-2",
+            "target_block_id": "block-2",
+            "component_type": "image",
+            "updated_at": "2026-03-05T00:01:00Z",
+        },
+    ]
+
+    event = {
+        "httpMethod": "GET",
+        "path": "/session/changes",
+        "queryStringParameters": {
+            "id": "session-1",
+            "event_type": "component_edit",
+        },
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store:
+        mock_session_store.get.return_value = session
+        response = handler(event, None)
+
+    assert response["statusCode"] == 200
+    body = json.loads(response["body"])
+    assert body["success"] is True
+    assert len(body["item_change_records"]) == 1
+    assert body["item_change_records"][0]["change_id"] == "change_1"
+    assert body["item_change_records"][0]["event_type"] == "component_edit"
+
+
 def test_chat_merges_saved_user_profile_for_new_sessions(monkeypatch):
     monkeypatch.setenv("AUTH_REQUIRED", "true")
     event = {
@@ -1424,6 +1996,49 @@ def test_chat_async_success():
     assert "job_id" in body
     assert body["status"] == "pending"
 
+
+def test_chat_accepts_gemini_model():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps({"question": "hello", "model": "gemini-3.1-pro-preview"}),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.id = "new-session-id"
+        mock_session_store.create.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    assert mock_create_async_job.call_args.kwargs["model"] == "gemini-3.1-pro-preview"
+
+
+def test_chat_rejects_claude_model():
+    event = {
+        "httpMethod": "POST",
+        "path": "/chat",
+        "body": json.dumps({"question": "hello", "model": "claude-sonnet-4-6"}),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "not allowed" in body["error"]
+    assert "claude-sonnet-4-6" not in body.get("allowed_models", [])
+    mock_session_store.create.assert_not_called()
+    mock_create_async_job.assert_not_called()
+
+
 def test_continue_async_success():
     """Test successful async continue."""
     event = {
@@ -1452,6 +2067,62 @@ def test_continue_async_success():
     assert response["statusCode"] == 202
     body = json.loads(response["body"])
     assert "job_id" in body
+
+
+def test_continue_accepts_gemini_model():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "test-session",
+                "question": "tell me more",
+                "model": "gemini-3.1-pro-preview",
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        mock_session = MagicMock()
+        mock_session.is_hidden = False
+        mock_session.id = "test-session-id"
+        mock_session.user_id = "auth-bypass-user"
+        mock_session.user_profile = {}
+        mock_session_store.get.return_value = mock_session
+        mock_create_async_job.return_value = "job-1"
+
+        response = handler(event, None)
+
+    assert response["statusCode"] == 202
+    assert mock_create_async_job.call_args.kwargs["model"] == "gemini-3.1-pro-preview"
+
+
+def test_continue_rejects_claude_model():
+    event = {
+        "httpMethod": "POST",
+        "path": "/continue",
+        "body": json.dumps(
+            {
+                "session_id": "test-session",
+                "question": "tell me more",
+                "model": "claude-sonnet-4-6",
+            }
+        ),
+    }
+
+    with patch("lambda_handler.session_store") as mock_session_store, patch(
+        "lambda_handler.create_async_job"
+    ) as mock_create_async_job:
+        response = handler(event, None)
+
+    assert response["statusCode"] == 400
+    body = json.loads(response["body"])
+    assert "not allowed" in body["error"]
+    assert "claude-sonnet-4-6" not in body.get("allowed_models", [])
+    mock_session_store.get.assert_not_called()
+    mock_create_async_job.assert_not_called()
 
 
 def test_get_access_returns_enabled_for_authenticated_user(monkeypatch):
@@ -2000,6 +2671,27 @@ def test_documents_download_prefers_session_attachment_bucket():
     assert response["statusCode"] == 200
     _, kwargs = mock_s3.generate_presigned_url.call_args
     assert kwargs["Params"]["Bucket"] == "correct-bucket"
+
+
+def test_documents_download_returns_410_when_document_tombstoned():
+    event = {
+        "queryStringParameters": {
+            "s3_key": "uploads/user-1/example.pdf",
+            "s3_bucket": "assets-bucket",
+            "name": "example.pdf",
+        }
+    }
+
+    with patch("lambda_handler._get_authenticated_user") as mock_auth, patch(
+        "lambda_handler._upload_key_belongs_to_user", return_value=True
+    ), patch("lambda_handler._is_document_tombstoned", return_value=True):
+        mock_auth.return_value = lambda_handler.AuthenticatedUser(user_id="user-1")
+        response = lambda_handler.handle_get_document_download_url(event)
+
+    assert response["statusCode"] == 410
+    body = json.loads(response["body"])
+    assert body["success"] is False
+    assert "deleted" in body["error"].lower()
 
 
 def test_frontend_events_ingestion_accepts_valid_batch(monkeypatch):

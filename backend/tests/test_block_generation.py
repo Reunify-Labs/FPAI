@@ -1,6 +1,5 @@
 import json
 from unittest.mock import MagicMock, patch
-import pytest
 
 def test_run_agent_with_session_does_not_persist_root_block_when_disabled():
     """Subblocks should not be duplicated as root blocks."""
@@ -11,7 +10,7 @@ def test_run_agent_with_session_does_not_persist_root_block_when_disabled():
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
          patch("agent.run_orchestrator") as mock_orch, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
         mock_chat.side_effect = [{"content": "hello", "tool_calls": None}]
@@ -37,7 +36,6 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
 
     session = Session()
     from models import Block
-    parent = Block(id="parent", metadata={})
     # Since agent.py checks if block is depth 0. Wait, models.Block does not have depth natively?
     # agent.py: if b.id == block_id and b.depth == 0:
     # We will just fake a parent with id='parent' and depth=0. 
@@ -47,7 +45,7 @@ def test_run_agent_with_session_persists_reasoning_summary_in_block_metadata():
     session.blocks = [Block(id="parent")]
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_chat.side_effect = [{
             "content": "hello",
@@ -75,7 +73,7 @@ def test_run_agent_with_session_marks_clarification_responses():
 
     session = Session()
 
-    with patch("agent.openai_chat") as mock_chat:
+    with patch("agent.llm_chat") as mock_chat:
         mock_chat.side_effect = [{"content": "Could you share your background and goal?", "tool_calls": None}]
         block = run_agent_with_session(
             session=session,
@@ -97,7 +95,7 @@ def test_run_agent_with_session_records_usage_in_session_and_block():
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
          patch("agent.run_orchestrator") as mock_orch, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
         mock_chat.side_effect = [
@@ -116,7 +114,7 @@ def test_run_agent_with_session_records_usage_in_session_and_block():
         block = run_agent_with_session(
             session=session,
             user_message="Explain entropy in simple terms",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -163,7 +161,7 @@ def test_run_agent_with_session_stream_callbacks_receive_deltas():
     from models import Block
     session.blocks = [Block(id="parent")]
 
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat_stream") as mock_stream:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.llm_chat_stream") as mock_stream:
         mock_preflight.return_value = (True, "")
         mock_stream.side_effect = fake_stream_call
         block = run_agent_with_session(
@@ -193,15 +191,13 @@ def test_run_agent_with_session_uses_create_main_block_tool_output():
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
          patch("agent.run_orchestrator") as mock_orch, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
-        with patch("agent.run_orchestrator") as mock_orch:
-            mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
-            mock_chat.side_effect = [
-                {
-                    "content": "",
-                    "tool_calls": [
+        mock_chat.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
                     {
                         "id": "call-1",
                         "type": "function",
@@ -236,7 +232,7 @@ def test_run_agent_with_session_blocks_main_block_until_goal_context_captured():
 
     session = Session(system_prompt="You are a tutor.", user_profile={"knowledge_level": "Beginner", "__context_slots__": "familiarity"})
 
-    with patch("agent.openai_chat") as mock_chat:
+    with patch("agent.llm_chat") as mock_chat:
         mock_chat.side_effect = [
             {"content": "What are you learning this for (exam, project, or curiosity)?", "tool_calls": None},
         ]
@@ -259,8 +255,10 @@ def test_run_agent_with_session_keeps_persisted_user_message_text_shape():
 
     session = Session()
 
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.llm_chat") as mock_chat, \
+         patch("agent.run_orchestrator") as mock_orch:
         mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
         mock_chat.return_value = {"content": "OK", "tool_calls": None}
         run_agent_with_session(
             session=session,
@@ -287,7 +285,7 @@ def test_run_agent_with_session_keeps_preflight_when_vector_store_exists():
         block = run_agent_with_session(
             session=session,
             user_message="summarize the uploaded pdf",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -318,7 +316,7 @@ def test_run_agent_with_session_sanitizes_file_access_failure_from_preflight():
         block = run_agent_with_session(
             session=session,
             user_message="summary",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -364,7 +362,7 @@ def test_run_agent_with_session_indexes_files_before_preflight():
         block = run_agent_with_session(
             session=session,
             user_message="what's in this paper?",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -393,8 +391,11 @@ def test_run_agent_with_session_sanitizes_file_access_failure_when_search_enable
 
     session = Session(openai_vector_store_id="vs_existing")
 
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
         mock_chat.return_value = {
             "content": (
                 "Please paste the paper title and abstract. "
@@ -405,7 +406,7 @@ def test_run_agent_with_session_sanitizes_file_access_failure_when_search_enable
         block = run_agent_with_session(
             session=session,
             user_message="summary",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=1,
             verbose=False,
             persist_block=True,
@@ -416,6 +417,34 @@ def test_run_agent_with_session_sanitizes_file_access_failure_when_search_enable
     assert "uploaded file directly" in block.content.lower()
 
 
+def test_run_agent_with_session_enables_uploaded_doc_tool_for_gemini_with_vector_store():
+    import agent
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session(openai_vector_store_id="vs_existing")
+
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.llm_chat") as mock_chat, \
+         patch("agent._tools_for_request", wraps=agent._tools_for_request) as mock_tools:
+        mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "test"}]
+        mock_chat.return_value = {"content": "OK", "tool_calls": None}
+
+        run_agent_with_session(
+            session=session,
+            user_message="Summarize my uploaded paper",
+            model="gemini-3.1-pro-preview",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert mock_tools.call_count >= 1
+    assert mock_tools.call_args.kwargs.get("include_uploaded_documents_search") is True
+
+
 def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_block():
     import json
     from agent import run_agent_with_session
@@ -423,14 +452,15 @@ def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_b
 
     session = Session(openai_vector_store_id="vs_existing")
 
-    with patch("agent.assess_context_or_answer_simple") as mock_preflight, patch("agent.openai_chat") as mock_chat:
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
-        with patch("agent.run_orchestrator") as mock_orch:
-            mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
-            mock_chat.side_effect = [
-                {
-                    "content": "",
-                    "tool_calls": [
+        mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
+        mock_chat.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
                     {
                         "id": "call_1",
                         "function": {
@@ -447,13 +477,13 @@ def test_run_agent_with_session_sanitizes_file_access_failure_from_create_main_b
                         },
                     }
                 ],
-                },
-                {"content": "done", "tool_calls": None},
-            ]
-            block = run_agent_with_session(
+            },
+            {"content": "done", "tool_calls": None},
+        ]
+        block = run_agent_with_session(
             session=session,
             user_message="summary",
-            model="gpt-5.2",
+            model="gpt-5.4",
             max_turns=2,
             verbose=False,
             persist_block=True,
@@ -675,6 +705,49 @@ def test_process_async_job_drilldown_parent_summary_falls_back_to_excerpt():
     assert "cache coherency" in str(saved_block.metadata.get("parent_context_summary") or "")
 
 
+def test_process_async_job_content_type_guidance_defers_until_context_is_sufficient():
+    from lambda_handler import process_async_job
+    from models import Block, Session
+
+    session = Session()
+
+    event = {
+        "job_id": "job-content-types-1",
+        "session_id": session.id,
+        "user_message": "Generate images and animation",
+        "model": "test-model",
+        "requested_content_types": ["images", "animation"],
+    }
+
+    def fake_run_agent_with_session(**kwargs):
+        return Block(content="Please clarify which process you want visualized.")
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-content-types-1",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+        mock_store.get.return_value = session
+        mock_store.save.return_value = None
+        mock_store.items_table = None
+        mock_store.table = None
+        mock_run.side_effect = fake_run_agent_with_session
+
+        process_async_job(event)
+
+    extra_system_message = mock_run.call_args.kwargs.get("extra_system_message", "")
+    assert "Treat these as preferences, not as reasons to skip clarification." in extra_system_message
+    assert "DO NOT force tool calls, images, animation, or structured content yet." in extra_system_message
+    assert "Once you have enough context to answer well" in extra_system_message
+
+
 def test_process_async_job_component_edit_appends_edit_prompt_and_metadata():
     from lambda_handler import process_async_job
     from models import Block, Session
@@ -853,7 +926,7 @@ def test_process_async_job_component_edit_selection_patches_only_selected_text()
     with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
         "lambda_handler.session_store"
     ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run, patch(
-        "lambda_handler.openai_chat"
+        "lambda_handler.llm_chat"
     ) as mock_openai_chat:
         mock_table = MagicMock()
         mock_table.get_item.return_value = {
@@ -904,6 +977,87 @@ def test_process_async_job_component_edit_selection_patches_only_selected_text()
     assert result_data.get("strict_selection_applied") is True
 
 
+def test_process_async_job_chart_convert_uses_deterministic_replacement():
+    from lambda_handler import process_async_job
+    from models import Block, Session
+
+    session = Session()
+    chart_snippet = '\n'.join([
+        'pie',
+        'title "Global Smartphone Market Share 2024 (%)"',
+        '"Apple" : 18',
+        '"Samsung" : 18',
+        '"Xiaomi" : 14',
+        '"Others" : 50',
+    ])
+    target = Block(
+        id="chart-block-1",
+        content=f"{chart_snippet}\n\nInterpretation: Others remains the largest segment.",
+        metadata={"topic_name": "Smartphone market share"},
+    )
+    session.add_block(target)
+
+    event = {
+        "job_id": "job-chart-edit-1",
+        "session_id": session.id,
+        "user_message": "Convert this to a bar chart",
+        "model": "test-model",
+        "parent_block_id": target.id,
+        "component_edit": {
+            "component_type": "chart",
+            "instruction": "Convert this graph into a bar chart while preserving the underlying data.",
+            "target_graph_type": "bar",
+            "source_block_id": target.id,
+            "existing_data": {
+                "chart": {
+                    "type": "pie",
+                    "labels": ["Apple", "Samsung", "Xiaomi", "Others"],
+                    "series": [{"name": "Share", "values": [18, 18, 14, 50]}],
+                },
+                "markdownSnippet": chart_snippet,
+            },
+            "selection": {
+                "mode": "text_match",
+                "selected_text": chart_snippet,
+                "occurrence": 0,
+            },
+        },
+    }
+
+    with patch("lambda_handler.get_jobs_table") as mock_get_table, patch(
+        "lambda_handler.session_store"
+    ) as mock_store, patch("lambda_handler.run_agent_with_session") as mock_run, patch(
+        "lambda_handler.llm_chat"
+    ) as mock_openai_chat:
+        mock_table = MagicMock()
+        mock_table.get_item.return_value = {
+            "Item": {
+                "id": "job-chart-edit-1",
+                "status": "PENDING",
+                "created_at": "2026-02-09T12:00:00Z",
+            }
+        }
+        mock_get_table.return_value = mock_table
+        mock_store.get.return_value = session
+        mock_store.save.return_value = None
+        mock_store.items_table = None
+        mock_store.table = None
+
+        process_async_job(event)
+
+    mock_run.assert_not_called()
+    mock_openai_chat.assert_not_called()
+
+    _, append_kwargs = mock_store.append_event.call_args
+    saved_block = append_kwargs.get("block")
+    assert isinstance(saved_block, Block)
+    assert saved_block.id == target.id
+    assert saved_block.content.startswith("bar\n")
+    assert '"Apple" : 18' in saved_block.content
+    assert "Interpretation: Others remains the largest segment." in saved_block.content
+    assert saved_block.metadata.get("component_edit_patch", {}).get("strategy") == "deterministic_chart_conversion"
+
+
 def test_build_content_nodes_assembles_all_node_types():
     """_build_content_nodes should produce markdown + structured nodes from tool output."""
     from agent import _build_content_nodes
@@ -952,7 +1106,7 @@ def test_create_main_block_with_structured_fields_stores_content_nodes():
 
     with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
          patch("agent.run_orchestrator") as mock_orch, \
-         patch("agent.openai_chat") as mock_chat:
+         patch("agent.llm_chat") as mock_chat:
         mock_preflight.return_value = (True, "")
         mock_orch.return_value = [{"title": "Main", "instructions": "Use create_main_block"}]
         mock_chat.side_effect = [
@@ -996,6 +1150,3 @@ def test_create_main_block_with_structured_fields_stores_content_nodes():
     assert "learningObjectives" in types
     assert "keyTerms" in types
     assert "quiz" in types
-
-
-import json

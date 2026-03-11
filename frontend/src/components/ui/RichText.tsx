@@ -25,10 +25,12 @@ import {
   YouTubeEmbedBlock,
   getVariantStyles,
 } from "@/components/block-types"
-import { parseGraphFromTable, type GraphType } from "@/lib/graphFromTable"
-import { AsyncVideo } from "@/components/block-types/Video"
+import { parseGraphFromTable, type GraphType, type ParsedGraph } from "@/lib/graphFromTable"
 import type { QuizQuestion } from "@/types/block"
 import type { BlockVariant, VariantStyle } from "@/types/block-types"
+import { resolveBlockActions } from "@/lib/blockActionRegistry"
+import type { BlockActionRequest } from "@/types/block-actions"
+import { usePendingGraphConversion } from "@/components/blocks/BlockActionPendingContext"
 
 type Variant = BlockVariant
 const GRAPH_TAG_RE = /^<<\s*(bar|horizontal_bar|pie|donut|line|scatter|area|histogram|box_plot|bubble|stacked_bar|stacked_area|treemap|sunburst|radar|word_cloud|density_plot|violin_plot|error_bars|bullet_graph|candlestick|ohlc|population_pyramid)\s*>>$/i
@@ -37,6 +39,213 @@ function parseGraphTag(line: string): GraphType | null {
   const match = line.trim().match(GRAPH_TAG_RE)
   if (!match?.[1]) return null
   return match[1].toLowerCase() as GraphType
+}
+
+function parseMermaidList(raw: string): string[] {
+  const inner = raw.trim().replace(/^\[/, "").replace(/\]$/, "")
+  if (!inner) return []
+  const tokens: string[] = []
+  const re = /"([^"]+)"|'([^']+)'|([^,\]]+)/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(inner)) !== null) {
+    const value = (match[1] ?? match[2] ?? match[3] ?? "").trim()
+    if (value) tokens.push(value)
+  }
+  return tokens
+}
+
+function parseMermaidNumbers(raw: string): number[] {
+  const inner = raw.trim().replace(/^\[/, "").replace(/\]$/, "")
+  if (!inner) return []
+  return inner
+    .split(",")
+    .map((part) => parseLooseNumericValue(part))
+    .filter((value) => Number.isFinite(value))
+}
+
+function parseLooseNumericValue(raw: string): number {
+  const value = raw.trim()
+  if (!value) return Number.NaN
+  let normalized = value.replace(/,/g, "").replace(/[$%]/g, "").replace(/\s+/g, "")
+  if (/^\(.*\)$/.test(normalized)) {
+    normalized = `-${normalized.slice(1, -1)}`
+  }
+  const parsed = Number(normalized)
+  return Number.isFinite(parsed) ? parsed : Number.NaN
+}
+
+function parseMermaidXyChart(code: string): ParsedGraph | null {
+  if (!/\bxychart-beta\b/i.test(code)) return null
+
+  const xAxisMatch = code.match(/^\s*x-axis\s+(.+)$/im)
+  const yAxisMatch = code.match(/^\s*y-axis\s+"([^"]+)"/im)
+  const barMatch = code.match(/^\s*bar(?:\s+"([^"]+)")?\s+\[([^\]]+)\]/im)
+  const lineMatch = code.match(/^\s*line(?:\s+"([^"]+)")?\s+\[([^\]]+)\]/im)
+
+  const values = barMatch
+    ? parseMermaidNumbers(barMatch[2])
+    : lineMatch
+      ? parseMermaidNumbers(lineMatch[2])
+      : []
+  if (values.length === 0) return null
+
+  const parsedLabels = xAxisMatch ? parseMermaidList(xAxisMatch[1]) : []
+  const labels = Array.from({ length: values.length }, (_, idx) => parsedLabels[idx] || `Item ${idx + 1}`)
+  const count = Math.min(labels.length, values.length)
+  if (count === 0) return null
+
+  return {
+    type: barMatch ? "bar" : "line",
+    labels: labels.slice(0, count),
+    series: [{
+      name: barMatch?.[1]?.trim() || lineMatch?.[1]?.trim() || yAxisMatch?.[1]?.trim() || "Value",
+      values: values.slice(0, count),
+    }],
+  }
+}
+
+function parseMermaidPieChart(code: string): ParsedGraph | null {
+  if (!/^\s*pie(?:\s+showData)?\s*$/im.test(code)) return null
+
+  const labels: string[] = []
+  const values: number[] = []
+  const dataLineRe = /^\s*(?:"([^"]+)"|'([^']+)'|([^:]+?))\s*:\s*(.+?)\s*$/
+
+  for (const line of code.split("\n")) {
+    const match = line.match(dataLineRe)
+    if (!match) continue
+    const label = (match[1] ?? match[2] ?? match[3] ?? "").trim()
+    const value = parseLooseNumericValue(match[4])
+    if (!label || !Number.isFinite(value) || value < 0) continue
+    labels.push(label)
+    values.push(value)
+  }
+
+  if (labels.length === 0 || values.every((value) => value === 0)) return null
+  return {
+    type: "pie",
+    labels,
+    series: [{ name: "Value", values }],
+  }
+}
+
+function parseMermaidGraph(code: string): ParsedGraph | null {
+  return parseMermaidXyChart(code) ?? parseMermaidPieChart(code)
+}
+
+function parseSimpleKeyValueChart(code: string): ParsedGraph | null {
+  const rawLines = code.split("\n").map((line) => line.trim()).filter(Boolean)
+  if (rawLines.length < 2) return null
+
+  const first = rawLines[0].toLowerCase()
+  if (!["bar", "line", "pie", "donut"].includes(first)) return null
+  const type = first as "bar" | "line" | "pie" | "donut"
+
+  const dataLineRe = /^\s*(?:"([^"]+)"|'([^']+)'|([^:]+?))\s*:\s*(.+?)\s*$/
+  const labels: string[] = []
+  const values: number[] = []
+
+  for (const line of rawLines.slice(1)) {
+    if (/^title\b/i.test(line)) continue
+    const match = line.match(dataLineRe)
+    if (!match) continue
+    const label = (match[1] ?? match[2] ?? match[3] ?? "").trim()
+    const value = parseLooseNumericValue(match[4])
+    if (!label || !Number.isFinite(value)) continue
+    if ((type === "pie" || type === "donut") && value < 0) continue
+    labels.push(label)
+    values.push(value)
+  }
+
+  if (labels.length === 0) return null
+  if ((type === "pie" || type === "donut") && values.every((value) => value === 0)) return null
+
+  return {
+    type,
+    labels,
+    series: [{ name: "Value", values }],
+  }
+}
+
+const OPENAI_CITATION_OPEN = "\uE200cite\uE202"
+const OPENAI_CITATION_CLOSE = "\uE201"
+const OPENAI_CITATION_OPEN_ALT = "\u{F0000}cite\u{F0002}"
+const OPENAI_CITATION_CLOSE_ALT = "\u{F0001}"
+
+function parseOpenAICitationToken(text: string, from: number): { length: number; ids: number[] } | null {
+  let payloadStart = -1
+  let end = -1
+  let closeTokenLength = 0
+  if (text.startsWith(OPENAI_CITATION_OPEN, from)) {
+    payloadStart = from + OPENAI_CITATION_OPEN.length
+    end = text.indexOf(OPENAI_CITATION_CLOSE, payloadStart)
+    closeTokenLength = OPENAI_CITATION_CLOSE.length
+  } else if (text.startsWith(OPENAI_CITATION_OPEN_ALT, from)) {
+    payloadStart = from + OPENAI_CITATION_OPEN_ALT.length
+    end = text.indexOf(OPENAI_CITATION_CLOSE_ALT, payloadStart)
+    closeTokenLength = OPENAI_CITATION_CLOSE_ALT.length
+  } else {
+    return null
+  }
+  if (end === -1) return null
+
+  const payload = text.slice(payloadStart, end)
+  const ids: number[] = []
+  const seen = new Set<number>()
+  const matches = payload.matchAll(/turn\d+search(\d+)/gi)
+  for (const match of matches) {
+    const raw = Number(match[1])
+    if (!Number.isFinite(raw)) continue
+    const oneBased = raw + 1
+    if (seen.has(oneBased)) continue
+    seen.add(oneBased)
+    ids.push(oneBased)
+  }
+
+  return { length: end + closeTokenLength - from, ids }
+}
+
+function parseLooseMermaidChartBlock(lines: string[], startLine: number): { graph: ParsedGraph; endLine: number; snippet: string } | null {
+  const start = lines[startLine]?.trim() ?? ""
+  const isXyStart = /^xychart-beta\b/i.test(start)
+  const isPieStart = /^pie(?:\s+showData)?$/i.test(start)
+  const isSimpleStart = /^(bar|line|pie|donut)$/i.test(start)
+  const maybeChartStart = isXyStart || isPieStart || isSimpleStart
+  if (!maybeChartStart) return null
+  const mode: "xy" | "pie" | "simple" = isXyStart ? "xy" : isPieStart ? "pie" : "simple"
+  const simpleDataLineRe = /^(?:"[^"]+"|'[^']+'|[^:]+)\s*:\s*(?:[-+]?\s*[$%]?\s*\d[\d,]*(?:\.\d+)?\s*%?|\(\s*[$%]?\s*\d[\d,]*(?:\.\d+)?\s*%?\s*\))$/i
+
+  const isChartLine = (t: string) => {
+    if (!t) return true
+    if (mode === "xy") return /^(title|x-axis|y-axis|line|bar)\b/i.test(t)
+    if (mode === "simple") return /^title\b/i.test(t) || simpleDataLineRe.test(t)
+    return /^title\b/i.test(t) || simpleDataLineRe.test(t)
+  }
+
+  const collected: string[] = [lines[startLine]]
+  let endLine = startLine
+  for (let i = startLine + 1; i < lines.length; i++) {
+    const t = lines[i].trim()
+    if (!t) {
+      collected.push(lines[i])
+      endLine = i
+      continue
+    }
+    if (/^#{1,6}\s/.test(t)) break
+    if (/^```/.test(t)) break
+    if (/^[-*]\s+/.test(t)) break
+    if (/^\d+[.)]\s+/.test(t)) break
+    if (parseGraphTag(t)) break
+    if (parseTableLine(lines[i])) break
+    if (!isChartLine(t)) break
+    collected.push(lines[i])
+    endLine = i
+  }
+
+  const snippet = collected.join("\n")
+  const graph = parseMermaidGraph(snippet) ?? parseSimpleKeyValueChart(snippet)
+  if (!graph) return null
+  return { graph, endLine, snippet }
 }
 
 function findNextIndex(haystack: string, from: number, needle: string): number {
@@ -126,9 +335,12 @@ function renderInlineLink({
     )
   }
 
-  const citationLike = isCitationLikeLink(label, safeUrl)
+  /* Strip AWS signed URL params from labels that are raw URLs (avoid exposing credentials) */
+  const displayLabel = (label === url || label === safeUrl) ? stripAwsSignedParams(label) : label
+
+  const citationLike = isCitationLikeLink(displayLabel, safeUrl)
   const host = safeHostname(safeUrl)
-  const chipLabel = cleanCitationText(label) || host || label
+  const chipLabel = cleanCitationText(displayLabel) || host || displayLabel
 
   if (citationLike) {
     return (
@@ -175,7 +387,7 @@ function renderInlineLink({
         overflowWrap: "anywhere",
       }}
     >
-      {label}
+      {displayLabel}
     </a>
   )
 }
@@ -184,10 +396,46 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
   const nodes: React.ReactNode[] = []
   const codeFontSize = VS[variant].code.fontSize
 
+  const scrollToCitationTarget = (ids: number[]): boolean => {
+    if (typeof document === "undefined") return false
+
+    const candidates: string[] = []
+    if (ids.length > 1) candidates.push("references")
+    for (const id of ids) {
+      if (Number.isFinite(id) && id > 0) {
+        candidates.push(`ref-${id}`)
+        if (id - 1 >= 0) candidates.push(`ref-${id - 1}`) // backward-compat for old ref-0 IDs
+      }
+    }
+    candidates.push("references")
+
+    const seen = new Set<string>()
+    for (const c of candidates) {
+      if (!c || seen.has(c)) continue
+      seen.add(c)
+      const el = document.getElementById(c)
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" })
+        return true
+      }
+    }
+
+    const byAria = document.querySelector('nav[aria-label="References"]') as HTMLElement | null
+    if (byAria) {
+      byAria.scrollIntoView({ behavior: "smooth", block: "start" })
+      return true
+    }
+    return false
+  }
+
   let cursor = 0
   let key = 0
 
   while (cursor < text.length) {
+    const nextOpenAICitation = Math.min(
+      findNextIndex(text, cursor, OPENAI_CITATION_OPEN),
+      findNextIndex(text, cursor, OPENAI_CITATION_OPEN_ALT),
+    )
     const nextCode = findNextIndex(text, cursor, "`")
     const nextBoldItalic = allowBold ? findNextIndex(text, cursor, "***") : Number.POSITIVE_INFINITY
     const nextBold = allowBold ? findNextIndex(text, cursor, "**") : Number.POSITIVE_INFINITY
@@ -208,6 +456,7 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
       nextDollar,
       nextImgLink,
       nextLink,
+      nextOpenAICitation,
     )
     if (!Number.isFinite(next)) {
       const rest = text.slice(cursor)
@@ -218,6 +467,71 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
     if (next > cursor) {
       nodes.push(<span key={`t-${key++}`}>{text.slice(cursor, next)}</span>)
       cursor = next
+    }
+
+    // OpenAI web-search citation token: \uE200cite\uE202turn0searchX...\uE201
+    if (cursor === nextOpenAICitation) {
+      const token = parseOpenAICitationToken(text, cursor)
+      if (token) {
+        const citationText = token.ids.length ? `[${token.ids.join(",")}]` : "[source]"
+        const canScroll = token.ids.length > 0
+
+        if (canScroll) {
+          nodes.push(
+            <button
+              key={`cite-openai-${key++}`}
+              type="button"
+              onClick={() => {
+                const ok = scrollToCitationTarget(token.ids)
+                if (!ok && typeof window !== "undefined") {
+                  window.alert("No reference details are attached to this response.")
+                }
+              }}
+              style={{
+                font: "inherit",
+                fontSize: "0.7em",
+                color: COLORS.accent,
+                marginLeft: "3px",
+                padding: "1px 6px",
+                border: `1px solid ${COLORS.borderLight}`,
+                borderRadius: "999px",
+                background: "rgba(196,117,0,0.14)",
+                cursor: "pointer",
+                verticalAlign: "super",
+                textDecoration: "none",
+                lineHeight: 1.2,
+              }}
+              title="Jump to references"
+            >
+              {citationText}
+            </button>,
+          )
+        } else {
+          nodes.push(
+            <span
+              key={`cite-openai-${key++}`}
+              style={{
+                fontSize: "0.7em",
+                color: COLORS.accent,
+                marginLeft: "3px",
+                padding: "1px 6px",
+                border: `1px solid ${COLORS.borderLight}`,
+                borderRadius: "999px",
+                background: "rgba(196,117,0,0.14)",
+                verticalAlign: "super",
+                lineHeight: 1.2,
+              }}
+            >
+              {citationText}
+            </span>,
+          )
+        }
+        cursor += token.length
+        continue
+      }
+      nodes.push(<span key={`t-${key++}`}>{text[cursor]}</span>)
+      cursor += 1
+      continue
     }
 
     // ![alt](url) — markdown image
@@ -235,15 +549,9 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
             continue
           }
           if (isVideoUrl(safeUrl)) {
-            nodes.push(
-              <div key={`vid-${key++}`} style={{ maxWidth: "100%", margin: "8px 0" }}>
-                <AsyncVideo src={safeUrl} controls style={{ borderRadius: "12px" }} />
-              </div>
-            )
+            nodes.push(<VideoBlock key={`media-${key++}`} src={safeUrl} variant={variant} />)
           } else if (isBrowserDisplayable(safeUrl)) {
-            nodes.push(
-              <img key={`img-${key++}`} src={safeUrl} alt={alt} style={{ maxWidth: "100%", borderRadius: "12px", margin: "8px 0" }} />,
-            )
+            nodes.push(<ImageBlock key={`media-${key++}`} src={safeUrl} alt={alt} caption={alt} variant={variant} COLORS={COLORS} />)
           } else {
             // Unsupported format — render as link, word-break to avoid overflow
             nodes.push(renderInlineLink({ keyId: `a-${key++}`, url: safeUrl, label: alt || safeUrl, COLORS }))
@@ -266,13 +574,20 @@ function renderInline(text: string, variant: Variant, COLORS: ThemeColors, VS: R
         const isCitation = /^\d+([,\-\s]\d+)*$/.test(inner.trim()) && text[labelEnd + 1] !== "("
         if (isCitation) {
           const trimmed = inner.trim()
-          const isSingle = /^\d+$/.test(trimmed)
-          const targetId = isSingle ? `ref-${trimmed}` : "references"
+          const ids = trimmed
+            .split(/[,\-\s]+/)
+            .map((v) => Number(v))
+            .filter((v) => Number.isFinite(v) && v > 0)
           nodes.push(
             <button
               key={`cite-${key++}`}
               type="button"
-              onClick={() => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              onClick={() => {
+                const ok = scrollToCitationTarget(ids)
+                if (!ok && typeof window !== "undefined") {
+                  window.alert("No reference details are attached to this response.")
+                }
+              }}
               style={{
                 font: "inherit",
                 fontSize: "0.7em",
@@ -471,6 +786,7 @@ export function InlineRich({ text, variant = "view" }: { text: string; variant?:
 /* ── Helpers for media URL detection ── */
 const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|avi|mkv)(\?|$)/i
 const IMAGE_EXTENSIONS = /\.(png|jpg|jpeg|gif|svg|webp|bmp)(\?|$)/i
+const IMAGE_HINT_RE = /(?:^|[\/_.-])(image|photo|pic|png|jpe?g|webp|gif|bmp|avif|jfif)(?:$|[\/_.-])/i
 
 /** Video/animation URL: extension-based or S3/async (animations/, X-Amz-Signature, _async) */
 function isVideoUrl(url: string): boolean {
@@ -480,7 +796,17 @@ function isVideoUrl(url: string): boolean {
 }
 
 function isImageUrl(url: string): boolean {
-  return IMAGE_EXTENSIONS.test(url)
+  if (IMAGE_EXTENSIONS.test(url)) return true
+  try {
+    const parsed = new URL(url)
+    const pathname = parsed.pathname.toLowerCase()
+    if (pathname.includes("/image/")) return true
+    const formatHint = `${parsed.searchParams.get("format") || ""} ${parsed.searchParams.get("fm") || ""} ${parsed.searchParams.get("ext") || ""}`.toLowerCase()
+    if (/(png|jpe?g|webp|gif|bmp|avif|jfif|svg)/i.test(formatHint)) return true
+    return IMAGE_HINT_RE.test(`${pathname}${parsed.search}`.toLowerCase())
+  } catch {
+    return false
+  }
 }
 
 /** Formats browsers can't render as <img> */
@@ -491,8 +817,8 @@ function isBrowserDisplayable(url: string): boolean {
 
 function isRawMediaUrl(line: string): { type: "image" | "video"; url: string } | null {
   const trimmed = line.trim()
-  // Standalone URL lines (with or without "Video:" / "Image:" prefix)
-  const prefixMatch = trimmed.match(/^(?:Video|Image|Animation):\s*(https?:\/\/.+)$/i)
+  // Standalone URL lines (with or without "Video:" / "Image:" / "Animation:" prefix, including bold-formatted)
+  const prefixMatch = trimmed.match(/^(?:\*{0,2})(?:Video|Image|Animation)(?:\s*\([^)]*\))?:?(?:\*{0,2})\s*:?\s*(https?:\/\/.+)$/i)
   const candidateUrl = prefixMatch ? prefixMatch[1] : (trimmed.startsWith("http") ? trimmed : null)
   if (!candidateUrl) return null
   const safeUrl = sanitizeExternalUrl(candidateUrl)
@@ -500,6 +826,20 @@ function isRawMediaUrl(line: string): { type: "image" | "video"; url: string } |
   if (isVideoUrl(safeUrl)) return { type: "video", url: safeUrl }
   if (isImageUrl(safeUrl)) return { type: "image", url: safeUrl }
   return null
+}
+
+/** Strip AWS signed URL query params (credentials/tokens) from S3 URLs for safe display. */
+function stripAwsSignedParams(url: string): string {
+  try {
+    const parsed = new URL(url)
+    const sensitiveParams = ["AWSAccessKeyId", "Signature", "x-amz-security-token", "X-Amz-Credential", "X-Amz-Signature", "X-Amz-Security-Token"]
+    for (const param of sensitiveParams) {
+      parsed.searchParams.delete(param)
+    }
+    return parsed.toString()
+  } catch {
+    return url
+  }
 }
 
 function isTableLine(line: string): boolean {
@@ -667,15 +1007,16 @@ function renderLineWithHighlights(
 export function Markdownish({
   content,
   variant = "view",
-  onAnalyzeTable,
+  onBlockAction,
+  sourceBlockId,
   highlightRanges,
   onNavigateToChild,
   highlightFading,
 }: {
   content: string
   variant?: Variant
-  /** Optional: called when user clicks "Analyze table" — wire to backend for table explanation */
-  onAnalyzeTable?: () => void
+  onBlockAction?: (request: BlockActionRequest) => void
+  sourceBlockId?: string
   /** Optional: ranges to render as temporary highlight (e.g. when returning from child) */
   highlightRanges?: HighlightRange[]
   onNavigateToChild?: (blockId: string) => void
@@ -687,6 +1028,16 @@ export function Markdownish({
   const styles = VARIANT_STYLES[variant]
   const lines = content.split("\n")
   const elements: React.ReactNode[] = []
+  const effectiveSourceBlockId = sourceBlockId || ""
+  const pendingGraphConversion = usePendingGraphConversion()
+
+  const isPendingGraphSnippet = (snippet: string): boolean =>
+    Boolean(
+      snippet &&
+      pendingGraphConversion &&
+      pendingGraphConversion.sourceBlockId === effectiveSourceBlockId &&
+      pendingGraphConversion.selectedText === snippet,
+    )
 
   const lineStarts = useMemo(() => {
     const starts: number[] = [0]
@@ -766,18 +1117,55 @@ export function Markdownish({
       )
     }
 
+    const tableSnippet = tableRowLineIndices.map((lineIdx) => lines[lineIdx]).join("\n")
     const graphDirective = findGraphTagAfter(lookaheadFromLine)
     if (graphDirective.graphType && graphDirective.tagLineIndex != null) {
       consumedControlLines.add(graphDirective.tagLineIndex)
       const parsedGraph = parseGraphFromTable(graphDirective.graphType, headers, body)
       if (parsedGraph) {
+        const graphSnippet = `${tableSnippet}\n${lines[graphDirective.tagLineIndex]}`
+        const graphSelection = {
+          mode: "text_range" as const,
+          selectedText: graphSnippet,
+          start: lineStarts[tableRowLineIndices[0]],
+          end: lineStarts[graphDirective.tagLineIndex] + lines[graphDirective.tagLineIndex].length,
+        }
+        const graphActions = effectiveSourceBlockId
+          ? resolveBlockActions("graph", { sourceBlockId: effectiveSourceBlockId }, {
+              chart: parsedGraph,
+              markdownSnippet: graphSnippet,
+              selection: graphSelection,
+            })
+          : []
+        const graphAnalyze = graphActions.find((action) => action.request.actionType === "analyze")
+        const graphConvertActions = graphActions.filter((action) => action.request.actionType === "convert")
         elements.push(
           <GraphBlock
             key={`graph-${elements.length}`}
             chart={parsedGraph}
             variant={variant}
             COLORS={COLORS}
-            onAnalyze={onAnalyzeTable}
+            isPendingConversion={isPendingGraphSnippet(graphSnippet)}
+            pendingTargetType={isPendingGraphSnippet(graphSnippet) ? pendingGraphConversion?.targetGraphType : undefined}
+            onAnalyze={
+              graphAnalyze && onBlockAction
+                ? () => onBlockAction({ ...graphAnalyze.request, sourceBlockId: effectiveSourceBlockId })
+                : undefined
+            }
+            onConvertType={
+              graphConvertActions.length > 0 && onBlockAction
+                ? (targetType) =>
+                    (() => {
+                      const matched =
+                        graphConvertActions.find((action) => action.request.targetGraphType === targetType) ||
+                        graphConvertActions[0]
+                      onBlockAction({
+                        ...matched.request,
+                        sourceBlockId: effectiveSourceBlockId,
+                      })
+                    })()
+                : undefined
+            }
           />,
         )
         tableRows = []
@@ -788,6 +1176,22 @@ export function Markdownish({
       }
     }
 
+    const tableActions = effectiveSourceBlockId
+      ? resolveBlockActions("table", { sourceBlockId: effectiveSourceBlockId }, {
+          headers,
+          body,
+          markdownSnippet: tableSnippet,
+          selection: {
+            mode: "text_range",
+            selectedText: tableSnippet,
+            start: lineStarts[tableRowLineIndices[0]],
+            end: lineStarts[tableRowLineIndices[tableRowLineIndices.length - 1]]
+              + lines[tableRowLineIndices[tableRowLineIndices.length - 1]].length,
+          },
+        })
+      : []
+    const tableAnalyze = tableActions.find((action) => action.request.actionType === "analyze")
+    const tableConvertActions = tableActions.filter((action) => action.request.actionType === "convert")
     elements.push(
       <TableBlock
         key={`tbl-${elements.length}`}
@@ -796,7 +1200,25 @@ export function Markdownish({
         variant={variant}
         COLORS={COLORS}
         renderCell={renderCellHighlight}
-        onAnalyze={onAnalyzeTable}
+        onAnalyze={
+          tableAnalyze && onBlockAction
+            ? () => onBlockAction({ ...tableAnalyze.request, sourceBlockId: effectiveSourceBlockId })
+            : undefined
+        }
+        onConvertToGraph={
+          tableConvertActions.length > 0 && onBlockAction
+            ? (targetType) =>
+                (() => {
+                  const matched =
+                    tableConvertActions.find((action) => action.request.targetGraphType === targetType) ||
+                    tableConvertActions[0]
+                  onBlockAction({
+                    ...matched.request,
+                    sourceBlockId: effectiveSourceBlockId,
+                  })
+                })()
+            : undefined
+        }
       />,
     )
     tableRows = []
@@ -826,6 +1248,59 @@ export function Markdownish({
 
     if (parseGraphTag(trimmed)) continue
 
+    const looseMermaid = parseLooseMermaidChartBlock(lines, i)
+    if (looseMermaid) {
+      const graphSelection = {
+        mode: "text_range" as const,
+        selectedText: looseMermaid.snippet,
+        start: lineStarts[i],
+        end: lineStarts[looseMermaid.endLine] + lines[looseMermaid.endLine].length,
+      }
+      i = looseMermaid.endLine
+      const graphActions = effectiveSourceBlockId
+        ? resolveBlockActions("graph", { sourceBlockId: effectiveSourceBlockId }, {
+            chart: looseMermaid.graph,
+            markdownSnippet: looseMermaid.snippet,
+            selection: graphSelection,
+          })
+        : []
+      const graphAnalyze = graphActions.find((action) => action.request.actionType === "analyze")
+      const graphConvertActions = graphActions.filter((action) => action.request.actionType === "convert")
+      elements.push(
+        <GraphBlock
+          key={`loose-mermaid-graph-${i}`}
+          chart={looseMermaid.graph}
+          variant={variant}
+          COLORS={COLORS}
+          isPendingConversion={isPendingGraphSnippet(looseMermaid.snippet)}
+          pendingTargetType={isPendingGraphSnippet(looseMermaid.snippet) ? pendingGraphConversion?.targetGraphType : undefined}
+          onAnalyze={
+            graphAnalyze && onBlockAction
+              ? () => onBlockAction({ ...graphAnalyze.request, sourceBlockId: effectiveSourceBlockId })
+              : undefined
+          }
+          onConvertType={
+            graphConvertActions.length > 0 && onBlockAction
+              ? (targetType) =>
+                  (() => {
+                    const matched =
+                      graphConvertActions.find((action) => action.request.targetGraphType === targetType) ||
+                      graphConvertActions[0]
+                    onBlockAction({
+                      ...matched.request,
+                      sourceBlockId: effectiveSourceBlockId,
+                    })
+                  })()
+              : undefined
+          }
+        />,
+      )
+      continue
+    }
+
+    // Ignore orphan fence delimiters in malformed pasted markdown.
+    if (trimmed === "```") continue
+
     // Markdown image on its own line: ![alt](url)
     const imgLineMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/)
     if (imgLineMatch) {
@@ -841,8 +1316,25 @@ export function Markdownish({
       } else if (isVideoUrl(safeUrl)) {
         elements.push(<VideoBlock key={`media-${i}`} src={safeUrl} variant={variant} />)
       } else if (isBrowserDisplayable(safeUrl)) {
+        const imageAnalyzeAction =
+          effectiveSourceBlockId && onBlockAction
+            ? resolveBlockActions("image", { sourceBlockId: effectiveSourceBlockId }, { src: safeUrl, alt, caption: alt })
+                .find((action) => action.request.actionType === "analyze")
+            : undefined
         elements.push(
-          <ImageBlock key={`media-${i}`} src={safeUrl} alt={alt} caption={alt} variant={variant} COLORS={COLORS} />,
+          <ImageBlock
+            key={`media-${i}`}
+            src={safeUrl}
+            alt={alt}
+            caption={alt}
+            variant={variant}
+            COLORS={COLORS}
+            onAnalyze={
+              imageAnalyzeAction
+                ? () => onBlockAction?.({ ...imageAnalyzeAction.request, sourceBlockId: effectiveSourceBlockId })
+                : undefined
+            }
+          />,
         )
       } else {
         const fallbackUrl = sanitizeExternalUrl(safeUrl)
@@ -863,8 +1355,23 @@ export function Markdownish({
       if (rawMedia.type === "video") {
         elements.push(<VideoBlock key={`media-${i}`} src={rawMedia.url} variant={variant} />)
       } else {
+        const imageAnalyzeAction =
+          effectiveSourceBlockId && onBlockAction
+            ? resolveBlockActions("image", { sourceBlockId: effectiveSourceBlockId }, { src: rawMedia.url })
+                .find((action) => action.request.actionType === "analyze")
+            : undefined
         elements.push(
-          <ImageBlock key={`media-${i}`} src={rawMedia.url} variant={variant} COLORS={COLORS} />,
+          <ImageBlock
+            key={`media-${i}`}
+            src={rawMedia.url}
+            variant={variant}
+            COLORS={COLORS}
+            onAnalyze={
+              imageAnalyzeAction
+                ? () => onBlockAction?.({ ...imageAnalyzeAction.request, sourceBlockId: effectiveSourceBlockId })
+                : undefined
+            }
+          />,
         )
       }
       continue
@@ -926,10 +1433,63 @@ export function Markdownish({
       }
       if (endIndex >= 0) {
         i = endIndex
+        const code = collected.join("\n")
+        const lowerLang = lang.toLowerCase()
+        if (lowerLang === "mermaid") {
+          const mermaidGraph = parseMermaidGraph(code)
+          if (mermaidGraph) {
+            const graphSnippet = `\`\`\`mermaid\n${code}\n\`\`\``
+            const graphSelection = {
+              mode: "text_range" as const,
+              selectedText: graphSnippet,
+              start: lineStarts[i],
+              end: lineStarts[endIndex] + lines[endIndex].length,
+            }
+            const graphActions = effectiveSourceBlockId
+              ? resolveBlockActions("graph", { sourceBlockId: effectiveSourceBlockId }, {
+                  chart: mermaidGraph,
+                  markdownSnippet: graphSnippet,
+                  selection: graphSelection,
+                })
+              : []
+            const graphAnalyze = graphActions.find((action) => action.request.actionType === "analyze")
+            const graphConvertActions = graphActions.filter((action) => action.request.actionType === "convert")
+            elements.push(
+              <GraphBlock
+                key={`code-graph-${i}`}
+                chart={mermaidGraph}
+                variant={variant}
+                COLORS={COLORS}
+                isPendingConversion={isPendingGraphSnippet(graphSnippet)}
+                pendingTargetType={isPendingGraphSnippet(graphSnippet) ? pendingGraphConversion?.targetGraphType : undefined}
+                onAnalyze={
+                  graphAnalyze && onBlockAction
+                    ? () => onBlockAction({ ...graphAnalyze.request, sourceBlockId: effectiveSourceBlockId })
+                    : undefined
+                }
+                onConvertType={
+                  graphConvertActions.length > 0 && onBlockAction
+                    ? (targetType) =>
+                        (() => {
+                          const matched =
+                            graphConvertActions.find((action) => action.request.targetGraphType === targetType) ||
+                            graphConvertActions[0]
+                          onBlockAction({
+                            ...matched.request,
+                            sourceBlockId: effectiveSourceBlockId,
+                          })
+                        })()
+                    : undefined
+                }
+              />,
+            )
+            continue
+          }
+        }
         elements.push(
           <CodeBlock
             key={`code-${i}`}
-            code={collected.join("\n")}
+            code={code}
             language={lang}
             variant={variant}
             COLORS={COLORS}

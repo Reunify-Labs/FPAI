@@ -58,26 +58,27 @@ except ImportError:
     # fallback for mocked boto3 in CI route checks
     Key = None
 
-from agent import run_agent_with_session, execute_tool, TOOLS
-from llm_client import (
+from agent import run_agent_with_session, execute_tool, TOOLS  # noqa: E402
+from llm_client import (  # noqa: E402
     LLMError,
+    llm_chat,
     openai_add_files_to_vector_store,
     openai_chat,
     openai_create_vector_store,
     openai_upload_file,
     openai_wait_for_vector_store_files,
 )
-from models import session_store, user_store
-from math_anim import wait_for_background_animations
+from models import session_store, user_store  # noqa: E402
+from math_anim import wait_for_background_animations  # noqa: E402
 
-from tutor_prompts import (
+from tutor_prompts import (  # noqa: E402
     get_component_edit_system_prompt,
     get_system_prompt_from_profile,
     get_subblock_system_prompt,
     get_threaded_response_system_prompt,
     validate_profile,
 )
-from aws_clients import get_aws_client, get_aws_resource
+from aws_clients import get_aws_client, get_aws_resource  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ _waitlist_table = None
 _session_shares_table = None
 _upload_prep_table = None
 _frontend_events_table = None
+_users_table = None
 
 logger = logging.getLogger(__name__)
 if not logger.handlers:
@@ -130,7 +132,7 @@ def _emit_trace_event(trace_event: str, **fields) -> None:
 _DEFAULT_ALLOWED_ORIGINS = {
     "http://localhost:3000",
     "http://localhost:5173",
-    "https://d1gyb6wodlq2q2.cloudfront.net",
+    "https://d3qsqv0u3opa26.cloudfront.net",
     "https://fpai.reunifylabs.com",
 }
 
@@ -141,8 +143,8 @@ _DEFAULT_ALLOWED_ORIGIN_SUFFIXES = (
 )
 
 # Allowed LLM models that users may select
-ALLOWED_MODELS = {"gpt-5.2"}
-_ALLOWED_MODEL_PREFIXES = ()
+ALLOWED_MODELS = {"gpt-5.4", "gemini-3.1-pro-preview"}
+_ALLOWED_MODEL_PREFIXES = ("gemini-",)
 
 
 def _is_allowed_model(model_name: str) -> bool:
@@ -169,6 +171,9 @@ _MAX_COMPONENT_EDIT_SELECTION_TEXT_CHARS = 8000
 _MAX_COMPONENT_EDIT_FULL_BLOCK_CONTENT_CHARS = 16000
 _MAX_COMPONENT_EDIT_FULL_BLOCK_STRUCTURED_CHARS = 12000
 _MAX_COMPONENT_EDIT_LOCAL_CONTEXT_CHARS = 600
+_MAX_COMPONENT_ANALYSIS_INSTRUCTION_CHARS = 2000
+_MAX_COMPONENT_ANALYSIS_DATA_CHARS = 12000
+_MAX_ITEM_CHANGE_RECORDS = 1000
 
 # Module-level CORS origin for the current request (safe: Lambda = 1 request per instance)
 _current_cors_origin = ""
@@ -239,6 +244,7 @@ _MAX_ATTACHMENT_CHARS = 12000
 _MAX_TOTAL_ATTACHMENT_CHARS = 50000
 _MAX_IMAGE_BYTES = 50 * 1024 * 1024
 _MAX_FILE_BYTES = 500 * 1024 * 1024
+_DEFAULT_MAX_USER_STORAGE_BYTES = 5 * 1024 * 1024 * 1024
 _DOC_PREVIEW_MAX_CHARS = 1200
 _DOC_PREVIEW_DOWNLOAD_BYTES = 2 * 1024 * 1024
 _MAX_DOCUMENTS_LIST_LIMIT = 200
@@ -251,6 +257,13 @@ _SUBBLOCK_CONTEXT_SUMMARY_MODEL = "gpt-5-mini"
 _UPLOAD_PREP_TTL_SECONDS = 24 * 60 * 60
 _UPLOAD_PREP_MAX_FILES = 12
 _UPLOAD_PREP_CLEANUP_BATCH_LIMIT = 100
+_STORAGE_RESERVATION_STATUS_RESERVED = "reserved"
+_STORAGE_RESERVATION_STATUS_COMMITTED = "committed"
+_STORAGE_RESERVATION_STATUS_RELEASED = "released"
+_DOCUMENT_TOMBSTONE_KIND = "document_tombstone"
+_DOCUMENT_TOMBSTONE_STATUS_DELETING = "deleting"
+_DOCUMENT_TOMBSTONE_STATUS_DELETED = "deleted"
+_DOCUMENT_TOMBSTONE_STATUS_DELETE_FAILED = "delete_failed"
 _FRONTEND_EVENTS_MAX_BATCH = 50
 _FRONTEND_EVENTS_MAX_BODY_BYTES = 256 * 1024
 _FRONTEND_EVENTS_RETENTION_SECONDS = 30 * 24 * 60 * 60
@@ -502,6 +515,19 @@ def get_frontend_events_table():
             except Exception as e:
                 print(f"Warning: Failed to initialize frontend events table: {e}")
     return _frontend_events_table
+
+
+def get_users_table():
+    global _users_table
+    if _users_table is None:
+        table_name = os.getenv("USERS_TABLE")
+        if table_name:
+            try:
+                _dynamodb = get_aws_resource("dynamodb")
+                _users_table = _dynamodb.Table(table_name)
+            except Exception as e:
+                print(f"Warning: Failed to initialize users table: {e}")
+    return _users_table
 
 
 @dataclass
@@ -820,6 +846,589 @@ def _check_and_reset_token_usage(user) -> int:
         # Note: the caller should save `user` if they want the reset to persist immediately
         
     return tokens_used
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except Exception:
+        return int(default)
+
+
+def _storage_limit_bytes() -> int:
+    raw = os.environ.get("MAX_USER_STORAGE_BYTES", str(_DEFAULT_MAX_USER_STORAGE_BYTES))
+    limit = _safe_int(raw, _DEFAULT_MAX_USER_STORAGE_BYTES)
+    return max(0, limit)
+
+
+def _storage_usage_payload(*, used_bytes: int, reserved_bytes: int, limit_bytes: int) -> Dict[str, int]:
+    used = max(0, _safe_int(used_bytes, 0))
+    reserved = max(0, _safe_int(reserved_bytes, 0))
+    limit = max(0, _safe_int(limit_bytes, 0))
+    available = max(0, limit - used - reserved) if limit > 0 else 0
+    return {
+        "used_bytes": used,
+        "reserved_bytes": reserved,
+        "limit_bytes": limit,
+        "available_bytes": available,
+    }
+
+
+def _storage_reservation_upload_id(user_id: str, *, s3_bucket: str, s3_key: str) -> str:
+    raw = "|".join(
+        [
+            str(user_id or "").strip(),
+            str(s3_bucket or "").strip(),
+            str(s3_key or "").strip(),
+        ]
+    )
+    return "resv_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _document_tombstone_upload_id(user_id: str, *, s3_bucket: str, s3_key: str) -> str:
+    raw = "|".join(
+        [
+            str(user_id or "").strip(),
+            str(s3_bucket or "").strip(),
+            str(s3_key or "").strip(),
+        ]
+    )
+    return "docdel_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _get_document_tombstone(user_id: str, *, s3_bucket: str, s3_key: str) -> Dict[str, Any]:
+    normalized_user = str(user_id or "").strip()
+    normalized_bucket = str(s3_bucket or "").strip()
+    normalized_key = str(s3_key or "").strip()
+    if not normalized_user or not normalized_bucket or not normalized_key:
+        return {}
+
+    table = get_upload_prep_table()
+    if not table:
+        return {}
+
+    upload_id = _document_tombstone_upload_id(
+        normalized_user,
+        s3_bucket=normalized_bucket,
+        s3_key=normalized_key,
+    )
+    try:
+        item = table.get_item(Key={"upload_id": upload_id}).get("Item") or {}
+    except Exception:
+        return {}
+    if not isinstance(item, dict) or not item:
+        return {}
+    if str(item.get("kind") or "").strip().lower() != _DOCUMENT_TOMBSTONE_KIND:
+        return {}
+    if str(item.get("owner_user_id") or "").strip() != normalized_user:
+        return {}
+    return item
+
+
+def _is_document_tombstoned(user_id: str, *, s3_bucket: str, s3_key: str) -> bool:
+    item = _get_document_tombstone(user_id, s3_bucket=s3_bucket, s3_key=s3_key)
+    status = str(item.get("status") or "").strip().lower()
+    return status == _DOCUMENT_TOMBSTONE_STATUS_DELETED
+
+
+def _sum_user_upload_bytes(user_id: str) -> int:
+    bucket_name = os.getenv("ASSETS_BUCKET")
+    normalized_user = str(user_id or "").strip()
+    if not bucket_name or not normalized_user:
+        return 0
+
+    prefix = f"uploads/{normalized_user}/"
+    s3_client = get_aws_client("s3")
+    continuation_token = None
+    total_bytes = 0
+
+    while True:
+        kwargs: Dict[str, Any] = {
+            "Bucket": bucket_name,
+            "Prefix": prefix,
+            "MaxKeys": 1000,
+        }
+        if continuation_token:
+            kwargs["ContinuationToken"] = continuation_token
+        try:
+            response = s3_client.list_objects_v2(**kwargs)
+        except Exception:
+            break
+        if not isinstance(response, dict):
+            break
+
+        contents = response.get("Contents")
+        if isinstance(contents, list):
+            for item in contents:
+                if isinstance(item, dict):
+                    total_bytes += max(0, _safe_int(item.get("Size"), 0))
+
+        if not response.get("IsTruncated"):
+            break
+        continuation_token = response.get("NextContinuationToken")
+        if not continuation_token:
+            break
+
+    return max(0, total_bytes)
+
+
+def _load_user_storage_snapshot(user_id: str) -> Dict[str, int]:
+    normalized_user = str(user_id or "").strip()
+    if not normalized_user:
+        return _storage_usage_payload(used_bytes=0, reserved_bytes=0, limit_bytes=_storage_limit_bytes())
+
+    try:
+        user = user_store.get(normalized_user)
+    except Exception:
+        user = None
+    used = _safe_int(getattr(user, "storage_bytes_used", 0), 0) if user else 0
+    reserved = _safe_int(getattr(user, "storage_bytes_reserved", 0), 0) if user else 0
+    return _storage_usage_payload(
+        used_bytes=used,
+        reserved_bytes=reserved,
+        limit_bytes=_storage_limit_bytes(),
+    )
+
+
+def _ensure_user_storage_backfilled(user_id: str) -> Dict[str, int]:
+    normalized_user = str(user_id or "").strip()
+    if not normalized_user:
+        return _storage_usage_payload(used_bytes=0, reserved_bytes=0, limit_bytes=_storage_limit_bytes())
+
+    now_iso = datetime.utcnow().isoformat()
+
+    try:
+        existing_user = user_store.get(normalized_user)
+    except Exception:
+        existing_user = None
+
+    if not existing_user:
+        try:
+            existing_user = user_store.create(user_id=normalized_user, metadata={})
+        except Exception:
+            existing_user = None
+
+    if existing_user and str(getattr(existing_user, "storage_backfilled_at", "") or "").strip():
+        return _load_user_storage_snapshot(normalized_user)
+
+    scanned_bytes = _sum_user_upload_bytes(normalized_user)
+
+    users_table = get_users_table()
+    if users_table:
+        try:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression=(
+                    "SET #used = :used, "
+                    "#reserved = if_not_exists(#reserved, :zero), "
+                    "#backfilled = :backfilled, "
+                    "#updated = :updated"
+                ),
+                ConditionExpression="attribute_not_exists(#backfilled)",
+                ExpressionAttributeNames={
+                    "#used": "storage_bytes_used",
+                    "#reserved": "storage_bytes_reserved",
+                    "#backfilled": "storage_backfilled_at",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":used": scanned_bytes,
+                    ":zero": 0,
+                    ":backfilled": now_iso,
+                    ":updated": now_iso,
+                },
+            )
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code") or "")
+            if code != "ConditionalCheckFailedException":
+                logger.warning("Storage backfill update failed for user %s: %s", normalized_user, exc)
+    elif existing_user:
+        existing_user.storage_bytes_used = scanned_bytes
+        existing_user.storage_bytes_reserved = max(0, _safe_int(getattr(existing_user, "storage_bytes_reserved", 0), 0))
+        existing_user.storage_backfilled_at = now_iso
+        try:
+            user_store.save(existing_user)
+        except Exception:
+            pass
+
+    return _load_user_storage_snapshot(normalized_user)
+
+
+def _reserve_storage_quota_atomic(
+    user_id: str,
+    *,
+    requested_bytes: int,
+    _retry_init: bool = True,
+) -> Tuple[bool, Dict[str, int]]:
+    normalized_user = str(user_id or "").strip()
+    reserve_bytes = max(0, _safe_int(requested_bytes, 0))
+    if not normalized_user or reserve_bytes <= 0:
+        snapshot = _load_user_storage_snapshot(normalized_user)
+        return False, snapshot
+
+    _ensure_user_storage_backfilled(normalized_user)
+    limit = _storage_limit_bytes()
+    users_table = get_users_table()
+    now_iso = datetime.utcnow().isoformat()
+
+    if users_table:
+        try:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression=(
+                    "SET #reserved = #reserved + :reserve, "
+                    "#updated = :updated"
+                ),
+                ConditionExpression="#used + #reserved + :reserve <= :limit",
+                ExpressionAttributeNames={
+                    "#used": "storage_bytes_used",
+                    "#reserved": "storage_bytes_reserved",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":reserve": reserve_bytes,
+                    ":limit": limit,
+                    ":updated": now_iso,
+                },
+            )
+            return True, _load_user_storage_snapshot(normalized_user)
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code") or "")
+            if code == "ValidationException" and _retry_init:
+                try:
+                    users_table.update_item(
+                        Key={"id": normalized_user},
+                        UpdateExpression=(
+                            "SET #used = if_not_exists(#used, :zero), "
+                            "#reserved = if_not_exists(#reserved, :zero), "
+                            "#updated = :updated"
+                        ),
+                        ExpressionAttributeNames={
+                            "#used": "storage_bytes_used",
+                            "#reserved": "storage_bytes_reserved",
+                            "#updated": "updated_at",
+                        },
+                        ExpressionAttributeValues={
+                            ":zero": 0,
+                            ":updated": now_iso,
+                        },
+                    )
+                except Exception:
+                    pass
+                return _reserve_storage_quota_atomic(
+                    normalized_user,
+                    requested_bytes=reserve_bytes,
+                    _retry_init=False,
+                )
+            if code == "ConditionalCheckFailedException":
+                return False, _load_user_storage_snapshot(normalized_user)
+            logger.warning("Storage reserve failed for user %s: %s", normalized_user, exc)
+            return False, _load_user_storage_snapshot(normalized_user)
+        except Exception:
+            return False, _load_user_storage_snapshot(normalized_user)
+
+    try:
+        user = user_store.get(normalized_user)
+        if not user:
+            user = user_store.create(user_id=normalized_user, metadata={})
+        used = max(0, _safe_int(getattr(user, "storage_bytes_used", 0), 0))
+        reserved = max(0, _safe_int(getattr(user, "storage_bytes_reserved", 0), 0))
+        if used + reserved + reserve_bytes > limit:
+            return False, _load_user_storage_snapshot(normalized_user)
+        user.storage_bytes_reserved = reserved + reserve_bytes
+        user.storage_backfilled_at = str(getattr(user, "storage_backfilled_at", "") or "").strip() or now_iso
+        user_store.save(user)
+        return True, _load_user_storage_snapshot(normalized_user)
+    except Exception:
+        return False, _load_user_storage_snapshot(normalized_user)
+
+
+def _record_storage_reservation(
+    user_id: str,
+    *,
+    s3_bucket: str,
+    s3_key: str,
+    reserved_bytes: int,
+) -> str:
+    normalized_user = str(user_id or "").strip()
+    if not normalized_user or not s3_bucket or not s3_key:
+        return ""
+
+    reservation_id = _storage_reservation_upload_id(
+        normalized_user,
+        s3_bucket=s3_bucket,
+        s3_key=s3_key,
+    )
+    table = get_upload_prep_table()
+    if not table:
+        return reservation_id
+
+    now_iso = datetime.utcnow().isoformat()
+    expires_at = int(time.time()) + _UPLOAD_PREP_TTL_SECONDS
+    item = {
+        "upload_id": reservation_id,
+        "kind": "storage_reservation",
+        "owner_user_id": normalized_user,
+        "s3_bucket": str(s3_bucket).strip(),
+        "s3_key": str(s3_key).strip(),
+        "status": _STORAGE_RESERVATION_STATUS_RESERVED,
+        "reserved_size_bytes": max(0, _safe_int(reserved_bytes, 0)),
+        "committed_size_bytes": 0,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+        "expires_at": expires_at,
+    }
+    try:
+        table.put_item(Item=item)
+    except Exception:
+        pass
+    return reservation_id
+
+
+def _commit_reserved_storage_to_used(
+    user_id: str,
+    *,
+    reservation_id: str,
+    actual_size_bytes: int,
+) -> bool:
+    normalized_user = str(user_id or "").strip()
+    normalized_reservation = str(reservation_id or "").strip()
+    if not normalized_user or not normalized_reservation:
+        return False
+
+    table = get_upload_prep_table()
+    if not table:
+        return False
+
+    row = table.get_item(Key={"upload_id": normalized_reservation}).get("Item") or {}
+    status = str(row.get("status") or "").strip().lower()
+    if status == _STORAGE_RESERVATION_STATUS_COMMITTED:
+        return True
+    if status != _STORAGE_RESERVATION_STATUS_RESERVED:
+        return False
+
+    reserved_bytes = max(0, _safe_int(row.get("reserved_size_bytes") or row.get("size_bytes"), 0))
+    commit_bytes = max(0, _safe_int(actual_size_bytes, 0))
+    if reserved_bytes <= 0:
+        return False
+
+    now_iso = datetime.utcnow().isoformat()
+    expires_at = int(time.time()) + _UPLOAD_PREP_TTL_SECONDS
+
+    try:
+        table.update_item(
+            Key={"upload_id": normalized_reservation},
+            UpdateExpression="SET #status = :committing, #updated_at = :updated",
+            ConditionExpression="#status = :reserved",
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#updated_at": "updated_at",
+            },
+            ExpressionAttributeValues={
+                ":reserved": _STORAGE_RESERVATION_STATUS_RESERVED,
+                ":committing": "committing",
+                ":updated": now_iso,
+            },
+        )
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code") or "")
+        if code == "ConditionalCheckFailedException":
+            current = table.get_item(Key={"upload_id": normalized_reservation}).get("Item") or {}
+            return str(current.get("status") or "").strip().lower() == _STORAGE_RESERVATION_STATUS_COMMITTED
+        return False
+
+    users_table = get_users_table()
+    try:
+        if users_table:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression=(
+                    "SET #used = #used + :used_inc, "
+                    "#reserved = #reserved - :reserved_dec, "
+                    "#updated = :updated"
+                ),
+                ConditionExpression="#reserved >= :reserved_dec",
+                ExpressionAttributeNames={
+                    "#used": "storage_bytes_used",
+                    "#reserved": "storage_bytes_reserved",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":used_inc": commit_bytes,
+                    ":reserved_dec": reserved_bytes,
+                    ":updated": now_iso,
+                },
+            )
+        else:
+            user = user_store.get(normalized_user)
+            if user:
+                current_used = max(0, _safe_int(getattr(user, "storage_bytes_used", 0), 0))
+                current_reserved = max(0, _safe_int(getattr(user, "storage_bytes_reserved", 0), 0))
+                user.storage_bytes_used = current_used + commit_bytes
+                user.storage_bytes_reserved = max(0, current_reserved - reserved_bytes)
+                user_store.save(user)
+    except Exception:
+        try:
+            table.update_item(
+                Key={"upload_id": normalized_reservation},
+                UpdateExpression="SET #status = :reserved, #updated_at = :updated",
+                ExpressionAttributeNames={"#status": "status", "#updated_at": "updated_at"},
+                ExpressionAttributeValues={":reserved": _STORAGE_RESERVATION_STATUS_RESERVED, ":updated": now_iso},
+            )
+        except Exception:
+            pass
+        return False
+
+    try:
+        table.update_item(
+            Key={"upload_id": normalized_reservation},
+            UpdateExpression=(
+                "SET #status = :committed_status, "
+                "#committed = :committed, "
+                "#updated_at = :updated, "
+                "#expires_at = :expires"
+            ),
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#committed": "committed_size_bytes",
+                "#updated_at": "updated_at",
+                "#expires_at": "expires_at",
+            },
+            ExpressionAttributeValues={
+                ":committed_status": _STORAGE_RESERVATION_STATUS_COMMITTED,
+                ":committed": commit_bytes,
+                ":updated": now_iso,
+                ":expires": expires_at,
+            },
+        )
+    except Exception:
+        # Counters are already updated; best effort to finalize reservation state.
+        pass
+    return True
+
+
+def _release_reserved_storage(
+    user_id: str,
+    *,
+    reservation_id: str,
+    reserved_size_bytes: int,
+) -> bool:
+    normalized_user = str(user_id or "").strip()
+    normalized_reservation = str(reservation_id or "").strip()
+    release_bytes = max(0, _safe_int(reserved_size_bytes, 0))
+    if not normalized_user or not normalized_reservation or release_bytes <= 0:
+        return False
+
+    table = get_upload_prep_table()
+    if not table:
+        return False
+
+    now_iso = datetime.utcnow().isoformat()
+    try:
+        table.update_item(
+            Key={"upload_id": normalized_reservation},
+            UpdateExpression="SET #status = :releasing, #updated_at = :updated",
+            ConditionExpression="#status = :reserved",
+            ExpressionAttributeNames={"#status": "status", "#updated_at": "updated_at"},
+            ExpressionAttributeValues={
+                ":reserved": _STORAGE_RESERVATION_STATUS_RESERVED,
+                ":releasing": "releasing",
+                ":updated": now_iso,
+            },
+        )
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code") or "")
+        if code == "ConditionalCheckFailedException":
+            return False
+        return False
+
+    users_table = get_users_table()
+    try:
+        if users_table:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression="SET #reserved = #reserved - :release, #updated = :updated",
+                ConditionExpression="#reserved >= :release",
+                ExpressionAttributeNames={
+                    "#reserved": "storage_bytes_reserved",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":release": release_bytes,
+                    ":updated": now_iso,
+                },
+            )
+        else:
+            user = user_store.get(normalized_user)
+            if user:
+                current_reserved = max(0, _safe_int(getattr(user, "storage_bytes_reserved", 0), 0))
+                user.storage_bytes_reserved = max(0, current_reserved - release_bytes)
+                user_store.save(user)
+    except Exception:
+        try:
+            table.update_item(
+                Key={"upload_id": normalized_reservation},
+                UpdateExpression="SET #status = :reserved, #updated_at = :updated",
+                ExpressionAttributeNames={"#status": "status", "#updated_at": "updated_at"},
+                ExpressionAttributeValues={":reserved": _STORAGE_RESERVATION_STATUS_RESERVED, ":updated": now_iso},
+            )
+        except Exception:
+            pass
+        return False
+
+    try:
+        table.update_item(
+            Key={"upload_id": normalized_reservation},
+            UpdateExpression="SET #status = :released, #updated_at = :updated",
+            ExpressionAttributeNames={"#status": "status", "#updated_at": "updated_at"},
+            ExpressionAttributeValues={
+                ":released": _STORAGE_RESERVATION_STATUS_RELEASED,
+                ":updated": now_iso,
+            },
+        )
+    except Exception:
+        pass
+    return True
+
+
+def _decrement_used_storage(user_id: str, *, used_size_bytes: int) -> bool:
+    normalized_user = str(user_id or "").strip()
+    decrement_bytes = max(0, _safe_int(used_size_bytes, 0))
+    if not normalized_user or decrement_bytes <= 0:
+        return False
+
+    now_iso = datetime.utcnow().isoformat()
+    users_table = get_users_table()
+    if users_table:
+        try:
+            users_table.update_item(
+                Key={"id": normalized_user},
+                UpdateExpression="SET #used = #used - :dec, #updated = :updated",
+                ConditionExpression="#used >= :dec",
+                ExpressionAttributeNames={
+                    "#used": "storage_bytes_used",
+                    "#updated": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":dec": decrement_bytes,
+                    ":updated": now_iso,
+                },
+            )
+            return True
+        except Exception:
+            return False
+
+    try:
+        user = user_store.get(normalized_user)
+        if not user:
+            return False
+        current_used = max(0, _safe_int(getattr(user, "storage_bytes_used", 0), 0))
+        user.storage_bytes_used = max(0, current_used - decrement_bytes)
+        user_store.save(user)
+        return True
+    except Exception:
+        return False
+
 
 def _enforce_token_quota(event: Dict[str, Any], auth_user: AuthenticatedUser):
     path = event.get("path", "/")
@@ -1428,7 +2037,7 @@ def _cleanup_stale_upload_preps(event: Dict[str, Any]) -> Dict[str, Any]:
     stale_items: List[Dict[str, Any]] = []
 
     if Key is not None:
-        for status in ("preparing", "ready", "failed"):
+        for status in ("preparing", "ready", "failed", "reserved", "committed", "released", "releasing", "committing"):
             try:
                 response = table.query(
                     IndexName="status-created_at-index",
@@ -1456,11 +2065,63 @@ def _cleanup_stale_upload_preps(event: Dict[str, Any]) -> Dict[str, Any]:
     deleted = 0
     for item in stale_items:
         status = str(item.get("status") or "").strip().lower()
-        if status == "consumed":
-            continue
+        item_kind = str(item.get("kind") or "prepared_upload").strip().lower()
         upload_id = str(item.get("upload_id") or "").strip()
+        owner_user_id = str(item.get("owner_user_id") or "").strip()
         s3_bucket = str(item.get("s3_bucket") or "").strip()
         s3_key = str(item.get("s3_key") or "").strip()
+
+        if item_kind == _DOCUMENT_TOMBSTONE_KIND:
+            continue
+
+        if item_kind == "storage_reservation":
+            if status in {"committing", "releasing"}:
+                continue
+            reserved_size_bytes = max(0, _safe_int(item.get("reserved_size_bytes"), 0))
+            if status == _STORAGE_RESERVATION_STATUS_RESERVED:
+                released = _release_reserved_storage(
+                    owner_user_id,
+                    reservation_id=upload_id,
+                    reserved_size_bytes=reserved_size_bytes,
+                )
+                if not released:
+                    continue
+            if s3_bucket and s3_key and status in {_STORAGE_RESERVATION_STATUS_RESERVED, "releasing"}:
+                try:
+                    s3_client.delete_object(Bucket=s3_bucket, Key=s3_key)
+                except Exception:
+                    pass
+            if upload_id:
+                try:
+                    table.delete_item(Key={"upload_id": upload_id})
+                    deleted += 1
+                except Exception:
+                    pass
+            continue
+
+        if status == "consumed":
+            continue
+
+        storage_committed = bool(item.get("storage_committed"))
+        storage_committed_bytes = max(
+            0,
+            _safe_int(item.get("storage_committed_bytes") or item.get("size_bytes"), 0),
+        )
+        if storage_committed and owner_user_id and storage_committed_bytes > 0 and upload_id:
+            should_decrement = False
+            try:
+                table.update_item(
+                    Key={"upload_id": upload_id},
+                    UpdateExpression="SET storage_released_at = :released_at",
+                    ConditionExpression="attribute_not_exists(storage_released_at)",
+                    ExpressionAttributeValues={":released_at": datetime.utcnow().isoformat()},
+                )
+                should_decrement = True
+            except Exception:
+                should_decrement = False
+            if should_decrement:
+                _decrement_used_storage(owner_user_id, used_size_bytes=storage_committed_bytes)
+
         openai_file_id = str(item.get("openai_file_id") or "").strip()
         vector_store_id = str(item.get("vector_store_id") or "").strip()
 
@@ -1839,6 +2500,12 @@ def _normalize_component_edit_request(raw_component_edit: Any) -> Dict[str, Any]
         raw_component_edit.get("operation") or raw_component_edit.get("mode") or "update",
         40,
     ).lower()
+    target_graph_type = _normalize_text(
+        raw_component_edit.get("target_graph_type")
+        or raw_component_edit.get("target_chart_type")
+        or raw_component_edit.get("target_type"),
+        40,
+    ).lower()
     target_path = _normalize_text(
         raw_component_edit.get("target_path")
         or raw_component_edit.get("target")
@@ -1859,6 +2526,8 @@ def _normalize_component_edit_request(raw_component_edit: Any) -> Dict[str, Any]
         normalized["instruction"] = instruction
     if operation:
         normalized["operation"] = operation
+    if target_graph_type:
+        normalized["target_graph_type"] = target_graph_type
     if target_path:
         normalized["target_path"] = target_path
     if source_block_id:
@@ -1928,6 +2597,29 @@ def handle_get_presigned_url(event):
     safe_filename = _sanitize_filename_for_key(filename)
     s3_key = f"uploads/{user_id}/{file_id}/{safe_filename}"
 
+    _ensure_user_storage_backfilled(user_id)
+    reserved_ok, storage_snapshot = _reserve_storage_quota_atomic(
+        user_id,
+        requested_bytes=size_bytes,
+    )
+    if not reserved_ok:
+        return create_response(
+            413,
+            {
+                "success": False,
+                "error": "Storage limit exceeded",
+                "message": "You have reached your storage quota for uploads.",
+                "storage": storage_snapshot,
+            },
+        )
+
+    reservation_id = _record_storage_reservation(
+        user_id,
+        s3_bucket=bucket_name,
+        s3_key=s3_key,
+        reserved_bytes=size_bytes,
+    )
+
     s3 = get_aws_client("s3")
     try:
         presigned_url = s3.generate_presigned_url(
@@ -1947,6 +2639,18 @@ def handle_get_presigned_url(event):
             "s3_bucket": bucket_name,
         })
     except Exception as e:
+        if reservation_id:
+            _release_reserved_storage(
+                user_id,
+                reservation_id=reservation_id,
+                reserved_size_bytes=size_bytes,
+            )
+            table = get_upload_prep_table()
+            if table:
+                try:
+                    table.delete_item(Key={"upload_id": reservation_id})
+                except Exception:
+                    pass
         logger.error(f"Error generating presigned URL: {e}")
         return create_response(500, {"error": str(e)})
 
@@ -2129,14 +2833,22 @@ def handle_prepare_uploads(event):
         s3_bucket = upload["s3_bucket"]
         size_bytes = upload["size_bytes"]
         is_image = _is_image_attachment(name, file_type)
+        storage_reservation_id = _storage_reservation_upload_id(
+            auth_user.user_id,
+            s3_bucket=s3_bucket,
+            s3_key=s3_key,
+        )
 
         openai_file_id = ""
         file_search_file_id = ""
         status = "ready"
         index_error = ""
+        storage_committed = False
+        storage_committed_bytes = 0
 
         preparing_item = {
             "upload_id": upload_id,
+            "kind": "prepared_upload",
             "owner_user_id": auth_user.user_id,
             "bundle_id": bundle_id,
             "session_id": session_id,
@@ -2150,15 +2862,31 @@ def handle_prepare_uploads(event):
             "expires_at": expires_at,
             "vector_store_id": vector_store_id,
             "index_error": "",
+            "storage_reservation_id": storage_reservation_id,
+            "storage_committed": False,
+            "storage_committed_bytes": 0,
         }
         table.put_item(Item=preparing_item)
 
         try:
+            content_bytes = b""
             if is_image:
                 # Validate object exists and keep image as ready for multimodal use at send time.
-                _download_upload_from_s3(s3_client, s3_bucket=s3_bucket, s3_key=s3_key)
+                content_bytes = _download_upload_from_s3(s3_client, s3_bucket=s3_bucket, s3_key=s3_key)
             else:
                 content_bytes = _download_upload_from_s3(s3_client, s3_bucket=s3_bucket, s3_key=s3_key)
+
+            actual_size_bytes = len(content_bytes)
+            if actual_size_bytes > 0:
+                size_bytes = actual_size_bytes
+                storage_committed = _commit_reserved_storage_to_used(
+                    auth_user.user_id,
+                    reservation_id=storage_reservation_id,
+                    actual_size_bytes=actual_size_bytes,
+                )
+                storage_committed_bytes = actual_size_bytes if storage_committed else 0
+
+            if not is_image:
                 openai_file_id = openai_upload_file(content_bytes, filename=name)
                 if not openai_file_id:
                     raise LLMError("Missing OpenAI file id after upload")
@@ -2191,6 +2919,9 @@ def handle_prepare_uploads(event):
             "index_error": index_error,
             "created_at": existing.get("created_at") or now_iso,
             "expires_at": expires_at,
+            "storage_reservation_id": storage_reservation_id,
+            "storage_committed": bool(storage_committed),
+            "storage_committed_bytes": int(storage_committed_bytes or 0),
         }
         table.put_item(Item=final_item)
         prepared_rows.append(final_item)
@@ -2267,7 +2998,9 @@ def handle_chat(event):
     auth_user = _get_authenticated_user(event)
     
     question = body.get("question")
-    if not question:
+    requested_content_types = body.get("requested_content_types") or []
+    has_files = bool(body.get("files") or body.get("prepared_upload_ids") or body.get("attachments"))
+    if not question and not requested_content_types and not has_files:
         return create_response(400, {"error": "Missing 'question' field"})
     if isinstance(question, str) and len(question) > _MAX_QUESTION_CHARS:
         return create_response(400, {"error": f"Question too long (max {_MAX_QUESTION_CHARS} characters)"})
@@ -2275,7 +3008,7 @@ def handle_chat(event):
     
     system_prompt = body.get("system_prompt")
     model = body.get("model") or os.getenv(
-        "OPENAI_MODEL", "gpt-5.2"
+        "OPENAI_MODEL", "gpt-5.4"
     )
     if not _is_allowed_model(model):
         return create_response(400, {
@@ -2350,6 +3083,10 @@ def handle_chat(event):
         _consume_prepared_upload_rows(prepared_rows)
     
     web_search = bool(body.get("web_search"))
+    requested_content_types = body.get("requested_content_types") or []
+    if not isinstance(requested_content_types, list):
+        requested_content_types = []
+    requested_content_types = [str(t).strip() for t in requested_content_types[:20] if isinstance(t, str) and str(t).strip()]
 
     # Start async job
     job_id = create_async_job(
@@ -2363,6 +3100,7 @@ def handle_chat(event):
         web_search=web_search,
         owner_user_id=auth_user.user_id,
         topic_name=topic_name,
+        requested_content_types=requested_content_types,
     )
     _set_active_job(auth_user.user_id, job_id)
     
@@ -2470,14 +3208,18 @@ def handle_continue(event):
     question = body.get("question")
     if not question and component_edit.get("instruction"):
         question = component_edit.get("instruction")
-    if not question:
+    
+    requested_content_types = body.get("requested_content_types") or []
+    has_files = bool(body.get("files") or body.get("prepared_upload_ids") or body.get("attachments"))
+    if not question and not requested_content_types and not has_files:
         return create_response(400, {"error": "Missing 'question' field"})
+    
     if isinstance(question, str) and len(question) > _MAX_QUESTION_CHARS:
         return create_response(400, {"error": f"Question too long (max {_MAX_QUESTION_CHARS} characters)"})
     attachments = _normalize_text_attachments(body.get("attachments"))
     
     model = body.get("model") or os.getenv(
-        "OPENAI_MODEL", "gpt-5.2"
+        "OPENAI_MODEL", "gpt-5.4"
     )
     if not _is_allowed_model(model):
         return create_response(400, {
@@ -2559,6 +3301,11 @@ def handle_continue(event):
                 session_vector_store_id = row_vector_store_id
         _consume_prepared_upload_rows(prepared_rows)
 
+    requested_content_types = body.get("requested_content_types") or []
+    if not isinstance(requested_content_types, list):
+        requested_content_types = []
+    requested_content_types = [str(t).strip() for t in requested_content_types[:20] if isinstance(t, str) and str(t).strip()]
+
     # Start async job
     job_id = create_async_job(
         session_id=session.id,
@@ -2574,6 +3321,7 @@ def handle_continue(event):
         web_search=web_search,
         owner_user_id=auth_user.user_id,
         topic_name=topic_name,
+        requested_content_types=requested_content_types,
     )
     _set_active_job(auth_user.user_id, job_id)
     
@@ -2798,6 +3546,87 @@ def _replace_selected_text_segment(
     raise ValueError("Unsupported text selection mode")
 
 
+def _extract_target_chart_type(component_edit: Dict[str, Any]) -> str:
+    explicit = _normalize_text(
+        component_edit.get("target_graph_type")
+        or component_edit.get("target_chart_type")
+        or component_edit.get("target_type"),
+        40,
+    ).lower()
+    if explicit in {"bar", "line", "pie", "donut"}:
+        return explicit
+
+    instruction = str(component_edit.get("instruction") or "").lower()
+    match = re.search(r"\b(bar|line|pie|donut)\b", instruction)
+    return match.group(1) if match else ""
+
+
+def _extract_chart_title(markdown_snippet: str) -> str:
+    for line in str(markdown_snippet or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = re.match(r'^title\s+"?(.*?)"?$', stripped, re.IGNORECASE)
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
+def _format_chart_number(value: Any) -> str:
+    try:
+        numeric = float(value)
+    except Exception:
+        return str(value)
+    if numeric.is_integer():
+        return str(int(numeric))
+    return format(numeric, "g")
+
+
+def _build_deterministic_chart_replacement(component_edit: Dict[str, Any]) -> str:
+    target_type = _extract_target_chart_type(component_edit)
+    if target_type not in {"bar", "line", "pie", "donut"}:
+        return ""
+
+    existing_component_data = str(component_edit.get("existing_component_data") or "")
+    if not existing_component_data:
+        return ""
+
+    try:
+        existing_data = _extract_json_payload(existing_component_data)
+    except Exception:
+        return ""
+
+    if not isinstance(existing_data, dict):
+        return ""
+
+    chart = existing_data.get("chart")
+    if not isinstance(chart, dict):
+        return ""
+
+    labels = chart.get("labels")
+    series = chart.get("series")
+    if not isinstance(labels, list) or not labels:
+        return ""
+    if not isinstance(series, list) or len(series) != 1:
+        return ""
+
+    first_series = series[0] if isinstance(series[0], dict) else None
+    values = first_series.get("values") if isinstance(first_series, dict) else None
+    if not isinstance(values, list) or len(values) != len(labels):
+        return ""
+
+    title = _extract_chart_title(str(existing_data.get("markdownSnippet") or ""))
+    lines = [target_type]
+    if title:
+        lines.append(f'title "{title}"')
+
+    for label, value in zip(labels, values):
+        safe_label = str(label).replace('"', '\\"')
+        lines.append(f'"{safe_label}" : {_format_chart_number(value)}')
+
+    return "\n".join(lines)
+
+
 def _apply_component_edit_selection_patch(
     *,
     source_block: Any,
@@ -2871,68 +3700,79 @@ def _apply_component_edit_selection_patch(
         ),
         _MAX_COMPONENT_EDIT_FULL_BLOCK_STRUCTURED_CHARS,
     )
-    prompt_messages = [
-        {
-            "role": "system",
-            "content": (
-                "You are a precise editor. Edit only the selected fragment and preserve the intent/format."
-            ),
-        },
-        {
-            "role": "user",
-            "content": "\n".join(
-                [
-                    f"Component type: {component_edit.get('component_type') or 'component'}",
-                    f"Operation: {component_edit.get('operation') or 'update'}",
-                    f"User instruction: {component_edit.get('instruction') or user_message}",
-                    f"Selection mode: {mode}",
-                    "Selected fragment:",
-                    selected_snapshot_bounded,
-                    (
-                        f"Local context before selection:\n{local_before_context}"
-                        if local_before_context
-                        else ""
-                    ),
-                    (
-                        f"Local context after selection:\n{local_after_context}"
-                        if local_after_context
-                        else ""
-                    ),
-                    (
-                        f"Full block content context:\n{full_block_content}"
-                        if full_block_content
-                        else ""
-                    ),
-                    (
-                        f"Full block structured context:\n{full_block_structured_context}"
-                        if full_block_structured_context
-                        else ""
-                    ),
-                    (
-                        f"Existing component data:\n{existing_component_data[:8000]}"
-                        if existing_component_data
-                        else ""
-                    ),
-                    output_contract,
-                ]
-            ).strip(),
-        },
-    ]
-    replacement_response = openai_chat(
-        messages=prompt_messages,
-        model=model,
-        temperature=0.2,
-        max_tokens=4000,
-        include_reasoning=False,
-        timeout=45,
-    )
-    usage = replacement_response.get("usage") or {}
-    raw_replacement = str(replacement_response.get("content") or "")
+    replacement_value: Any
+    usage: Dict[str, Any] = {}
 
-    if wants_json:
-        replacement_value = _extract_json_payload(raw_replacement)
+    deterministic_replacement = ""
+    if not wants_json and str(component_edit.get("component_type") or "").lower() == "chart":
+        deterministic_replacement = _build_deterministic_chart_replacement(component_edit)
+
+    if deterministic_replacement:
+        replacement_value = deterministic_replacement
+        patch_meta["strategy"] = "deterministic_chart_conversion"
     else:
-        replacement_value = _strip_markdown_code_fence(raw_replacement)
+        prompt_messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a precise editor. Edit only the selected fragment and preserve the intent/format."
+                ),
+            },
+            {
+                "role": "user",
+                "content": "\n".join(
+                    [
+                        f"Component type: {component_edit.get('component_type') or 'component'}",
+                        f"Operation: {component_edit.get('operation') or 'update'}",
+                        f"User instruction: {component_edit.get('instruction') or user_message}",
+                        f"Selection mode: {mode}",
+                        "Selected fragment:",
+                        selected_snapshot_bounded,
+                        (
+                            f"Local context before selection:\n{local_before_context}"
+                            if local_before_context
+                            else ""
+                        ),
+                        (
+                            f"Local context after selection:\n{local_after_context}"
+                            if local_after_context
+                            else ""
+                        ),
+                        (
+                            f"Full block content context:\n{full_block_content}"
+                            if full_block_content
+                            else ""
+                        ),
+                        (
+                            f"Full block structured context:\n{full_block_structured_context}"
+                            if full_block_structured_context
+                            else ""
+                        ),
+                        (
+                            f"Existing component data:\n{existing_component_data[:8000]}"
+                            if existing_component_data
+                            else ""
+                        ),
+                        output_contract,
+                    ]
+                ).strip(),
+            },
+        ]
+        replacement_response = llm_chat(
+            messages=prompt_messages,
+            model=model,
+            temperature=0.2,
+            max_tokens=4000,
+            include_reasoning=False,
+            timeout=45,
+        )
+        usage = replacement_response.get("usage") or {}
+        raw_replacement = str(replacement_response.get("content") or "")
+
+        if wants_json:
+            replacement_value = _extract_json_payload(raw_replacement)
+        else:
+            replacement_value = _strip_markdown_code_fence(raw_replacement)
 
     if mode in {"text_range", "text_match"}:
         updated_content, text_meta = _replace_selected_text_segment(
@@ -3124,6 +3964,12 @@ def handle_list_documents(event):
 
                         s3_key = str(attachment.get("s3_key") or "").strip()
                         s3_bucket = str(attachment.get("s3_bucket") or "").strip()
+                        if s3_key and s3_bucket and _is_document_tombstoned(
+                            auth_user.user_id,
+                            s3_bucket=s3_bucket,
+                            s3_key=s3_key,
+                        ):
+                            continue
                         if s3_key and s3_bucket:
                             dedupe_key = f"s3::{s3_bucket}/{s3_key}"
                         else:
@@ -3304,6 +4150,214 @@ def _find_attachment_location(session: Any, requested_key: str) -> Tuple[str, st
     return "", ""
 
 
+def handle_delete_document(event):
+    """
+    Delete a user's uploaded document and mark it tombstoned.
+
+    DELETE /documents?s3_key=...&s3_bucket=...&session_id=...
+    """
+    params = event.get("queryStringParameters") or {}
+    s3_key = str(params.get("s3_key") or "").strip()
+    s3_bucket = str(params.get("s3_bucket") or "").strip()
+    session_id = str(params.get("session_id") or "").strip()
+    s3_key, s3_bucket = _normalize_s3_location(s3_key, s3_bucket)
+
+    auth_user = _get_authenticated_user(event)
+    user_id = auth_user.user_id
+
+    if not s3_key:
+        return create_response(400, {"success": False, "error": "Missing s3_key"})
+    env_assets_bucket = str(os.getenv("ASSETS_BUCKET") or "").strip()
+    if not s3_bucket:
+        s3_bucket = env_assets_bucket
+
+    # Primary ownership check: modern uploads namespace
+    key_owned = _upload_key_belongs_to_user(user_id, s3_key)
+    key_in_owned_session = False
+
+    # Legacy ownership fallback: allow delete when the key is attached to an owned session.
+    if session_id:
+        session = session_store.get(session_id)
+        if not session:
+            return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
+        ownership_error = _enforce_session_owner(session, auth_user)
+        if ownership_error:
+            return ownership_error
+        matched_key, matched_bucket = _find_attachment_location(session, s3_key)
+        if matched_key:
+            key_in_owned_session = True
+            s3_key = matched_key
+            if matched_bucket:
+                s3_bucket = matched_bucket
+        elif not key_owned:
+            return create_response(403, {"success": False, "error": "Forbidden: attachment not found in session"})
+    elif not key_owned:
+        return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+
+    if not key_owned and not key_in_owned_session:
+        return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
+    if not s3_bucket:
+        return create_response(500, {"success": False, "error": "ASSETS_BUCKET not configured"})
+
+    _ensure_user_storage_backfilled(user_id)
+    existing_tombstone = _get_document_tombstone(user_id, s3_bucket=s3_bucket, s3_key=s3_key)
+    existing_status = str(existing_tombstone.get("status") or "").strip().lower()
+    if existing_status in {_DOCUMENT_TOMBSTONE_STATUS_DELETED, _DOCUMENT_TOMBSTONE_STATUS_DELETING}:
+        return create_response(
+            200,
+            {
+                "success": True,
+                "deleted": False,
+                "storage": _load_user_storage_snapshot(user_id),
+            },
+        )
+
+    table = get_upload_prep_table()
+    if not table:
+        return create_response(500, {"success": False, "error": "UPLOAD_PREP_TABLE not configured"})
+
+    now_iso = datetime.utcnow().isoformat()
+    tombstone_upload_id = _document_tombstone_upload_id(user_id, s3_bucket=s3_bucket, s3_key=s3_key)
+    try:
+        table.put_item(
+            Item={
+                "upload_id": tombstone_upload_id,
+                "kind": _DOCUMENT_TOMBSTONE_KIND,
+                "status": _DOCUMENT_TOMBSTONE_STATUS_DELETING,
+                "owner_user_id": user_id,
+                "s3_bucket": s3_bucket,
+                "s3_key": s3_key,
+                "size_bytes": max(0, _safe_int(existing_tombstone.get("size_bytes"), 0)),
+                "created_at": str(existing_tombstone.get("created_at") or now_iso),
+                "updated_at": now_iso,
+            },
+            ConditionExpression="attribute_not_exists(upload_id)",
+        )
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code") or "")
+        if code != "ConditionalCheckFailedException":
+            logger.error(
+                "handle_delete_document: failed to create tombstone for user=%s key=%s bucket=%s: %s",
+                user_id,
+                s3_key,
+                s3_bucket,
+                exc,
+                exc_info=True,
+            )
+            return create_response(500, {"success": False, "error": "Failed to delete document"})
+
+        current = _get_document_tombstone(user_id, s3_bucket=s3_bucket, s3_key=s3_key)
+        current_status = str(current.get("status") or "").strip().lower()
+        if current_status in {_DOCUMENT_TOMBSTONE_STATUS_DELETED, _DOCUMENT_TOMBSTONE_STATUS_DELETING}:
+            return create_response(
+                200,
+                {
+                    "success": True,
+                    "deleted": False,
+                    "storage": _load_user_storage_snapshot(user_id),
+                },
+            )
+        if current_status == _DOCUMENT_TOMBSTONE_STATUS_DELETE_FAILED:
+            try:
+                table.update_item(
+                    Key={"upload_id": tombstone_upload_id},
+                    UpdateExpression="SET #status = :deleting, #updated_at = :updated",
+                    ConditionExpression="#status = :failed",
+                    ExpressionAttributeNames={
+                        "#status": "status",
+                        "#updated_at": "updated_at",
+                    },
+                    ExpressionAttributeValues={
+                        ":failed": _DOCUMENT_TOMBSTONE_STATUS_DELETE_FAILED,
+                        ":deleting": _DOCUMENT_TOMBSTONE_STATUS_DELETING,
+                        ":updated": now_iso,
+                    },
+                )
+            except Exception:
+                return create_response(500, {"success": False, "error": "Failed to delete document"})
+        else:
+            return create_response(500, {"success": False, "error": "Failed to delete document"})
+    except Exception:
+        return create_response(500, {"success": False, "error": "Failed to delete document"})
+
+    s3 = get_aws_client("s3")
+    size_bytes = 0
+    try:
+        try:
+            head = s3.head_object(Bucket=s3_bucket, Key=s3_key)
+            size_bytes = max(0, _safe_int(head.get("ContentLength"), 0))
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code") or "")
+            if code not in {"404", "NoSuchKey", "NotFound"}:
+                raise
+
+        try:
+            s3.delete_object(Bucket=s3_bucket, Key=s3_key)
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code") or "")
+            if code not in {"404", "NoSuchKey", "NotFound"}:
+                raise
+
+        if size_bytes > 0:
+            _decrement_used_storage(user_id, used_size_bytes=size_bytes)
+
+        table.update_item(
+            Key={"upload_id": tombstone_upload_id},
+            UpdateExpression=(
+                "SET #status = :deleted, "
+                "#size = :size, "
+                "#deleted_at = :deleted_at, "
+                "#updated_at = :updated"
+            ),
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#size": "size_bytes",
+                "#deleted_at": "deleted_at",
+                "#updated_at": "updated_at",
+            },
+            ExpressionAttributeValues={
+                ":deleted": _DOCUMENT_TOMBSTONE_STATUS_DELETED,
+                ":size": size_bytes,
+                ":deleted_at": datetime.utcnow().isoformat(),
+                ":updated": datetime.utcnow().isoformat(),
+            },
+        )
+
+        return create_response(
+            200,
+            {
+                "success": True,
+                "deleted": True,
+                "storage": _load_user_storage_snapshot(user_id),
+            },
+        )
+    except Exception as exc:
+        logger.error(
+            "handle_delete_document: failed delete for user=%s key=%s bucket=%s: %s",
+            user_id,
+            s3_key,
+            s3_bucket,
+            exc,
+            exc_info=True,
+        )
+        try:
+            table.update_item(
+                Key={"upload_id": tombstone_upload_id},
+                UpdateExpression="SET #status = :failed, #updated_at = :updated",
+                ExpressionAttributeNames={
+                    "#status": "status",
+                    "#updated_at": "updated_at",
+                },
+                ExpressionAttributeValues={
+                    ":failed": _DOCUMENT_TOMBSTONE_STATUS_DELETE_FAILED,
+                    ":updated": datetime.utcnow().isoformat(),
+                },
+            )
+        except Exception:
+            pass
+        return create_response(500, {"success": False, "error": "Failed to delete document"})
+
+
 def handle_get_document_download_url(event):
     """
     Generate a presigned download URL for a user's uploaded document.
@@ -3362,6 +4416,8 @@ def handle_get_document_download_url(event):
         return create_response(403, {"success": False, "error": "Forbidden: s3_key does not belong to user"})
     if not s3_bucket:
         return create_response(500, {"success": False, "error": "ASSETS_BUCKET not configured"})
+    if _is_document_tombstoned(auth_user.user_id, s3_bucket=s3_bucket, s3_key=s3_key):
+        return create_response(410, {"success": False, "error": "Document has been deleted"})
 
     try:
         s3 = get_aws_client("s3")
@@ -3455,16 +4511,57 @@ def _hash_share_token(token: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def _normalize_share_token(token: Any) -> str:
+    normalized = unquote(str(token or "").strip())
+    if not normalized:
+        return ""
+    normalized = normalized.split("?", 1)[0].split("#", 1)[0].strip().strip("/")
+    return normalized
+
+
 def _share_token_from_event(event: Dict[str, Any]) -> str:
     path_params = event.get("pathParameters") or {}
     if isinstance(path_params, dict):
-        token = str(path_params.get("token") or "").strip()
-        if token:
-            return token
-    path = str(event.get("path") or "").strip()
+        direct = _normalize_share_token(path_params.get("token"))
+        if direct:
+            return direct
+
+        for proxy_key in ("proxy", "proxy+"):
+            proxy_value = _normalize_share_token(path_params.get(proxy_key))
+            if not proxy_value:
+                continue
+            for marker in ("session/shares/", "/session/shares/"):
+                if marker in proxy_value:
+                    extracted = _normalize_share_token(proxy_value.split(marker, 1)[1].split("/", 1)[0])
+                    if extracted:
+                        return extracted
+            if "/" not in proxy_value:
+                return proxy_value
+
+    params = event.get("queryStringParameters") or {}
+    if isinstance(params, dict):
+        query_token = _normalize_share_token(params.get("token"))
+        if query_token:
+            return query_token
+
     marker = "/session/shares/"
-    if marker in path:
-        return path.split(marker, 1)[1].strip().split("/", 1)[0]
+    path_candidates: List[str] = []
+    for candidate in (
+        event.get("path"),
+        event.get("rawPath"),
+        ((event.get("requestContext") or {}).get("path") if isinstance(event.get("requestContext"), dict) else None),
+        ((((event.get("requestContext") or {}).get("http") or {}).get("path")) if isinstance((event.get("requestContext") or {}), dict) else None),
+    ):
+        value = str(candidate or "").strip()
+        if value:
+            path_candidates.append(value)
+
+    for path in path_candidates:
+        if marker not in path:
+            continue
+        extracted = _normalize_share_token(path.split(marker, 1)[1].split("/", 1)[0])
+        if extracted:
+            return extracted
     return ""
 
 
@@ -3473,9 +4570,14 @@ def _is_public_share_get_request(event: Dict[str, Any], method: str, resource: s
         return False
     if resource == "/session/shares/{token}":
         return True
-    if "/session/shares/" not in str(path or ""):
+    token = _share_token_from_event(event)
+    if not token:
         return False
-    return bool(_share_token_from_event(event))
+    params = event.get("queryStringParameters") or {}
+    has_query_token = isinstance(params, dict) and bool(str(params.get("token") or "").strip())
+    if has_query_token:
+        return True
+    return "/session/shares/" in str(path or "")
 
 
 def _session_message_text(content: Any) -> str:
@@ -3897,6 +4999,375 @@ def _resolve_session_id(event):
     return ""
 
 
+def _build_component_analysis_id(
+    source_block_id: str,
+    component_type: str,
+    action: str,
+    instruction: str,
+    component_data_json: str,
+) -> str:
+    digest = hashlib.sha256(
+        f"{source_block_id}|{component_type}|{action}|{instruction}|{component_data_json}".encode("utf-8")
+    ).hexdigest()
+    return f"analysis_{digest[:20]}"
+
+
+def _append_item_change_record(session: Any, record: Dict[str, Any]) -> None:
+    if not session or not isinstance(record, dict):
+        return
+    existing = getattr(session, "item_change_records", None)
+    if not isinstance(existing, list):
+        existing = []
+    existing.append(record)
+    if len(existing) > _MAX_ITEM_CHANGE_RECORDS:
+        existing = existing[-_MAX_ITEM_CHANGE_RECORDS:]
+    session.item_change_records = existing
+
+
+def _build_item_change_record(
+    *,
+    event_type: str,
+    action: str,
+    source_block_id: str = "",
+    target_block_id: str = "",
+    component_type: str = "",
+    update_mode: str = "",
+    instruction: str = "",
+    session_id: str = "",
+    job_id: str = "",
+    metadata: Optional[Dict[str, Any]] = None,
+    changed_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    ts = (changed_at or datetime.utcnow().isoformat()).strip() or datetime.utcnow().isoformat()
+    record: Dict[str, Any] = {
+        "change_id": f"change_{uuid.uuid4().hex[:20]}",
+        "event_type": str(event_type or "").strip(),
+        "action": str(action or "").strip(),
+        "source_block_id": str(source_block_id or "").strip(),
+        "target_block_id": str(target_block_id or "").strip(),
+        "component_type": str(component_type or "").strip(),
+        "update_mode": str(update_mode or "").strip(),
+        "instruction": _trim_to_word_boundary(str(instruction or "").strip(), 600),
+        "session_id": str(session_id or "").strip(),
+        "job_id": str(job_id or "").strip(),
+        "updated_at": ts,
+    }
+    if isinstance(metadata, dict) and metadata:
+        record["metadata"] = metadata
+    return record
+
+
+def _normalize_component_analysis_payload(raw_body: Any) -> Dict[str, Any]:
+    if not isinstance(raw_body, dict):
+        return {}
+
+    session_id = _normalize_text(raw_body.get("session_id"), _MAX_COMPONENT_EDIT_FIELD_CHARS)
+    source_block_id = _normalize_text(raw_body.get("source_block_id"), _MAX_COMPONENT_EDIT_FIELD_CHARS)
+    component_type = _normalize_text(
+        raw_body.get("component_type"),
+        _MAX_COMPONENT_EDIT_FIELD_CHARS,
+    ).lower()
+    action = _normalize_text(raw_body.get("action") or "analyze", 40).lower()
+    instruction = _normalize_text(
+        raw_body.get("instruction") or "Analyze this component in context.",
+        _MAX_COMPONENT_ANALYSIS_INSTRUCTION_CHARS,
+    )
+    component_data = _serialize_component_edit_data(raw_body.get("component_data"))
+    model = _normalize_text(raw_body.get("model"), 80)
+
+    normalized = {
+        "session_id": session_id,
+        "source_block_id": source_block_id,
+        "component_type": component_type,
+        "action": action,
+        "instruction": instruction,
+        "component_data": component_data,
+    }
+    if model:
+        normalized["model"] = model
+    return normalized
+
+
+def handle_session_component_analysis(event):
+    """
+    Analyze a component and persist analysis records in session metadata only.
+
+    POST /session/analysis
+    """
+    try:
+        body = json.loads(event.get("body", "{}"))
+    except (TypeError, json.JSONDecodeError):
+        return create_response(400, {"error": "Invalid JSON body"})
+
+    payload = _normalize_component_analysis_payload(body)
+    session_id = str(payload.get("session_id") or "").strip()
+    source_block_id = str(payload.get("source_block_id") or "").strip()
+    component_type = str(payload.get("component_type") or "").strip().lower()
+    action = str(payload.get("action") or "").strip().lower()
+    instruction = str(payload.get("instruction") or "").strip()
+    component_data_json = str(payload.get("component_data") or "")
+
+    if not session_id:
+        return create_response(400, {"error": "Missing 'session_id'"})
+    if not source_block_id:
+        return create_response(400, {"error": "Missing 'source_block_id'"})
+    if component_type not in {"table", "graph", "image"}:
+        return create_response(400, {"error": "component_type must be one of: table, graph, image"})
+    if action != "analyze":
+        return create_response(400, {"error": "Only 'analyze' action is supported"})
+
+    auth_user = _get_authenticated_user(event)
+    session = session_store.get(session_id)
+    if not session or session.is_hidden:
+        return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
+
+    source_block = find_block_by_id(session.blocks, source_block_id)
+    if not source_block:
+        return create_response(404, {"success": False, "error": f"Source block not found: {source_block_id}"})
+
+    analysis_id = _build_component_analysis_id(
+        source_block_id=source_block_id,
+        component_type=component_type,
+        action=action,
+        instruction=instruction,
+        component_data_json=component_data_json[:_MAX_COMPONENT_ANALYSIS_DATA_CHARS],
+    )
+
+    existing_records = session.analysis_records if isinstance(getattr(session, "analysis_records", None), list) else []
+    for record in existing_records:
+        if not isinstance(record, dict):
+            continue
+        if str(record.get("analysis_id") or "") != analysis_id:
+            continue
+        return create_response(
+            200,
+            {
+                "success": True,
+                "analysis_id": analysis_id,
+                "source_block_id": source_block_id,
+                "component_type": component_type,
+                "action": action,
+                "content": str(record.get("content") or ""),
+                "cached": True,
+                "updated_at": str(record.get("updated_at") or ""),
+            },
+        )
+
+    model = str(payload.get("model") or os.getenv("OPENAI_MODEL", "gpt-5.4")).strip()
+    if not _is_allowed_model(model):
+        return create_response(400, {
+            "error": f"Model '{model}' is not allowed",
+            "allowed_models": _allowed_model_hints(),
+        })
+
+    source_block_content = _trim_to_word_boundary(
+        str(source_block.content or ""),
+        _MAX_COMPONENT_EDIT_FULL_BLOCK_CONTENT_CHARS,
+    )
+    component_data_context = _trim_to_word_boundary(
+        component_data_json,
+        _MAX_COMPONENT_ANALYSIS_DATA_CHARS,
+    )
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are an analytical tutor. Explain the component clearly and concisely.\n"
+                "Focus on what the learner should notice, how to interpret it, and practical caveats.\n"
+                "Return plain markdown only."
+            ),
+        },
+        {
+            "role": "user",
+            "content": "\n".join(
+                [
+                    f"Component type: {component_type}",
+                    f"Requested action: {action}",
+                    f"Instruction: {instruction}",
+                    "",
+                    "Source block content:",
+                    source_block_content or "No source content available.",
+                    "",
+                    "Structured component data (JSON/text):",
+                    component_data_context or "No structured component data provided.",
+                ]
+            ),
+        },
+    ]
+
+    try:
+        response = llm_chat(
+            messages=messages,
+            model=model,
+            max_tokens=1200,
+            include_reasoning=False,
+            timeout=45,
+        )
+        content = str((response or {}).get("content") or "").strip() or "No analysis generated."
+    except Exception as exc:
+        logger.error("Component analysis failed: %s", exc)
+        return create_response(500, {"success": False, "error": "Failed to generate component analysis"})
+
+    updated_at = datetime.utcnow().isoformat()
+    analysis_record = {
+        "analysis_id": analysis_id,
+        "source_block_id": source_block_id,
+        "component_type": component_type,
+        "action": action,
+        "content": content,
+        "updated_at": updated_at,
+    }
+
+    session.analysis_records = [r for r in existing_records if isinstance(r, dict) and str(r.get("analysis_id") or "") != analysis_id]
+    session.analysis_records.append(analysis_record)
+    if len(session.analysis_records) > 500:
+        session.analysis_records = session.analysis_records[-500:]
+    _append_item_change_record(
+        session,
+        _build_item_change_record(
+            event_type="component_analysis",
+            action=action,
+            source_block_id=source_block_id,
+            target_block_id=source_block_id,
+            component_type=component_type,
+            update_mode="upsert",
+            instruction=instruction,
+            session_id=session_id,
+            metadata={"analysis_id": analysis_id, "cached": False},
+            changed_at=updated_at,
+        ),
+    )
+    session.updated_at = updated_at
+    session_store.save(session)
+
+    return create_response(
+        200,
+        {
+            "success": True,
+            "analysis_id": analysis_id,
+            "source_block_id": source_block_id,
+            "component_type": component_type,
+            "action": action,
+            "content": content,
+            "cached": False,
+            "updated_at": updated_at,
+        },
+    )
+
+
+def handle_list_session_component_analysis(event):
+    """
+    List stored component analysis records from session metadata.
+
+    GET /session/analysis?id=<session_id>&source_block_id=...&component_type=...&action=...
+    """
+    session_id = _resolve_session_id(event)
+    if not session_id:
+        return create_response(400, {"error": "Missing session id. Provide query parameter 'id' or body field 'session_id'."})
+
+    auth_user = _get_authenticated_user(event)
+    session = session_store.get(session_id)
+    if not session or session.is_hidden:
+        return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
+
+    params = event.get("queryStringParameters") or {}
+    source_block_id = _normalize_text((params or {}).get("source_block_id"), _MAX_COMPONENT_EDIT_FIELD_CHARS)
+    component_type = _normalize_text((params or {}).get("component_type"), _MAX_COMPONENT_EDIT_FIELD_CHARS).lower()
+    action = _normalize_text((params or {}).get("action"), 40).lower()
+
+    records = session.analysis_records if isinstance(getattr(session, "analysis_records", None), list) else []
+    filtered: List[Dict[str, Any]] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        if source_block_id and str(record.get("source_block_id") or "") != source_block_id:
+            continue
+        if component_type and str(record.get("component_type") or "").lower() != component_type:
+            continue
+        if action and str(record.get("action") or "").lower() != action:
+            continue
+        filtered.append(record)
+
+    return create_response(
+        200,
+        {
+            "success": True,
+            "session_id": session_id,
+            "analysis_records": filtered,
+        },
+    )
+
+
+def handle_list_session_item_changes(event):
+    """
+    List stored item change records from session metadata.
+
+    GET /session/changes?id=<session_id>&source_block_id=...&target_block_id=...&event_type=...&action=...
+    """
+    session_id = _resolve_session_id(event)
+    if not session_id:
+        return create_response(400, {"error": "Missing session id. Provide query parameter 'id' or body field 'session_id'."})
+
+    auth_user = _get_authenticated_user(event)
+    session = session_store.get(session_id)
+    if not session or session.is_hidden:
+        return create_response(404, {"success": False, "error": f"Session not found: {session_id}"})
+
+    ownership_error = _enforce_session_owner(session, auth_user)
+    if ownership_error:
+        return ownership_error
+
+    params = event.get("queryStringParameters") or {}
+    source_block_id = _normalize_text((params or {}).get("source_block_id"), _MAX_COMPONENT_EDIT_FIELD_CHARS)
+    target_block_id = _normalize_text((params or {}).get("target_block_id"), _MAX_COMPONENT_EDIT_FIELD_CHARS)
+    component_type = _normalize_text((params or {}).get("component_type"), _MAX_COMPONENT_EDIT_FIELD_CHARS).lower()
+    event_type = _normalize_text((params or {}).get("event_type"), 40).lower()
+    action = _normalize_text((params or {}).get("action"), 40).lower()
+    limit_raw = _normalize_text((params or {}).get("limit"), 10)
+    try:
+        limit = int(limit_raw) if limit_raw else 200
+    except Exception:
+        limit = 200
+    limit = max(1, min(1000, limit))
+
+    records = session.item_change_records if isinstance(getattr(session, "item_change_records", None), list) else []
+    filtered: List[Dict[str, Any]] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        if source_block_id and str(record.get("source_block_id") or "") != source_block_id:
+            continue
+        if target_block_id and str(record.get("target_block_id") or "") != target_block_id:
+            continue
+        if component_type and str(record.get("component_type") or "").lower() != component_type:
+            continue
+        if event_type and str(record.get("event_type") or "").lower() != event_type:
+            continue
+        if action and str(record.get("action") or "").lower() != action:
+            continue
+        filtered.append(record)
+    if len(filtered) > limit:
+        filtered = filtered[-limit:]
+
+    return create_response(
+        200,
+        {
+            "success": True,
+            "session_id": session_id,
+            "item_change_records": filtered,
+        },
+    )
+
+
 def handle_update_session(event):
     """
     Update session metadata.
@@ -4157,7 +5628,6 @@ def handle_update_memory(event):
             merged = {**existing_memory, **payload}
             first_name = _normalize_text(merged.get("first_name"), 120)
             last_name = _normalize_text(merged.get("last_name"), 120)
-            background_level = _normalize_text(merged.get("background_level"), 2000)
             user_role = _normalize_text(merged.get("user_role"), 120).lower()
             discovery_source = _normalize_text(merged.get("discovery_source"), 120).lower()
             discovery_source_other = _normalize_text(merged.get("discovery_source_other"), 200)
@@ -4167,8 +5637,6 @@ def handle_update_memory(event):
                 return create_response(400, {"success": False, "error": "Missing required field: first_name"})
             if not last_name:
                 return create_response(400, {"success": False, "error": "Missing required field: last_name"})
-            if not background_level:
-                return create_response(400, {"success": False, "error": "Missing required field: background_level"})
             if not user_role:
                 return create_response(400, {"success": False, "error": "Missing required field: user_role"})
             if user_role not in _ONBOARDING_ROLE_VALUES:
@@ -4233,7 +5701,7 @@ def handle_get_access(event):
 
     GET /access
     """
-    auth_user = _get_authenticated_user(event)
+    _get_authenticated_user(event)
 
     return create_response(
         200,
@@ -4528,6 +5996,7 @@ def handle_get_status(event):
     GET /status
     """
     auth_user = _get_authenticated_user(event)
+    storage = _ensure_user_storage_backfilled(auth_user.user_id)
     try:
         user = user_store.get(auth_user.user_id)
     except Exception:
@@ -4541,7 +6010,8 @@ def handle_get_status(event):
                 "total_tokens_used": 0,
                 "limit": limit,
                 "reset_date": _now_us_eastern().strftime("%Y-%m-%d")
-            }
+            },
+            "storage": storage,
         })
         
     # Apply time-based reset checks before returning the total
@@ -4553,7 +6023,8 @@ def handle_get_status(event):
             "total_tokens_used": tokens_used,
             "limit": limit,
             "reset_date": user.metadata.get("token_reset_date", "")
-        }
+        },
+        "storage": storage,
     })
 
 
@@ -4572,6 +6043,7 @@ def create_async_job(
     web_search=False,
     owner_user_id="",
     topic_name=None,
+    requested_content_types=None,
 ):
     """Create a job record and trigger async processing."""
     job_id = str(uuid.uuid4())
@@ -4627,6 +6099,8 @@ def create_async_job(
     payload["web_search"] = bool(web_search)
     if topic_name:
         payload["topic_name"] = topic_name
+    if requested_content_types:
+        payload["requested_content_types"] = requested_content_types
 
     if _local_sync_jobs_enabled():
         try:
@@ -4684,7 +6158,104 @@ def process_async_job(event):
     component_edit = _normalize_component_edit_request(event.get("component_edit"))
     web_search = bool(event.get("web_search"))
     topic_name = event.get("topic_name")
+    requested_content_types = event.get("requested_content_types") or []
     owner_user_id = str(event.get("owner_user_id") or "").strip()
+
+    # Build content-type requests as system-only guidance (never inject into
+    # user-visible/persisted user_message content).
+    content_type_system_message = None
+    _CONTENT_TYPE_FORMAT_HINTS = {
+        "quiz": "quiz -> when you have enough context to answer, use `create_main_block` with `quiz_questions` array (multiple_choice or true_false)",
+        "flashcards": "flashcards -> when you have enough context to answer, use `create_main_block` with `flashcards` array ({front, back, variant})",
+        "images": "images -> when the topic is specific enough, call `search_brave_images` or `search_wiki_images` inline",
+        "animation": "animation -> when the concept is specific enough, call `generate_math_animation` for math/physics/CS concepts",
+        "youtube": "youtube embed -> when you have enough context to answer, use `create_main_block` with `youtube_urls` array",
+        "tables": "tables -> when you have enough context to answer, include markdown tables (| col1 | col2 |) in your content",
+        "graphs": "graphs/charts -> when you have enough context to answer, include a markdown table with quantitative data AND append a chart tag on the next line (<<bar>>, <<pie>>, <<line>>, <<scatter>>, <<area>>, etc.)",
+        "code": "code -> when you have enough context to answer, include fenced code blocks with language tags (```python, ```javascript, etc.)",
+        "equations": "equations -> when you have enough context to answer, include LaTeX math: $inline$ or $$display$$ blocks",
+        "quote": "quote -> when you have enough context to answer, include blockquotes using > prefix",
+        "definition": "definition -> when you have enough context to answer, use blockquote format: > **Definition: Term** — explanation",
+        "translation": "translation -> when you have enough context to answer, use `create_main_block` with `translations` array ({original, translated, language})",
+    }
+    _CONTENT_TYPE_LABELS = {
+        "quiz": "Quiz",
+        "flashcards": "Flashcards",
+        "images": "Images",
+        "animation": "Animation Engine",
+        "youtube": "YouTube Embed",
+        "tables": "Tables",
+        "graphs": "Graphs",
+        "code": "Code",
+        "equations": "Equations",
+        "quote": "Quote",
+        "definition": "Definition",
+        "translation": "Translation",
+        "social-embed": "Social Post Embed (X)",
+        "diagram": "Diagram",
+        "simulation": "2D/3D Simulation",
+    }
+
+    # Auto-prompt generation (moved from frontend)
+    if not (user_message or "").strip() and requested_content_types and isinstance(requested_content_types, list):
+        labels = []
+        for t in requested_content_types:
+            t_str = str(t).strip()
+            if not t_str:
+                continue
+            
+            # Handle parent:variant
+            if ":" in t_str:
+                parentId = t_str.split(":")[0]
+                # Try to use the parent label as a reasonable fallback for variant
+                label = _CONTENT_TYPE_LABELS.get(parentId, parentId.capitalize())
+            else:
+                label = _CONTENT_TYPE_LABELS.get(t_str, t_str.capitalize())
+            
+            if label:
+                labels.append(label.lower())
+        
+        if labels:
+            # Deduplicate labels (in case multiple variants of same parent are selected)
+            unique_labels = []
+            for l in labels:
+                if l not in unique_labels:
+                    unique_labels.append(l)
+            
+            if len(unique_labels) == 1:
+                joined = unique_labels[0]
+            else:
+                joined = ", ".join(unique_labels[:-1]) + " and " + unique_labels[-1]
+            
+            if topic_name:
+                user_message = f"Generate {joined} about \"{topic_name}\"."
+            else:
+                user_message = f"Generate {joined} based on what we've covered so far."
+
+    if requested_content_types and isinstance(requested_content_types, list):
+        hints = []
+        plain_names = []
+        for t in requested_content_types:
+            t_str = str(t).strip()
+            if not t_str:
+                continue
+            plain_names.append(t_str)
+            hint = _CONTENT_TYPE_FORMAT_HINTS.get(t_str)
+            if hint:
+                hints.append(f"  - {hint}")
+        types_str = ", ".join(plain_names)
+        format_block = "\n".join(hints) if hints else ""
+        content_type_system_message = (
+            "The user has specifically requested the following content types as preferred output modes "
+            f"for the eventual answer: {types_str}.\n"
+            "Treat these as preferences, not as reasons to skip clarification.\n"
+            "If the topic is underspecified or context is insufficient, ask one concise clarification question first "
+            "and DO NOT force tool calls, images, animation, or structured content yet.\n"
+            "Once you have enough context to answer well, satisfy the requested content types that are appropriate "
+            "and well-supported for the topic.\n"
+            "Format guidance for the eventual answer:\n"
+            f"{format_block}"
+        )
     
     started_at = time.time()
     print(f"Processing job {job_id} for session {session_id}")
@@ -5033,6 +6604,12 @@ def process_async_job(event):
                 extra_system_message = f"{extra_system_message}\n\n{component_edit_prompt}"
             else:
                 extra_system_message = component_edit_prompt
+
+        if content_type_system_message:
+            if extra_system_message:
+                extra_system_message = f"{extra_system_message}\n\n{content_type_system_message}"
+            else:
+                extra_system_message = content_type_system_message
         
         # Run Agent
         stream_text_callback = None
@@ -5093,7 +6670,7 @@ def process_async_job(event):
                     {"role": "system", "content": "Generate a concise, descriptive title summarizing the intent of the user's message. Respond ONLY with the title, no quotes, no conversational filler, maximum 4 words."},
                     {"role": "user", "content": user_message[:2000]}  # limit text sent for title generation
                 ]
-                title_response = openai_chat(
+                title_response = llm_chat(
                     messages=title_prompt,
                     model=model,
                     max_tokens=15,
@@ -5131,6 +6708,30 @@ def process_async_job(event):
             tree_parent_id = component_edit_tree_parent_id
         if tree_parent_id == block.id:
             tree_parent_id = None
+        if component_edit:
+            source_block_id = str(component_edit.get("source_block_id") or "").strip() or str(block.id)
+            target_block_id = str(component_edit_target_block_id or block.id).strip()
+            edit_operation = str(component_edit.get("operation") or "").strip() or (
+                "replace" if is_component_edit_replace else "append"
+            )
+            _append_item_change_record(
+                session,
+                _build_item_change_record(
+                    event_type="component_edit",
+                    action=edit_operation,
+                    source_block_id=source_block_id,
+                    target_block_id=target_block_id,
+                    component_type=str(component_edit.get("component_type") or "").strip(),
+                    update_mode="replace" if is_component_edit_replace else "append",
+                    instruction=str(component_edit.get("instruction") or user_message),
+                    session_id=session.id,
+                    job_id=job_id,
+                    metadata={
+                        "strict_selection_applied": bool(strict_selection_patch_applied),
+                        "target_path": str(component_edit.get("target_path") or "").strip(),
+                    },
+                ),
+            )
         new_messages = session.messages[base_message_count:]
         session_store.append_event(
             session_id=session.id,
@@ -5785,10 +7386,18 @@ def handler(event, context):
         return handle_list_sessions(event)
     elif path == "/documents" and method == "GET":
         return handle_list_documents(event)
+    elif path == "/documents" and method == "DELETE":
+        return handle_delete_document(event)
     elif path == "/documents/download" and method == "GET":
         return handle_get_document_download_url(event)
     elif path == "/session" and method == "GET":
         return handle_session(event)
+    elif path == "/session/analysis" and method == "POST":
+        return handle_session_component_analysis(event)
+    elif path == "/session/analysis" and method == "GET":
+        return handle_list_session_component_analysis(event)
+    elif path == "/session/changes" and method == "GET":
+        return handle_list_session_item_changes(event)
     elif path == "/session" and method == "PUT":
         return handle_update_session(event)
     elif path == "/session" and method == "DELETE":
