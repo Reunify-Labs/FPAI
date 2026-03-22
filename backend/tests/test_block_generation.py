@@ -1097,6 +1097,34 @@ def test_build_content_nodes_assembles_all_node_types():
     assert quiz_node["questions"][0]["id"] == "q1"
 
 
+def test_build_content_nodes_preserves_media_without_markdown_content():
+    """Media-only responses should still produce renderable content nodes."""
+    from agent import _build_content_nodes
+
+    created_main_block = {
+        "title": "Visuals Only",
+        "summary": "Only media is available",
+        "content": "",
+    }
+    tool_results = [
+        {"images": [{"url": "https://img.example.com/asmr.jpg", "title": "ASMR setup"}]},
+    ]
+
+    nodes = _build_content_nodes(created_main_block, tool_results)
+
+    assert nodes == [
+        {
+            "type": "media",
+            "item": {
+                "id": "img-0",
+                "type": "image",
+                "source": "https://img.example.com/asmr.jpg",
+                "label": "ASMR setup",
+            },
+        }
+    ]
+
+
 def test_create_main_block_with_structured_fields_stores_content_nodes():
     """create_main_block with structured fields stores content_nodes in block metadata."""
     from agent import run_agent_with_session
@@ -1150,3 +1178,31 @@ def test_create_main_block_with_structured_fields_stores_content_nodes():
     assert "learningObjectives" in types
     assert "keyTerms" in types
     assert "quiz" in types
+
+
+def test_run_agent_with_session_uses_nonempty_fallback_when_orchestrator_returns_nothing():
+    """Main-block orchestration should never persist an entirely empty assistant block."""
+    from agent import run_agent_with_session
+    from models import Session
+
+    session = Session(system_prompt="You are a tutor.", user_profile={"__context_slots__": "familiarity,goal"})
+
+    with patch("agent.assess_context_or_answer_simple") as mock_preflight, \
+         patch("agent.run_orchestrator") as mock_orch, \
+         patch("agent.llm_chat") as mock_chat:
+        mock_preflight.return_value = (True, "")
+        mock_orch.return_value = [{"title": "Main", "instructions": "Answer directly"}]
+        mock_chat.side_effect = [
+            {"content": "", "tool_calls": None},
+        ]
+        block = run_agent_with_session(
+            session=session,
+            user_message="Explain the history of ASMR.",
+            model="test-model",
+            max_turns=1,
+            verbose=False,
+            persist_block=True,
+        )
+
+    assert block.content == "I couldn't assemble a usable response for that request. Please try again."
+    assert block.metadata.get("empty_generation_fallback") is True

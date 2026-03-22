@@ -1,8 +1,10 @@
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, ".")
 
 from agent import (
+    assess_context_or_answer_simple,
     _context_missing_fields,
     _merge_other_context_notes,
     _requests_text_only,
@@ -91,3 +93,18 @@ def test_sanitize_clarification_keeps_short_question():
     session = DummySession({})
     short_question = "What is your background with this topic, and what is your goal?"
     assert _sanitize_clarification_response(short_question, session=session) == short_question
+
+
+def test_assess_context_or_answer_simple_rewrites_empty_clarification():
+    session = DummySession({"__context_slots__": "familiarity"})
+
+    with patch("agent.llm_chat") as mock_chat:
+        mock_chat.return_value = {"content": "", "tool_calls": None}
+        is_ready, prompt = assess_context_or_answer_simple(
+            session=session,
+            user_message="Explain ASMR history",
+            model="gpt-5.4",
+        )
+
+    assert is_ready is False
+    assert "What are you learning this for" in prompt
