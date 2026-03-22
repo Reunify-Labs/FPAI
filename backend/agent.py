@@ -973,7 +973,7 @@ def assess_context_or_answer_simple(
                 include_reasoning=False,
             )
             _record_generation_usage(usage_tracker, followup)
-            return False, followup.get("content") or ""
+            return False, _sanitize_clarification_response(followup.get("content") or "", session=session)
 
     # Check if context is sufficient.
     content_upper = content.upper().strip()
@@ -985,7 +985,7 @@ def assess_context_or_answer_simple(
     if depth == "Short":
         return True, ""
 
-    return False, content
+    return False, _sanitize_clarification_response(content, session=session)
 
 def execute_tool(name, arguments, session=None):
     """Execute a tool by name with the given arguments.
@@ -1209,17 +1209,16 @@ def _build_content_nodes(created_main_block, tool_results=None):
         return []
 
     content = str(created_main_block.get("content") or "").strip()
-    if not content:
-        return []
-
     nodes = []
 
     # --- 1. Split by ## headings into markdown sections -----------------------
     import re as _re
-    sections = _re.split(r"\n(?=##\s|###\s)", content)
-    sections = [s.strip() for s in sections if s.strip()]
-    if not sections:
-        sections = [content]
+    sections = []
+    if content:
+        sections = _re.split(r"\n(?=##\s|###\s)", content)
+        sections = [s.strip() for s in sections if s.strip()]
+        if not sections:
+            sections = [content]
 
     # --- 2. Collect media from tool_results (deduplicated by URL) ---------------
     seen_urls = set()
@@ -1275,44 +1274,49 @@ def _build_content_nodes(created_main_block, tool_results=None):
         re.IGNORECASE,
     )
 
-    # Split sections into those eligible for images and those that aren't.
-    eligible_indices = []
-    for idx, section in enumerate(sections):
-        first_line = section.split("\n", 1)[0].strip()
-        if _IMAGE_ONLY_HEADING.match(first_line):
-            continue  # drop image-only sections entirely
-        if _CONCLUSION_HEADING.match(first_line):
-            sections[idx] = section  # keep but don't attach images
-        else:
-            eligible_indices.append(idx)
+    if sections:
+        # Split sections into those eligible for images and those that aren't.
+        eligible_indices = []
+        for idx, section in enumerate(sections):
+            first_line = section.split("\n", 1)[0].strip()
+            if _IMAGE_ONLY_HEADING.match(first_line):
+                continue  # drop image-only sections entirely
+            if _CONCLUSION_HEADING.match(first_line):
+                sections[idx] = section  # keep but don't attach images
+            else:
+                eligible_indices.append(idx)
 
-    # Remove image-only sections from the list.
-    sections = [s for s in sections if not _IMAGE_ONLY_HEADING.match(s.split("\n", 1)[0].strip())]
-    # Recompute eligible indices after removal.
-    eligible_indices = []
-    for idx, section in enumerate(sections):
-        first_line = section.split("\n", 1)[0].strip()
-        if not _CONCLUSION_HEADING.match(first_line):
-            eligible_indices.append(idx)
+        # Remove image-only sections from the list.
+        sections = [s for s in sections if not _IMAGE_ONLY_HEADING.match(s.split("\n", 1)[0].strip())]
+        # Recompute eligible indices after removal.
+        eligible_indices = []
+        for idx, section in enumerate(sections):
+            first_line = section.split("\n", 1)[0].strip()
+            if not _CONCLUSION_HEADING.match(first_line):
+                eligible_indices.append(idx)
 
-    max_media = max(len(eligible_indices) * 2, 1)  # up to 2 images per section
-    media_items = media_items[:max_media]
+        max_media = max(len(eligible_indices) * 2, 1)  # up to 2 images per section
+        media_items = media_items[:max_media]
 
-    # --- 3. Interleave markdown sections + media (up to 2 per eligible section)
-    # Distribute media across eligible sections, skipping conclusion/preamble.
-    media_assignment: dict[int, list] = {}  # section_index -> [media_items]
-    for i, media in enumerate(media_items):
-        # Round-robin: fill each eligible section with 1, then loop back for 2nd
-        slot = i % len(eligible_indices) if eligible_indices else 0
-        sec_idx = eligible_indices[slot] if slot < len(eligible_indices) else 0
-        media_assignment.setdefault(sec_idx, [])
-        if len(media_assignment[sec_idx]) < 2:
-            media_assignment[sec_idx].append(media)
+        # --- 3. Interleave markdown sections + media (up to 2 per eligible section)
+        # Distribute media across eligible sections, skipping conclusion/preamble.
+        media_assignment: dict[int, list] = {}  # section_index -> [media_items]
+        for i, media in enumerate(media_items):
+            # Round-robin: fill each eligible section with 1, then loop back for 2nd
+            slot = i % len(eligible_indices) if eligible_indices else 0
+            sec_idx = eligible_indices[slot] if slot < len(eligible_indices) else 0
+            media_assignment.setdefault(sec_idx, [])
+            if len(media_assignment[sec_idx]) < 2:
+                media_assignment[sec_idx].append(media)
 
-    for idx, section in enumerate(sections):
-        nodes.append({"type": "markdown", "content": section})
-        for media in media_assignment.get(idx, []):
-            nodes.append(media)
+        for idx, section in enumerate(sections):
+            nodes.append({"type": "markdown", "content": section})
+            for media in media_assignment.get(idx, []):
+                nodes.append(media)
+    else:
+        # Media-only / structured-only results are still renderable and should
+        # not collapse into an empty frontend block.
+        nodes.extend(media_items)
 
     # --- 4. Append structured nodes -------------------------------------------
     objectives = created_main_block.get("learning_objectives")
@@ -2131,6 +2135,12 @@ def run_agent_with_session(
             )
             if content_nodes:
                 response_block.metadata["content_nodes"] = content_nodes
+            elif not (response_block.content or "").strip():
+                response_block.content = (
+                    "I couldn't assemble a usable response for that request. "
+                    "Please try again."
+                )
+                response_block.metadata["empty_generation_fallback"] = True
             
             response_block.metadata["response_kind"] = "answer"
             depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
@@ -2227,6 +2237,12 @@ def run_agent_with_session(
                     )
                     if content_nodes:
                         response_block.metadata["content_nodes"] = content_nodes
+                    elif not (response_block.content or "").strip():
+                        response_block.content = (
+                            "I couldn't assemble a usable response for that request. "
+                            "Please try again."
+                        )
+                        response_block.metadata["empty_generation_fallback"] = True
                     response_block.metadata["response_kind"] = "answer"
                     if is_main_block:
                         depth_val = (session.user_profile or {}).get("explanation_depth", "Medium")
