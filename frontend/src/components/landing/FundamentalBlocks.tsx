@@ -7,21 +7,22 @@ import { useAuth } from "@/context/AuthContext"
 /* ——— Feature data ——— */
 const FEATURES = [
   {
-    title: "FROM 0 TO 1",
-    subtitle: "Every topic begins with a main block that gives you the big picture, then you can create subblocks for any concept and keep diving down to the lowest level until you fully understand. It follows first-principles reasoning, so each step is intentional and builds toward real understanding.",
-    video: "",
+    title: "Multimodality",
+    subtitle:
+      "We bring multimodality into learning so ideas are not limited to plain text. We can generate 20+ block types, including charts, diagrams, animations, tables, and more, so each concept can be understood in the format that fits it best.",
+    video: "/assets/multimodality.mp4",
     home: { top: "5%", right: "12%" } as React.CSSProperties,
   },
   {
     title: "NEVER LOSE CONTEXT",
     subtitle: "Traditional chat turns learning into a long scroll where you forget where you were. With the block interface, your main block stays visible and subblocks branch out, so you can track your progress and jump back anytime.",
-    video: "",
+    video: "/assets/neverlostcontext.mp4",
     home: { top: "50%", left: "16%" } as React.CSSProperties,
   },
   {
     title: "ADAPTIVE LEARNING",
     subtitle: "As you learn, the system remembers your background / levels and what you have already learned across the blocks you've created. Each new block you create is tailored to your current understanding, so the explanation stays consistent and picks up exactly where you left off.",
-    video: "",
+    video: "/assets/adaptivelearning.mp4",
     home: { top: "95%", right: "16%" } as React.CSSProperties,
   },
 ]
@@ -50,13 +51,13 @@ function HexBlock({
   homeStyle,
   onMouseEnter,
   onMouseLeave,
-  onClick,
+  onHexClick,
 }: {
   state: "default" | "playing" | "paused"
   homeStyle: React.CSSProperties
   onMouseEnter: () => void
   onMouseLeave: () => void
-  onClick: () => void
+  onHexClick: () => void
 }) {
   const active = state !== "default"
   const [hovered, setHovered] = useState(false)
@@ -70,9 +71,18 @@ function HexBlock({
       }}
     >
       <button
-        onMouseEnter={() => { setHovered(true); onMouseEnter() }}
-        onMouseLeave={() => { setHovered(false); onMouseLeave() }}
-        onClick={onClick}
+        type="button"
+        onPointerEnter={(e) => {
+          setHovered(true)
+          /* Touch/stylus: activation is via click so we do not double-toggle pause */
+          if (e.pointerType === "mouse") onMouseEnter()
+        }}
+        onPointerLeave={(e) => {
+          setHovered(false)
+          /* Touch lift would clear the overlay; mouse-only leave hides preview */
+          if (e.pointerType === "mouse") onMouseLeave()
+        }}
+        onClick={onHexClick}
         style={{
           background: "none",
           border: "none",
@@ -81,6 +91,7 @@ function HexBlock({
           width: `${HEX_SIZE}px`,
           height: `${HEX_SIZE}px`,
           outline: "none",
+          touchAction: "manipulation",
           transform: hovered || active ? "scale(1.15)" : "scale(1)",
           transition: "transform 0.25s ease-out",
         }}
@@ -248,6 +259,7 @@ export function FundamentalBlocks() {
   const [paused, setPaused] = useState(false)
   const [locked, setLocked] = useState(false)
   const sectionRef = useRef<HTMLElement>(null)
+  const featureVideoRef = useRef<HTMLVideoElement>(null)
   const [visible, setVisible] = useState(false)
 
   const handleExplore = useCallback(() => {
@@ -284,18 +296,58 @@ export function FundamentalBlocks() {
     }
   }, [locked])
 
-  const handleClick = useCallback(() => {
-    setPaused((prev) => {
-      const next = !prev
-      setLocked(next)
-      return next
-    })
-  }, [])
+  const handleHexClick = useCallback(
+    (i: number) => {
+      if (activeIdx !== i) {
+        setActiveIdx(i)
+        setPaused(false)
+        setLocked(false)
+        return
+      }
+      setPaused((prev) => {
+        const next = !prev
+        setLocked(next)
+        return next
+      })
+    },
+    [activeIdx]
+  )
 
   const getState = (i: number): "default" | "playing" | "paused" => {
     if (activeIdx !== i) return "default"
     return paused ? "paused" : "playing"
   }
+
+  useEffect(() => {
+    const v = featureVideoRef.current
+    if (!v || activeIdx === null) return
+    if (paused) {
+      v.pause()
+    } else {
+      void v.play().catch(() => {})
+    }
+  }, [activeIdx, paused])
+
+  /* Warm HTTP cache once the section is visible so the first hover/tap starts faster */
+  useEffect(() => {
+    if (!visible) return
+    const warm: HTMLVideoElement[] = []
+    for (const feat of FEATURES) {
+      if (!feat.video) continue
+      const v = document.createElement("video")
+      v.preload = "auto"
+      v.muted = true
+      v.playsInline = true
+      v.src = feat.video
+      warm.push(v)
+    }
+    return () => {
+      for (const v of warm) {
+        v.removeAttribute("src")
+        v.load()
+      }
+    }
+  }, [visible])
 
   return (
     <section
@@ -473,15 +525,38 @@ export function FundamentalBlocks() {
                 animation: "featureFadeIn 0.5s ease-out both",
               }}
             >
-              <span
-                style={{
-                  fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                  fontSize: "16px",
-                  color: "rgba(255, 255, 255, 0.2)",
-                }}
-              >
-                Video coming soon
-              </span>
+              {FEATURES[activeIdx].video ? (
+                <video
+                  ref={featureVideoRef}
+                  muted
+                  loop
+                  playsInline
+                  preload="auto"
+                  disablePictureInPicture
+                  onCanPlay={() => {
+                    if (!paused) void featureVideoRef.current?.play().catch(() => {})
+                  }}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "contain",
+                    display: "block",
+                  }}
+                  aria-label={`${FEATURES[activeIdx].title} demo`}
+                >
+                  <source src={FEATURES[activeIdx].video} type="video/mp4" />
+                </video>
+              ) : (
+                <span
+                  style={{
+                    fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
+                    fontSize: "16px",
+                    color: "rgba(255, 255, 255, 0.2)",
+                  }}
+                >
+                  Video coming soon
+                </span>
+              )}
             </div>
             <h3
               key={`title-${activeIdx}`}
@@ -525,7 +600,7 @@ export function FundamentalBlocks() {
             homeStyle={feat.home}
             onMouseEnter={() => handleMouseEnter(i)}
             onMouseLeave={handleMouseLeave}
-            onClick={handleClick}
+            onHexClick={() => handleHexClick(i)}
           />
         ))}
 
