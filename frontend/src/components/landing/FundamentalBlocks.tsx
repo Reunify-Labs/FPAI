@@ -1,8 +1,8 @@
 "use client"
 
+import { useRouter } from "next/navigation"
 import { useState, useCallback, useRef, useEffect } from "react"
-
-const DEMO_IN_PROGRESS_URL = "https://web-production-859f6b.up.railway.app/"
+import { useAuth } from "@/context/AuthContext"
 
 /* ——— Feature data ——— */
 const FEATURES = [
@@ -253,12 +253,23 @@ function ShootingStars() {
 }
 
 export function FundamentalBlocks() {
+  const router = useRouter()
+  const { user, loading, openLoginModal } = useAuth()
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
   const [paused, setPaused] = useState(false)
   const [locked, setLocked] = useState(false)
   const sectionRef = useRef<HTMLElement>(null)
   const featureVideoRef = useRef<HTMLVideoElement>(null)
   const [visible, setVisible] = useState(false)
+
+  const handleExplore = useCallback(() => {
+    if (loading) return
+    if (!user) {
+      openLoginModal("Sign in to explore First Principle.", "/app")
+      return
+    }
+    router.push("/app")
+  }, [loading, user, openLoginModal, router])
 
   useEffect(() => {
     const el = sectionRef.current
@@ -434,33 +445,28 @@ export function FundamentalBlocks() {
             }}
           />
 
-          {/* Demo link — centered on logo */}
+          {/* EXPLORE button — centered on logo */}
           {activeIdx === null && (
-            <a
-              href={DEMO_IN_PROGRESS_URL}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              onClick={handleExplore}
               style={{
                 position: "absolute",
                 left: "50%",
                 top: "50%",
                 transform: "translate(-50%, -50%)",
                 fontFamily: "var(--font-source-sans), 'Source Sans 3', sans-serif",
-                fontSize: "clamp(22px, 4.2vw, 36px)",
+                fontSize: "50px",
                 fontWeight: 400,
-                lineHeight: 1.2,
+                lineHeight: "63px",
                 textAlign: "center",
                 color: "#FFFFFF",
-                textDecoration: "none",
                 textShadow: "0px 4px 4px rgba(0, 0, 0, 0.25)",
                 filter: "blur(2px)",
                 transition: "filter 0.3s ease-out",
                 cursor: "pointer",
                 background: "transparent",
                 border: "none",
-                padding: "0 12px",
-                maxWidth: "min(300px, 86vw)",
-                boxSizing: "border-box",
+                padding: 0,
               }}
               onMouseEnter={(e) => {
                 e.currentTarget.style.filter = "blur(0px)"
@@ -473,7 +479,7 @@ export function FundamentalBlocks() {
                 if (line) line.style.opacity = "0"
               }}
             >
-              demo in progress
+              EXPLORE
               <span
                 style={{
                   display: "block",
@@ -485,7 +491,7 @@ export function FundamentalBlocks() {
                   transition: "opacity 0.3s ease-out",
                 }}
               />
-            </a>
+            </button>
           )}
         </div>
 
