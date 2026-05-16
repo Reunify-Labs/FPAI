@@ -10,6 +10,7 @@ Capabilities:
 3. Upload video to S3 (if running in Lambda/configured).
 """
 
+import ast
 import os
 import subprocess
 import uuid
@@ -225,22 +226,81 @@ def regenerate_presigned_url(s3_bucket: str, s3_key: str, expires_in: int = 3600
         print(f"Error generating presigned URL: {e}")
         return ""
 
+# Modules whose import would let LLM-generated code reach the network,
+# read host paths, or escape the Manim sandbox. The Lambda IAM role is
+# the real isolation boundary; this guard catches the obvious patterns
+# before manim is invoked on a script derived from user-controlled input.
+_DENIED_IMPORTS = frozenset({
+    "os", "subprocess", "sys", "socket", "shutil", "tempfile",
+    "threading", "multiprocessing", "asyncio", "importlib", "builtins",
+    "urllib", "http", "requests", "httpx", "ftplib", "smtplib",
+    "poplib", "imaplib", "telnetlib", "pickle", "marshal", "shelve",
+    "ctypes", "pty", "resource",
+})
+
+_DENIED_CALLS = frozenset({
+    "exec", "eval", "compile", "__import__", "open", "input",
+    "breakpoint", "globals", "locals", "vars",
+    "getattr", "setattr", "delattr",
+})
+
+
+def audit_manim_code(code: str) -> None:
+    """Reject LLM-generated Manim code that imports unsafe modules or
+    calls unsafe builtins. Raises ValueError on rejection.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        raise ValueError(f"Generated Manim code is not valid Python: {e}")
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".", 1)[0]
+                if root in _DENIED_IMPORTS:
+                    raise ValueError(
+                        f"Generated Manim code imports disallowed module '{alias.name}'"
+                    )
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                root = node.module.split(".", 1)[0]
+                if root in _DENIED_IMPORTS:
+                    raise ValueError(
+                        f"Generated Manim code imports from disallowed module '{node.module}'"
+                    )
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in _DENIED_CALLS:
+                raise ValueError(
+                    f"Generated Manim code calls disallowed function '{func.id}()'"
+                )
+        elif isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id == "__builtins__":
+                raise ValueError("Generated Manim code accesses '__builtins__'")
+
+
 def render_animation(code: str, output_dir: str = "/tmp", forced_s3_key: str = None) -> Dict[str, Any]:
     """
     Render the Manim code to a video file.
-    
+
     Args:
         code: Python code string.
         output_dir: Directory to save output.
         forced_s3_key: If provided, uploads the output to this specific S3 key.
-    
+
     Returns:
         Dict with success status and file path.
     """
+    try:
+        audit_manim_code(code)
+    except ValueError as e:
+        return {"success": False, "error": str(e)}
+
     # Create a unique filename
     filename = f"manim_{uuid.uuid4().hex}.py"
     filepath = os.path.join(output_dir, filename)
-    
+
     with open(filepath, "w") as f:
         f.write(code)
         
